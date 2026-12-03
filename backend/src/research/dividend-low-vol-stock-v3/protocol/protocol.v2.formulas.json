@@ -1,0 +1,252 @@
+{
+  "schemaVersion": "dividend_low_vol_stock_v3.protocol_formula_addendum.v2",
+  "strategyId": "dividend_low_vol_stock_v3",
+  "protocolVersion": "dividend_low_vol_stock_v3.protocol.v2",
+  "status": "owner_approved_frozen_for_gate2_implementation",
+  "approvedBy": "strategy_owner",
+  "approvedOn": "2026-10-19",
+  "baseProtocol": {
+    "version": "dividend_low_vol_stock_v3.protocol.v1",
+    "path": "backend/src/research/dividend-low-vol-stock-v3/protocol/protocol.v1.json",
+    "canonicalProtocolHash": "dae923d2d33119a8f8919c08a38a81c352d8d4746acca3cadeb8d35ab8552821",
+    "fileSha256AtApproval": "f30bdeeddbecfb39c4ec219343a937fc86057cfc3617a949537d371c1a9bf067",
+    "immutability": "protocol.v1.json and protocol.v1.ts remain unchanged; v2 is the composition of the accepted v1 protocol and this addendum"
+  },
+  "globalRules": {
+    "decisionAt": "monthly last-trading-day close",
+    "visibility": "every input fact and source publication must satisfy availableAt <= decisionAt",
+    "universe": "historical CSI300 membership effective at decisionAt",
+    "missing": "fail_closed_and_keep_identity_in_denominator",
+    "numericOutput": "retain full IEEE-754 computation for comparisons; round only serialized scores to 6 decimal places",
+    "tieRule": "average rank",
+    "noWeightRenormalization": true,
+    "finalHoldoutUseForbidden": true
+  },
+  "rankFunctions": {
+    "higherIsBetterPercentile": {
+      "formula": "100 * (lessCount + 0.5 * (equalCount - 1)) / (peerCount - 1)",
+      "range": [0, 100],
+      "notes": "lessCount and equalCount include only the frozen complete-case peer set; equalCount includes the subject"
+    },
+    "lowerIsBetterPercentile": {
+      "formula": "100 * (greaterCount + 0.5 * (equalCount - 1)) / (peerCount - 1)",
+      "range": [0, 100],
+      "notes": "greaterCount and equalCount include only the frozen complete-case peer set; equalCount includes the subject"
+    }
+  },
+  "formulas": {
+    "E08": {
+      "name": "industry_leader_score",
+      "scope": "symbol_decisionAt",
+      "unit": "score_0_100",
+      "eligibility": "score >= 75",
+      "industryClassification": {
+        "level": "historical_level_1",
+        "identity": "industryCode",
+        "intervalRule": "effectiveFrom <= decisionAt < effectiveTo",
+        "publicationRule": "availableAt <= decisionAt",
+        "currentOrSeedLabelBackfillForbidden": true,
+        "overlapOrGapAtDecision": "not_evaluable"
+      },
+      "peerSet": {
+        "rule": "active historical CSI300 members at decisionAt with the same historical level-1 industryCode and complete verified values for all five components",
+        "subjectMustBeIncluded": true,
+        "minimumPeerCount": 5,
+        "insufficientPeerPolicy": "not_evaluable"
+      },
+      "annualFundamentalSelection": {
+        "rule": "latest common audited annual reportPeriod whose filing availableAt <= decisionAt",
+        "maximumAgeDaysAtDecision": 548,
+        "sameReportPeriodRequiredFor": [
+          "operatingRevenueCny",
+          "attributableNetProfitCny",
+          "roeAvg"
+        ],
+        "quarterlyOrMixedPeriodSubstitutionForbidden": true
+      },
+      "components": [
+        {
+          "id": "market_cap",
+          "input": "E10.total_market_cap_cny at decisionAt",
+          "direction": "higher_is_better",
+          "weight": 0.3
+        },
+        {
+          "id": "operating_revenue",
+          "input": "verified operatingRevenueCny from the selected annual reportPeriod",
+          "direction": "higher_is_better",
+          "weight": 0.25
+        },
+        {
+          "id": "attributable_net_profit",
+          "input": "verified attributableNetProfitCny from the selected annual reportPeriod",
+          "direction": "higher_is_better",
+          "weight": 0.25
+        },
+        {
+          "id": "roe",
+          "input": "verified roeAvg ratio_fraction from the selected annual reportPeriod",
+          "direction": "higher_is_better",
+          "weight": 0.1
+        },
+        {
+          "id": "liquidity",
+          "input": "E09.avg_60d_turnover_cny at decisionAt",
+          "direction": "higher_is_better",
+          "weight": 0.1
+        }
+      ],
+      "formula": "0.30*P_high(marketCap)+0.25*P_high(operatingRevenue)+0.25*P_high(attributableNetProfit)+0.10*P_high(roeAvg)+0.10*P_high(avg60dTurnover)",
+      "missingPolicy": "if industry, subject input, peer-set minimum, unit proof, period alignment or PIT visibility fails, evidenceState is not_evaluable; weights are never renormalized",
+      "reasonCodes": [
+        "INDUSTRY_LEADER_SCORE",
+        "NO_PIT_INDUSTRY_INTERVAL",
+        "INDUSTRY_INTERVAL_CONFLICT",
+        "LEADER_COMPONENT_MISSING",
+        "LEADER_ANNUAL_PERIOD_MISMATCH",
+        "LEADER_ANNUAL_FACT_STALE",
+        "LEADER_PEER_SET_TOO_SMALL"
+      ]
+    },
+    "E16": {
+      "name": "low_vol_score",
+      "scope": "symbol_decisionAt",
+      "unit": "score_0_100",
+      "eligibility": "score >= 60",
+      "returnSeries": {
+        "calendar": "the 251 consecutive CSI300 benchmark trading dates ending at decisionAt, yielding exactly 250 returns",
+        "priceBasis": "PIT total-return-adjusted close derived from raw close and explicit effective corporate actions, or an independently reconciled adjustment-factor series",
+        "formula": "log(totalReturnAdjustedClose_t / totalReturnAdjustedClose_t_minus_1)",
+        "executionAndLedgerIsolation": "adjusted values are signal-only; executions remain raw prices and cash dividends remain explicit ledger events",
+        "samePathAdjustedPricePlusExplicitCashForbidden": true,
+        "suspensionRule": "on a benchmark trading date with verified suspended state, carry the prior adjusted close and record a zero return; a missing tradable-day observation is not suspension and makes the window incomplete",
+        "corporateActionRule": "cash, split, bonus, capitalization and rights events inside the window must be closed and effective-date aligned; an unresolved event makes the window not_evaluable"
+      },
+      "volatilityEstimator": {
+        "returnCount": 250,
+        "sampleStandardDeviationDenominator": 249,
+        "annualizationTradingDays": 250,
+        "formula": "sqrt(sum((r_t - mean(r))^2)/249) * sqrt(250)"
+      },
+      "peerSet": {
+        "rule": "all active historical CSI300 members at decisionAt with a verified complete 250-return window",
+        "subjectMustBeIncluded": true,
+        "minimumPeerCount": 200,
+        "minimumPeerCoverageOfActiveUniverse": 0.8,
+        "required": "peerCount >= max(200, ceil(activeMemberCount * 0.80))",
+        "insufficientPeerPolicy": "not_evaluable_for_every_E16_identity_on_that_decisionAt"
+      },
+      "formula": "P_low(annualizedVolatility250)",
+      "missingPolicy": "an incomplete window, unreconciled action, invalid price, future observation, absent state or insufficient cross-section is not_evaluable and remains in the denominator",
+      "reasonCodes": [
+        "LOW_VOL_SCORE",
+        "TOTAL_RETURN_WINDOW_INCOMPLETE",
+        "ADJUSTMENT_RECONCILIATION_FAILED",
+        "UNRESOLVED_CORPORATE_ACTION_IN_WINDOW",
+        "LOW_VOL_PEER_SET_INSUFFICIENT"
+      ]
+    },
+    "E17": {
+      "name": "evidence_quality_score",
+      "scope": "symbol_decisionAt",
+      "unit": "score_0_100",
+      "eligibility": "score >= 50",
+      "dependencySet": {
+        "fieldIds": [
+          "E01",
+          "E02",
+          "E03",
+          "E04",
+          "E05",
+          "E06",
+          "E07",
+          "E08",
+          "E09",
+          "E10",
+          "E11",
+          "E12",
+          "E13",
+          "E14",
+          "E15",
+          "E16"
+        ],
+        "fixedComponentCount": 16,
+        "E05Projection": "verified only when every symbol-year partition required by the E05 rule at decisionAt is verified; otherwise the E05 component is non-verified",
+        "eligibilityOutcomeIgnored": "a verified hard-filter failure still counts as verified evidence",
+        "selfReferenceForbidden": true
+      },
+      "subscores": {
+        "completeness": {
+          "weightPoints": 50,
+          "formula": "verifiedDependencyCount / 16"
+        },
+        "pinnedLineage": {
+          "weightPoints": 20,
+          "formula": "verifiedDependenciesWhoseEntireInputFactGraphResolvesToRunOwnedPathSha256Size / max(1, verifiedDependencyCount)",
+          "zeroVerifiedPolicy": 0
+        },
+        "temporalIntegrity": {
+          "weightPoints": 20,
+          "formula": "verifiedDependenciesWhoseEntireInputGraphHasAvailableAtAtOrBeforeDecision / max(1, verifiedDependencyCount)",
+          "zeroVerifiedPolicy": 0
+        },
+        "conflictAndConservation": {
+          "weightPoints": 10,
+          "formula": "1 only if the symbol-decision dependency graph has no duplicate/conflict identity and every referenced source domain conserves its frozen partition accounting; otherwise 0"
+        }
+      },
+      "formula": "50*completeness + 20*pinnedLineage + 20*temporalIntegrity + 10*conflictAndConservation",
+      "evidenceStateRule": "E17 is verified when the exact E01-E16 dependency set, source manifest and conservation inputs needed to compute all four subscores are structurally present; missing E01-E16 facts lower the score but do not by themselves make E17 missing",
+      "missingPolicy": "a missing/corrupt dependency-set manifest, source manifest or conservation report makes E17 missing; it must never default to zero or pass",
+      "reasonCodes": [
+        "EVIDENCE_QUALITY_SCORE",
+        "EVIDENCE_DEPENDENCY_SET_MISSING",
+        "EVIDENCE_SOURCE_MANIFEST_MISSING",
+        "EVIDENCE_ACCOUNTING_MISSING"
+      ]
+    }
+  },
+  "testVectors": {
+    "averageRankHigherIsBetter": {
+      "values": [10, 20, 20, 20, 30],
+      "subjectValue": 20,
+      "expectedScore": 50
+    },
+    "averageRankLowerIsBetter": {
+      "values": [0.1, 0.2, 0.2, 0.2, 0.3],
+      "subjectValue": 0.2,
+      "expectedScore": 50
+    },
+    "E08Weighted": {
+      "componentPercentiles": {
+        "market_cap": 100,
+        "operating_revenue": 75,
+        "attributable_net_profit": 50,
+        "roe": 25,
+        "liquidity": 0
+      },
+      "expectedScore": 63.75,
+      "expectedEligibility": "fail"
+    },
+    "E17Weighted": {
+      "verifiedDependencyCount": 12,
+      "verifiedPinnedDependencyCount": 9,
+      "verifiedTemporallyValidDependencyCount": 12,
+      "conflictAndConservation": 1,
+      "expectedScore": 82.5
+    }
+  },
+  "gate2Invariants": {
+    "corePitIdentityCount": 165192,
+    "identityCountMustNotShrinkBecauseDataIsMissing": true,
+    "gateThresholds": {
+      "membershipPct": 100,
+      "pricePct": 99,
+      "tradeStatusPct": 98,
+      "pitPct": 90,
+      "uniquenessPct": 100
+    },
+    "existingBlockedCandidate": "P2-G2-CODEX-20261019T042736Z",
+    "existingBlockedCandidateIsImmutable": true
+  }
+}

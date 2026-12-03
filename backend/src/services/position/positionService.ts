@@ -15,6 +15,9 @@ import { ensureUser } from '../../utils/user.js'
 import { assetIdentityResolver } from '../asset/assetIdentityResolver.js'
 import { transactionService } from '../transaction/transactionService.js'
 import { allocationPolicyService } from '../allocation/allocationPolicyService.js'
+import { portfolioAllocationPlanService } from '../allocation/portfolioAllocationPlanService.js'
+import { portfolioDecisionSnapshotService } from '../allocation/portfolioDecisionSnapshotService.js'
+import { projectAllocationPlanForPublic } from '../allocation/portfolioPublicProjection.js'
 
 interface PositionFilters {
   status?: 'open' | 'closed' | 'pending'
@@ -270,15 +273,173 @@ class PositionService {
   }
 
   async getPositionTargets(userId: string) {
-    const plan = await allocationPolicyService.getCurrentPlan(userId)
-    return Object.fromEntries(plan.accounts.flatMap((account) => account.buckets).map((bucket) => [
+    const plan = await this.getApprovedAllocationPlan(userId, { includeSensitiveTradeAmounts: true })
+    if (plan.executionDecisionBindingValid !== true) return {}
+    return Object.fromEntries(plan.accounts.flatMap((account: any) => account.buckets).map((bucket: any) => [
       bucket.tag,
       { targetValue: bucket.targetValue / 10_000, setAt: plan.approvedAt, source: plan.schemaVersion },
     ]))
   }
 
-  async getApprovedAllocationPlan(userId: string) {
-    return allocationPolicyService.getCurrentPlan(userId)
+  async getApprovedAllocationPlan(userId: string, options: { includeSensitiveTradeAmounts?: boolean } = {}) {
+    const [allocationPlan, activeMigrationPlan] = await Promise.all([
+      allocationPolicyService.getCurrentPlan(userId),
+      portfolioAllocationPlanService.getActive(userId),
+    ])
+    const decisionSnapshot = activeMigrationPlan
+      ? await portfolioDecisionSnapshotService.getLatestForPlan(userId, activeMigrationPlan.planHash)
+      : null
+    const decisionKernelHash = activeMigrationPlan?.plan?.decisionKernel?.decisionKernelHash || null
+    const snapshotDecisionKernelHash = decisionSnapshot?.decision?.evidenceContract?.decisionKernelHash || null
+    const decisionBindingValid = Boolean(
+      activeMigrationPlan
+      && activeMigrationPlan.status === 'active'
+      && activeMigrationPlan.dynamicValidity?.status === 'ready_for_manual_review'
+      && decisionSnapshot?.integrity.status === 'verified'
+      && decisionKernelHash
+      && snapshotDecisionKernelHash === decisionKernelHash,
+    )
+    const executionDecisionBindingValid = Boolean(
+      decisionBindingValid
+      && activeMigrationPlan?.executionEligible === true
+      && decisionSnapshot?.readinessStatus === 'transaction_grade_candidate',
+    )
+    const activeStageWeights = decisionBindingValid
+      ? activeMigrationPlan?.plan?.targetWeights as Record<string, number> | undefined
+      : undefined
+    const bucketDecisionByKey = new Map((activeMigrationPlan?.plan?.decisionKernel?.bucketDecisions || [])
+      .map((item: any) => [String(item.bucket), item]))
+    const stagedPlan: any = activeMigrationPlan && decisionBindingValid && activeStageWeights
+      ? {
+          ...allocationPlan,
+          name: `支付宝保守迁移 · ${activeMigrationPlan.plan.implementationTarget?.stageName || activeMigrationPlan.plan.implementationTarget?.stageId || '当前阶段'}`,
+          strategyContract: {
+            ...allocationPlan.strategyContract,
+            id: `migration-plan:${activeMigrationPlan.planHash}`,
+            name: activeMigrationPlan.plan.implementationTarget?.stageName || '保守迁移当前阶段',
+            label: `阶段目标 ${Object.values(activeStageWeights).join('/')}`,
+            effectiveFrom: activeMigrationPlan.plan.implementationTarget?.startDate || activeMigrationPlan.plan.asOfDate,
+            effectiveUntil: activeMigrationPlan.plan.implementationTarget?.endDate || null,
+            status: 'active' as const,
+            weights: activeStageWeights,
+          },
+          strategyTransition: {
+            confirmationRequired: false,
+            manualDraftAllowed: true,
+            transitionAfter: activeMigrationPlan.plan.transitionPolicy?.targetCompletionNotBefore || '',
+            userMessage: `当前执行分阶段保守迁移；终局10/30/30/30最早在${activeMigrationPlan.plan.transitionPolicy?.targetCompletionNotBefore || '计划到期日'}再次人工确认。旧25/25/25/25政策不参与本轮决策。`,
+            confirmation: null,
+            nextStrategy: null,
+          },
+          // The legacy allocation policy contains amount-bearing strategyActions.  It is
+          // deliberately shadowed here: all current amounts must come from immutable
+          // migration-plan legs, and those legs are only exposed as executable amounts
+          // after the transaction-grade binding is valid.
+          strategyActions: {
+            rebalanceRequired: false,
+            triggeredBuckets: [],
+            bondReductionTarget: null,
+            goldIncreaseTarget: null,
+            equityNetIncreaseTarget: null,
+            cashIncreaseTarget: null,
+            equityExits: [],
+            equityBuys: [],
+            blockedByDecisionAuthority: !executionDecisionBindingValid,
+            amountSource: 'immutable_migration_plan_legs_only',
+          },
+          accounts: allocationPlan.accounts.map((account: any) => account.id !== 'alipay' ? account : {
+            ...account,
+            strategy: activeMigrationPlan.plan.implementationTarget?.stageName || '保守迁移当前阶段',
+            buckets: account.buckets.map((bucket: any) => {
+              const targetRatio = Number(activeStageWeights[bucket.key] || 0)
+              const targetValue = Number((account.currentValue * targetRatio / 100).toFixed(2))
+              const decision = bucketDecisionByKey.get(bucket.key) as any
+              return {
+                ...bucket,
+                targetRatio,
+                targetValue,
+                gapValue: Number((targetValue - bucket.currentValue).toFixed(2)),
+                deviationPctPoint: Number((bucket.currentRatio - targetRatio).toFixed(4)),
+                triggered: Boolean(decision?.trigger?.satisfied),
+                triggerReason: decision?.trigger?.satisfied
+                  ? `当前阶段目标偏离严格超过${decision.trigger.thresholdPercentagePoints}个百分点；金额仍需按计划门禁与成交事实复核。`
+                  : `当前阶段目标偏离未严格超过${decision?.trigger?.thresholdPercentagePoints || 3}个百分点，不生成调仓金额。`,
+                lowerPct: decision?.policyBand?.lowerWeightPercent,
+                upperPct: decision?.policyBand?.upperWeightPercent,
+                lowerAmount: decision?.policyBand?.lowerWeightPercent == null ? undefined : Number((account.currentValue * decision.policyBand.lowerWeightPercent / 100).toFixed(2)),
+                upperAmount: decision?.policyBand?.upperWeightPercent == null ? undefined : Number((account.currentValue * decision.policyBand.upperWeightPercent / 100).toFixed(2)),
+              }
+            }),
+          }),
+        }
+      : {
+          ...allocationPlan,
+          name: '统一决策权威不可用 · 仅展示当前仓位',
+          strategyContract: {
+            ...allocationPlan.strategyContract,
+            id: 'portfolio-decision-authority-blocked',
+            name: '统一决策权威不可用',
+            label: '不使用旧分桶目标，不生成调仓金额',
+            status: 'blocked',
+            weights: null,
+          },
+          strategyTransition: {
+            confirmationRequired: true,
+            manualDraftAllowed: false,
+            transitionAfter: '',
+            userMessage: '活动计划、动态有效性、不可变决策快照或决策内核哈希尚未完整绑定；旧策略仅保留历史，不参与当前决策。',
+            confirmation: null,
+            nextStrategy: null,
+          },
+          strategyActions: {
+            rebalanceRequired: false,
+            triggeredBuckets: [],
+            bondReductionTarget: null,
+            goldIncreaseTarget: null,
+            equityNetIncreaseTarget: null,
+            cashIncreaseTarget: null,
+            equityExits: [],
+            equityBuys: [],
+            blockedByDecisionAuthority: true,
+            amountSource: 'immutable_migration_plan_legs_only',
+          },
+          accounts: allocationPlan.accounts.map((account: any) => ({
+            ...account,
+            strategy: '统一决策权威不可用',
+            buckets: account.buckets.map((bucket: any) => ({
+              ...bucket,
+              targetRatio: bucket.currentRatio,
+              targetValue: bucket.currentValue,
+              gapValue: 0,
+              deviationPctPoint: 0,
+              triggered: false,
+              triggerReason: '统一决策权威未完成绑定，不使用旧目标、不生成调仓金额。',
+            })),
+          })),
+        }
+    const result = {
+      ...stagedPlan,
+      activeMigrationPlan,
+      decisionSnapshot,
+      decisionKernelHash,
+      decisionBindingValid,
+      executionDecisionBindingValid,
+      decisionBindingBlockers: decisionBindingValid ? [] : [
+        ...(!activeMigrationPlan ? ['active_migration_plan_missing'] : []),
+        ...(activeMigrationPlan && activeMigrationPlan.dynamicValidity?.status !== 'ready_for_manual_review'
+          ? [`active_migration_plan_${activeMigrationPlan.dynamicValidity?.status || 'validity_missing'}`]
+          : []),
+        ...(!decisionSnapshot ? ['decision_snapshot_missing_for_active_plan'] : []),
+        ...(decisionSnapshot && decisionSnapshot.integrity.status !== 'verified' ? ['decision_snapshot_integrity_failed'] : []),
+        ...(decisionSnapshot && snapshotDecisionKernelHash !== decisionKernelHash ? ['decision_kernel_snapshot_mismatch'] : []),
+      ],
+      decisionAuthority: decisionBindingValid
+        ? 'portfolio_decision_snapshot'
+        : 'lookthrough_monitoring_only',
+    }
+    return options.includeSensitiveTradeAmounts
+      ? result
+      : projectAllocationPlanForPublic(result, executionDecisionBindingValid)
   }
 
   async confirmPermanentAllocationStrategy(userId: string, input: { confirmed: boolean; confirmedBy: string }) {

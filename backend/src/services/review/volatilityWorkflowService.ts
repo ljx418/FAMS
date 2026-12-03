@@ -239,7 +239,7 @@ class VolatilityWorkflowService {
         rounding: 'buy_down_sell_up_to_market_tick',
         portfolioGate: 'single_confirmation_mode_downgrades_candidate_symbol_to_observe_only_without_blocking_other_symbols',
         rejectionEffect: 'rejected_or_suggested_symbol_is_observe_only',
-        activation: 'workflow_candidates_are_suggestion_only_and_never_auto_activate',
+        activation: 'workflow_candidates_never_auto_activate_but_allow_a_later_symbol_specific_human_decision',
         execution: 'strategy_state_only_no_broker_order',
       },
       executionBoundary,
@@ -409,6 +409,7 @@ class VolatilityWorkflowService {
       stages: [
         'strategy_and_user_rules',
         'broker_reconciliation',
+        'history_data_preheat_and_confirmation_recheck',
         'latest_price_30_closes_ma5_ma10_ma30',
         'daily_relative_rotation',
         'fundamental_and_news_change',

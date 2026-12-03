@@ -182,17 +182,62 @@ class SecurityStatusService {
     return 'unknown'
   }
 
+  /**
+   * The listing-status reference rows.
+   *
+   * Unlike the two dated queries below this one is a static reference split across three
+   * list statuses, so a partial failure is tolerated — but a TOTAL failure still throws.
+   * Reporting "no listing rows" for a provider that was never reached is the same swallow
+   * the dated queries are guarded against, and it would silently mark every symbol as not
+   * listed.
+   */
   private async fetchTushareStockBasicRows() {
     const statuses = ['L', 'D', 'P']
     const batches = await Promise.all(statuses.map(async (listStatus) => {
       try {
         const rows = await this.callTushare('stock_basic', { list_status: listStatus }, 'ts_code,name,list_status')
-        return rows || []
-      } catch {
-        return []
+        return { ok: true, rows: rows || [] }
+      } catch (error) {
+        return { ok: false, rows: [] as Record<string, unknown>[], reason: error instanceof Error ? error.message : String(error) }
       }
     }))
-    return batches.flat()
+    const failed = batches.filter((batch) => !batch.ok)
+    if (failed.length === statuses.length) {
+      throw new Error(`Tushare stock_basic failed for every list status: ${failed[0]?.reason ?? 'unknown error'}`)
+    }
+    return batches.flatMap((batch) => batch.rows)
+  }
+
+  /**
+   * Fetch the three formal trading-state responses FSI-3 requires, WITHOUT swallowing a
+   * failure into an empty result.
+   *
+   * A failed `suspend_d` call used to become `[]`, which the writer below turned into
+   * "not suspended" and then into a formally valid row. That is the exact substitution the
+   * contract forbids: an unanswered query is unknown, and unknown never unlocks a virtual
+   * fill. Each outcome therefore carries whether the CALL succeeded, separately from whether
+   * the SYMBOL was actually present in a final response for this trade date.
+   */
+  private async fetchTushareTradingStateQueries(tradeDate: string) {
+    const tushareTradeDate = tradeDate.replace(/-/g, '')
+    type TushareRow = Record<string, unknown>
+    const settle = async (label: string, run: () => Promise<TushareRow[] | null>) => {
+      try {
+        const value = await run()
+        return { ok: true as const, rows: (value ?? []) as TushareRow[], reason: null as string | null }
+      } catch (error) {
+        // Only a FINAL, successfully parsed response may be treated as "the symbol is not in
+        // this response". A transport or provider error is not that.
+        const detail = error instanceof Error ? error.message : String(error)
+        return { ok: false as const, rows: [] as TushareRow[], reason: `${label}_query_failed:${detail}`.slice(0, 200) }
+      }
+    }
+    const [basic, suspend, limit] = await Promise.all([
+      settle('listing', () => this.fetchTushareStockBasicRows()),
+      settle('suspend', () => this.callTushare('suspend_d', { suspend_date: tushareTradeDate }, 'ts_code,suspend_date,resume_date,suspend_reason')),
+      settle('limit', () => this.callTushare('stk_limit', { trade_date: tushareTradeDate }, 'ts_code,trade_date,up_limit,down_limit')),
+    ])
+    return { basic, suspend, limit }
   }
 
   async upsertTushareTradingStatus(symbols: string[], tradeDateText?: string) {
@@ -200,25 +245,26 @@ class SecurityStatusService {
     const uniqueSymbols = Array.from(new Set(symbols.map((item) => this.normalizeSymbol(item)).filter((item) => /^\d{6}$/.test(item))))
     if (!token || uniqueSymbols.length === 0) return this.getCoverageSnapshot(uniqueSymbols)
     const tradeDate = tradeDateText || new Date().toISOString().slice(0, 10)
-    const tushareTradeDate = tradeDate.replace(/-/g, '')
     const tsCodes = new Set(uniqueSymbols.map((symbol) => this.toTushareCode(symbol)))
     const sourceTimestamp = new Date()
-    const [stockBasicRows, suspendRows, limitRows] = await Promise.all([
-      this.fetchTushareStockBasicRows(),
-      this.callTushare('suspend_d', { suspend_date: tushareTradeDate }, 'ts_code,suspend_date,resume_date,suspend_reason').catch(() => []),
-      this.callTushare('stk_limit', { trade_date: tushareTradeDate }, 'ts_code,trade_date,up_limit,down_limit').catch(() => []),
-    ])
+    const queries = await this.fetchTushareTradingStateQueries(tradeDate)
+    const stockBasicRows = queries.basic.rows
+    const suspendRows = queries.suspend.rows
+    const limitRows = queries.limit.rows
     const basicBySymbol = new Map<string, any>()
     for (const row of stockBasicRows || []) {
-      if (tsCodes.has(row.ts_code)) basicBySymbol.set(this.fromTushareCode(row.ts_code), row)
+      const tsCode = String(row.ts_code ?? '')
+      if (tsCodes.has(tsCode)) basicBySymbol.set(this.fromTushareCode(tsCode), row)
     }
     const suspendedBySymbol = new Map<string, any>()
     for (const row of suspendRows || []) {
-      if (tsCodes.has(row.ts_code)) suspendedBySymbol.set(this.fromTushareCode(row.ts_code), row)
+      const tsCode = String(row.ts_code ?? '')
+      if (tsCodes.has(tsCode)) suspendedBySymbol.set(this.fromTushareCode(tsCode), row)
     }
     const limitBySymbol = new Map<string, any>()
     for (const row of limitRows || []) {
-      if (tsCodes.has(row.ts_code)) limitBySymbol.set(this.fromTushareCode(row.ts_code), row)
+      const tsCode = String(row.ts_code ?? '')
+      if (tsCodes.has(tsCode)) limitBySymbol.set(this.fromTushareCode(tsCode), row)
     }
     const parsedTradeDate = this.parseTradeDate(tradeDate) || new Date(`${tradeDate}T00:00:00.000Z`)
     await prisma.$transaction(async (tx) => {
@@ -229,17 +275,54 @@ class SecurityStatusService {
         const listingStatus = this.tushareListingStatus(basic?.list_status)
         const listed = listingStatus === 'listed'
         const isDelisted = listingStatus === 'delisted'
-        const isSuspended = Boolean(suspended)
+
+        // The suspend answer is only usable when the CALL succeeded. A failed call is not
+        // evidence that nothing was suspended; it is missing evidence, so `isSuspended`
+        // stays unknown (null column) rather than being written as a confident false.
+        const suspendAnswered = queries.suspend.ok
+        const isSuspended = suspendAnswered ? Boolean(suspended) : null
+
+        const hasLimitUp = Number.isFinite(Number(limit?.up_limit)) && Number(limit.up_limit) > 0
+        const hasLimitDown = Number.isFinite(Number(limit?.down_limit)) && Number(limit.down_limit) > 0
+
+        // Formal validity requires all three responses, each one a final, symbol-and-date
+        // consistent answer. Anything less is reported, never unlocked.
+        const formalCategories = {
+          listing: Boolean(basic) && listed !== false && !isDelisted,
+          suspend: suspendAnswered,
+          limit: hasLimitUp && hasLimitDown,
+        }
+        const formal = formalCategories.listing && formalCategories.suspend && formalCategories.limit
+
         const sourceRefsJson = JSON.stringify([{
           provider: 'tushare',
           apis: ['stock_basic:list_status=L/D/P', 'suspend_d', 'stk_limit'],
           tsCode: this.toTushareCode(symbol),
           tradeDate,
+          categoryStatus: formalCategories,
         }])
         const warnings = [
           ...(basic ? [] : ['Tushare stock_basic 未返回该标的，上市状态置信度降级。']),
-          ...(limit ? [] : ['Tushare stk_limit 未返回该标的涨跌停价，涨跌停字段缺失。']),
+          ...(suspendAnswered ? [] : ['Tushare suspend_d 查询失败：停复牌状态未知，不得视为未停牌。']),
+          ...(hasLimitUp && hasLimitDown ? [] : ['Tushare stk_limit 未返回该标的涨跌停价，涨跌停字段缺失。']),
         ]
+        const qualityFlags = [
+          'formal_trading_state_provider',
+          ...(formalCategories.listing ? ['formal_listing_status'] : ['missing_formal_listing_status']),
+          ...(formalCategories.suspend ? ['formal_suspend_response'] : ['missing_formal_suspend_response']),
+          ...(formalCategories.limit ? ['formal_limit_price'] : ['missing_formal_limit_price']),
+        ]
+        // `valid` means all three formal responses are present for this symbol and date.
+        // Anything less is explicitly not formal, so isFormalTradeabilityFact() is false
+        // and no virtual fill can be unlocked by it.
+        const validationStatus = formal ? 'valid' : 'invalid_incomplete_formal_responses'
+        const confidence = formal ? 0.92 : 0.4
+        const tradabilityStatus = !formal
+          ? 'unknown'
+          : isSuspended
+            ? 'suspended'
+            : listed ? 'tradable' : 'unknown'
+
         await tx.securityStatusDaily.upsert({
           where: {
             symbol_market_tradeDate_dataVersion: {
@@ -257,10 +340,10 @@ class SecurityStatusService {
             riskFlag: isDelisted ? 'delisting_risk' : 'normal',
             isSt: false,
             isDelisted,
-            isSuspended,
+            isSuspended: isSuspended ?? false,
             provider: 'tushare',
             sourceTimestamp,
-            confidence: basic && limit ? 0.92 : 0.78,
+            confidence,
             sourceRefsJson,
             warningsJson: JSON.stringify(warnings),
             validationStatus: basic ? 'valid' : 'valid_with_warnings',
@@ -271,10 +354,10 @@ class SecurityStatusService {
             riskFlag: isDelisted ? 'delisting_risk' : 'normal',
             isSt: false,
             isDelisted,
-            isSuspended,
+            isSuspended: isSuspended ?? false,
             provider: 'tushare',
             sourceTimestamp,
-            confidence: basic && limit ? 0.92 : 0.78,
+            confidence,
             sourceRefsJson,
             warningsJson: JSON.stringify(warnings),
             validationStatus: basic ? 'valid' : 'valid_with_warnings',
@@ -293,33 +376,34 @@ class SecurityStatusService {
             symbol,
             market: 'CN',
             tradeDate: parsedTradeDate,
-            isTradable: !isSuspended && listed,
-            tradabilityStatus: isSuspended ? 'suspended' : listed ? 'tradable' : 'unknown',
-            isSuspended,
-            limitUp: Number.isFinite(Number(limit?.up_limit)) ? Number(limit.up_limit) : null,
-            limitDown: Number.isFinite(Number(limit?.down_limit)) ? Number(limit.down_limit) : null,
+            // Not formally tradable unless every formal response landed.
+            isTradable: formal && isSuspended === false && listed,
+            tradabilityStatus,
+            isSuspended: isSuspended ?? false,
+            limitUp: hasLimitUp ? Number(limit.up_limit) : null,
+            limitDown: hasLimitDown ? Number(limit.down_limit) : null,
             provider: 'tushare',
             sourceTimestamp,
-            confidence: basic && limit ? 0.92 : 0.78,
+            confidence,
             sourceRefsJson,
             warningsJson: JSON.stringify(warnings),
-            qualityFlagsJson: JSON.stringify(limit ? ['formal_trading_state_provider'] : ['missing_limit_price']),
-            validationStatus: limit ? 'valid' : 'valid_with_warnings',
+            qualityFlagsJson: JSON.stringify(qualityFlags),
+            validationStatus,
             dataVersion: 'tradeability.v1',
           },
           update: {
-            isTradable: !isSuspended && listed,
-            tradabilityStatus: isSuspended ? 'suspended' : listed ? 'tradable' : 'unknown',
-            isSuspended,
-            limitUp: Number.isFinite(Number(limit?.up_limit)) ? Number(limit.up_limit) : null,
-            limitDown: Number.isFinite(Number(limit?.down_limit)) ? Number(limit.down_limit) : null,
+            isTradable: formal && isSuspended === false && listed,
+            tradabilityStatus,
+            isSuspended: isSuspended ?? false,
+            limitUp: hasLimitUp ? Number(limit.up_limit) : null,
+            limitDown: hasLimitDown ? Number(limit.down_limit) : null,
             provider: 'tushare',
             sourceTimestamp,
-            confidence: basic && limit ? 0.92 : 0.78,
+            confidence,
             sourceRefsJson,
             warningsJson: JSON.stringify(warnings),
-            qualityFlagsJson: JSON.stringify(limit ? ['formal_trading_state_provider'] : ['missing_limit_price']),
-            validationStatus: limit ? 'valid' : 'valid_with_warnings',
+            qualityFlagsJson: JSON.stringify(qualityFlags),
+            validationStatus,
           },
         })
       }

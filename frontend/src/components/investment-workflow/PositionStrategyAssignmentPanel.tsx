@@ -5,7 +5,10 @@ import { BarChartOutlined, CheckCircleOutlined, RadarChartOutlined, ReloadOutlin
 import { useNavigate } from 'react-router-dom'
 import { API_BASE } from '../../config/api'
 
-type StrategyFamily = 'rotation_volatility' | 'dividend_low_vol' | 'portfolio' | 'unclassified'
+// The legacy family vocabulary, aligned with the backend confirm schema. `rotation_volatility`
+// is the same strategy as 行业ETF轮动 and is the default suggested family for a tradable
+// 同花顺 holding; the two are mapped onto one catalog strategy by the resolver.
+type StrategyFamily = 'rotation_volatility' | 'industry_etf_rotation' | 'a_share_industry_leader_c4_shadow' | 'dividend_low_vol' | 'portfolio' | 'unclassified'
 
 type Assignment = {
   id: string
@@ -21,8 +24,12 @@ type Assignment = {
 }
 
 const STRATEGIES: Array<{ value: StrategyFamily; label: string }> = [
-  { value: 'rotation_volatility', label: '行业轮动 / 波动网格' },
-  { value: 'dividend_low_vol', label: '红利低波' },
+  { value: 'rotation_volatility', label: '波动轮动（同花顺默认建议，待确认）' },
+  { value: 'industry_etf_rotation', label: '行业ETF轮动' },
+  // FSI-1: the third 同花顺 slot. It is a forward SHADOW strategy: it produces read-only
+  // audit observations and never an order.
+  { value: 'a_share_industry_leader_c4_shadow', label: 'A股行业龙头个股（C4影子 · forward_shadow，只读）' },
+  { value: 'dividend_low_vol', label: '红利低波（planned，本阶段未开发完成）' },
   { value: 'portfolio', label: '投资组合' },
   { value: 'unclassified', label: '暂不归类' },
 ]
@@ -157,14 +164,17 @@ export function PositionStrategyAssignmentPanel({ userId = 'default' }: { userId
       <div className="mt-4 border-t border-slate-200 pt-4" data-testid="position-strategy-next-actions">
         <div className="mb-3 text-sm font-semibold text-slate-950">下一步：运行对应研究</div>
         <div className="grid gap-2 md:grid-cols-3">
-          <Button icon={<RadarChartOutlined />} onClick={() => navigate('/relative-rotation')}>
-            轮动与波动仓（{assignments.filter((item) => item.status === 'confirmed' && item.strategyFamily === 'rotation_volatility').length}）
+          <Button icon={<RadarChartOutlined />} onClick={() => navigate('/backtest?mode=tonghuashun')}>
+            波动轮动（{assignments.filter((item) => item.status === 'confirmed' && item.strategyFamily === 'rotation_volatility').length}）
           </Button>
           <Button icon={<RiseOutlined />} onClick={() => navigate('/dividend-low-vol')}>
             红利低波（{assignments.filter((item) => item.status === 'confirmed' && item.strategyFamily === 'dividend_low_vol').length}）
           </Button>
           <Button icon={<BarChartOutlined />} onClick={() => navigate('/backtest?mode=portfolio')}>
             投资组合（{assignments.filter((item) => item.status === 'confirmed' && item.strategyFamily === 'portfolio').length}）
+          </Button>
+          <Button icon={<RadarChartOutlined />} onClick={() => navigate('/relative-rotation')} disabled={assignments.filter((item) => item.status === 'confirmed' && item.strategyFamily === 'industry_etf_rotation').length === 0}>
+            行业ETF轮动（{assignments.filter((item) => item.status === 'confirmed' && item.strategyFamily === 'industry_etf_rotation').length}）
           </Button>
         </div>
         <div className="mt-2 text-xs text-slate-500">数字来自已确认归类；进入研究页不会创建订单，也不会自动调仓。</div>

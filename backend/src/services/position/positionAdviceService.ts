@@ -15,6 +15,7 @@ interface PositionAdviceOptions {
   useCache?: boolean
   forceRefresh?: boolean
   skipBackgroundRefresh?: boolean
+  cacheOnly?: boolean
   cacheTtlMs?: number
 }
 
@@ -215,6 +216,8 @@ class PositionAdviceService {
 
     const cached = await this.readCachedAdvice(position, options)
     if (cached) return cached
+
+    if (options.cacheOnly) throw new Error(`持仓建议缓存不存在或不可用：${position.asset.symbol}`)
 
     return this.refreshCachedAdvice(position, portfolio, options)
   }

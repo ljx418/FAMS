@@ -4,14 +4,26 @@ import { resolve } from 'node:path'
 import { prisma } from '../src/db/prisma.js'
 import {
   ALIPAY_ALLOCATION_STRATEGY,
+  ALIPAY_CONSERVATIVE_TRANSITION_POLICY,
   ALIPAY_PERMANENT_PORTFOLIO_STRATEGY,
+  ALIPAY_STRATEGY_TRANSITION_SCHEMA_VERSION,
   resolveAlipayAllocationStrategy,
 } from '../src/services/allocation/alipayAllocationStrategy.js'
 import { allocationPolicyService, buildAllocationPlanFromPositions, type AllocationPositionInput } from '../src/services/allocation/allocationPolicyService.js'
 
 const userId = `wf4-portfolio-policy-${Date.now()}`
-const beforeExpiry = new Date('2026-12-31T15:59:59.000Z')
-const afterExpiry = new Date('2026-12-31T16:00:00.000Z')
+const beforeNewYear = new Date('2026-12-31T15:59:59.000Z')
+const afterNewYear = new Date('2026-12-31T16:00:00.000Z')
+const terminalReview = new Date('2028-12-31T16:00:00.000Z')
+const beforeEffective = new Date('2026-10-22T15:59:59.000Z')
+const policyWeights = { cash: 10, gold: 30, bond: 30, equity: 30 }
+
+if (process.env.FAMS_RESEARCH_SANDBOX !== 'platform-candidate-v1'
+  || process.env.FAMS_PLATFORM_CANDIDATE !== '1'
+  || !['file:/work/candidate/test.db', 'file:/work/candidate/legacy-addon.db'].includes(process.env.DATABASE_URL || '')
+  || process.env.DATABASE_URL !== `file:${process.env.FAMS_SQLITE_DATABASE_PATH}`) {
+  throw new Error('WF4_REQUIRES_DISPOSABLE_SB_SANDBOX')
+}
 
 const position = (bucket: '现金' | '黄金' | '债券' | '权益', value: number): AllocationPositionInput => ({
   marketValue: value,
@@ -37,22 +49,53 @@ async function protectedCounts() {
 
 async function main() {
   const globalBefore = await protectedCounts()
-  const currentRealPlan = await allocationPolicyService.getCurrentPlan('default')
-  assert.equal(currentRealPlan.strategyContract.status, 'active', 'real current date must keep the approved high-defense strategy active')
-  assert.equal(currentRealPlan.strategyContract.id, ALIPAY_ALLOCATION_STRATEGY.id)
+  assert.equal(ALIPAY_ALLOCATION_STRATEGY.id, 'approved_allocation_v5_balanced_10_30_30_30_2026')
+  assert.equal(ALIPAY_ALLOCATION_STRATEGY.effectiveUntil, null)
+  assert.deepEqual(ALIPAY_ALLOCATION_STRATEGY.weights, policyWeights)
+  const beforeResolution = resolveAlipayAllocationStrategy({}, beforeEffective)
+  assert.equal(beforeResolution.status, 'not_yet_effective')
+  assert.equal(beforeResolution.manualDraftAllowed, false)
+  const beforePlan = buildAllocationPlanFromPositions(samplePositions, { asOf: beforeEffective })
+  assert.equal(beforePlan.strategyActions.rebalanceRequired, false)
+  assert.deepEqual(beforePlan.strategyActions.triggeredBuckets, [])
+  assert.equal(beforePlan.executionBoundary.manualDraftAllowed, false)
 
-  const boundaryResolution = resolveAlipayAllocationStrategy({}, beforeExpiry)
-  assert.equal(boundaryResolution.status, 'active', '2026-12-31 Shanghai must remain active')
-  const expiredResolution = resolveAlipayAllocationStrategy({}, afterExpiry)
-  assert.equal(expiredResolution.status, 'transition_confirmation_required')
-  assert.equal(expiredResolution.manualDraftAllowed, false)
-
-  const expiredPlan = buildAllocationPlanFromPositions(samplePositions, { asOf: afterExpiry })
-  assert.equal(expiredPlan.status, 'confirmation_required')
-  assert.equal(expiredPlan.strategyActions.rebalanceRequired, false)
-  assert.deepEqual(expiredPlan.strategyActions.triggeredBuckets, [])
-  assert.equal(expiredPlan.executionBoundary.manualDraftAllowed, false)
-  assert.equal(expiredPlan.executionBoundary.createsBrokerOrder, false)
+  // v5 has no calendar expiry; a historical v4 confirmation must not activate 25% buckets.
+  const staleSettings = { alipayAllocationStrategyTransition: {
+    schemaVersion: ALIPAY_STRATEGY_TRANSITION_SCHEMA_VERSION,
+    confirmed: true,
+    confirmedAt: afterNewYear.toISOString(),
+    confirmedBy: 'synthetic-historical-confirmation',
+    fromStrategyId: ALIPAY_ALLOCATION_STRATEGY.id,
+    toStrategyId: ALIPAY_PERMANENT_PORTFOLIO_STRATEGY.id,
+  } }
+  for (const asOf of [beforeNewYear, afterNewYear, terminalReview]) {
+    for (const settings of [{}, staleSettings]) {
+      const resolution = resolveAlipayAllocationStrategy(settings, asOf)
+      assert.equal(resolution.status, 'active')
+      assert.equal(resolution.strategy.id, ALIPAY_ALLOCATION_STRATEGY.id)
+      assert.deepEqual(resolution.strategy.weights, policyWeights)
+      assert.equal(resolution.confirmationRequired, false)
+      assert.equal(resolution.confirmation, null)
+      assert.equal(resolution.nextStrategy, null)
+      const plan = buildAllocationPlanFromPositions(samplePositions, { asOf, settings })
+      assert.equal(plan.strategyContract.id, ALIPAY_ALLOCATION_STRATEGY.id)
+      assert.deepEqual(plan.strategyContract.weights, policyWeights)
+      assert.equal(plan.strategyTransition.confirmation, null)
+      assert.equal(plan.executionBoundary.createsBrokerOrder, false)
+      for (const lock of ['formalTradingUnlocked', 'autoTradeUnlocked', 'canCreateOrder', 'orderCreateAllowed'] as const) {
+        assert.equal(plan.executionBoundary[lock], false)
+      }
+    }
+  }
+  assert.deepEqual(ALIPAY_CONSERVATIVE_TRANSITION_POLICY.stages.map(stage => ({ id: stage.stageId, weights: stage.weights })), [
+    { id: 'S0_STABILIZE_CASH', weights: { cash: 10, gold: 15, bond: 47.5, equity: 27.5 } },
+    { id: 'S1_CONSERVATIVE_REBUILD', weights: { cash: 10, gold: 20, bond: 42.5, equity: 27.5 } },
+    { id: 'S2_DEFENSIVE_BALANCE', weights: { cash: 10, gold: 22.5, bond: 37.5, equity: 30 } },
+    { id: 'S3_NEUTRAL_TRANSITION', weights: { cash: 10, gold: 25, bond: 35, equity: 30 } },
+    { id: 'S4_APPROACH_TARGET', weights: { cash: 10, gold: 27.5, bond: 32.5, equity: 30 } },
+    { id: 'S5_TERMINAL_TARGET', weights: policyWeights },
+  ])
 
   await prisma.user.create({
     data: {
@@ -60,69 +103,53 @@ async function main() {
       email: `${userId}@local.test`,
       name: 'WF4 portfolio policy contract user',
       passwordHash: 'wf4-contract-no-login',
+      settings: JSON.stringify({ syntheticSentinel: 'unchanged-by-refused-transition' }),
     },
   })
 
-  await assert.rejects(
-    () => allocationPolicyService.confirmPermanentPortfolioStrategy({
-      userId,
-      confirmed: true,
-      confirmedBy: 'wf4-contract',
-      asOf: beforeExpiry,
-    }),
-    /不能提前切换/,
-  )
-
-  const confirmedPlan = await allocationPolicyService.confirmPermanentPortfolioStrategy({
-    userId,
-    confirmed: true,
-    confirmedBy: 'wf4-contract',
-    asOf: afterExpiry,
-  })
-  assert.equal(confirmedPlan.strategyContract.id, ALIPAY_PERMANENT_PORTFOLIO_STRATEGY.id)
-  assert.equal(confirmedPlan.strategyContract.status, 'permanent_active')
-  assert.deepEqual(confirmedPlan.strategyContract.weights, { cash: 25, gold: 25, bond: 25, equity: 25 })
-  assert.equal(confirmedPlan.strategyTransition.confirmation?.confirmedBy, 'wf4-contract')
-  assert.equal(confirmedPlan.executionBoundary.createsBrokerOrder, false)
-  assert.equal(confirmedPlan.executionBoundary.formalTradingUnlocked, false)
-  assert.equal(confirmedPlan.executionBoundary.autoTradeUnlocked, false)
-  assert.equal(confirmedPlan.executionBoundary.canCreateOrder, false)
-  assert.equal(confirmedPlan.executionBoundary.orderCreateAllowed, false)
-
-  const repeatedPlan = await allocationPolicyService.confirmPermanentPortfolioStrategy({
-    userId,
-    confirmed: true,
-    confirmedBy: 'different-retry-identity',
-    asOf: new Date('2027-01-02T00:00:00.000Z'),
-  })
-  assert.equal(repeatedPlan.strategyTransition.confirmation?.confirmedBy, 'wf4-contract', 'one-time confirmation must be idempotent')
-
+  const settingsBefore = (await prisma.user.findUniqueOrThrow({ where: { id: userId } })).settings
+  for (const asOf of [beforeNewYear, afterNewYear, terminalReview]) {
+    await assert.rejects(
+      () => allocationPolicyService.confirmPermanentPortfolioStrategy({ userId, confirmed: true, confirmedBy: 'wf4-contract', asOf }),
+      (error: unknown) => error instanceof Error && 'statusCode' in error && error.statusCode === 409
+        && /持续有效/.test(error.message),
+    )
+  }
+  for (const input of [{ confirmed: false, confirmedBy: 'wf4-contract' }, { confirmed: true, confirmedBy: ' ' }]) {
+    await assert.rejects(
+      () => allocationPolicyService.confirmPermanentPortfolioStrategy({ userId, ...input, asOf: afterNewYear }),
+      (error: unknown) => error instanceof Error && 'statusCode' in error && error.statusCode === 400,
+    )
+  }
   const storedUser = await prisma.user.findUniqueOrThrow({ where: { id: userId } })
-  const settings = JSON.parse(storedUser.settings || '{}')
-  assert.equal(settings.alipayAllocationStrategyTransition.confirmed, true)
-  assert.equal(settings.alipayAllocationStrategyTransition.toStrategyId, ALIPAY_PERMANENT_PORTFOLIO_STRATEGY.id)
+  assert.equal(storedUser.settings, settingsBefore, 'refused and repeated transitions must not write settings')
+  const currentPlan = await allocationPolicyService.getCurrentPlan(userId, afterNewYear)
+  assert.equal(currentPlan.strategyContract.id, ALIPAY_ALLOCATION_STRATEGY.id)
+  assert.equal(currentPlan.strategyContract.status, 'active')
+  assert.deepEqual(currentPlan.strategyContract.weights, policyWeights)
 
   const globalAfter = await protectedCounts()
   assert.deepEqual(globalAfter, globalBefore, 'WF-4 strategy confirmation must not create positions or transactions')
 
   const output = {
-    schemaVersion: 'fams.investment-workflow.portfolio-policy-audit.v1',
+    schemaVersion: 'fams.investment-workflow.portfolio-policy-audit.v2',
     status: 'passed',
-    realCurrentState: {
-      checkedAt: new Date().toISOString(),
-      strategyId: currentRealPlan.strategyContract.id,
-      strategyStatus: currentRealPlan.strategyContract.status,
-      capturedAt: currentRealPlan.capturedAt,
-      totalAssetValue: currentRealPlan.totalAssetValue,
+    inputKind: 'synthetic_control',
+    policyState: {
+      asOf: afterNewYear.toISOString(),
+      strategyId: currentPlan.strategyContract.id,
+      strategyStatus: currentPlan.strategyContract.status,
+      effectiveUntil: ALIPAY_ALLOCATION_STRATEGY.effectiveUntil,
+      weights: policyWeights,
     },
     boundaryContract: {
-      lastActiveInstant: beforeExpiry.toISOString(),
-      firstConfirmationRequiredInstant: afterExpiry.toISOString(),
-      earlyConfirmationBlocked: true,
-      expiredDraftBlocked: true,
-      oneTimeConfirmationPersisted: true,
-      repeatedConfirmationIdempotent: true,
-      permanentWeights: confirmedPlan.strategyContract.weights,
+      yearBoundary: afterNewYear.toISOString(),
+      beforeEffectiveDraftBlocked: true,
+      calendarDoesNotSwitchPolicy: true,
+      staleConfirmationIgnored: true,
+      obsoleteTransitionRefused: true,
+      refusedTransitionSettingsUnchanged: true,
+      stagedTargetsPreserved: true,
     },
     protectedTablesUnchanged: globalAfter,
     permissionState: {

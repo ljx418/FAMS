@@ -3,9 +3,12 @@ import { ensureUser } from '../../utils/user.js'
 import { analysisService } from '../analysis/analysisService.js'
 import { ALIPAY_ALLOCATION_STRATEGY } from '../allocation/alipayAllocationStrategy.js'
 import { allocationPolicyService } from '../allocation/allocationPolicyService.js'
+import { portfolioAllocationPlanService } from '../allocation/portfolioAllocationPlanService.js'
+import { portfolioDecisionSnapshotService } from '../allocation/portfolioDecisionSnapshotService.js'
 import { dailyReviewSynthesisService, getDailyReviewLlmReadiness } from './dailyReviewSynthesisService.js'
 import { dailyReviewService, type DailyReviewSession } from './dailyReviewService.js'
 import { alipayResearchWorkflowService } from './alipayResearchWorkflowService.js'
+import { holdingsHistoryPreheatService } from '../market-data/holdingsHistoryPreheatService.js'
 
 const parseJson = <T>(value: string | null | undefined, fallback: T): T => {
   try {
@@ -66,7 +69,7 @@ class AlipayOneClickReviewService {
   async preflight(input: { userId: string; portfolioChangedSinceLastCapture?: boolean }) {
     const userId = input.userId || 'default'
     await ensureUser(prisma, userId)
-    const [captures, latestRuns, positions, allocationPlan] = await Promise.all([
+    const [captures, latestRuns, positions, allocationPlan, activeMigrationPlan, latestDecisionSnapshot] = await Promise.all([
       prisma.screenshotCapture.findMany({
         where: {
           userId,
@@ -85,6 +88,8 @@ class AlipayOneClickReviewService {
       }),
       prisma.position.findMany({ where: { userId, status: 'open' }, include: { asset: true } }),
       allocationPolicyService.getCurrentPlan(userId),
+      portfolioAllocationPlanService.getActive(userId),
+      portfolioDecisionSnapshotService.getLatest(userId),
     ])
     const blockers: string[] = []
     const warnings: string[] = []
@@ -142,8 +147,35 @@ class AlipayOneClickReviewService {
     const capturedTotal = Number(sourceSnapshot?.statedTotal)
     const positionVariance = sourceSnapshot && Number.isFinite(capturedTotal) ? money(currentAlipayValue - capturedTotal) : null
     if (positionVariance !== null && Math.abs(positionVariance) > 0.01) blockers.push('alipay_positions_do_not_match_capture')
+    if (allocationPlan.schemaVersion !== 'fams.alipay-allocation-plan.v4'
+      || allocationPlan.calculationMode !== 'economic_exposure_lookthrough'
+      || allocationPlan.rebalanceDecisionBasis !== 'effectiveExposure') {
+      blockers.push('alipay_exposure_v4_required')
+    }
     if (allocationPlan.classification.status !== 'complete') blockers.push('alipay_allocation_classification_incomplete')
+    if (allocationPlan.dataQuality?.status !== 'ready') {
+      blockers.push(...(allocationPlan.dataQuality?.blockers || ['alipay_exposure_data_not_ready']))
+    }
     if (allocationPlan.strategyContract.status !== 'active') blockers.push(`alipay_allocation_strategy_${allocationPlan.strategyContract.status}`)
+    const decisionSnapshot = activeMigrationPlan && latestDecisionSnapshot?.activePlanHash === activeMigrationPlan.planHash
+      ? latestDecisionSnapshot
+      : null
+    if (!activeMigrationPlan) blockers.push('portfolio_active_migration_plan_required')
+    else if (activeMigrationPlan.dynamicValidity?.status !== 'ready_for_manual_review') {
+      blockers.push(...(activeMigrationPlan.dynamicValidity?.reasons || ['portfolio_active_migration_plan_invalidated']))
+    }
+    if (!decisionSnapshot) blockers.push('portfolio_decision_snapshot_required_for_active_plan')
+    else {
+      if (decisionSnapshot.integrity.status !== 'verified') blockers.push('portfolio_decision_snapshot_integrity_failed')
+      const planDecisionKernelHash = activeMigrationPlan?.plan?.decisionKernel?.decisionKernelHash || null
+      const snapshotDecisionKernelHash = decisionSnapshot.decision?.evidenceContract?.decisionKernelHash || null
+      if (!planDecisionKernelHash || snapshotDecisionKernelHash !== planDecisionKernelHash) {
+        blockers.push('portfolio_decision_kernel_snapshot_mismatch')
+      }
+      if (decisionSnapshot.readinessStatus !== 'transaction_grade_candidate') {
+        warnings.push(`组合决策快照当前为${decisionSnapshot.readinessStatus}；仅允许研究与人工计划，不得直接执行。`)
+      }
+    }
 
     const llm = getDailyReviewLlmReadiness()
     if (!llm.enabled) blockers.push('strict_llm_unavailable')
@@ -164,6 +196,15 @@ class AlipayOneClickReviewService {
         captureVariance: positionVariance,
         classificationStatus: allocationPlan.classification.status,
         unknownSymbols: allocationPlan.classification.unknownAlipaySymbols,
+        calculationMode: allocationPlan.calculationMode,
+        rebalanceDecisionBasis: allocationPlan.rebalanceDecisionBasis,
+        portfolioExposureSnapshotId: allocationPlan.portfolioExposureSnapshotId,
+        exposureInputHash: allocationPlan.exposureInputHash,
+        activeMigrationPlanHash: activeMigrationPlan?.planHash || null,
+        activeMigrationPlanStatus: activeMigrationPlan?.status || 'missing',
+        decisionSnapshotId: decisionSnapshot?.id || null,
+        decisionSnapshotHash: decisionSnapshot?.decisionHash || null,
+        decisionSnapshotReadiness: decisionSnapshot?.readinessStatus || 'missing',
       },
       llm,
       previousOneClickReview: latestOneClickRun ? {
@@ -183,6 +224,26 @@ class AlipayOneClickReviewService {
   }) {
     const preflight = await this.preflight(input)
     if (!preflight.canRun) return { started: false as const, preflight }
+    const historyPreheat = await holdingsHistoryPreheatService.run({ userId: input.userId, scope: 'alipay' })
+    const historyFailures = historyPreheat.items.filter((item) => item.status === 'failed' || item.status === 'unsupported'
+      || item.status === 'provider_no_new_close')
+    const verifiedPreflight = await this.preflight(input)
+    if (!verifiedPreflight.canRun || JSON.stringify(verifiedPreflight.sourceSnapshot) !== JSON.stringify(preflight.sourceSnapshot)
+      || JSON.stringify(verifiedPreflight.currentPortfolio) !== JSON.stringify(preflight.currentPortfolio)
+      || historyFailures.length > 0) {
+      return {
+        started: false as const,
+        preflight: {
+          ...verifiedPreflight, status: 'blocked', canRun: false,
+          blockers: [...verifiedPreflight.blockers,
+            ...(historyFailures.length > 0 ? ['holdings_history_preheat_incomplete'] : []),
+            ...(JSON.stringify(verifiedPreflight.sourceSnapshot) !== JSON.stringify(preflight.sourceSnapshot)
+              || JSON.stringify(verifiedPreflight.currentPortfolio) !== JSON.stringify(preflight.currentPortfolio)
+              ? ['holdings_or_decision_context_changed_during_preheat'] : [])],
+        },
+        historyPreheat,
+      }
+    }
     const context = await analysisService.getAlipayOneClickContext(input.userId, { refreshRrg: true })
     const allocationItems = context.relativeRotation.items || []
     const itemBlockers = allocationItems
@@ -207,6 +268,7 @@ class AlipayOneClickReviewService {
     }
     const oneClickContext = {
       ...context,
+      historyPreheat,
       sourceSnapshot: preflight.sourceSnapshot,
       preflight: {
         status: preflight.status,
@@ -233,14 +295,14 @@ class AlipayOneClickReviewService {
         status: comparison.operation.status,
         summary: comparison.summary,
         actualAllocationContract: ALIPAY_ALLOCATION_STRATEGY.id,
-        researchComparisonContract: 'alipay_research_10_25_40_25_v1',
+        researchComparisonContract: 'alipay_research_10_30_30_30_v2',
       } : {
         operationId: null,
         status: 'failed',
         summary: null,
         failureCode: comparisonFailure || 'portfolio_comparison_unavailable',
         actualAllocationContract: ALIPAY_ALLOCATION_STRATEGY.id,
-        researchComparisonContract: 'alipay_research_10_25_40_25_v1',
+        researchComparisonContract: 'alipay_research_10_30_30_30_v2',
       },
     }
     const result = await dailyReviewService.startReview({
@@ -252,6 +314,10 @@ class AlipayOneClickReviewService {
       idempotencyKey: input.idempotencyKey,
       oneClickContext: completeContext,
     })
+    if (result.review?.id && context.allocation.plan.portfolioExposureSnapshotId
+      && result.review.portfolioExposureSnapshotId !== context.allocation.plan.portfolioExposureSnapshotId) {
+      throw new Error('portfolio_exposure_snapshot_link_mismatch')
+    }
     if (comparison?.operation.id && result.operation?.id) {
       await alipayResearchWorkflowService.linkParent(comparison.operation.id, result.operation.id, input.userId)
     }

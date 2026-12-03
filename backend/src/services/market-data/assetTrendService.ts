@@ -7,6 +7,8 @@ import {
   type StockMarketTrendSnapshot,
 } from '../technical/stockMarketTrendService.js'
 import type { StockHistoryData, StockRealtimeData } from '../../utils/stockUtils.js'
+import { FUND_HISTORY_SOURCE, expectedPublishedFundDate, expectedPublishedStockDate,
+  loadKnownClosures } from './holdingsHistoryPreheatService.js'
 
 export interface AssetTrendRequest {
   assetId?: string
@@ -34,6 +36,8 @@ export interface AssetTrendSnapshot extends Omit<StockMarketTrendSnapshot, 'sche
     historyAdjustment: 'none' | 'qfq' | 'mixed'
     realtimePriceAvailable: boolean
     realtimePriceFresh: boolean
+    historyBasis: 'cumulative_nav' | 'market_close'
+    quoteBasis: 'independent_unit_nav' | 'market_quote'
     warnings: string[]
   }
 }
@@ -59,13 +63,32 @@ class AssetTrendService {
     return identity.matchedAsset || prisma.asset.findUnique({ where: { symbol: identity.normalizedSymbol } })
   }
 
-  private async loadLocalHistory(assetId: string | null, symbol: string, market: string, take: number): Promise<StockHistoryData[]> {
+  private async loadLocalHistory(assetId: string | null, symbol: string, market: string, take: number,
+    assetType: string, completedDate: string): Promise<StockHistoryData[]> {
+    const completedDay = new Date(`${completedDate}T00:00:00.000Z`)
+    const followingDay = new Date(completedDay.getTime() + 86_400_000)
+    if (assetType !== 'stock' && assetType !== 'etf') {
+      if (!assetId) return []
+      const fundRows = await prisma.priceHistory.findMany({
+        where: { assetId, source: FUND_HISTORY_SOURCE, isValid: true, closePrice: { gt: 0 },
+          timestamp: { lt: followingDay } },
+        orderBy: { timestamp: 'desc' }, take,
+      })
+      return fundRows.reverse().map((bar) => ({
+        date: asDate(bar.timestamp), open: bar.closePrice, high: bar.closePrice, low: bar.closePrice,
+        close: bar.closePrice, volume: 0, source: FUND_HISTORY_SOURCE, adjustType: 'none',
+      }))
+    }
     const qfq = await prisma.marketBarCanonical.findMany({
-      where: { symbol, market, timeframe: '1d', adjustType: 'qfq', dataVersion: 'canonical.v1' },
+      where: { symbol, market, timeframe: '1d', adjustType: 'qfq', dataVersion: 'canonical.v1',
+        validationStatus: 'valid', closePrice: { gt: 0 }, tradeDate: { lte: completedDay },
+        ...(assetId ? { OR: [{ assetId }, { assetId: null }] } : {}) },
       orderBy: { tradeDate: 'desc' }, take,
     })
     const canonical = qfq.length >= 30 ? qfq : await prisma.marketBarCanonical.findMany({
-      where: { symbol, market, timeframe: '1d', adjustType: 'none', dataVersion: 'canonical.v1' },
+      where: { symbol, market, timeframe: '1d', adjustType: 'none', dataVersion: 'canonical.v1',
+        validationStatus: 'valid', closePrice: { gt: 0 }, tradeDate: { lte: completedDay },
+        ...(assetId ? { OR: [{ assetId }, { assetId: null }] } : {}) },
       orderBy: { tradeDate: 'desc' }, take,
     })
     if (canonical.length >= 30) {
@@ -82,7 +105,7 @@ class AssetTrendService {
     }
     if (!assetId) return []
     const legacy = await prisma.priceHistory.findMany({
-      where: { assetId, isValid: true },
+      where: { assetId, isValid: true, closePrice: { gt: 0 }, timestamp: { lt: followingDay } },
       orderBy: { timestamp: 'desc' },
       take,
     })
@@ -175,6 +198,9 @@ class AssetTrendService {
     if (historyAdjustment !== 'qfq' && ['stock', 'etf'].includes(asset?.type || 'stock')) {
       warnings.push('完整日线未能确认前复权口径；均线只可作为降级参考。')
     }
+    if (asset && !['stock', 'etf'].includes(asset.type)) {
+      warnings.push('基金趋势仅基于已完成日的累计净值；此处价格不是可成交的单位净值报价。')
+    }
     return {
       ...snapshot,
       schemaVersion: 'asset.market-trend.v1',
@@ -189,6 +215,8 @@ class AssetTrendService {
         historyAdjustment,
         realtimePriceAvailable: !snapshot.quote.fallbackUsed,
         realtimePriceFresh: snapshot.quote.freshnessStatus === 'fresh',
+        historyBasis: asset && !['stock', 'etf'].includes(asset.type) ? 'cumulative_nav' : 'market_close',
+        quoteBasis: asset && !['stock', 'etf'].includes(asset.type) ? 'independent_unit_nav' : 'market_quote',
         warnings,
       },
     }
@@ -207,8 +235,14 @@ class AssetTrendService {
         : 'CN'
     if (assetType === 'cash') throw new Error('Cash assets do not have market trend history')
 
+    const now = new Date()
+    const closedDates = await loadKnownClosures()
+    const completedDate = assetType !== 'stock' && assetType !== 'etf'
+      ? expectedPublishedFundDate(now, closedDates)
+      : market === 'CN' ? expectedPublishedStockDate(now, closedDates)
+        : new Date(now.getTime() - 86_400_000).toISOString().slice(0, 10)
     let snapshot: StockMarketTrendSnapshot
-    const localHistory = await this.loadLocalHistory(asset?.id || null, symbol, market, days + 45)
+    const localHistory = await this.loadLocalHistory(asset?.id || null, symbol, market, days + 45, assetType, completedDate)
     const canFetchFreshChinaSeries = market === 'CN' && ['stock', 'etf'].includes(assetType) && /^\d{6}$/.test(symbol)
     if (canFetchFreshChinaSeries) {
       snapshot = await stockMarketTrendService.getSnapshot(symbol, days).catch(async (error) => {
@@ -218,7 +252,7 @@ class AssetTrendService {
           name: asset?.name || identity?.name,
           requestedTradingDays: days,
           history: localHistory,
-          realtime: await this.quote(symbol, assetType),
+          realtime: assetType === 'stock' || assetType === 'etf' ? await this.quote(symbol, assetType) : null,
         })
         fallback.warnings.push(`实时日线刷新失败，使用本地缓存：${error instanceof Error ? error.message : String(error)}`)
         return fallback
@@ -229,14 +263,31 @@ class AssetTrendService {
         name: asset?.name || identity?.name,
         requestedTradingDays: days,
         history: localHistory,
-        realtime: await this.quote(symbol, assetType),
+        realtime: assetType === 'stock' || assetType === 'etf' ? await this.quote(symbol, assetType) : null,
       })
     } else {
       throw new Error(`Historical data is insufficient for ${symbol}: ${localHistory.length} completed bars`)
     }
 
+    if (assetType !== 'stock' && assetType !== 'etf') {
+      const fundQuote = await this.quote(symbol, assetType)
+      if (!fundQuote) throw new Error(`Independent fund unit-NAV quote unavailable for ${symbol}`)
+      const ageSeconds = Math.max(0, Math.round((Date.now() - fundQuote.timestamp.getTime()) / 1000))
+      snapshot.quote = {
+        ...snapshot.quote,
+        price: fundQuote.price,
+        change: fundQuote.priceChange,
+        changePercent: fundQuote.priceChangePercent,
+        asOf: fundQuote.timestamp.toISOString(),
+        source: `${fundQuote.source}:independent_unit_nav_quote`,
+        fallbackUsed: false,
+        freshnessStatus: ageSeconds <= 7 * 24 * 60 * 60 ? 'fresh' : 'stale',
+        ageSeconds,
+      }
+    }
+
     let persistedHistory = false
-    if (input.persist !== false) {
+    if (input.persist !== false && (assetType === 'stock' || assetType === 'etf')) {
       await this.persistHistory(asset?.id || null, symbol, market, snapshot)
       persistedHistory = true
     }

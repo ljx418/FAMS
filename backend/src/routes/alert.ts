@@ -88,6 +88,29 @@ export async function alertRoutes(app: FastifyInstance) {
     return alertService.resolveAlert(id)
   })
 
+  app.post('/:id/snooze', async (request, reply) => {
+    const { id } = request.params as { id: string }
+    const body = (request.body || {}) as { userId?: string; reason?: string; expiresAt?: string; createdBy?: string }
+    try {
+      return await alertService.snoozeAlert({
+        alertId: id,
+        userId: body.userId || 'default',
+        reason: body.reason || '',
+        expiresAt: body.expiresAt || '',
+        createdBy: body.createdBy || 'fams_user',
+      })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      return reply.status(message === 'alert_not_found' ? 404 : 422).send({ error: message })
+    }
+  })
+
+  app.delete('/:id/snooze', async (request) => {
+    const { id } = request.params as { id: string }
+    const query = (request.query || {}) as { userId?: string }
+    return alertService.revokeSnooze(id, query.userId || 'default')
+  })
+
   // 删除告警
   app.delete('/:id', async (request) => {
     const { id } = request.params as { id: string }

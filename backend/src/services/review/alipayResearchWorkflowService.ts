@@ -3,6 +3,14 @@ import { gzipSync, gunzipSync } from 'node:zlib'
 import { prisma } from '../../db/prisma.js'
 import { ensureUser } from '../../utils/user.js'
 import { ALIPAY_ALLOCATION_STRATEGY } from '../allocation/alipayAllocationStrategy.js'
+import { isAlipayPosition } from '../allocation/allocationPolicyService.js'
+import { portfolioAllocationPlanService } from '../allocation/portfolioAllocationPlanService.js'
+import {
+  portfolioDecisionSnapshotService,
+  type PortfolioDecisionBucket,
+} from '../allocation/portfolioDecisionSnapshotService.js'
+import { portfolioStrategyAdviceService } from '../allocation/portfolioStrategyAdviceService.js'
+import { holdingsHistoryPreheatService } from '../market-data/holdingsHistoryPreheatService.js'
 import {
   alipayPortfolioComparisonService,
   type AlipayPortfolioComparisonStudy,
@@ -10,7 +18,7 @@ import {
 } from '../portfolio-backtest/alipayPortfolioComparisonService.js'
 
 export const ALIPAY_RESEARCH_WORKFLOW_KEY = 'alipay_complete_research'
-export const ALIPAY_RESEARCH_PROFILE_VERSION = '1.1.0'
+export const ALIPAY_RESEARCH_PROFILE_VERSION = '1.6.0'
 export const ALIPAY_COMPARISON_OPERATION_TYPE = 'alipay_portfolio_comparison_run'
 
 const WORKFLOW_CONTRACT = {
@@ -26,9 +34,9 @@ const WORKFLOW_CONTRACT = {
     effectiveUntil: ALIPAY_ALLOCATION_STRATEGY.effectiveUntil,
   },
   researchComparisonContract: {
-    id: 'alipay_research_10_25_40_25_v1',
+    id: 'alipay_research_10_30_30_30_v2',
     role: 'research_comparison_only',
-    weights: { cash: 10, gold: 25, bond: 40, equity: 25 },
+    weights: ALIPAY_ALLOCATION_STRATEGY.weights,
     driftThresholdPercentagePoints: 3,
   },
   steps: [
@@ -37,6 +45,14 @@ const WORKFLOW_CONTRACT = {
     'position_and_history_constraints',
     'actual_allocation_draft',
     'portfolio_comparison',
+    'long_horizon_evidence_compatibility',
+    'strategy_version_sync',
+    'trade_advice',
+    'disaster_risk_gate',
+    'price_aware_execution_gate',
+    'allocation_plan_version',
+    'immutable_decision_snapshot',
+    'execution_fact_reconciliation_gate',
     'strict_llm_synthesis',
     'persist_and_present',
   ],
@@ -68,6 +84,115 @@ const parseJson = <T>(value: string | null | undefined, fallback: T): T => {
   try { return value ? JSON.parse(value) as T : fallback } catch { return fallback }
 }
 
+const DECISION_BUCKETS: PortfolioDecisionBucket[] = ['cash', 'gold', 'bond', 'equity']
+
+function buildDecisionSnapshotInput(input: {
+  userId: string
+  operationId: string
+  createdBy: string
+  advice: any
+  savedPlan: any
+  exposureSnapshot: {
+    id: string
+    inputHash: string
+    policyHash: string
+    asOf: Date
+    effectiveExposureJson: string
+    fundExposureInputsJson: string
+    blockerCodesJson: string
+  }
+}) {
+  const effective = parseJson<Record<PortfolioDecisionBucket, {
+    ratioPct?: number
+    lowerPct?: number
+    upperPct?: number
+  }>>(input.exposureSnapshot.effectiveExposureJson, {} as any)
+  const fundInputs = parseJson<Array<{ sourceRef?: string; snapshotId?: string }>>(input.exposureSnapshot.fundExposureInputsJson, [])
+  const exposureAsOf = input.exposureSnapshot.asOf.toISOString().slice(0, 10)
+  const sharedRefs = [
+    `portfolio-exposure:${input.exposureSnapshot.id}`,
+    ...fundInputs.flatMap((item) => [item.sourceRef, item.snapshotId]).filter((item): item is string => Boolean(item)),
+  ]
+  const exposureUncertainty = Object.fromEntries(DECISION_BUCKETS.map((bucket) => {
+    const row = effective[bucket] || {}
+    const basePct = Number(row.ratioPct || 0)
+    const lowerPct = Number.isFinite(Number(row.lowerPct)) ? Number(row.lowerPct) : basePct
+    const upperPct = Number.isFinite(Number(row.upperPct)) ? Number(row.upperPct) : basePct
+    const estimated = Math.abs(lowerPct - basePct) > 0.000001 || Math.abs(upperPct - basePct) > 0.000001
+    return [bucket, {
+      lowerPct,
+      basePct,
+      upperPct,
+      method: estimated ? 'portfolio_exposure_lookthrough_uncertainty_interval' : 'direct_or_point_exposure',
+      evidenceType: estimated ? 'estimated_mapping' as const : 'direct_position' as const,
+      asOfDate: exposureAsOf,
+      sourceRefs: sharedRefs,
+    }]
+  })) as any
+  const buyLegs = (input.advice.tradeAdvice || []).filter((leg: any) => leg.action === 'buy')
+  const reviewedLegs = buyLegs.filter((leg: any) => leg.proposedTradeStressGate?.approvalInputHash)
+  const snapshotBlockers = parseJson<string[]>(input.exposureSnapshot.blockerCodesJson, [])
+  const mappingQualifiedBuckets = DECISION_BUCKETS.filter((bucket) => exposureUncertainty[bucket].evidenceType !== 'missing')
+  return {
+    userId: input.userId,
+    asOfDate: input.advice.asOfDate,
+    sourceOperationId: input.operationId,
+    exposureSnapshot: { id: input.exposureSnapshot.id, inputHash: input.exposureSnapshot.inputHash },
+    currentStrategyVersion: {
+      id: input.advice.currentStrategyVersion.id,
+      configHash: input.advice.currentStrategyVersion.configHash,
+    },
+    targetStrategyVersion: {
+      id: input.advice.targetStrategyVersion.id,
+      configHash: input.advice.targetStrategyVersion.configHash,
+    },
+    activePlan: { planHash: input.savedPlan.planHash, version: input.savedPlan.version },
+    decisionKernelHash: input.advice.decisionKernel.decisionKernelHash,
+    decisionPayload: {
+      schemaVersion: 'portfolio.decision-payload.v1',
+      implementationTarget: input.advice.implementationTarget,
+      terminalTargetWeights: input.advice.terminalTargetWeights,
+      bucketDecisions: input.advice.decisionKernel.bucketDecisions,
+      tradeAdvice: input.advice.tradeAdvice,
+      disasterRiskAssessment: input.advice.disasterRiskAssessment,
+      priceAwareExecutionPolicy: input.advice.priceAwareExecutionPolicy,
+      executionBoundary: input.advice.executionBoundary,
+    },
+    exposureUncertainty,
+    riskEvidence: {
+      actualAccountNav: {
+        status: 'proxy_only' as const,
+        asOfDate: input.advice.asOfDate,
+        cashflowAdjusted: false,
+        sourceRef: `operation:${input.operationId}:historical_proxy_replay`,
+        currentValue: input.advice.account?.accountTotal || null,
+        highWatermarkValue: null,
+        drawdownPct: null,
+      },
+      mappingQualification: {
+        status: mappingQualifiedBuckets.length === DECISION_BUCKETS.length ? 'partial' as const : 'unqualified' as const,
+        qualifiedBuckets: mappingQualifiedBuckets,
+        sourceHash: input.exposureSnapshot.policyHash || input.exposureSnapshot.inputHash,
+      },
+      perLegStress: {
+        status: reviewedLegs.length === buyLegs.length ? 'complete' as const : 'partial' as const,
+        requiredLegIds: buyLegs.map((leg: any) => String(leg.id)),
+        reviewedLegIds: reviewedLegs.map((leg: any) => String(leg.id)),
+        approvalInputHash: input.advice.priceAwareExecutionPolicy?.proposedTradeStressReview?.approvalInputHash || null,
+      },
+    },
+    evidenceRefs: [
+      `operation:${input.operationId}`,
+      `allocation-plan:${input.savedPlan.planHash}`,
+      `exposure-snapshot:${input.exposureSnapshot.id}`,
+      `strategy-version:${input.advice.currentStrategyVersion.id}`,
+      `strategy-version:${input.advice.targetStrategyVersion.id}`,
+    ],
+    blockerCodes: snapshotBlockers,
+    createdBy: input.createdBy,
+  }
+}
+
 const contractHash = () => createHash('sha256').update(JSON.stringify(WORKFLOW_CONTRACT)).digest('hex')
 
 function encodeStudy(study: AlipayPortfolioComparisonStudy): StoredPayload {
@@ -91,9 +216,12 @@ function decodeStudy(payload: StoredPayload): AlipayPortfolioComparisonStudy {
 }
 
 function studySummary(study: AlipayPortfolioComparisonStudy) {
-  const main = study.strategies.find((item) => item.strategyId === 'approved_10_25_40_25_drift3')
+  const main = study.strategies.find((item) => item.strategyId === 'approved_10_30_30_30_drift3')
   return {
     schemaVersion: 'portfolio.alipay_comparison.saved_summary.v1',
+    calculationMode: study.calculationMode,
+    rebalanceDecisionBasis: study.rebalanceDecisionBasis,
+    lookthroughStatus: study.lookthroughStatus,
     status: study.status,
     generatedAt: study.generatedAt,
     sourceHash: study.sourceSnapshot.sourceHash,
@@ -302,6 +430,7 @@ class AlipayResearchWorkflowService {
             create: [
               { name: '读取持仓和行情', taskType: 'snapshot', status: 'queued', idempotencyKey: 'snapshot' },
               { name: '运行十组组合比较', taskType: 'backtest', status: 'queued', idempotencyKey: 'backtest' },
+              { name: '同步策略版本并生成交易建议', taskType: 'advice', status: 'queued', idempotencyKey: 'advice' },
               { name: '压缩并保存研究证据', taskType: 'persist', status: 'queued', idempotencyKey: 'persist' },
             ],
           },
@@ -335,31 +464,126 @@ class AlipayResearchWorkflowService {
     try {
       const startedAt = new Date()
       await prisma.operation.update({ where: { id: operation.id }, data: { status: 'running', startedAt, progressPct: 5, progressMessage: '正在读取持仓与行情快照' } })
+      const captureScope = async () => {
+        const holdings = await prisma.position.findMany({
+          where: { userId, status: 'open' }, include: { asset: true }, orderBy: { id: 'asc' },
+        })
+        return holdings.filter(isAlipayPosition)
+          .map((position) => ({ id: position.id, assetId: position.assetId, updatedAt: position.updatedAt.toISOString(),
+            tags: position.tags, labels: position.labels }))
+      }
+      const beforeScope = await captureScope()
+      const historyPreheat = await holdingsHistoryPreheatService.run({ userId, scope: 'alipay' })
+      await prisma.operation.update({ where: { id: operation.id }, data: { resultJson: JSON.stringify({ historyPreheat }) } })
+      if (JSON.stringify(await captureScope()) !== JSON.stringify(beforeScope)) throw new Error('alipay_holdings_changed_during_history_preheat')
+      if (historyPreheat.items.some((item) => ['failed', 'unsupported', 'provider_no_new_close'].includes(item.status))) {
+        throw new Error('alipay_history_preheat_incomplete')
+      }
       await startTask('snapshot')
-      const study = await alipayPortfolioComparisonService.run(userId)
+      const study = await alipayPortfolioComparisonService.run(userId, {
+        targetBucketWeights: { ...ALIPAY_ALLOCATION_STRATEGY.weights },
+        targetStrategyId: 'approved_10_30_30_30_drift3',
+        targetDisplayName: '目标10/30/30/30组合',
+      })
       await completeTask('snapshot', { sourceHash: study.sourceSnapshot.sourceHash, tradingDays: study.period.tradingDays })
       await startTask('backtest')
       await prisma.operation.update({ where: { id: operation.id }, data: { progressPct: 65, progressMessage: '十组组合比较已完成，正在校验结果' } })
       await completeTask('backtest', { strategyCount: study.strategies.length, status: study.status })
+      await startTask('advice')
+      await prisma.operation.update({ where: { id: operation.id }, data: { progressPct: 78, progressMessage: '正在同步当前/目标策略版本并生成分阶段交易建议' } })
+      const rawTradeAdvice = await portfolioStrategyAdviceService.build(userId)
+      const expectedActivePlanHash = await portfolioAllocationPlanService.getActivePlanHash(userId)
+      await portfolioAllocationPlanService.ensureStorage()
+      await portfolioDecisionSnapshotService.ensureStorage()
       await startTask('persist')
       const payload = encodeStudy(study)
       const summary = studySummary(study)
-      const artifacts = {
-        '01_workflow_contract.json': { ...WORKFLOW_CONTRACT, contractHash: profile.contractHash },
-        '02_run_summary.json': summary,
-        '03_compressed_study.json': payload,
-      }
       const completedAt = new Date()
-      const artifactRefs = Object.keys(artifacts).map((name) => `operation_artifact:${operation.id}:${name}`)
-      const resultJson = JSON.stringify({
-        schemaVersion: 'portfolio.alipay_comparison.saved_run.v1',
-        summary,
-        payload,
-        artifacts,
-        executionBoundary: WORKFLOW_CONTRACT.executionBoundary,
-      })
-      await prisma.$transaction([
-        prisma.operation.update({
+      let tradeAdvice: any = null
+      await prisma.$transaction(async (transaction) => {
+        const latestSnapshot = await transaction.portfolioExposureSnapshot.findFirst({
+          where: { userId, calculationMode: 'economic_exposure_lookthrough' },
+          orderBy: [{ asOf: 'desc' }, { createdAt: 'desc' }],
+          select: {
+            id: true,
+            inputHash: true,
+            policyHash: true,
+            asOf: true,
+            effectiveExposureJson: true,
+            fundExposureInputsJson: true,
+            blockerCodesJson: true,
+          },
+        })
+        if (!latestSnapshot
+          || latestSnapshot.id !== rawTradeAdvice.researchEvidence.adviceSnapshotId
+          || latestSnapshot.inputHash !== rawTradeAdvice.researchEvidence.adviceSnapshotInputHash) {
+          throw new Error('portfolio_allocation_plan_snapshot_compare_and_swap_conflict')
+        }
+        const strategyVersions = await transaction.managedStrategyConfigVersion.findMany({
+          where: { id: { in: [rawTradeAdvice.currentStrategyVersion.id, rawTradeAdvice.targetStrategyVersion.id] } },
+          select: { id: true, configHash: true, status: true },
+        })
+        const currentVersion = strategyVersions.find((item) => item.id === rawTradeAdvice.currentStrategyVersion.id)
+        const targetVersion = strategyVersions.find((item) => item.id === rawTradeAdvice.targetStrategyVersion.id)
+        if (!currentVersion || currentVersion.configHash !== rawTradeAdvice.currentStrategyVersion.configHash
+          || !targetVersion || targetVersion.configHash !== rawTradeAdvice.targetStrategyVersion.configHash
+          || targetVersion.status !== 'active') {
+          throw new Error('portfolio_allocation_plan_strategy_compare_and_swap_conflict')
+        }
+        const savedPlan = await portfolioAllocationPlanService.saveActiveUsing(transaction as any, {
+          userId,
+          plan: rawTradeAdvice,
+          sourceOperationId: operation.id,
+          createdBy: input.createdBy || 'user',
+          expectedActivePlanHash,
+        })
+        const decisionSnapshot = await portfolioDecisionSnapshotService.createUsing(transaction as any, buildDecisionSnapshotInput({
+          userId,
+          operationId: operation.id,
+          createdBy: input.createdBy || 'user',
+          advice: rawTradeAdvice,
+          savedPlan,
+          exposureSnapshot: latestSnapshot,
+        }))
+        tradeAdvice = {
+          ...rawTradeAdvice,
+          savedPlan: {
+            id: savedPlan.id,
+            planKey: savedPlan.planKey,
+            version: savedPlan.version,
+            status: savedPlan.status,
+            planHash: savedPlan.planHash,
+            reused: savedPlan.reused,
+          },
+          decisionSnapshot: {
+            id: decisionSnapshot.id,
+            decisionHash: decisionSnapshot.decisionHash,
+            evidenceHash: decisionSnapshot.evidenceHash,
+            readinessStatus: decisionSnapshot.readinessStatus,
+            blockerCodes: decisionSnapshot.blockerCodes,
+            integrity: decisionSnapshot.integrity,
+            reused: decisionSnapshot.reused,
+          },
+        }
+        const artifacts = {
+          '01_workflow_contract.json': { ...WORKFLOW_CONTRACT, contractHash: profile.contractHash },
+          '02_run_summary.json': summary,
+          '03_compressed_study.json': payload,
+          '04_trade_advice.json': tradeAdvice,
+          '05_allocation_plan_version.json': tradeAdvice.savedPlan,
+          '06_decision_snapshot.json': tradeAdvice.decisionSnapshot,
+        }
+        const artifactRefs = Object.keys(artifacts).map((name) => `operation_artifact:${operation.id}:${name}`)
+        const resultJson = JSON.stringify({
+          schemaVersion: 'portfolio.alipay_comparison.saved_run.v3',
+          historyPreheat,
+          summary,
+          payload,
+          tradeAdvice,
+          artifacts,
+          executionBoundary: WORKFLOW_CONTRACT.executionBoundary,
+        })
+        await transaction.operation.update({
           where: { id: operation.id },
           data: {
             status: study.status === 'completed' ? 'completed' : 'partial',
@@ -371,10 +595,39 @@ class AlipayResearchWorkflowService {
             resultJson,
             artifactRefsJson: JSON.stringify(artifactRefs),
           },
-        }),
-        prisma.analysisWorkflowProfile.update({ where: { id: profile.id }, data: { lastRunAt: completedAt } }),
-      ])
-      await completeTask('persist', { compressedBytes: payload.compressedBytes, sha256: payload.sha256 })
+        })
+        await transaction.analysisWorkflowProfile.update({ where: { id: profile.id }, data: { lastRunAt: completedAt } })
+        const adviceTask = taskByType.get('advice')
+        if (adviceTask) {
+          await transaction.operationTask.update({
+            where: { id: adviceTask.id },
+            data: {
+              status: 'completed',
+              completedAt,
+              successCount: 1,
+              metricsJson: JSON.stringify({
+                currentStrategyVersion: tradeAdvice.currentStrategyVersion.version,
+                targetStrategyVersion: tradeAdvice.targetStrategyVersion.version,
+                tradeLegCount: tradeAdvice.tradeAdvice.length,
+                allocationPlanVersion: tradeAdvice.savedPlan.version,
+                disasterRiskStatus: tradeAdvice.disasterRiskAssessment.status,
+              }),
+            },
+          })
+        }
+        const persistTask = taskByType.get('persist')
+        if (persistTask) {
+          await transaction.operationTask.update({
+            where: { id: persistTask.id },
+            data: {
+              status: 'completed',
+              completedAt,
+              successCount: 1,
+              metricsJson: JSON.stringify({ compressedBytes: payload.compressedBytes, sha256: payload.sha256 }),
+            },
+          })
+        }
+      })
       const savedOperation = await prisma.operation.findUnique({ where: { id: operation.id } })
       if (!savedOperation) throw new Error('alipay_portfolio_comparison_run_not_found_after_save')
       return {
@@ -406,7 +659,7 @@ class AlipayResearchWorkflowService {
     const operation = await prisma.operation.findFirst({ where: { id: operationId, userId, type: ALIPAY_COMPARISON_OPERATION_TYPE } })
     if (!operation) throw new Error('alipay_portfolio_comparison_run_not_found')
     const result = parseJson<any>(operation.resultJson, {})
-    return { operation, study: decodeStudy(result.payload as StoredPayload), summary: result.summary || null }
+    return { operation, study: decodeStudy(result.payload as StoredPayload), summary: result.summary || null, tradeAdvice: result.tradeAdvice || result.artifacts?.['04_trade_advice.json'] || null }
   }
 
   async getLatest(userId = 'default') {

@@ -35,6 +35,10 @@ model User {
   investmentResearchSnapshots     InvestmentResearchSnapshot[]
   investmentStrategyRuns         InvestmentStrategyRun[]
   investmentPolicyVersions        InvestmentPolicyVersion[]
+  assetStrategyAssignments        AssetStrategyAssignment[]            @relation("AssetStrategyAssignmentUser")
+  forwardShadowObservations       ForwardShadowObservation[]           @relation("ForwardShadowObservationUser")
+  forwardShadowRuns               ForwardShadowRun[]                   @relation("ForwardShadowRunUser")
+  forwardShadowPortfolios         ForwardShadowPortfolio[]             @relation("ForwardShadowPortfolioUser")
   investmentPolicyOverrides       InvestmentPolicyAssetOverride[]
   investmentPolicyEvaluations     InvestmentPolicyEvaluationSnapshot[]
   externalOrderObservations       ExternalOrderObservation[]
@@ -42,6 +46,7 @@ model User {
   tradeReconciliationRuns         TradeReconciliationRun[]
   planExecutionLinks              PlanExecutionLink[]
   externalFundLedgerEntries       ExternalFundLedgerEntry[]
+  portfolioExposureSnapshots      PortfolioExposureSnapshot[]
   positionSleeveAllocations       PositionSleeveAllocation[]
   positionSleeveLedgerEntries     PositionSleeveLedgerEntry[]
   volatilityStrategyBacktests     VolatilityStrategyBacktest[]
@@ -100,6 +105,7 @@ model Asset {
   screenshotCaptureRows     ScreenshotCaptureRow[]
   externalOrderObservations ExternalOrderObservation[]
   externalFundLedgerEntries ExternalFundLedgerEntry[]
+  fundExposureSnapshots     FundExposureSnapshot[]
   investmentPolicyOverrides InvestmentPolicyAssetOverride[]
 }
 
@@ -582,6 +588,41 @@ model StrategyVersion {
   @@index([signalStrategyId, signalVersion])
 }
 
+model ManagedStrategyConfigVersion {
+  id            String   @id @default(uuid())
+  userId        String
+  strategyKey   String
+  version       Int
+  status        String   @default("draft")
+  schemaVersion String
+  configJson    String
+  configHash    String
+  reason        String?
+  createdBy     String
+  activatedBy   String?
+  activatedAt   DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([userId, strategyKey, version])
+  @@index([userId, strategyKey, status])
+}
+
+// 组合策略回测页面显式钉住的默认结果；不会被后续测试运行隐式覆盖。
+model PortfolioBacktestDefaultRun {
+  id          String   @id @default(uuid())
+  userId      String
+  workflowKey String
+  operationId String
+  sourceHash  String
+  pinnedBy    String
+  pinnedAt    DateTime
+  updatedAt   DateTime @updatedAt
+
+  @@unique([userId, workflowKey])
+  @@index([operationId])
+}
+
 // 回测
 model Backtest {
   id               String    @id @default(uuid())
@@ -677,6 +718,21 @@ model Alert {
   triggeredAt    DateTime?
   acknowledgedAt DateTime?
   createdAt      DateTime  @default(now())
+}
+
+// 告警暂缓只影响展示优先级，不改变 Alert.status，也不删除风险事实。
+model AlertSnooze {
+  id        String   @id @default(uuid())
+  alertId   String
+  userId    String
+  reason    String
+  expiresAt DateTime
+  createdBy String
+  createdAt DateTime @default(now())
+  revokedAt DateTime?
+
+  @@index([alertId, revokedAt, expiresAt])
+  @@index([userId, expiresAt])
 }
 
 model AlertRule {
@@ -1665,6 +1721,8 @@ model DailyReviewRun {
   strategyVersionIdsJson String           @default("[]")
   reportJson             String           @default("{}")
   dataQualityJson        String           @default("{}")
+  portfolioExposureSnapshotId String?
+  portfolioExposureSnapshot   PortfolioExposureSnapshot? @relation(fields: [portfolioExposureSnapshotId], references: [id], onDelete: SetNull)
   createdAt              DateTime         @default(now())
   updatedAt              DateTime         @updatedAt
 
@@ -1676,6 +1734,77 @@ model DailyReviewRun {
   @@index([userId, generatedAt])
   @@index([userId, sessionType, status, generatedAt])
   @@index([previousRunId])
+  @@index([portfolioExposureSnapshotId])
+}
+
+// 基金资产大类暴露的不可变证据快照；只追加，不覆盖历史报告或合同版本。
+model FundExposureSnapshot {
+  id                       String   @id @default(uuid())
+  assetId                  String
+  asset                    Asset    @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  reportDate               DateTime
+  publishedAt              DateTime
+  capturedAt               DateTime @default(now())
+  exposureType             String
+  sourceProvider           String
+  sourceRef                String
+  sourceHash               String
+  rawStockPct              Float?
+  rawBondPct               Float?
+  rawGoldPct               Float?
+  rawCashPct               Float?
+  rawOtherPct              Float?
+  normalizedStockPct       Float
+  normalizedBondPct        Float
+  normalizedGoldPct        Float
+  recognizedRiskPct        Float
+  normalizationMethod      String
+  confidence               String
+  uncertaintyPctPoint      Float
+  minimumTargetExposurePct Float?
+  schemaVersion            String
+  policyVersion            String
+  evidenceRefsJson         String   @default("[]")
+  supersedesId             String?
+  supersedes               FundExposureSnapshot?  @relation("FundExposureSupersession", fields: [supersedesId], references: [id], onDelete: SetNull)
+  supersededBy             FundExposureSnapshot[] @relation("FundExposureSupersession")
+  createdAt                DateTime @default(now())
+
+  @@unique([assetId, reportDate, sourceHash])
+  @@index([assetId, publishedAt, reportDate])
+  @@index([sourceProvider, sourceHash])
+}
+
+// 一次组合穿透计算的不可变结果；v4 工作流、MCP 与页面复用同一快照。
+model PortfolioExposureSnapshot {
+  id                        String   @id @default(uuid())
+  userId                    String
+  user                      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  operationId               String?
+  positionSnapshotRef       String?
+  accountTotal              Float
+  positionMarketValueTotal  Float
+  unreconciledAccountValue  Float
+  calculationMode           String
+  policyVersion             String
+  policyHash                String
+  asOf                      DateTime
+  directAllocationJson      String
+  effectiveExposureJson     String
+  positionContributionsJson String
+  fundExposureInputsJson    String
+  dataQualityJson           String
+  blockerCodesJson          String   @default("[]")
+  warningCodesJson          String   @default("[]")
+  inputHash                 String
+  schemaVersion             String
+  createdAt                 DateTime @default(now())
+
+  dailyReviewRuns DailyReviewRun[]
+
+  @@unique([userId, inputHash])
+  @@index([userId, asOf])
+  @@index([operationId])
 }
 
 // 人工交易计划草案；没有券商执行状态，也不会创建真实订单。
@@ -1997,4 +2126,406 @@ model ExternalFundLedgerEntry {
   @@index([userId, accountId, executedAt])
   @@index([assetId, executedAt])
   @@index([status, executedAt])
+}
+
+// --- dividend_low_vol_stock_v3 point-in-time entities (DLV3-DATA-101) ---
+// Additive only. Three-state columns are TEXT ('true'|'false'|'unknown')
+// so an unknown observation can never be stored as false.
+// DDL source: manual migration 20261015_dividend_low_vol_stock_v3_pit.
+
+model Dlv3IndexMembershipInterval {
+  id            String    @id
+  indexCode     String
+  symbol        String
+  effectiveFrom DateTime
+  effectiveTo   DateTime?
+  observedAt    DateTime
+  provider      String
+  sourceRef     String
+  payloadHash   String
+  evidenceGrade String    @default("research_only")
+  createdAt     DateTime  @default(now())
+
+  @@unique([indexCode, symbol, effectiveFrom, provider, payloadHash], map: "Dlv3IndexMembershipInterval_identity_key")
+  @@index([indexCode, effectiveFrom, effectiveTo], map: "Dlv3IndexMembershipInterval_indexCode_effectiveFrom_effectiveTo_idx")
+  @@index([symbol, effectiveFrom, effectiveTo], map: "Dlv3IndexMembershipInterval_symbol_effectiveFrom_effectiveTo_idx")
+}
+
+model Dlv3SecurityDailyState {
+  id                    String   @id
+  symbol                String
+  tradeDate             DateTime
+  listedState           String   @default("unknown")
+  delistedState         String   @default("unknown")
+  isStState             String   @default("unknown")
+  suspendedState        String   @default("unknown")
+  touchedLimitUpState   String   @default("unknown")
+  touchedLimitDownState String   @default("unknown")
+  closedLimitUpState    String   @default("unknown")
+  closedLimitDownState  String   @default("unknown")
+  atOpenLimitUpState    String   @default("unknown")
+  atOpenLimitDownState  String   @default("unknown")
+  tradableAtOpenState   String   @default("unknown")
+  boardRule             String   @default("unknown")
+  observedAt            DateTime
+  provider              String
+  sourceRefsJson        String   @default("[]")
+  payloadHash           String
+  createdAt             DateTime @default(now())
+
+  @@unique([symbol, tradeDate, provider, payloadHash], map: "Dlv3SecurityDailyState_identity_key")
+  @@index([symbol, tradeDate], map: "Dlv3SecurityDailyState_symbol_tradeDate_idx")
+  @@index([tradeDate, tradableAtOpenState], map: "Dlv3SecurityDailyState_tradeDate_tradableAtOpenState_idx")
+}
+
+model Dlv3PointInTimeFundamentalFact {
+  id                     String    @id
+  symbol                 String
+  fieldName              String
+  valueText              String?
+  unit                   String?
+  reportPeriod           String
+  announcementDate       DateTime
+  actualAnnouncementDate DateTime?
+  availableAt            DateTime
+  revisionId             String    @default("r0")
+  validFrom              DateTime?
+  validTo                DateTime?
+  observedAt             DateTime
+  provider               String
+  sourceRefsJson         String    @default("[]")
+  payloadHash            String
+  createdAt              DateTime  @default(now())
+
+  @@unique([symbol, fieldName, reportPeriod, revisionId, provider, payloadHash], map: "Dlv3PointInTimeFundamentalFact_identity_key")
+  @@index([symbol, fieldName, availableAt], map: "Dlv3PointInTimeFundamentalFact_symbol_fieldName_availableAt_idx")
+  @@index([reportPeriod, availableAt], map: "Dlv3PointInTimeFundamentalFact_reportPeriod_availableAt_idx")
+}
+
+model Dlv3CorporateActionFact {
+  id                  String    @id
+  symbol              String
+  actionIdentity      String
+  announcementDate    DateTime?
+  recordDate          DateTime?
+  exDate              DateTime?
+  payoutDate          DateTime?
+  actionType          String    @default("cash_dividend")
+  grossCashPerShare   Float?
+  bonusSharesPerShare Float?
+  splitRatio          Float?
+  rightsRatio         Float?
+  subscriptionPrice   Float?
+  currency            String    @default("CNY")
+  observedAt          DateTime
+  provider            String
+  sourceRefsJson      String    @default("[]")
+  payloadHash         String
+  verificationStatus  String    @default("unverified")
+  createdAt           DateTime  @default(now())
+
+  @@unique([symbol, actionIdentity, provider, payloadHash], map: "Dlv3CorporateActionFact_identity_key")
+  @@index([symbol, announcementDate], map: "Dlv3CorporateActionFact_symbol_announcementDate_idx")
+  @@index([symbol, recordDate, exDate, payoutDate], map: "Dlv3CorporateActionFact_symbol_recordDate_exDate_payoutDate_idx")
+}
+
+model Dlv3ResearchRunManifest {
+  id                 String    @id
+  runId              String    @unique
+  protocolHash       String
+  codeHash           String?
+  datasetHash        String?
+  sourceManifestHash String?
+  startedAt          DateTime
+  completedAt        DateTime?
+  status             String    @default("running")
+  artifactHashesJson String    @default("[]")
+  warningsJson       String    @default("[]")
+  blockersJson       String    @default("[]")
+  createdAt          DateTime  @default(now())
+
+  @@index([protocolHash, startedAt], map: "Dlv3ResearchRunManifest_protocolHash_startedAt_idx")
+  @@index([datasetHash, status], map: "Dlv3ResearchRunManifest_datasetHash_status_idx")
+}
+
+model Dlv3HistoricalIndustryInterval {
+  id                   String    @id
+  symbol               String
+  industryCode         String
+  industryName         String
+  classificationScheme String
+  effectiveFrom        DateTime
+  effectiveTo          DateTime?
+  observedAt           DateTime
+  provider             String
+  sourceRef            String
+  payloadHash          String
+  evidenceGrade        String    @default("insufficient")
+  createdAt            DateTime  @default(now())
+
+  @@unique([symbol, classificationScheme, industryCode, effectiveFrom, provider, payloadHash], map: "Dlv3HistoricalIndustryInterval_identity_key")
+  @@index([symbol, effectiveFrom, effectiveTo], map: "Dlv3HistoricalIndustryInterval_symbol_effectiveFrom_effectiveTo_idx")
+}
+
+// FSI-1: account / basket / instrument strategy configuration.
+// Effective strategy precedence is instrument > basket > account. Additive only: no
+// existing table, column, index or constraint is renamed, dropped or altered.
+// Scope-key columns use empty-string sentinels instead of NULL because SQLite treats
+// NULLs as distinct in a UNIQUE constraint, which would let the same logical
+// assignment be inserted twice.
+model AssetStrategyAssignment {
+  id         String   @id @default(uuid())
+  userId     String
+  user       User     @relation("AssetStrategyAssignmentUser", fields: [userId], references: [id], onDelete: Cascade)
+  scope      String // account | basket | instrument
+  accountKey String   @default("")
+  basketId   String   @default("")
+  symbol     String   @default("")
+  strategyId String
+  source     String   @default("user_configured")
+  note       String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@unique([userId, scope, accountKey, basketId, symbol], map: "AssetStrategyAssignment_identity_key")
+  @@index([userId, strategyId], map: "AssetStrategyAssignment_userId_strategyId_idx")
+}
+
+// FSI-1: append-only forward shadow observation ledger for the C4 shadow strategy.
+// One row per user/account/strategy/tradingDate/runKey. There is no update path:
+// a complete observation is never silently overwritten, and no row is ever deleted.
+// This table records a READ-ONLY evaluation. It holds no order and no trade.
+model ForwardShadowRun {
+  id                    String                          @id @default(uuid())
+  userId                String
+  user                  User                            @relation("ForwardShadowRunUser", fields: [userId], references: [id], onDelete: Cascade)
+  accountKey            String                          @default("")
+  basketId              String                          @default("")
+  strategyId            String
+  tradingDate           String // YYYY-MM-DD, strictly after the research freeze date
+  runKey                String
+  status                String // running | completed | partial | blocked | rejected
+  decisionDate          String
+  intendedExecutionDate String?
+  sessionFinality       String // complete | incomplete
+  expectedSymbolsJson   String                          @default("[]")
+  expectedSymbolCount   Int                             @default(0)
+  writtenSymbolCount    Int                             @default(0)
+  blockedSymbolCount    Int                             @default(0)
+  portfolioDecisionJson String                          @default("{}")
+  blockedReasonsJson    String                          @default("[]")
+  inputHash             String
+  resultHash            String                          @default("")
+  startedAt             DateTime                        @default(now())
+  completedAt           DateTime?
+  observations          ForwardShadowObservation[]
+  virtualExecutions     ForwardShadowVirtualExecution[]
+
+  // One run identity. A second concurrent call for the same identity finds this row
+  // instead of creating a duplicate, which is what makes concurrent calls idempotent.
+  @@unique([userId, accountKey, basketId, strategyId, tradingDate, runKey], map: "ForwardShadowRun_identity_key")
+  @@index([userId, strategyId, tradingDate], map: "ForwardShadowRun_lookup_idx")
+}
+
+model ForwardShadowObservation {
+  id                    String           @id @default(uuid())
+  runId                 String
+  run                   ForwardShadowRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  userId                String
+  user                  User             @relation("ForwardShadowObservationUser", fields: [userId], references: [id], onDelete: Cascade)
+  accountKey            String           @default("")
+  basketId              String           @default("")
+  symbol                String
+  strategyId            String
+  candidateId           String
+  baselineCandidateId   String
+  tradingDate           String
+  decisionDate          String
+  intendedExecutionDate String?
+  signalAsOf            String
+  groupId               String?
+  inFrozenUniverse      Boolean          @default(false)
+  selectedByCandidate   Boolean          @default(false)
+  selectedByBaseline    Boolean          @default(false)
+  sessionFinality       String // complete | incomplete
+  qfqCloseOnDecision    Float?
+  rawReferencePrice     Float?
+  actualShadowFill      Float? // always null: the shadow never fills
+  actualShadowFillDate  String?
+  candidateTargetWeight Float?
+  baselineTargetWeight  Float?
+  candidateHeldWeight   Float?
+  tradeBand             Float?
+  tradeBandBreached     Boolean          @default(false)
+  signalJson            String           @default("{}")
+  inputHash             String
+  resultHash            String
+  completeness          String // complete | incomplete | blocked
+  blockedReason         String?
+  runKey                String
+  createdAt             DateTime         @default(now())
+
+  // Append-only per instrument. A completed record is never silently overwritten: a
+  // re-run for the same identity is detected and reported as already recorded.
+  @@unique([userId, accountKey, basketId, strategyId, symbol, tradingDate, runKey], map: "ForwardShadowObservation_identity_key")
+  @@index([userId, strategyId, tradingDate], map: "ForwardShadowObservation_lookup_idx")
+  @@index([runId], map: "ForwardShadowObservation_runId_idx")
+}
+
+// FSI-2: a read-only virtual portfolio. This is deliberately separate from Position,
+// Order, Transaction and Operation: it can never mutate a real account or become an
+// executable order by accident. Candidate and baseline portfolios, and each cost
+// scenario, have independent state.
+model ForwardShadowPortfolio {
+  id                 String                          @id @default(uuid())
+  userId             String
+  user               User                            @relation("ForwardShadowPortfolioUser", fields: [userId], references: [id], onDelete: Cascade)
+  accountKey         String                          @default("")
+  basketId           String                          @default("")
+  strategyId         String
+  candidateId        String
+  costScenarioBps    Int
+  initialEquity      Float
+  cash               Float
+  marketValue        Float                           @default(0)
+  equity             Float
+  peakEquity         Float
+  cumulativeFees     Float                           @default(0)
+  cumulativeTurnover Float                           @default(0)
+  stateAsOf          String
+  positionsJson      String                          @default("[]")
+  riskStateJson      String                          @default("{}")
+  inputHash          String
+  resultHash         String
+  version            Int                             @default(0)
+  createdAt          DateTime                        @default(now())
+  updatedAt          DateTime                        @updatedAt
+  executions         ForwardShadowVirtualExecution[]
+  navSnapshots       ForwardShadowNavSnapshot[]
+
+  @@unique([userId, accountKey, basketId, strategyId, candidateId, costScenarioBps], map: "ForwardShadowPortfolio_identity_key")
+  @@index([userId, strategyId, stateAsOf], map: "ForwardShadowPortfolio_lookup_idx")
+}
+
+// One immutable virtual execution outcome per source decision, portfolio and symbol.
+// status may be filled, blocked or no_op. No row represents a real broker instruction.
+model ForwardShadowVirtualExecution {
+  id                String                 @id @default(uuid())
+  portfolioId       String
+  portfolio         ForwardShadowPortfolio @relation(fields: [portfolioId], references: [id], onDelete: Cascade)
+  sourceRunId       String
+  sourceRun         ForwardShadowRun       @relation(fields: [sourceRunId], references: [id], onDelete: Restrict)
+  userId            String
+  accountKey        String                 @default("")
+  basketId          String                 @default("")
+  strategyId        String
+  candidateId       String
+  costScenarioBps   Int
+  symbol            String
+  decisionDate      String
+  executionDate     String
+  side              String // buy | sell | none
+  status            String // filled | blocked | no_op
+  blockedReason     String?
+  targetWeight      Float
+  beforeQuantity    Float
+  requestedQuantity Float
+  filledQuantity    Float
+  afterQuantity     Float
+  rawExecutionPrice Float?
+  adjustedFillPrice Float?
+  grossAmount       Float                  @default(0)
+  feeAmount         Float                  @default(0)
+  evidenceJson      String                 @default("{}")
+  inputHash         String
+  resultHash        String
+  createdAt         DateTime               @default(now())
+
+  @@unique([portfolioId, sourceRunId, symbol], map: "ForwardShadowVirtualExecution_identity_key")
+  @@index([userId, strategyId, executionDate], map: "ForwardShadowVirtualExecution_lookup_idx")
+  @@index([sourceRunId], map: "ForwardShadowVirtualExecution_sourceRunId_idx")
+}
+
+// End-of-session mark for a virtual portfolio. It is an append-only performance chain,
+// not a DailySnapshot of a real account.
+model ForwardShadowNavSnapshot {
+  id                 String                 @id @default(uuid())
+  portfolioId        String
+  portfolio          ForwardShadowPortfolio @relation(fields: [portfolioId], references: [id], onDelete: Cascade)
+  userId             String
+  accountKey         String                 @default("")
+  basketId           String                 @default("")
+  strategyId         String
+  candidateId        String
+  costScenarioBps    Int
+  tradingDate        String
+  cash               Float
+  marketValue        Float
+  equity             Float
+  peakEquity         Float
+  dailyReturn        Float
+  cumulativeReturn   Float
+  drawdown           Float
+  turnover           Float
+  feeAmount          Float
+  positionsJson      String                 @default("[]")
+  completeness       String // complete | blocked
+  // Where this session's evidence came from. `forward` is a genuine post-freeze session;
+  // `historical_bootstrap` is an isolated rehearsal seeded from the frozen model state and is
+  // excluded from forward counters and returns regardless of its date.
+  provenance         String                 @default("forward")
+  blockedReasonsJson String                 @default("[]")
+  inputHash          String
+  resultHash         String
+  createdAt          DateTime               @default(now())
+
+  @@unique([portfolioId, tradingDate], map: "ForwardShadowNavSnapshot_identity_key")
+  @@index([userId, strategyId, tradingDate], map: "ForwardShadowNavSnapshot_lookup_idx")
+}
+
+// Two-strategy development candidate. No production migration is authorized.
+model PlatformCandidateMutex {
+  id    Int @id
+  value Int
+}
+
+model PlatformAccountContext {
+  principalId String
+  accountId   String
+  revision    Int
+  dataJson    String
+
+  @@id([principalId, accountId])
+}
+
+model PlatformAccountEntity {
+  principalId String
+  accountId   String
+  kind        String
+  entityId    String
+  dataJson    String
+
+  @@id([principalId, accountId, kind, entityId])
+}
+
+model PlatformAccountCommand {
+  principalId String
+  commandKey  String
+  accountId   String
+  requestHash String
+  resultJson  String
+
+  @@id([principalId, commandKey])
+}
+
+model PlatformAccountAudit {
+  id               String @id
+  principalId      String
+  accountId        String
+  action           String
+  payloadHash      String
+  beforeHash       String
+  afterHash        String
+  confirmationJson String?
+  recordedAt       String
 }

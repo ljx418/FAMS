@@ -1,5 +1,5 @@
-import { existsSync, realpathSync } from 'node:fs'
-import { dirname, isAbsolute, resolve } from 'node:path'
+import { existsSync, readdirSync, realpathSync } from 'node:fs'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 export type ResolvedDatabaseUrl = {
@@ -9,25 +9,78 @@ export type ResolvedDatabaseUrl = {
   sqlitePath: string | null
 }
 
+export type SqliteJournalMode = 'WAL' | 'DELETE'
+
 const BACKEND_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const PRISMA_ROOT = resolve(BACKEND_ROOT, 'prisma')
+
+/**
+ * WAL depends on reliable shared-memory and file-lock semantics. WSL's Windows-mounted
+ * DrvFS paths do not provide the same guarantees as a native Linux filesystem, and a
+ * multi-gigabyte database previously ended up with a header page count larger than the
+ * physical file after running there in WAL mode. Default those paths to rollback-journal
+ * mode. An operator may still choose an explicit supported mode when the storage contract
+ * has been independently verified.
+ */
+export function resolveSqliteJournalMode(
+  sqlitePath: string,
+  override = process.env.FAMS_SQLITE_JOURNAL_MODE,
+): SqliteJournalMode {
+  const configured = override?.trim().toUpperCase()
+  if (configured) {
+    if (configured === 'WAL' || configured === 'DELETE') return configured
+    throw new Error(`Unsupported FAMS_SQLITE_JOURNAL_MODE: ${override}. Expected WAL or DELETE.`)
+  }
+  const isWindowsMountedPath = process.platform === 'linux' && /^\/mnt\/[a-z]\//i.test(sqlitePath)
+  return isWindowsMountedPath ? 'DELETE' : 'WAL'
+}
+
+/**
+ * Resolve the database file to the exact spelling that works.
+ *
+ * The previous implementation lower-cased every `/mnt/<drive>/` path on Linux. That made a
+ * repository checked out as `/mnt/c/workSpace` be addressed as `/mnt/c/workspace`, and the
+ * SQLite engine then refuses to open it — the application could not read its own database
+ * under WSL. DrvFS accepts both spellings and `realpath` preserves the alias, so `realpath`
+ * alone cannot repair this. Mounted Windows paths are therefore resolved segment by segment
+ * against their actual directory entries; no preferred casing is guessed or hard-coded.
+ *
+ * A path whose parent does not exist keeps the caller's remaining spelling so the resulting
+ * create/error still points at the path they supplied.
+ */
+function restoreDrvFsEntryCasing(path: string) {
+  if (process.platform !== 'linux' || !/^\/mnt\/[a-z](?:\/|$)/i.test(path)) return path
+
+  const parts = path.split('/').filter(Boolean)
+  if (parts.length < 2) return path
+  let current = `/${parts[0]}/${parts[1]}`
+
+  for (const suppliedPart of parts.slice(2)) {
+    try {
+      // DrvFS accepts a case-insensitive alias, while SQLite/Prisma can treat differently
+      // cased aliases as different WAL/SHM identities. Read the parent directory and use the
+      // spelling of the actual Windows directory entry instead of guessing upper or lower case.
+      const entries = readdirSync(current)
+      const exact = entries.find((entry) => entry === suppliedPart)
+      const insensitive = entries.find((entry) => entry.toLocaleLowerCase('en-US') === suppliedPart.toLocaleLowerCase('en-US'))
+      current = join(current, exact ?? insensitive ?? suppliedPart)
+    } catch {
+      // Once a parent does not exist there is no on-disk casing to recover. Preserve every
+      // remaining caller-supplied segment so a future create/error still names their path.
+      current = join(current, suppliedPart)
+    }
+  }
+  return current
+}
 
 function canonicalizeExistingPath(path: string) {
   const configuredPath = process.env.FAMS_SQLITE_DATABASE_PATH?.trim()
   const selectedPath = configuredPath || path
-  // DrvFS is case-insensitive for this workspace, but Linux treats differently
-  // cased spellings as distinct SQLite/WAL identities. Normalize the whole mounted
-  // path so processes started from `workSpace` and `workspace` cannot diverge.
-  if (process.platform === 'linux' && /^\/mnt\/[a-z]\//i.test(selectedPath)) {
-    return selectedPath.toLowerCase()
-  }
+  const correctlyCasedPath = restoreDrvFsEntryCasing(selectedPath)
   try {
-    // Keep the casing supplied by the repository's own import URL. DrvFS accepts
-    // case aliases, but Prisma's SQLite engine can fail to open WAL/SHM files when
-    // the database is reached through a differently-cased alias.
-    return existsSync(selectedPath) ? realpathSync.native(selectedPath) : selectedPath
+    return existsSync(correctlyCasedPath) ? realpathSync.native(correctlyCasedPath) : correctlyCasedPath
   } catch {
-    return selectedPath
+    return correctlyCasedPath
   }
 }
 

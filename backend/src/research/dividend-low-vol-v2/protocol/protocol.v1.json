@@ -1,0 +1,116 @@
+{
+  "schemaVersion": "dividend-low-vol-research-protocol.v1",
+  "frozenAt": "2026-10-14T12:25:00Z",
+  "frozenBy": "claudecode-stage2-protocol-freeze",
+  "coreSatellite": {
+    "coreRatios": {
+      "H0": [1.0],
+      "H1": [0.9],
+      "H2": [0.8],
+      "H3": [0.7]
+    },
+    "satelliteRules": {
+      "type": "bollingerPercentB",
+      "lookback": 20,
+      "standardDeviations": 2,
+      "buyThreshold": 0.05,
+      "sellThreshold": 0.55,
+      "executionTiming": "next_open_after_signal_close",
+      "forbidSameBarExecution": true,
+      "forbidLookAheadRead": true,
+      "noExecutionOnHaltOrLimit": true,
+      "maxUnfilledDelayBars": 5
+    }
+  },
+  "costModel": {
+    "commission": {
+      "formula": "max(minCommission_cny, gross * feeRate_bps/10000)",
+      "feeRateBps": 5,
+      "minCommissionCny": 10,
+      "appliesTo": ["buy", "sell"]
+    },
+    "stampDuty": {
+      "appliesTo": ["sell"],
+      "assetClassSpecific": {
+        "cn_stock_a_share": { "rateBps": 5 },
+        "cn_etf": { "rateBps": 0 },
+        "cn_open_fund": { "rateBps": 0 }
+      },
+      "fallbackRateBps": 0
+    },
+    "rightsIssuePolicy": {
+      "stage2Behavior": "fail_closed",
+      "note": "Stage 2 throws; Stage 3 must implement full subscription logic or use defaultBehavior=skip and exclude from events."
+    },
+    "liquidationPolicy": {
+      "default": "MTM_no_liquidation",
+      "explicitFlag": "liquidateAtEnd: true"
+    },
+    "slippageBps": {
+      "baseline": 0,
+      "stressLevels": [0, 5, 10, 20]
+    }
+  },
+  "lotConstraints": {
+    "cn_stock_a_share": { "lotSize": 100, "rounding": "down" },
+    "cn_etf": { "lotSize": 100, "rounding": "down" },
+    "cn_open_fund": { "lotSize": 1, "rounding": "down" }
+  },
+  "dataModeConstraints": {
+    "qfqTotalReturnProxy": {
+      "cashDividendInPricePath": true,
+      "forbidExternalDividendEvents": true,
+      "rejectionOnViolation": "error"
+    },
+    "rawWithExplicitEvents": {
+      "cashDividendInPricePath": false,
+      "requireExplicitDividendEvents": true,
+      "rejectionOnViolation": "error"
+    },
+    "officialIndexTotalReturn": {
+      "cashDividendInPricePath": true,
+      "forbidExternalDividendEvents": true
+    },
+    "officialIndexPrice": {
+      "cashDividendInPricePath": false,
+      "requireExplicitDividendEvents": true
+    },
+    "mutualExclusivity": "two-of-the-four cases are forced by dataMode; runtime MUST refuse mixed input"
+  },
+  "dividendTaxPolicy": {
+    "stage1Status": "unverified_pending_primary_source",
+    "defaultForSyntheticFixture": {
+      "cn_stock_a_share": { "ratePct": 0, "holdingPeriodBucket": ">1_year", "assetClassOverrideAllowed": true },
+      "cn_etf": { "ratePct": 0, "holdingPeriodBucket": "n/a" },
+      "cn_open_fund": { "ratePct": 0, "holdingPeriodBucket": "n/a" }
+    },
+    "stage3PlusGate": "no fixed-rate claim until primary source fetched"
+  },
+  "preRegisteredAcceptanceThresholds": {
+    "coreSatelliteOverlay": {
+      "typeA_earningsEnhanced": {
+        "oosBeatRatePctMin": 60,
+        "medianExcessCagrPctMin": 0
+      },
+      "typeB_riskControlled": {
+        "oosMaxDrawdownImprovementPpMin": 2,
+        "cagrGiveUpPpMax": 0.5
+      }
+    },
+    "pitDynamicStrategy": {
+      "minimumPitYears": 5
+    },
+    "zeroCost": {
+      "requireExternalPrincipalRecovered": true,
+      "requireCoreHoldingRetained": true
+    }
+  },
+  "forbiddenBehaviors": [
+    "qfxPlusExplicitCashDividend",
+    "syntheticDataAsReal",
+    "currentComponentsBackfillingHistory",
+    "fabricatingLatestEarnings",
+    "executingOnSignalBarClose",
+    "sellingPrincipalCountedAsRecovery"
+  ]
+}

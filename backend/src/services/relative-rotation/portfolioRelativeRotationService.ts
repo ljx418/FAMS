@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto'
 import { prisma } from '../../db/prisma.js'
 import { ALIPAY_ALLOCATION_STRATEGY } from '../allocation/alipayAllocationStrategy.js'
-import { getJsonWithCurlOnly, getTextWithCurlOnly } from '../../utils/httpJson.js'
+import { getJsonWithCurlOnly } from '../../utils/httpJson.js'
+import { holdingsHistoryPreheatService } from '../market-data/holdingsHistoryPreheatService.js'
 import { ensureUser } from '../../utils/user.js'
 import {
   DEFAULT_MARKET_DATA_AFTER_CLOSE_MINUTES,
@@ -25,7 +26,7 @@ const GROUPS: Record<PortfolioGroupKey, {
   market: 'CN' | 'HK'
   benchmarkKind: 'multi_asset_composite' | 'price_index' | 'exchange_proxy' | 'not_applicable'
 }> = {
-  all: { label: '全部持仓', benchmarkSymbol: 'MIX_10_15_50_25', benchmarkName: '高防御目标组合10/15/50/25（价格代理）', market: 'CN', benchmarkKind: 'multi_asset_composite' },
+  all: { label: '全部持仓', benchmarkSymbol: 'MIX_10_30_30_30', benchmarkName: '支付宝目标组合10/30/30/30（价格代理）', market: 'CN', benchmarkKind: 'multi_asset_composite' },
   cn_equity: { label: 'A股权益', benchmarkSymbol: '000300.SH', benchmarkName: '沪深300价格指数', market: 'CN', benchmarkKind: 'price_index' },
   hk_equity: { label: '港股权益', benchmarkSymbol: '^HSI', benchmarkName: '恒生指数', market: 'HK', benchmarkKind: 'price_index' },
   gold: { label: '黄金跟踪差', benchmarkSymbol: '518880', benchmarkName: '华安黄金ETF（同类跟踪代理）', market: 'CN', benchmarkKind: 'exchange_proxy' },
@@ -174,55 +175,16 @@ class PortfolioRelativeRotationService {
     }
   }
 
-  private parseCumulativeNav(text: string) {
-    const cumulative = text.match(/var\s+Data_ACWorthTrend\s*=\s*(\[[\s\S]*?\]);/)
-    if (!cumulative) throw new Error('Eastmoney cumulative NAV series is missing')
-    const rows = JSON.parse(cumulative[1]) as Array<[number, number]>
-    return rows.map(([timestamp, value]) => ({
-      tradeDate: fundTradeDateFromTimestamp(timestamp),
-      closePrice: Number(value),
-    })).filter((row) => /^\d{4}-\d{2}-\d{2}$/.test(row.tradeDate) && Number.isFinite(row.closePrice) && row.closePrice > 0)
-  }
-
-  private async refreshFund(assetId: string, symbol: string) {
-    const text = await getTextWithCurlOnly(`https://fund.eastmoney.com/pingzhongdata/${symbol}.js`, {
-      timeout: 25_000,
-      params: { v: Date.now() },
-      headers: { Referer: 'https://fund.eastmoney.com/', 'User-Agent': 'curl/8.5.0' },
-    })
-    const rows = this.parseCumulativeNav(text)
-    const latest = await getJsonWithCurlOnly<any>('https://api.fund.eastmoney.com/f10/lsjz', {
-      timeout: 20_000,
-      params: { fundCode: symbol, pageIndex: 1, pageSize: 20 },
-      headers: { Referer: 'https://fund.eastmoney.com/', 'User-Agent': 'curl/8.5.0' },
-    })
-    const byDate = new Map(rows.map((row) => [row.tradeDate, row]))
-    for (const item of latest?.Data?.LSJZList || []) {
-      const date = String(item.FSRQ || '')
-      const closePrice = Number(item.LJJZ)
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(closePrice) || closePrice <= 0) continue
-      byDate.set(date, { tradeDate: date, closePrice })
-    }
-    const mergedRows = Array.from(byDate.values()).sort((left, right) => left.tradeDate.localeCompare(right.tradeDate))
-    await prisma.$transaction(async (tx) => {
-      await tx.priceHistory.deleteMany({ where: { assetId, source: 'eastmoney_cumulative_nav' } })
-      await tx.priceHistory.createMany({
-        data: mergedRows.map((row) => ({
-          assetId,
-          timestamp: new Date(`${row.tradeDate}T00:00:00.000Z`),
-          closePrice: row.closePrice,
-          source: 'eastmoney_cumulative_nav',
-          isValid: true,
-        })),
-      })
-    })
+  private async refreshFund(userId: string, assetId: string, symbol: string) {
+    const preheat = await holdingsHistoryPreheatService.run({ userId, scope: 'all', assetIds: [assetId] })
+    const item = preheat.items[0]
+    const history = await this.loadFundHistory(assetId, 100)
     return {
-      symbol,
-      source: 'eastmoney_pingzhongdata_Data_ACWorthTrend',
-      records: mergedRows.length,
-      firstDate: mergedRows[0]?.tradeDate || null,
-      lastDate: mergedRows.at(-1)?.tradeDate || null,
-      status: mergedRows.length >= 91 ? 'completed' : mergedRows.length > 0 ? 'partial' : 'failed',
+      symbol, source: 'eastmoney_cumulative_nav', records: history.length,
+      firstDate: history[0]?.date || null, lastDate: history.at(-1)?.date || null,
+      status: item?.status === 'failed' || item?.status === 'unsupported' || history.length === 0
+        ? 'failed' : item?.status === 'provider_no_new_close' ? 'partial' : history.length >= 91 ? 'completed' : 'partial',
+      ...(item?.errorCode ? { error: item.errorCode } : {}),
     }
   }
 
@@ -393,7 +355,7 @@ class PortfolioRelativeRotationService {
             status: rows.length > 0 ? 'completed' : 'failed',
           })
         } else {
-          results.push(await this.refreshFund(position.assetId, position.asset.symbol))
+          results.push(await this.refreshFund(userId, position.assetId, position.asset.symbol))
         }
       } catch (error) {
         results.push({

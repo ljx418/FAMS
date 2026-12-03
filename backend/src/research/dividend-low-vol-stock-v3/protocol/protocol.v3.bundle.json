@@ -1,0 +1,12 @@
+{
+  "schemaVersion": "dividend_low_vol_stock_v3.protocol_bundle.v3",
+  "protocolVersion": "dividend_low_vol_stock_v3.protocol.v3",
+  "baseProtocolPath": "backend/src/research/dividend-low-vol-stock-v3/protocol/protocol.v2.bundle.json",
+  "identityAmendmentPath": "backend/src/research/dividend-low-vol-stock-v3/protocol/protocol.v3.identity-amendment.json",
+  "compositionAlgorithm": "sha256(canonicalJson({schemaVersion,protocolVersion,baseProtocolHash,identityAmendmentHash,compositionAlgorithm}))",
+  "hashPolicy": "canonicalJson recursively sorts object keys and preserves array order; UTF-8; no trailing newline enters canonical hashes",
+  "baseProtocolHash": "7875b888b226e5ec837fda92544c08de07569f9ae5038f2cd0e258bab2f53c8d",
+  "identityAmendmentHash": "db7d08ade385f9e2e15080a3ece607d7b57c6e82a27fc5940a2bf8ea7295bffc",
+  "protocolHash": "5b9e690c63b5972097401f0ee2c16c9f5af9e114188015a776e824a57f6ad9bd",
+  "implementationRule": "production acquisition, normalization, Gold and the independent verifier must all recompute this bundle and require B0/H00300 plus B1/H20269; H30269 remains a price-index negative control"
+}

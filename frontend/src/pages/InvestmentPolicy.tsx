@@ -3,6 +3,8 @@ import { Alert, App as AntApp, Button, Card, Descriptions, Divider, Input, Input
 import type { ColumnsType } from 'antd/es/table'
 import { CheckCircleOutlined, EditOutlined, InfoCircleOutlined, ReloadOutlined, SafetyCertificateOutlined, SaveOutlined, SettingOutlined } from '@ant-design/icons'
 import { investmentPolicyApi, type InvestmentPolicyContract, type PolicyEvaluation, type PolicyRecord, type StrategyFamily } from '../services/investmentPolicyService'
+import CompactStatusTicker from '../components/common/CompactStatusTicker'
+import { SbAccountWorkspace } from '../components/investment-workflow/SbAccountWorkspace'
 
 const USER_ID = 'default'
 
@@ -23,6 +25,8 @@ const money = (value: number | null | undefined) => value === null || value === 
 const cloneContract = (contract: InvestmentPolicyContract) => JSON.parse(JSON.stringify(contract)) as InvestmentPolicyContract
 
 export default function InvestmentPolicy() {
+  const [sbAccount,setSbAccount]=useState<string|null>(null)
+  const [legacyView,setLegacyView]=useState(false)
   const { message, modal } = AntApp.useApp()
   const [active, setActive] = useState<PolicyRecord | null>(null)
   const [draft, setDraft] = useState<PolicyRecord | null>(null)
@@ -53,7 +57,7 @@ export default function InvestmentPolicy() {
     }
   }, [message])
 
-  useEffect(() => { void load() }, [load])
+  useEffect(() => { if(legacyView&&!sbAccount)void load() }, [load,legacyView,sbAccount])
 
   const createDraft = async () => {
     setLoading(true)
@@ -176,11 +180,16 @@ export default function InvestmentPolicy() {
 
   return (
     <div className="fams-page space-y-6" data-testid="investment-policy-page">
+      <SbAccountWorkspace mode="policy" onAccountScopeChange={setSbAccount} onLegacyViewChange={setLegacyView}/>
+      {legacyView&&!sbAccount&&<>
       <header className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
         <div>
           <div className="fams-eyebrow"><SettingOutlined /> 统一策略边界</div>
-          <h1 className="fams-page-title mb-0 mt-2">投资政策</h1>
-          <p className="fams-muted mb-0 mt-2 max-w-3xl text-sm leading-6">先保留独立备用现金，再把可投资资金按基金组合、红利低波、行业/个股轮动分桶。比例漂移只告警，系统不会自动再平衡或创建订单。</p>
+          <h1 className="fams-page-title mb-0 mt-2">策略配置</h1>
+          <p className="fams-muted mb-0 mt-2 max-w-3xl text-sm leading-6">投资政策、参数与版本。先保留独立备用现金，再把可投资资金按基金组合、红利低波、行业/个股轮动分桶。比例漂移只告警，系统不会自动再平衡或创建订单。</p>
+          <p className="fams-muted mb-0 mt-1 max-w-3xl text-xs leading-6" data-testid="investment-policy-scope">
+            作用范围：本地用户范围（userId={USER_ID}）的统一策略边界。本页不按真实账户分桶，也不改资金语义；按账户的真实成绩单见实仓绩效。
+          </p>
         </div>
         <Space wrap>
           <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void load()}>刷新评估</Button>
@@ -190,11 +199,14 @@ export default function InvestmentPolicy() {
         </Space>
       </header>
 
-      <Alert
-        showIcon
-        type={draft ? 'warning' : active ? 'success' : 'info'}
-        message={draft ? `正在编辑 v${draft.version} 草案，当前活动政策没有改变` : active ? `v${active.version} 政策正在生效` : '尚未激活统一投资政策'}
-        description={legacy ? `旧组合策略：${legacy.name || legacy.strategyId || '未命名'}（${legacy.status || 'unknown'}）。只有显式激活新政策后才会切换。` : '当前没有可显示的旧组合策略。'}
+      <CompactStatusTicker
+        tone={draft ? 'warning' : active ? 'success' : 'info'}
+        label={draft ? `正在编辑 v${draft.version} 草案` : active ? `v${active.version} 政策正在生效` : '尚未激活统一投资政策'}
+        details={[
+          draft ? '当前活动政策未改变' : null,
+          legacy ? `旧组合策略：${legacy.name || legacy.strategyId || '未命名'}（${legacy.status || 'unknown'}）` : '无旧组合策略',
+          '只有显式激活后才会切换',
+        ].filter(Boolean)}
       />
 
       {contract && selectedPolicy ? (
@@ -312,6 +324,7 @@ export default function InvestmentPolicy() {
           <label className="block"><span className="text-sm font-medium text-slate-900">覆盖理由</span><Input.TextArea className="mt-2" rows={3} value={overrideReason} onChange={(event) => setOverrideReason(event.target.value)} placeholder="必填；该理由会进入审计记录" /></label>
         </div>
       </Modal>
+      </>}
     </div>
   )
 }

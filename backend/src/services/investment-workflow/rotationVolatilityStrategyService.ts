@@ -62,6 +62,19 @@ type StrategyRunInput = {
   idempotencyKey?: string
 }
 
+export function isPreciseSnapshotQuoteFresh(
+  priceAsOf: string | null | undefined,
+  runAsOf: Date,
+  dailyBars: ReadonlyArray<Pick<SnapshotBar, 'tradeDate'>>,
+) {
+  if (!priceAsOf) return false
+  const quoteTime = new Date(priceAsOf).getTime()
+  const age = runAsOf.getTime() - quoteTime
+  if (!Number.isFinite(age) || age < 0 || age > PRECISE_QUOTE_MAX_AGE_MS) return false
+  // A canonical daily date label is not an intraday quote observation.
+  return !dailyBars.some((bar) => new Date(`${bar.tradeDate}T00:00:00.000Z`).getTime() === quoteTime)
+}
+
 function parseJson<T>(value: string, fallback: T): T {
   try { return JSON.parse(value) as T } catch { return fallback }
 }
@@ -280,8 +293,7 @@ export class RotationVolatilityStrategyService {
       const volumePassed = !breakout || (volumeRatio20 !== null && volumeRatio20 >= 1.2)
       const dataBlocked = (input.snapshot.dataHealth.blockers || []).length > 0 || bars.length < 80
       const newBuyGatePassed = !dataBlocked && rrgPassed && trendPassed && macdPassed && volumePassed
-      const priceAsOf = position.priceAsOf ? new Date(position.priceAsOf) : null
-      const preciseQuoteReady = Boolean(priceAsOf && !Number.isNaN(priceAsOf.getTime()) && runAsOf.getTime() - priceAsOf.getTime() <= PRECISE_QUOTE_MAX_AGE_MS)
+      const preciseQuoteReady = isPreciseSnapshotQuoteFresh(position.priceAsOf, runAsOf, bars)
       const materialChange = input.materialChange || 'none'
       const previousPlan = await this.latestGridPlan(input.userId, position.assetId)
       const previousStillValid = Boolean(previousPlan?.validUntil && previousPlan.validUntil.getTime() > runAsOf.getTime())

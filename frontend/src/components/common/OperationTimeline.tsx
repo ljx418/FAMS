@@ -43,7 +43,7 @@ const TYPE_META: Record<OperationTimelineType, { label: string; color: string }>
   fivd_r_portfolio_refresh: { label: 'FIVD-R刷新', color: '#38bdf8' },
   fivd_r_fund_factset_refresh: { label: '基金事实集刷新', color: '#14b8a6' },
   fivd_r_gold_macro_factset_refresh: { label: '黄金宏观刷新', color: '#f59e0b' },
-  portfolio_backtest_run: { label: '组合回测', color: '#22d3ee' },
+  portfolio_backtest_run: { label: '投资组合策略回测', color: '#22d3ee' },
 }
 
 const STATUS_META: Record<OperationTimelineStatus, { color: string; label: string }> = {

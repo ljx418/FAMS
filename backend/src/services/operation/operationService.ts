@@ -8,6 +8,7 @@ import { marketBarCacheService, type MarketBarCacheStats } from '../market-data/
 import { marketFeatureDailyService } from '../market-data/marketFeatureDailyService.js'
 import { ensureUser } from '../../utils/user.js'
 import { positionAdviceService } from '../position/positionAdviceService.js'
+import { holdingsHistoryPreheatService } from '../market-data/holdingsHistoryPreheatService.js'
 import { stockAnalysisService } from '../technical/stockAnalysisService.js'
 import { dividendLowVolStrategyService } from '../dividend-low-vol/dividendLowVolStrategyService.js'
 import { dividendLowVolInputBuilderService } from '../dividend-low-vol/dividendLowVolInputBuilderService.js'
@@ -18,15 +19,20 @@ import { volatilitySleeveService } from '../volatility-sleeve/volatilitySleeveSe
 import { relativeRotationService } from '../relative-rotation/relativeRotationService.js'
 import { industryCrowdingService, type IndustryCrowdingBoardRefreshResult } from '../relative-rotation/industryCrowdingService.js'
 import { relativeRotationUniverseService } from '../relative-rotation/relativeRotationUniverseService.js'
-import { relativeRotationResearchStudyService } from '../relative-rotation/relativeRotationResearchStudyService.js'
+import { relativeRotationResearchStudyService, type ResearchStudyInput } from '../relative-rotation/relativeRotationResearchStudyService.js'
 import { randomUUID } from 'crypto'
 import { execFile } from 'node:child_process'
 import { readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 
 const OPERATION_LEASE_MS = 5 * 60 * 1000
+const HOLDINGS_HISTORY_LEASE_MS = 10 * 60 * 1000
 const OPERATION_WORKER_ID = `fams-api:${process.pid}:${Math.random().toString(36).slice(2, 10)}`
 const QUOTE_LIST_MARKET_CAP_UNAVAILABLE_WARNING = 'BaoStock 派生流通市值缺失'
+
+function holdingsHistoryNotFound() {
+  return Object.assign(new Error('找不到该持仓历史刷新任务'), { statusCode: 404 })
+}
 
 type OperationStatus = 'queued' | 'running' | 'completed' | 'succeeded' | 'failed' | 'cancelling' | 'cancelled' | 'partial'
 type OperationType = 'refresh_prices' | 'check_alerts' | 'generate_daily_advice' | 'run_backtest' | 'generate_backtest_report' | 'stock_screener_full_scan' | 'strategy_tournament_run' | 'batch_factset_refresh' | 'quote_list_market_cap_warmup' | 'market_bar_cache_preheat' | 'fivd_r_portfolio_refresh' | 'fivd_r_fund_factset_refresh' | 'fivd_r_gold_macro_factset_refresh' | 'dividend_low_vol_daily_scan' | 'relative_rotation_backtest' | 'relative_rotation_history_refresh' | 'relative_rotation_universe_refresh' | 'relative_rotation_research_refresh' | 'volatility_sleeve_daily_analysis' | 'industry_crowding_backfill'
@@ -178,7 +184,8 @@ interface RelativeRotationUniverseRefreshInput {
 
 interface RelativeRotationResearchRefreshInput {
   userId: string
-  studyId: string
+  studyId?: string
+  study?: ResearchStudyInput
   parentOperationId?: string
   executionMode?: 'inline' | 'queued'
   createdBy?: string
@@ -243,6 +250,8 @@ interface DueFactsetRefreshInput {
 }
 
 class OperationService {
+  private readonly operationSummaryCache = new Map<string, { expiresAt: number; value: unknown[] }>()
+
   private parseJson<T>(value: string, fallback: T): T {
     try {
       return JSON.parse(value) as T
@@ -496,7 +505,7 @@ class OperationService {
     heartbeatAt: Date | null
     artifactRefsJson: string
     resultPreview?: Record<string, unknown>
-    tasks: Array<{
+    tasks?: Array<{
       id: string
       operationId: string
       name: string
@@ -574,7 +583,7 @@ class OperationService {
       taskGroup,
       resultAvailability,
       outcomeCategory,
-      tasks: operation.tasks.map((task) => ({
+      tasks: (operation.tasks || []).map((task) => ({
         ...task,
         warnings: [],
         metrics: {},
@@ -880,11 +889,15 @@ class OperationService {
     })
   }
 
-  private async cancelOwnedOperation(operationId: string, leaseToken: string, error: unknown = new Error('Operation cancelled')) {
+  private async cancelOwnedOperation(
+    operationId: string, leaseToken: string, error: unknown = new Error('Operation cancelled'), holdingsUserId?: string,
+  ) {
     await prisma.operation.updateMany({
       where: {
         id: operationId,
-        status: { in: ['running', 'cancelling'] },
+        ...(holdingsUserId === undefined
+          ? { status: { in: ['running', 'cancelling'] } }
+          : { status: 'cancelling', userId: holdingsUserId, type: 'holdings_history_refresh' }),
         leaseOwner: OPERATION_WORKER_ID,
         leaseToken,
       },
@@ -893,8 +906,7 @@ class OperationService {
         cancelRequested: true,
         completedAt: new Date(),
         progressPct: 100,
-        progressCurrent: 100,
-        progressTotal: 100,
+        ...(holdingsUserId === undefined ? { progressCurrent: 100, progressTotal: 100 } : {}),
         progressMessage: '任务已取消',
         leaseOwner: null,
         leaseToken: null,
@@ -904,6 +916,7 @@ class OperationService {
         errorJson: JSON.stringify(this.serializeError(error)),
       },
     })
+    if (holdingsUserId !== undefined) return // This operation stores its partial work on the scoped operation row.
     await prisma.operationTask.updateMany({
       where: { operationId, status: { in: ['queued', 'running'] } },
       data: {
@@ -1177,17 +1190,218 @@ class OperationService {
     return operation.cancelRequested === true || operation.status === 'cancelled' || operation.status === 'cancelling'
   }
 
-  async getOperation(id: string, expectedUserId?: string) {
+  async getOperation(id: string, expectedUserId?: string, expectedType?: 'holdings_history_refresh') {
     const operation = await prisma.operation.findFirst({
-      where: { id, ...(expectedUserId ? { userId: expectedUserId } : {}) },
+      where: { id, ...(expectedUserId ? { userId: expectedUserId } : {}), ...(expectedType ? { type: expectedType } : {}) },
       include: { tasks: { orderBy: [{ createdAt: 'asc' }, { chunkIndex: 'asc' }] } },
     })
 
     if (!operation) {
+      if (expectedType === 'holdings_history_refresh') throw holdingsHistoryNotFound()
       throw new Error(expectedUserId ? 'Operation not found for requested user' : 'Operation not found')
     }
 
     return this.toOperationDto(operation)
+  }
+
+  private async settleExpiredHoldingsHistory(
+    tx: Pick<typeof prisma, 'operation'>,
+    operation: { id: string; userId: string; leaseOwner: string | null; leaseToken: string | null },
+    now: Date,
+    failureCode: 'worker_lease_expired' | 'worker_lease_replaced',
+  ) {
+    const where = { id: operation.id, userId: operation.userId, type: 'holdings_history_refresh',
+      leaseOwner: operation.leaseOwner, leaseToken: operation.leaseToken }
+    const expired = { leaseExpiresAt: { lte: now } }
+    // Replacement is only called after this transaction acquires the old guard by CAS.
+    const maySettleQueued = failureCode === 'worker_lease_replaced' && !!operation.leaseOwner && !!operation.leaseToken
+    const terminal = { completedAt: now, leaseOwner: null, leaseToken: null, leaseExpiresAt: null }
+    const cancellation = { ...terminal, status: 'cancelled', cancelRequested: true, progressPct: 100,
+      progressMessage: '任务已取消', errorSummary: 'Operation cancelled by user' }
+    const cancelled = await tx.operation.updateMany({
+      where: { ...where, ...expired, status: 'cancelling' },
+      data: { ...cancellation, errorJson: JSON.stringify({ code: 'cancelled_after_lease_expiry' }) },
+    })
+    if (cancelled.count > 0) return true
+    if (maySettleQueued) {
+      const replaced = await tx.operation.updateMany({
+        where: { ...where, status: 'queued', cancelRequested: true },
+        data: { ...cancellation, errorJson: JSON.stringify({ code: 'cancelled_after_lease_replacement' }) },
+      })
+      if (replaced.count > 0) return true
+    }
+    const failed = await tx.operation.updateMany({
+      where: { ...where, cancelRequested: false,
+        OR: [{ ...expired, status: { in: ['queued', 'running'] } }, ...(maySettleQueued ? [{ status: 'queued' }] : [])] },
+      data: { ...terminal, status: 'failed', errorSummary: failureCode, errorJson: JSON.stringify({ code: failureCode }) },
+    })
+    return failed.count > 0
+  }
+
+  async getHoldingsHistoryRefreshOperation(id: string, userId: string) {
+    const operation = await prisma.operation.findFirst({ where: { id, userId, type: 'holdings_history_refresh' } })
+    if (!operation) throw holdingsHistoryNotFound()
+    const now = new Date()
+    if (['queued', 'running', 'cancelling'].includes(operation.status)
+      && operation.leaseExpiresAt && operation.leaseExpiresAt <= now) {
+      await prisma.$transaction(async (tx) => {
+        const guardScope = { userId, type: 'holdings_history_refresh_guard', idempotencyKey: userId,
+          leaseOwner: operation.leaseOwner, leaseToken: operation.leaseToken, status: 'running' }
+        const guard = await tx.operation.findFirst({ where: guardScope })
+        const ownsGuard = guard && this.parseJson<{ activeOperationId?: string }>(guard.resultJson, {}).activeOperationId === id
+        if (guard && ownsGuard && guard.leaseExpiresAt && guard.leaseExpiresAt > now) return
+        if (!(await this.settleExpiredHoldingsHistory(tx, operation, now, 'worker_lease_expired'))) return
+        if (guard && ownsGuard) await tx.operation.updateMany({
+          where: { ...guardScope, id: guard.id, leaseExpiresAt: { lte: now } },
+          data: { status: 'completed', completedAt: now, leaseExpiresAt: null },
+        })
+      })
+    }
+    return this.getOperation(id, userId, 'holdings_history_refresh')
+  }
+
+  async startHoldingsHistoryRefreshOperation(input: { userId: string; idempotencyKey?: string }) {
+    await ensureUser(prisma, input.userId)
+    const idempotencyKey = input.idempotencyKey ? `${input.userId}:${input.idempotencyKey}` : null
+    if (idempotencyKey) {
+      const replay = await prisma.operation.findFirst({ where: { userId: input.userId, type: 'holdings_history_refresh', idempotencyKey } })
+      if (replay) return this.getHoldingsHistoryRefreshOperation(replay.id, input.userId)
+    }
+    const leaseToken = randomUUID()
+    const now = new Date()
+    let claim: { operationId: string; guardId: string; reused: boolean }
+    try {
+      claim = await prisma.$transaction(async (tx) => {
+        const guard = await tx.operation.upsert({
+          where: { type_idempotencyKey: { type: 'holdings_history_refresh_guard', idempotencyKey: input.userId } },
+          create: { userId: input.userId, type: 'holdings_history_refresh_guard', status: 'completed',
+            createdBy: 'system', idempotencyKey: input.userId },
+          update: {},
+        })
+        const active = this.parseJson<{ activeOperationId?: string }>(guard.resultJson, {})
+        if (guard.status === 'running' && guard.leaseExpiresAt && guard.leaseExpiresAt > now) {
+          if (!active.activeOperationId) throw new Error('holdings_history_guard_active_without_operation')
+          return { operationId: active.activeOperationId, guardId: guard.id, reused: true }
+        }
+        const acquired = await tx.operation.updateMany({
+          where: { id: guard.id, userId: input.userId, type: 'holdings_history_refresh_guard', idempotencyKey: input.userId,
+            leaseOwner: guard.leaseOwner, leaseToken: guard.leaseToken,
+            OR: [{ status: { not: 'running' } }, { leaseExpiresAt: { lte: now } }] },
+          data: { status: 'running', startedAt: now, completedAt: null, leaseOwner: OPERATION_WORKER_ID,
+            leaseToken, leaseExpiresAt: new Date(now.getTime() + HOLDINGS_HISTORY_LEASE_MS), heartbeatAt: now },
+        })
+        if (acquired.count !== 1) throw new Error('holdings_history_guard_claim_conflict')
+        if (active.activeOperationId) await this.settleExpiredHoldingsHistory(tx, {
+          id: active.activeOperationId, userId: input.userId, leaseOwner: guard.leaseOwner, leaseToken: guard.leaseToken,
+        }, now, 'worker_lease_replaced')
+        const operation = await tx.operation.create({ data: {
+          userId: input.userId, type: 'holdings_history_refresh', status: 'queued', createdBy: 'user',
+          idempotencyKey, inputJson: JSON.stringify({ scope: 'all', userId: input.userId }),
+          leaseOwner: OPERATION_WORKER_ID, leaseToken, leaseExpiresAt: new Date(now.getTime() + HOLDINGS_HISTORY_LEASE_MS),
+          heartbeatAt: now, resultJson: JSON.stringify({ items: [] }),
+        } })
+        await tx.operation.update({ where: { id: guard.id }, data: {
+          resultJson: JSON.stringify({ activeOperationId: operation.id }),
+        } })
+        return { operationId: operation.id, guardId: guard.id, reused: false }
+      })
+    } catch (error) {
+      if (!this.isUniqueConstraintError(error)) throw error
+      if (idempotencyKey) {
+        const existing = await prisma.operation.findFirst({ where: { type: 'holdings_history_refresh', idempotencyKey, userId: input.userId } })
+        if (existing) return this.getHoldingsHistoryRefreshOperation(existing.id, input.userId)
+      }
+      const guard = await prisma.operation.findFirst({ where: { type: 'holdings_history_refresh_guard',
+        idempotencyKey: input.userId, userId: input.userId, status: 'running', leaseExpiresAt: { gt: new Date() } } })
+      const activeOperationId = guard && this.parseJson<{ activeOperationId?: string }>(guard.resultJson, {}).activeOperationId
+      if (activeOperationId) return this.getHoldingsHistoryRefreshOperation(activeOperationId, input.userId)
+      throw error
+    }
+    if (claim.reused) return this.getHoldingsHistoryRefreshOperation(claim.operationId, input.userId)
+    const { operationId, guardId } = claim
+    const taskLease = { id: operationId, userId: input.userId, type: 'holdings_history_refresh',
+      leaseOwner: OPERATION_WORKER_ID, leaseToken }
+    const guardLease = { id: guardId, userId: input.userId, type: 'holdings_history_refresh_guard',
+      leaseOwner: OPERATION_WORKER_ID, leaseToken, status: 'running' }
+    void (async () => {
+      let heartbeatTimer: ReturnType<typeof setInterval> | null = null
+      try {
+        const heartbeat = async () => {
+          const beat = new Date()
+          const expires = new Date(beat.getTime() + HOLDINGS_HISTORY_LEASE_MS)
+          const renewal = { heartbeatAt: beat, leaseExpiresAt: expires }
+          await prisma.$transaction(async (tx) => {
+            const taskBeat = await tx.operation.updateMany({
+              where: { ...taskLease, status: 'running', cancelRequested: false, leaseExpiresAt: { gt: beat } },
+              data: renewal,
+            })
+            if (taskBeat.count !== 1) throw new Error('holdings_history_task_inactive')
+            const guardBeat = await tx.operation.updateMany({
+              where: { ...guardLease, leaseExpiresAt: { gt: beat } }, data: renewal,
+            })
+            if (guardBeat.count !== 1) throw new Error('holdings_history_guard_lease_lost')
+          })
+        }
+        const entered = await prisma.operation.updateMany({ where: { ...taskLease, status: 'queued',
+          cancelRequested: false, leaseExpiresAt: { gt: new Date() } }, data: {
+          status: 'running', startedAt: new Date(), progressPct: 5, progressMessage: '正在核对当前开放持仓与历史行情',
+        } })
+        if (entered.count !== 1) return
+        heartbeatTimer = setInterval(() => { void heartbeat().catch(() => undefined) }, 30_000)
+        heartbeatTimer.unref?.()
+        const partialItems: unknown[] = []
+        const result = await holdingsHistoryPreheatService.run({ userId: input.userId, scope: 'all', manual: true,
+          beforeWrite: async (tx) => {
+            const valid = await tx.operation.findFirst({ where: { ...guardLease, leaseExpiresAt: { gt: new Date() } } })
+            const activeOperation = await tx.operation.findFirst({ where: { ...taskLease, status: 'running',
+              cancelRequested: false, leaseExpiresAt: { gt: new Date() } } })
+            if (!valid || !activeOperation
+              || this.parseJson<{ activeOperationId?: string }>(valid.resultJson, {}).activeOperationId !== operationId) {
+              throw new Error('holdings_history_guard_lease_lost')
+            }
+          },
+          onItem: async (item, completed, total) => {
+            partialItems.push(item)
+            const progress = {
+              progressCurrent: completed, progressTotal: total,
+              resultJson: JSON.stringify({ schemaVersion: 'fams.holdings-history-preheat.v1', userId: input.userId, scope: 'all', items: partialItems }),
+            }
+            const where = { ...taskLease, leaseExpiresAt: { gt: new Date() } }
+            const recorded = await prisma.operation.updateMany({ where: { ...where, status: 'running', cancelRequested: false }, data: {
+              ...progress, progressPct: Math.min(95, Math.round(5 + 90 * completed / Math.max(1, total))),
+              progressMessage: `已核对 ${completed}/${total} 个标的`,
+            } })
+            if (recorded.count === 0) {
+              // An item already returned while cancellation was requested. Keep its result and the cancellation message.
+              await prisma.operation.updateMany({ where: { ...where, status: 'cancelling' }, data: progress })
+              throw new Error('holdings_history_task_inactive')
+            }
+            await heartbeat()
+          },
+        })
+        await heartbeat()
+        const failed = result.items.some((item) => item.status === 'failed' || item.status === 'unsupported' || item.status === 'provider_no_new_close')
+        await prisma.operation.updateMany({ where: { ...taskLease, status: 'running',
+          cancelRequested: false, leaseExpiresAt: { gt: new Date() } }, data: {
+          status: failed ? 'partial' : 'completed', completedAt: new Date(), progressPct: 100,
+          progressCurrent: result.items.length, progressTotal: result.items.length,
+          progressMessage: failed ? '历史数据核对完成，部分标的未取得新收盘' : '历史数据刷新完成',
+          resultJson: JSON.stringify(result),
+        } })
+      } catch (error) {
+        await prisma.operation.updateMany({ where: { ...taskLease, status: { in: ['running', 'queued'] },
+          cancelRequested: false, leaseExpiresAt: { gt: new Date() } }, data: {
+          status: 'failed', completedAt: new Date(), errorSummary: error instanceof Error ? error.message : String(error),
+          errorJson: JSON.stringify({ code: 'holdings_history_refresh_failed' }),
+        } }).catch(() => undefined)
+      } finally {
+        if (heartbeatTimer) clearInterval(heartbeatTimer)
+        await this.cancelOwnedOperation(operationId, leaseToken, new Error('Operation cancelled by user'), input.userId).catch(() => undefined)
+        await prisma.operation.updateMany({ where: guardLease,
+          data: { status: 'completed', completedAt: new Date(), leaseExpiresAt: null } }).catch(() => undefined)
+      }
+    })()
+    return this.getHoldingsHistoryRefreshOperation(operationId, input.userId)
   }
 
   private async executeRefreshPricesOperation(operationId: string, input: RefreshPricesInput) {
@@ -1914,13 +2128,20 @@ class OperationService {
         name: 'relative_rotation.research_refresh',
         taskType: 'relative_rotation.research_refresh',
         status: 'running',
-        input: { studyId: input.studyId },
+        input: { studyId: input.studyId || null, study: input.study || null },
         provider: 'smart_market_history',
       })
       await this.updateOperationProgress(operationId, leaseToken, 12, {
         progressMessage: '正在刷新专题研究的标的与基准历史',
       })
-      const result = await relativeRotationResearchStudyService.refreshTimeline(input.userId, { studyId: input.studyId })
+      const result = await relativeRotationResearchStudyService.refreshTimeline(
+        input.userId,
+        { studyId: input.studyId, study: input.study },
+        async ({ completedTargets, totalTargets, message }) => {
+          const progressPct = totalTargets > 0 ? Math.min(92, 12 + Math.round((completedTargets / totalTargets) * 78)) : 20
+          await this.updateOperationProgress(operationId, leaseToken, progressPct, { progressMessage: message })
+        },
+      )
       const partialSuccess = result.completedTargets < result.requestedTargets
       await this.updateOperationTask(operationId, leaseToken, {
         name: 'relative_rotation.research_refresh',
@@ -1933,7 +2154,7 @@ class OperationService {
         metrics: {
           requestedTargets: result.requestedTargets,
           completedTargets: result.completedTargets,
-          studyId: input.studyId,
+          studyId: input.studyId || null,
         },
       })
       const artifacts = { 'relative_rotation_research_refresh.json': result }
@@ -3547,7 +3768,7 @@ class OperationService {
   async startRelativeRotationResearchRefreshOperation(input: RelativeRotationResearchRefreshInput) {
     await ensureUser(prisma, input.userId)
     const studyId = String(input.studyId || '').trim()
-    if (!studyId) throw new Error('RRG_RESEARCH_STUDY_ID_REQUIRED')
+    if (!studyId && !input.study) throw new Error('RRG_RESEARCH_STUDY_REQUIRED')
     let operation
     try {
       operation = await prisma.operation.create({
@@ -3560,7 +3781,8 @@ class OperationService {
           idempotencyKey: input.idempotencyKey || null,
           inputJson: JSON.stringify({
             userId: input.userId,
-            studyId,
+            studyId: studyId || null,
+            study: input.study || null,
             parentOperationId: input.parentOperationId || null,
             executionMode: input.executionMode || 'inline',
             createdBy: input.createdBy || 'user',
@@ -3577,7 +3799,7 @@ class OperationService {
       return this.getOperation(existing.id)
     }
     if (input.executionMode !== 'queued') {
-      void this.executeRelativeRotationResearchRefreshOperation(operation.id, { ...input, studyId })
+      void this.executeRelativeRotationResearchRefreshOperation(operation.id, { ...input, studyId: studyId || undefined })
     }
     return this.getOperation(operation.id)
   }
@@ -3798,8 +4020,50 @@ class OperationService {
     }
   }
 
-  async recoverInterruptedOperations() {
+  async recoverInterruptedOperations(options: {
+    maxAgeMs?: number
+    expireOlder?: boolean
+    take?: number
+  } = {}) {
     const now = new Date()
+    const cutoff = options.maxAgeMs && options.maxAgeMs > 0
+      ? new Date(now.getTime() - options.maxAgeMs)
+      : null
+    let expiredCount = 0
+    if (cutoff && options.expireOlder) {
+      const expired = await prisma.operation.updateMany({
+        where: {
+          type: { in: ['batch_factset_refresh', 'stock_screener_full_scan', 'strategy_tournament_run', 'quote_list_market_cap_warmup', 'market_bar_cache_preheat', 'dividend_low_vol_daily_scan', 'relative_rotation_backtest', 'relative_rotation_history_refresh', 'relative_rotation_universe_refresh', 'relative_rotation_research_refresh', 'volatility_sleeve_daily_analysis', 'industry_crowding_backfill'] },
+          status: { in: ['queued', 'running'] },
+          requestedAt: { lt: cutoff },
+          OR: [
+            { status: 'queued' },
+            { leaseExpiresAt: null },
+            { leaseExpiresAt: { lt: now } },
+          ],
+        },
+        data: {
+          status: 'failed',
+          completedAt: now,
+          leaseOwner: null,
+          leaseToken: null,
+          leaseExpiresAt: null,
+          heartbeatAt: now,
+          errorSummary: 'Expired during bounded startup recovery',
+          errorJson: JSON.stringify({
+            code: 'STARTUP_RECOVERY_WINDOW_EXPIRED',
+            cutoff: cutoff.toISOString(),
+            retryable: true,
+          }),
+          recoveryJson: JSON.stringify({
+            recoveredAt: now.toISOString(),
+            reason: 'startup_recovery_window_expired',
+            action: 'marked_failed_without_automatic_replay',
+          }),
+        },
+      })
+      expiredCount = expired.count
+    }
     const recoverable = await prisma.operation.findMany({
       where: {
         type: { in: ['batch_factset_refresh', 'stock_screener_full_scan', 'strategy_tournament_run', 'quote_list_market_cap_warmup', 'market_bar_cache_preheat', 'dividend_low_vol_daily_scan', 'relative_rotation_backtest', 'relative_rotation_history_refresh', 'relative_rotation_universe_refresh', 'relative_rotation_research_refresh', 'volatility_sleeve_daily_analysis', 'industry_crowding_backfill'] },
@@ -3810,9 +4074,10 @@ class OperationService {
           { leaseExpiresAt: null },
           { leaseExpiresAt: { lt: now } },
         ],
+        ...(cutoff ? { requestedAt: { gte: cutoff } } : {}),
       },
       orderBy: { requestedAt: 'asc' },
-      take: 10,
+      take: options.take ?? 10,
     })
 
     for (const operation of recoverable) {
@@ -3825,7 +4090,11 @@ class OperationService {
       })
     }
 
-    return { recoveredCount: recoverable.length, operationIds: recoverable.map((operation) => operation.id) }
+    return {
+      recoveredCount: recoverable.length,
+      expiredCount,
+      operationIds: recoverable.map((operation) => operation.id),
+    }
   }
 
   async retryOperation(operationId: string) {
@@ -4002,6 +4271,7 @@ class OperationService {
     const hasActiveLease = Boolean(operation.leaseOwner && operation.leaseToken && operation.leaseExpiresAt && operation.leaseExpiresAt > now)
 
     if (operation.status === 'queued' || !hasActiveLease) {
+      const isHoldingsHistory = operation.type === 'holdings_history_refresh'
       await prisma.operation.updateMany({
         where: {
           id: operationId,
@@ -4019,8 +4289,7 @@ class OperationService {
           cancelRequested: true,
           completedAt: now,
           progressPct: 100,
-          progressCurrent: 100,
-          progressTotal: 100,
+          ...(isHoldingsHistory ? {} : { progressCurrent: 100, progressTotal: 100 }),
           progressMessage: '任务已取消',
           leaseOwner: null,
           leaseToken: null,
@@ -4069,6 +4338,15 @@ class OperationService {
     summaryOnly?: boolean
   }) {
     if (params.summaryOnly) {
+      const cacheKey = JSON.stringify({
+        userId: params.userId,
+        type: params.type || null,
+        status: params.status || null,
+        limit: params.limit || 20,
+      })
+      const cached = this.operationSummaryCache.get(cacheKey)
+      if (cached && cached.expiresAt > Date.now()) return cached.value
+
       const operations = await prisma.operation.findMany({
         where: {
           userId: params.userId,
@@ -4099,29 +4377,6 @@ class OperationService {
           leaseExpiresAt: true,
           heartbeatAt: true,
           artifactRefsJson: true,
-          tasks: {
-            orderBy: [{ createdAt: 'asc' }, { chunkIndex: 'asc' }],
-            select: {
-              id: true,
-              operationId: true,
-              name: true,
-              taskType: true,
-              chunkIndex: true,
-              status: true,
-              attempt: true,
-              maxAttempts: true,
-              idempotencyKey: true,
-              startedAt: true,
-              completedAt: true,
-              durationMs: true,
-              successCount: true,
-              failureCount: true,
-              provider: true,
-              cacheHitRate: true,
-              createdAt: true,
-              updatedAt: true,
-            },
-          },
         },
       })
       const previewTypes = new Set(['refresh_prices', 'check_alerts', 'generate_daily_advice', 'run_backtest'])
@@ -4178,10 +4433,12 @@ class OperationService {
         }]
       }))
 
-      return operations.map((operation) => this.toOperationSummaryDto({
+      const summaries = operations.map((operation) => this.toOperationSummaryDto({
         ...operation,
         resultPreview: previews.get(operation.id),
       }))
+      this.operationSummaryCache.set(cacheKey, { expiresAt: Date.now() + 3_000, value: summaries })
+      return summaries
     }
 
     const operations = await prisma.operation.findMany({

@@ -1,15 +1,19 @@
 import React, { Suspense, lazy, useState, useEffect, useCallback, useMemo } from 'react'
-import { Alert, App as AntApp, Card, Row, Col, Button, Modal, Progress, Spin, Tag, Upload, Table, Form, Input, InputNumber, Select } from 'antd'
-import { PlusOutlined, SyncOutlined, UploadOutlined } from '@ant-design/icons'
+import { Alert, App as AntApp, Card, Row, Col, Button, Modal, Progress, Segmented, Spin, Tag, Upload, Table, Form, Input, InputNumber, Select } from 'antd'
+import { LineChartOutlined, PlusOutlined, SyncOutlined, UploadOutlined } from '@ant-design/icons'
 import type { ColumnsType } from 'antd/es/table'
 import axios from 'axios'
+import { useNavigate } from 'react-router-dom'
+import { readPageCache, writePageCache } from '../utils/pageCache'
 import PositionBin from '../components/position/PositionBin'
 import AlipayAllocationDonut, { type AlipayAllocationSlice } from '../components/position/AlipayAllocationDonut'
 import ProviderHealthSummary, { type ProviderHealthItem } from '../components/common/ProviderHealthSummary'
 import RefreshFailureTable, { formatRefreshFailureSummary, type RefreshFailureItem } from '../components/common/RefreshFailureTable'
 import ReliabilityWarnings from '../components/common/ReliabilityWarnings'
-import { InvestmentWorkflowBar } from '../components/investment-workflow/InvestmentWorkflowBar'
 import { PositionStrategyAssignmentPanel } from '../components/investment-workflow/PositionStrategyAssignmentPanel'
+import { SbAccountWorkspace } from '../components/investment-workflow/SbAccountWorkspace'
+import { C4ShadowStrategyPanel } from '../components/investment-workflow/C4ShadowStrategyPanel'
+import { PageLoadNotice } from '../components/system/PageLoadNotice'
 
 const StockDetailModal = lazy(() => import('../components/stock/StockDetailModal'))
 
@@ -67,6 +71,10 @@ interface AllocationPlanBucket {
   deviationPctPoint: number
   triggered: boolean
   triggerReason: string
+  lowerPct?: number
+  upperPct?: number
+  lowerAmount?: number
+  upperAmount?: number
 }
 
 interface AllocationPlanAccount {
@@ -86,6 +94,31 @@ interface ApprovedAllocationPlan {
   capturedAt: string
   totalAssetValue: number
   currency: string
+  calculationMode?: 'economic_exposure_lookthrough' | 'product_bucket_legacy'
+  rebalanceDecisionBasis?: 'effectiveExposure' | 'directAllocation'
+  portfolioExposureSnapshotId?: string
+  exposureInputHash?: string
+  directAllocation?: Record<string, { amount: number; ratioPct: number }>
+  effectiveExposure?: Record<string, { amount: number; ratioPct: number; lowerPct: number; upperPct: number }>
+  positionContributions?: Array<{
+    symbol: string
+    name: string
+    marketValue: number
+    directBucket: string | null
+    effectiveAmounts: Record<string, number> | null
+    reportDate?: string | null
+    sourceRef?: string
+    rawFundCashPct?: number | null
+  }>
+  fundExposureInputs?: Array<{
+    symbol: string
+    snapshotId: string
+    exposureType: string
+    reportDate: string
+    sourceRef: string
+    uncertaintyPctPoint: number
+  }>
+  dataQuality?: { status: 'ready' | 'blocked'; blockers: string[]; warnings: string[] }
   strategyContract: {
     id: string
     name: string
@@ -136,6 +169,27 @@ interface ApprovedAllocationPlan {
     orderCreateAllowed: false
     note: string
   }
+  activeMigrationPlan?: {
+    planHash: string
+    version: number
+    status: string
+    dynamicValidity?: { status: string; reasons: string[]; evaluatedAt: string }
+    executionEligible?: boolean
+    manualReviewApproval?: { status: string; decision: string; createdAt: string } | null
+    plan?: {
+      implementationTarget?: { stageId: string; stageName: string; startDate: string; endDate: string | null }
+      terminalTargetWeights?: Record<string, number>
+      decisionKernel?: { decisionKernelHash?: string }
+    }
+  } | null
+  decisionSnapshot?: {
+    id: string
+    decisionHash: string
+    readinessStatus: string
+    blockerCodes: string[]
+    integrity: { status: string }
+  } | null
+  decisionAuthority?: 'portfolio_decision_snapshot' | 'lookthrough_monitoring_only'
 }
 
 interface AllocationGapRow extends AllocationPlanBucket {
@@ -173,12 +227,16 @@ interface ParsedAsset {
 }
 
 const Positions: React.FC = () => {
+  const [sbAccount,setSbAccount]=useState<string|null>(null)
+  const [legacyView,setLegacyView]=useState(false)
+  const navigate = useNavigate()
   const { message } = AntApp.useApp()
   const [loading, setLoading] = useState(false)
   const [bins, setBins] = useState<PositionBin[]>([])
   const [totalValue, setTotalValue] = useState(0)
   const [positionTargets, setPositionTargets] = useState<Record<string, PositionTarget>>({})
   const [allocationPlan, setAllocationPlan] = useState<ApprovedAllocationPlan | null>(null)
+  const [allocationViewMode, setAllocationViewMode] = useState<'effective' | 'direct'>('effective')
   const [allocationPlanError, setAllocationPlanError] = useState<string | null>(null)
   const [confirmingPermanentStrategy, setConfirmingPermanentStrategy] = useState(false)
   const [savingTargetTag, setSavingTargetTag] = useState<string | null>(null)
@@ -200,13 +258,17 @@ const Positions: React.FC = () => {
   const [pendingFile, setPendingFile] = useState<File | null>(null)
   const [importing, setImporting] = useState(false)
 
-  const fetchPositionsByTag = useCallback(async () => {
-    setLoading(true)
+  const fetchPositionsByTag = useCallback(async (force = false) => {
+    const cached = readPageCache<BinsResponse>('positions.by-tag.default', 2 * 60_000)
+    if (cached) { setBins(cached.data.bins || []); setTotalValue(cached.data.totalValue || 0) }
+    if (cached?.fresh && !force) return
+    setLoading(!cached)
     try {
       const response = await axios.get(`/api/v1/positions/by-tag/${USER_ID}`)
       const data: BinsResponse = response.data
       setBins(data.bins || [])
       setTotalValue(data.totalValue || 0)
+      writePageCache('positions.by-tag.default', data)
     } catch (error) {
       console.error('Failed to fetch positions by tag:', error)
       message.error('获取仓位数据失败')
@@ -215,21 +277,29 @@ const Positions: React.FC = () => {
     }
   }, [])
 
-  const fetchPositionTargets = useCallback(async () => {
+  const fetchPositionTargets = useCallback(async (force = false) => {
+    const cached = readPageCache<Record<string, PositionTarget>>('positions.targets.default', 5 * 60_000)
+    if (cached) setPositionTargets(cached.data)
+    if (cached?.fresh && !force) return
     try {
       const response = await axios.get(`/api/v1/positions/targets/${USER_ID}`)
       setPositionTargets(response.data || {})
+      writePageCache('positions.targets.default', response.data || {})
     } catch (error) {
       console.error('Failed to fetch position targets:', error)
       message.error('获取目标仓位失败')
     }
   }, [])
 
-  const fetchAllocationPlan = useCallback(async () => {
+  const fetchAllocationPlan = useCallback(async (force = false) => {
+    const cached = readPageCache<ApprovedAllocationPlan | null>('positions.allocation.default', 5 * 60_000)
+    if (cached) setAllocationPlan(cached.data)
+    if (cached?.fresh && !force) return
     try {
       setAllocationPlanError(null)
       const response = await axios.get(`/api/v1/positions/allocation-plan/${USER_ID}`)
       setAllocationPlan(response.data || null)
+      writePageCache('positions.allocation.default', response.data || null)
     } catch (error) {
       console.error('Failed to fetch approved allocation plan:', error)
       setAllocationPlanError('支付宝目标方案读取失败，当前比例和目标比例暂时不能可靠对照。')
@@ -262,10 +332,11 @@ const Positions: React.FC = () => {
   }, [])
 
   useEffect(() => {
+    if(!legacyView||sbAccount)return
     fetchPositionsByTag()
     fetchPositionTargets()
     fetchAllocationPlan()
-  }, [fetchAllocationPlan, fetchPositionsByTag, fetchPositionTargets])
+  }, [fetchAllocationPlan, fetchPositionsByTag, fetchPositionTargets,legacyView,sbAccount])
 
   const allocationGapRows = useMemo<AllocationGapRow[]>(() => {
     if (!allocationPlan) return []
@@ -297,23 +368,45 @@ const Positions: React.FC = () => {
   const alipayAllocationSlices = useMemo<AlipayAllocationSlice[]>(() => {
     if (!alipayAccount) return []
     const binByTag = new Map(bins.map((bin) => [bin.tag, bin]))
+    const assetBySymbol = new Map(bins.flatMap((bin) => bin.assets).map((asset) => [asset.symbol, asset]))
     return [...alipayAccount.buckets]
       .sort((left, right) => ALIPAY_BUCKET_ORDER.indexOf(left.key) - ALIPAY_BUCKET_ORDER.indexOf(right.key))
       .map((bucket) => {
         const bin = binByTag.get(bucket.tag)
+        const effectiveAssets = (allocationPlan?.positionContributions || []).flatMap((contribution) => {
+          const value = Number(contribution.effectiveAmounts?.[bucket.key] || 0)
+          if (value <= 0) return []
+          const sourceAsset = assetBySymbol.get(contribution.symbol)
+          const factor = contribution.marketValue > 0 ? value / contribution.marketValue : 0
+          return [{
+            symbol: contribution.symbol,
+            name: contribution.name,
+            value,
+            proportion: bucket.currentValue > 0 ? value / bucket.currentValue * 100 : 0,
+            pnl: Number(sourceAsset?.pnl || 0) * 10_000 * factor,
+            pnlPercent: Number(sourceAsset?.pnlPercent || 0),
+            reportDate: contribution.reportDate || null,
+            rawFundCashPct: contribution.rawFundCashPct ?? null,
+          }]
+        })
+        const direct = allocationPlan?.directAllocation?.[bucket.key]
+        const currentValue = allocationViewMode === 'direct' && direct ? direct.amount : bucket.currentValue
+        const currentRatio = allocationViewMode === 'direct' && direct ? direct.ratioPct : bucket.currentRatio
         return {
           key: bucket.key,
           tag: bucket.tag,
           label: bucket.label,
           color: ALIPAY_BUCKET_COLORS[bucket.key] || '#475569',
-          currentValue: bucket.currentValue,
-          currentRatio: bucket.currentRatio,
+          currentValue,
+          currentRatio,
           targetValue: bucket.targetValue,
           targetRatio: bucket.targetRatio,
           deviationPctPoint: bucket.deviationPctPoint,
-          triggered: bucket.triggered,
-          triggerReason: bucket.triggerReason,
-          assets: (bin?.assets || []).map((asset) => ({
+          triggered: allocationViewMode === 'effective' ? bucket.triggered : false,
+          triggerReason: allocationViewMode === 'effective' ? bucket.triggerReason : '产品归类仅用于核对买了什么，不参与3个百分点调仓判断。',
+          lowerPct: allocationViewMode === 'effective' ? bucket.lowerPct : undefined,
+          upperPct: allocationViewMode === 'effective' ? bucket.upperPct : undefined,
+          assets: allocationViewMode === 'effective' ? effectiveAssets : (bin?.assets || []).map((asset) => ({
             symbol: asset.symbol,
             name: asset.name,
             value: asset.value * 10_000,
@@ -323,7 +416,7 @@ const Positions: React.FC = () => {
           })),
         }
       })
-  }, [alipayAccount, bins])
+  }, [allocationPlan, allocationViewMode, alipayAccount, bins])
   const alipayGroupedValue = useMemo(
     () => alipayAllocationSlices.reduce(
       (total, slice) => total + slice.assets.reduce((sum, asset) => sum + asset.value, 0),
@@ -425,7 +518,7 @@ const Positions: React.FC = () => {
       } else {
         message.warning({ content: '价格刷新仍在后台执行，可稍后查看结果', key: 'price-refresh' })
       }
-      await Promise.all([fetchPositionsByTag(), fetchAllocationPlan()])
+      await Promise.all([fetchPositionsByTag(true), fetchAllocationPlan(true)])
     } catch (error) {
       console.error('Refresh failed:', error)
       message.error('刷新失败')
@@ -472,7 +565,7 @@ const Positions: React.FC = () => {
       message.success(asset ? `已新增 ${asset.name || asset.symbol} 持仓` : '已新增持仓')
       setManualBuyVisible(false)
       manualBuyForm.resetFields()
-      await Promise.all([fetchPositionsByTag(), fetchAllocationPlan()])
+      await Promise.all([fetchPositionsByTag(true), fetchAllocationPlan(true)])
     } catch (error: any) {
       console.error('Manual buy failed:', error)
       message.error(error?.response?.data?.message || '新增持仓失败')
@@ -515,7 +608,7 @@ const Positions: React.FC = () => {
       setImportModalVisible(false)
       setPendingFile(null)
       setParsedPreview([])
-      await Promise.all([fetchPositionsByTag(), fetchAllocationPlan()]) // 刷新仓位与批准目标数据
+      await Promise.all([fetchPositionsByTag(true), fetchAllocationPlan(true)]) // 刷新仓位与批准目标数据
     } catch (error) {
       console.error('Import failed:', error)
       message.error('导入失败')
@@ -553,12 +646,37 @@ const Positions: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <h1 className="text-2xl font-bold text-white mb-6">仓位管理</h1>
+      <PageLoadNotice
+        active={loading&&!sbAccount}
+        title="正在准备仓位与策略分配"
+        description="系统正在读取真实账户、持仓估值和策略归属。你可以先浏览已缓存内容。"
+        onRetry={() => void Promise.all([fetchPositionsByTag(true), fetchPositionTargets(true), fetchAllocationPlan(true)])}
+      />
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-bold text-white mb-0">仓位管理</h1>
+        <Button
+          icon={<LineChartOutlined />}
+          data-testid="positions-actual-performance"
+          onClick={() => navigate('/actual-performance')}
+        >
+          实仓绩效
+        </Button>
+      </div>
+      <p className="mb-4 text-xs text-slate-400">
+        本页显示当前账本里的份额与归属；实仓成绩单读取同一批已确认账户事实，并按当时的策略归属分列。
+      </p>
 
-      <InvestmentWorkflowBar currentStep="position_strategy" userId={USER_ID} />
 
       <Card className="fams-card">
-        <PositionStrategyAssignmentPanel userId={USER_ID} />
+        <SbAccountWorkspace mode="assignment" onAccountScopeChange={setSbAccount} onLegacyViewChange={setLegacyView}/>
+        {legacyView&&!sbAccount&&<PositionStrategyAssignmentPanel userId={USER_ID} />}
+      </Card>
+
+      {legacyView&&!sbAccount&&<>
+
+      {/* FSI-1: A股行业龙头个股（C4影子）。只读前瞻影子，不提供任何下单能力。 */}
+      <Card className="fams-card" data-testid="c4-shadow-card-wrapper">
+        <C4ShadowStrategyPanel userId={USER_ID} />
       </Card>
 
       {/* 总览 */}
@@ -629,6 +747,43 @@ const Positions: React.FC = () => {
             </span>
           </div>
 
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-600 bg-slate-900/60 p-3">
+            <div>
+              <div className="font-semibold text-white">仓位计算口径</div>
+              <div className="mt-1 text-xs text-slate-300">
+                默认经济暴露穿透；产品归类只用于核对，不能触发调仓。
+              </div>
+            </div>
+            <Segmented
+              value={allocationViewMode}
+              onChange={(value) => setAllocationViewMode(value as 'effective' | 'direct')}
+              options={[{ label: '经济暴露（决策）', value: 'effective' }, { label: '产品归类（核对）', value: 'direct' }]}
+            />
+          </div>
+
+          <Alert
+            className="mb-4"
+            type={allocationPlan.dataQuality?.status === 'ready' ? 'success' : 'error'}
+            showIcon
+            message={allocationPlan.dataQuality?.status === 'ready' ? '穿透计算已就绪' : '穿透计算被阻断'}
+            description={allocationPlan.dataQuality?.status === 'ready'
+              ? `本次调仓仅使用 effectiveExposure；证据快照 ${allocationPlan.portfolioExposureSnapshotId || '未记录'}。`
+              : `阻断项：${allocationPlan.dataQuality?.blockers.join('、') || '穿透数据缺失'}。系统不会回退到产品标签归桶。`}
+          />
+
+          <Alert
+            className="mb-4"
+            type={allocationPlan.decisionSnapshot?.integrity.status === 'verified'
+              && allocationPlan.activeMigrationPlan?.dynamicValidity?.status === 'ready_for_manual_review' ? 'success' : 'warning'}
+            showIcon
+            message={allocationPlan.decisionAuthority === 'portfolio_decision_snapshot'
+              ? `当前阶段决策已绑定不可变快照 · ${allocationPlan.activeMigrationPlan?.plan?.implementationTarget?.stageName || '当前阶段'}`
+              : '当前仅可查看穿透监控，尚无可复核的阶段决策快照'}
+            description={allocationPlan.decisionSnapshot
+              ? `计划 v${allocationPlan.activeMigrationPlan?.version || '-'} / ${String(allocationPlan.activeMigrationPlan?.planHash || '').slice(0, 12)}…；决策快照 ${allocationPlan.decisionSnapshot.id.slice(0, 12)}…；就绪等级 ${allocationPlan.decisionSnapshot.readinessStatus}；完整性 ${allocationPlan.decisionSnapshot.integrity.status}。该快照不会创建订单。`
+              : `请在“3.1策略运行－投资组合策略”重新运行当前组合建议。${(allocationPlan.activeMigrationPlan?.dynamicValidity?.reasons || []).join('；')}`}
+          />
+
           <Alert
             className="mb-4"
             type={allocationPlan.strategyTransition.confirmationRequired ? 'warning' : 'info'}
@@ -667,6 +822,7 @@ const Positions: React.FC = () => {
             <AlipayAllocationDonut
               slices={alipayAllocationSlices}
               totalValue={alipayAccount.currentValue}
+              modeLabel={allocationViewMode === 'effective' ? '经济暴露（调仓依据）' : '产品归类（仅核对）'}
               onAssetClick={handleAssetClick}
             />
           ) : (
@@ -900,6 +1056,7 @@ const Positions: React.FC = () => {
         <ReliabilityWarnings warnings={refreshFailures.map((item) => item.error || '').filter(Boolean)} className="mb-4 flex flex-wrap gap-2" />
         <RefreshFailureTable items={refreshFailures} />
       </Modal>
+      </>}
     </div>
   )
 }

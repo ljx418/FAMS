@@ -1,5 +1,7 @@
 import { prisma } from '../../db/prisma.js'
 import { ensureUser } from '../../utils/user.js'
+import { fundExposureSnapshotService } from './fundExposureSnapshotService.js'
+import { calculatePortfolioExposure, type ExposureBucketKey } from './portfolioExposureCalculator.js'
 import {
   ALIPAY_ALLOCATION_STRATEGY,
   ALIPAY_PERMANENT_PORTFOLIO_STRATEGY,
@@ -28,6 +30,10 @@ export type AllocationBucketStatus = {
   deviationPctPoint: number
   triggered: boolean
   triggerReason: string
+  lowerPct?: number
+  upperPct?: number
+  lowerAmount?: number
+  upperAmount?: number
 }
 
 const roundMoney = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100
@@ -155,7 +161,7 @@ export function buildAllocationPlanFromPositions(
     ...bucket,
     triggered: false,
     triggerReason: strategyResolution.confirmationRequired
-      ? '高防御策略已到期；确认切换永久组合前停止生成新的再平衡草案。'
+      ? '当前目标策略已到期；确认后续策略前停止生成新的再平衡草案。'
       : '当前策略尚未生效，不生成新的再平衡草案。',
   })
   const brokerBuckets = buildStatuses(brokerTotal, brokerDefinitions, currentByTag, null)
@@ -173,6 +179,8 @@ export function buildAllocationPlanFromPositions(
   const capturedAt = metadata.capturedAt || new Date().toISOString()
   return {
     schemaVersion: 'fams.approved-allocation-plan.v3',
+    calculationMode: 'product_bucket_legacy' as const,
+    rebalanceDecisionBasis: 'directAllocation' as const,
     name: `${alipayStrategy.name}＋同花顺核心/波动/现金`,
     status: strategyResolution.confirmationRequired ? 'confirmation_required' as const : 'approved' as const,
     approvedAt,
@@ -192,10 +200,12 @@ export function buildAllocationPlanFromPositions(
       nextStrategy: strategyResolution.nextStrategy,
       transitionAfter: ALIPAY_ALLOCATION_STRATEGY.effectiveUntil,
       userMessage: strategyResolution.confirmationRequired
-        ? '高防御策略已到期。确认后才会启用永久组合25/25/25/25；确认不是下单授权。'
+        ? '当前目标策略已到期。确认后续策略后才会恢复草案；确认不是下单授权。'
         : strategyResolution.status === 'permanent_active'
           ? '永久组合研究模板已由用户一次确认启用。'
-          : `当前使用高防御策略，有效至 ${ALIPAY_ALLOCATION_STRATEGY.effectiveUntil}。`,
+          : ALIPAY_ALLOCATION_STRATEGY.effectiveUntil
+            ? `当前使用${ALIPAY_ALLOCATION_STRATEGY.name}，有效至 ${ALIPAY_ALLOCATION_STRATEGY.effectiveUntil}。`
+            : `当前使用${ALIPAY_ALLOCATION_STRATEGY.name}，持续有效，账户外现金不计入调仓基数。`,
     },
     rebalancePolicy: {
       accountId: 'alipay',
@@ -266,22 +276,197 @@ export function buildAllocationPlanFromPositions(
 }
 
 class AllocationPolicyService {
+  private async getConfirmedAccountTotal(userId: string) {
+    const capture = await prisma.screenshotCapture.findFirst({
+      where: {
+        userId,
+        documentType: 'fund_portfolio',
+        status: { in: ['confirmed', 'partially_confirmed'] },
+      },
+      include: { rows: { orderBy: { rowIndex: 'asc' } } },
+      orderBy: [{ confirmedAt: 'desc' }, { createdAt: 'desc' }],
+    })
+    if (!capture) return { total: null, evidenceRef: null, reconciliation: null }
+    const rows = capture.rows.filter((row) => row.status === 'confirmed')
+    const parse = (value: string) => {
+      try { return JSON.parse(value || '{}') as Record<string, any> } catch { return {} }
+    }
+    const account = rows.find((row) => row.rowType === 'account_summary')
+    const fields = parse(account?.fieldsJson || '{}')
+    const statedTotal = Number(fields.totalAssets)
+    const availableCash = Number(fields.availableCash)
+    const holdingTotal = rows.filter((row) => row.rowType === 'holding').reduce((sum, row) => sum + (Number(parse(row.fieldsJson).marketValue) || 0), 0)
+    const calculatedTotal = roundMoney(holdingTotal + (Number.isFinite(availableCash) ? availableCash : 0))
+    const variance = Number.isFinite(statedTotal) ? roundMoney(statedTotal - calculatedTotal) : null
+    const exact = variance !== null && Math.abs(variance) <= 0.01
+    return {
+      total: exact ? roundMoney(statedTotal) : null,
+      evidenceRef: `screenshot-capture:${capture.id}`,
+      reconciliation: {
+        status: exact ? 'exact' : 'failed',
+        captureId: capture.id,
+        accountHeadlineValue: Number.isFinite(statedTotal) ? roundMoney(statedTotal) : null,
+        positionRowsValue: calculatedTotal,
+        variance,
+        tolerance: 0.01,
+        note: exact ? '已确认截图的账户总额、持仓行与可用现金精确对账。' : '已确认截图未通过账户总额对账，穿透金额草案被阻断。',
+      },
+    }
+  }
+
+  private buildLookthroughPlan(params: {
+    legacyPlan: ReturnType<typeof buildAllocationPlanFromPositions>
+    exposure: ReturnType<typeof calculatePortfolioExposure>
+    portfolioExposureSnapshotId: string
+    positions: AllocationPositionInput[]
+  }) {
+    const { legacyPlan, exposure } = params
+    const strategy = legacyPlan.strategyContract
+    const definitions = buildAlipayDefinitions(strategy as AlipayStrategyContract)
+    const targets = allocateTargets(exposure.accountTotal, definitions.map((item) => item.targetRatio))
+    const effective = exposure.effectiveExposure
+    const alipayBuckets = definitions.map((definition, index): AllocationBucketStatus => {
+      const row = effective[definition.key as ExposureBucketKey]
+      const targetRatio = definition.targetRatio
+      const targetValue = targets[index]
+      const deviation = row.ratioPct - targetRatio
+      const intervalAbove = row.lowerPct > targetRatio + 3
+      const intervalBelow = row.upperPct < targetRatio - 3
+      const triggered = exposure.dataQuality.status === 'ready'
+        && legacyPlan.strategyTransition.manualDraftAllowed
+        && (intervalAbove || intervalBelow)
+      const pointBeyond = Math.abs(deviation) > 3
+      return {
+        ...definition,
+        targetValue,
+        currentValue: row.amount,
+        currentRatio: row.ratioPct,
+        gapValue: roundMoney(targetValue - row.amount),
+        deviationPctPoint: roundRatio(deviation),
+        triggered,
+        triggerReason: exposure.dataQuality.status !== 'ready'
+          ? `穿透数据未就绪：${exposure.dataQuality.blockers.join('、')}`
+          : triggered
+            ? `穿透区间 ${row.lowerPct.toFixed(2)}%～${row.upperPct.toFixed(2)}% 整体越过目标±3个百分点。`
+            : pointBeyond
+              ? `点估计偏离超过3个百分点，但穿透区间 ${row.lowerPct.toFixed(2)}%～${row.upperPct.toFixed(2)}% 跨越门槛，仅复核、不生成金额。`
+              : `穿透区间 ${row.lowerPct.toFixed(2)}%～${row.upperPct.toFixed(2)}% 未整体越过目标±3个百分点。`,
+        lowerPct: row.lowerPct,
+        upperPct: row.upperPct,
+        lowerAmount: row.lowerAmount,
+        upperAmount: row.upperAmount,
+      } as AllocationBucketStatus
+    })
+    const broker = legacyPlan.accounts.find((account) => account.id === 'tonghuashun')!
+    const byKey = new Map(alipayBuckets.map((bucket) => [bucket.key, bucket]))
+    const rebalanceRequired = exposure.dataQuality.status === 'ready' && alipayBuckets.some((bucket) => bucket.triggered)
+    const currentBySymbol = new Map<string, number>()
+    for (const position of params.positions) currentBySymbol.set(position.asset.symbol, (currentBySymbol.get(position.asset.symbol) || 0) + Number(position.marketValue || 0))
+    let remainingEquityExit = Math.max(0, -(byKey.get('equity')?.gapValue || 0))
+    const equityExits = rebalanceRequired ? ['013597', '021634'].flatMap((symbol) => {
+      const held = currentBySymbol.get(symbol) || 0
+      const amount = roundMoney(Math.min(held, remainingEquityExit))
+      remainingEquityExit = roundMoney(Math.max(0, remainingEquityExit - amount))
+      return amount > 0 ? [{ symbol, amount, reason: symbol === '013597' ? '退出行业集中基金' : '退出港股QDII' }] : []
+    }) : []
+    const equityIncrease = rebalanceRequired ? Math.max(0, byKey.get('equity')?.gapValue || 0) : 0
+    const equityBuys = equityIncrease > 0 ? ['007467', '022430'].map((symbol) => ({
+      symbol,
+      amount: roundMoney(equityIncrease / 2),
+      finalTargetValue: roundMoney((currentBySymbol.get(symbol) || 0) + equityIncrease / 2),
+    })) : []
+    return {
+      ...legacyPlan,
+      schemaVersion: 'fams.alipay-allocation-plan.v4',
+      calculationMode: exposure.calculationMode,
+      rebalanceDecisionBasis: exposure.rebalanceDecisionBasis,
+      generatedAt: new Date().toISOString(),
+      capturedAt: exposure.asOf,
+      totalAssetValue: roundMoney(exposure.accountTotal + broker.currentValue),
+      portfolioExposureSnapshotId: params.portfolioExposureSnapshotId,
+      exposureInputHash: exposure.inputHash,
+      directAllocation: exposure.directAllocation,
+      effectiveExposure: exposure.effectiveExposure,
+      positionContributions: exposure.positionContributions,
+      fundExposureInputs: exposure.fundExposureInputs,
+      dataQuality: exposure.dataQuality,
+      exposurePolicy: exposure.exposurePolicy,
+      accounts: [{
+        ...legacyPlan.accounts.find((account) => account.id === 'alipay')!,
+        currentValue: exposure.accountTotal,
+        description: '经济暴露穿透口径；只有不确定区间整体越过目标±3个百分点时才生成复核草案。',
+        buckets: alipayBuckets,
+      }, broker],
+      strategyActions: {
+        ...legacyPlan.strategyActions,
+        rebalanceRequired,
+        triggeredBuckets: alipayBuckets.filter((bucket) => bucket.triggered).map((bucket) => bucket.key),
+        bondReductionTarget: rebalanceRequired ? roundMoney(Math.max(0, -(byKey.get('bond')?.gapValue || 0))) : 0,
+        goldIncreaseTarget: rebalanceRequired ? roundMoney(Math.max(0, byKey.get('gold')?.gapValue || 0)) : 0,
+        equityNetIncreaseTarget: rebalanceRequired ? roundMoney(equityIncrease) : 0,
+        cashIncreaseTarget: rebalanceRequired ? roundMoney(Math.max(0, byKey.get('cash')?.gapValue || 0)) : 0,
+        equityExits,
+        equityBuys,
+      },
+      classification: {
+        status: exposure.dataQuality.status === 'ready' ? 'complete' as const : 'blocked' as const,
+        unknownAlipaySymbols: exposure.dataQuality.blockers.filter((item) => item.startsWith('fund_exposure_')).map((item) => item.split(':')[1]).filter(Boolean),
+      },
+    }
+  }
+
   async getCurrentPlan(userId: string, asOf = new Date()) {
     const user = await ensureUser(prisma, userId)
-    const positions = await prisma.position.findMany({
-      where: { userId, status: 'open' },
-      include: { asset: true },
-    })
+    const [positions, accountTotal] = await Promise.all([
+      prisma.position.findMany({ where: { userId, status: 'open' }, include: { asset: true } }),
+      this.getConfirmedAccountTotal(userId),
+    ])
     let settings: Record<string, any> = {}
     try { settings = JSON.parse(user.settings || '{}') } catch { settings = {} }
     const stored = settings.approvedAllocationPlan as Record<string, any> | undefined
-    return buildAllocationPlanFromPositions(positions, {
-      approvedAt: stored?.schemaVersion === 'fams.approved-allocation-plan.v2' || stored?.schemaVersion === 'fams.approved-allocation-plan.v3' ? stored.approvedAt : undefined,
-      capturedAt: stored?.schemaVersion === 'fams.approved-allocation-plan.v2' || stored?.schemaVersion === 'fams.approved-allocation-plan.v3' ? stored.capturedAt : undefined,
+    const legacyPlan = buildAllocationPlanFromPositions(positions, {
+      approvedAt: ['fams.approved-allocation-plan.v2', 'fams.approved-allocation-plan.v3', 'fams.alipay-allocation-plan.v4'].includes(String(stored?.schemaVersion || '')) ? stored?.approvedAt : undefined,
+      capturedAt: ['fams.approved-allocation-plan.v2', 'fams.approved-allocation-plan.v3', 'fams.alipay-allocation-plan.v4'].includes(String(stored?.schemaVersion || '')) ? stored?.capturedAt : undefined,
       previousPlan: stored || null,
       settings,
       asOf,
     })
+    const exposurePositions = await fundExposureSnapshotService.preparePositionInputs(positions, asOf)
+    const exposure = calculatePortfolioExposure({
+      userId,
+      positions: exposurePositions,
+      accountTotal: accountTotal.total,
+      asOf,
+      accountTotalEvidenceRef: accountTotal.evidenceRef,
+    })
+    const snapshot = await prisma.portfolioExposureSnapshot.upsert({
+      where: { userId_inputHash: { userId, inputHash: exposure.inputHash } },
+      create: {
+        userId,
+        positionSnapshotRef: accountTotal.evidenceRef,
+        accountTotal: exposure.accountTotal,
+        positionMarketValueTotal: exposure.positionMarketValueTotal,
+        unreconciledAccountValue: exposure.unreconciledAccountValue,
+        calculationMode: exposure.calculationMode,
+        policyVersion: exposure.exposurePolicy.version,
+        policyHash: exposure.exposurePolicy.hash,
+        asOf,
+        directAllocationJson: JSON.stringify(exposure.directAllocation),
+        effectiveExposureJson: JSON.stringify(exposure.effectiveExposure),
+        positionContributionsJson: JSON.stringify(exposure.positionContributions),
+        fundExposureInputsJson: JSON.stringify(exposure.fundExposureInputs),
+        dataQualityJson: JSON.stringify(exposure.dataQuality),
+        blockerCodesJson: JSON.stringify(exposure.dataQuality.blockers),
+        warningCodesJson: JSON.stringify(exposure.dataQuality.warnings),
+        inputHash: exposure.inputHash,
+        schemaVersion: exposure.schemaVersion,
+      },
+      update: {},
+    })
+    return {
+      ...this.buildLookthroughPlan({ legacyPlan, exposure, portfolioExposureSnapshotId: snapshot.id, positions }),
+      sourceReconciliation: accountTotal.reconciliation,
+    }
   }
 
   async confirmPermanentPortfolioStrategy(input: {
@@ -302,7 +487,9 @@ class AllocationPolicyService {
     const resolution = resolveAlipayAllocationStrategy(settings, asOf)
     if (resolution.status === 'permanent_active') return this.getCurrentPlan(input.userId, asOf)
     if (!resolution.confirmationRequired) {
-      const error = new Error(`高防御策略在 ${ALIPAY_ALLOCATION_STRATEGY.effectiveUntil} 前仍有效，不能提前切换`) as Error & { statusCode?: number }
+      const error = new Error(ALIPAY_ALLOCATION_STRATEGY.effectiveUntil
+        ? `当前目标策略在 ${ALIPAY_ALLOCATION_STRATEGY.effectiveUntil} 前仍有效，不能提前切换`
+        : '当前10/30/30/30目标策略持续有效，未经新的明确确认不切换策略') as Error & { statusCode?: number }
       error.statusCode = 409
       throw error
     }
@@ -326,20 +513,13 @@ class AllocationPolicyService {
     let settings: Record<string, any> = {}
     try { settings = JSON.parse(user.settings || '{}') } catch { settings = {} }
     const previousPlan = settings.approvedAllocationPlan || null
-    const positions = await prisma.position.findMany({ where: { userId, status: 'open' }, include: { asset: true } })
-    const plan = buildAllocationPlanFromPositions(positions, {
-      approvedAt: new Date().toISOString(),
-      capturedAt: capturedAt.toISOString(),
-      previousPlan,
-      settings,
-      asOf: capturedAt,
-    })
+    const plan = await this.getCurrentPlan(userId, capturedAt)
     if (!plan.strategyTransition.manualDraftAllowed) {
       const error = new Error(plan.strategyTransition.userMessage) as Error & { statusCode?: number }
       error.statusCode = 409
       throw error
     }
-    if (plan.classification.status !== 'complete') throw new Error(`Alipay allocation classification incomplete: ${plan.classification.unknownAlipaySymbols.join(',')}`)
+    if (plan.classification.status !== 'complete') throw new Error(`Alipay exposure lookthrough incomplete: ${plan.dataQuality.blockers.join(',')}`)
     const positionTargets = Object.fromEntries(plan.accounts.flatMap((account) => account.buckets).map((bucket) => [
       bucket.tag,
       { targetValue: bucket.targetValue / 10_000, setAt: plan.approvedAt, source: plan.strategyContract.id },

@@ -42,7 +42,8 @@ import {
   deleteRotationResearchStudy,
   getRotationResearchStudies,
   getRotationResearchTimeline,
-  refreshRotationResearchTimeline,
+  getOperation,
+  startRotationResearchRefresh,
   updateRotationResearchStudy,
   type RotationMarket,
   type RotationResearchAssociation,
@@ -254,6 +255,8 @@ export function RelativeRotationResearchWorkbench({ reducedMotion }: { reducedMo
   const [loadedTimelineFingerprint, setLoadedTimelineFingerprint] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
+  const [refreshProgress, setRefreshProgress] = useState<{ percent: number; message: string; operationId?: string } | null>(null)
+  const [refreshSummary, setRefreshSummary] = useState<{ completed: number; requested: number; stale: Array<{ name: string; asOf: string | null }> } | null>(null)
   const [saving, setSaving] = useState(false)
   const [newCode, setNewCode] = useState('')
   const [newName, setNewName] = useState('')
@@ -313,11 +316,31 @@ export function RelativeRotationResearchWorkbench({ reducedMotion }: { reducedMo
     try {
       const input = { study: toStudyInput(nextDraft) }
       if (refresh) {
-        const response = await refreshRotationResearchTimeline(input)
+        const started = await startRotationResearchRefresh(input)
+        const operationId = String(started.operationId || started.id || '')
+        if (!operationId) throw new Error('刷新任务未返回 operationId')
+        setRefreshProgress({ percent: Math.max(5, Number(started.progressPct || 5)), message: started.progressMessage || '刷新任务已创建', operationId })
+        let terminal = started
+        for (let attempt = 0; attempt < 240; attempt += 1) {
+          terminal = await getOperation(operationId)
+          if (requestId !== timelineRequestRef.current) return
+          setRefreshProgress({ percent: Math.max(5, Number(terminal.progressPct || 5)), message: terminal.progressMessage || '正在补齐研究行情', operationId })
+          if (['completed', 'succeeded', 'partial', 'failed', 'cancelled', 'blocked'].includes(terminal.status)) break
+          await new Promise((resolve) => window.setTimeout(resolve, 800))
+        }
+        if (!['completed', 'succeeded', 'partial'].includes(terminal.status)) {
+          const detail = (terminal.error as { message?: string } | undefined)?.message
+          throw new Error(detail || `刷新任务状态：${terminal.status}`)
+        }
+        const response = await getRotationResearchTimeline(input)
         if (requestId !== timelineRequestRef.current) return
-        setTimeline(response.timeline)
+        setTimeline(response)
         setLoadedTimelineFingerprint(requestFingerprint)
-        message.success(`研究行情已更新：${response.completedTargets}/${response.requestedTargets} 个标的可用`)
+        const result = terminal.result as { completedTargets?: number; requestedTargets?: number } | undefined
+        const stale = response.items.filter((item) => item.freshness === 'stale' || item.freshness === 'unknown').map((item) => ({ name: item.name, asOf: item.assetAsOfDate }))
+        setRefreshSummary({ completed: Number(result?.completedTargets ?? response.items.length - stale.length), requested: Number(result?.requestedTargets ?? response.items.length), stale })
+        setRefreshProgress({ percent: 100, message: '行情补齐完成，轮动图已重算', operationId })
+        message.success(`研究行情已更新，图表截止 ${response.dates[response.dates.length - 1] || response.generatedAt.slice(0, 10)}`)
       } else {
         const response = await getRotationResearchTimeline(input)
         if (requestId !== timelineRequestRef.current) return
@@ -499,7 +522,7 @@ export function RelativeRotationResearchWorkbench({ reducedMotion }: { reducedMo
   }
 
   return (
-    <section className="space-y-4" aria-label="RRG 专题研究工作台">
+    <section className="flex flex-col gap-4" aria-label="RRG 专题研究工作台">
       <Card
         title={<Space><StarOutlined className="text-blue-600" /><span>专题研究工作台</span></Space>}
         extra={(
@@ -521,6 +544,21 @@ export function RelativeRotationResearchWorkbench({ reducedMotion }: { reducedMo
           </Space>
         )}
       >
+        {refreshProgress ? (
+          <div className="mb-4 rounded-md border border-blue-200 bg-blue-50 px-4 py-3" data-testid="rrg-refresh-progress">
+            <div className="flex items-center justify-between gap-3 text-sm"><strong>{refreshProgress.message}</strong><span>{Math.round(refreshProgress.percent)}%</span></div>
+            <Progress className="mb-0 mt-2" percent={Math.round(refreshProgress.percent)} status={refreshing ? 'active' : refreshProgress.percent >= 100 ? 'success' : 'normal'} showInfo={false} />
+          </div>
+        ) : null}
+        {refreshSummary ? (
+          <Alert
+            className="mb-4"
+            type={refreshSummary.stale.length > 0 ? 'warning' : 'success'}
+            showIcon
+            message={`本次完成 ${refreshSummary.completed}/${refreshSummary.requested} 项行情刷新`}
+            description={refreshSummary.stale.length > 0 ? `仍需复核：${refreshSummary.stale.map((item) => `${item.name}（${item.asOf || '无日期'}）`).join('、')}` : '全部标的已与共同基准重新对齐，轮动图使用刷新后的尾端数据。'}
+          />
+        ) : null}
         <div className="grid gap-3 lg:grid-cols-[minmax(240px,1fr)_220px_180px_auto] lg:items-end">
           <label className="block text-xs font-medium text-slate-600">
             研究模板 / 已保存研究
@@ -891,6 +929,8 @@ export function RelativeRotationResearchWorkbench({ reducedMotion }: { reducedMo
       </Card>
 
       <Card
+        className="order-first"
+        data-testid="rrg-range-chart-card"
         title="指定区间相对轮动"
         extra={<span className="text-xs text-slate-500">横轴：相对趋势；纵轴：相对动量；100 为分界</span>}
         styles={{ body: { padding: 0 } }}

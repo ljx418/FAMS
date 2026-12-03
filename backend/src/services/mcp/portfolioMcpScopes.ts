@@ -3,6 +3,8 @@ export const PORTFOLIO_MCP_SCOPES = [
   'review:run',
   'capture:write',
   'plan:write',
+  'platform:read',
+  'platform:write',
 ] as const
 
 export type PortfolioMcpScope = typeof PORTFOLIO_MCP_SCOPES[number]

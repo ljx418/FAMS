@@ -92,7 +92,10 @@ class TransactionService {
    * 使用事务确保数据一致性
    */
   async createTransaction(params: CreateTransactionParams, transactionClient?: Prisma.TransactionClient) {
-    await ensureUser(prisma, params.userId)
+    // Reuse the caller's transaction when present. Opening a second Prisma
+    // client query here deadlocks SQLite while screenshot confirmation holds
+    // an interactive write transaction.
+    await ensureUser(transactionClient || prisma, params.userId)
 
     const amount = params.quantity * params.price
     const fee = params.fee || 0

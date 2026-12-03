@@ -3,6 +3,26 @@ import { operationService } from '../services/operation/operationService.js'
 import { positionService } from '../services/position/positionService.js'
 import { volatilitySleeveService } from '../services/volatility-sleeve/volatilitySleeveService.js'
 
+const POSITION_READ_CACHE_TTL_MS = 2 * 60_000
+const positionReadCache = new Map<string, { expiresAt: number; value: Promise<unknown> }>()
+
+const cachedPositionRead = async <T>(key: string, loader: () => Promise<T>): Promise<T> => {
+  const existing = positionReadCache.get(key)
+  if (existing && existing.expiresAt > Date.now()) return existing.value as Promise<T>
+  const value = loader().catch((error) => {
+    positionReadCache.delete(key)
+    throw error
+  })
+  positionReadCache.set(key, { expiresAt: Date.now() + POSITION_READ_CACHE_TTL_MS, value })
+  return value
+}
+
+const invalidatePositionReads = (userId?: string) => {
+  for (const key of positionReadCache.keys()) {
+    if (!userId || key.endsWith(`:${userId}`)) positionReadCache.delete(key)
+  }
+}
+
 const numericPositionFields = {
   quantity: { type: 'number', minimum: 0 },
   avgCost: { type: 'number', minimum: 0 },
@@ -87,22 +107,26 @@ export async function positionRoutes(app: FastifyInstance) {
 
   app.post('/manual-buy', { schema: manualBuyPositionSchema }, async (request) => {
     const { userId, ...data } = request.body as any
-    return positionService.createManualBuyPosition(userId, data)
+    const result = await positionService.createManualBuyPosition(userId, data)
+    invalidatePositionReads(userId)
+    return result
   })
 
   app.get('/allocation-plan/:userId', async (request) => {
     const { userId } = request.params as { userId: string }
-    return positionService.getApprovedAllocationPlan(userId)
+    return cachedPositionRead(`allocation:${userId}`, () => positionService.getApprovedAllocationPlan(userId))
   })
 
   app.post('/allocation-policy/:userId/confirm-permanent', async (request, reply) => {
     const { userId } = request.params as { userId: string }
     const body = request.body as Record<string, unknown>
     try {
-      return await positionService.confirmPermanentAllocationStrategy(userId, {
+      const result = await positionService.confirmPermanentAllocationStrategy(userId, {
         confirmed: body.confirmed === true,
         confirmedBy: typeof body.confirmedBy === 'string' ? body.confirmedBy : '',
       })
+      invalidatePositionReads(userId)
+      return result
     } catch (error) {
       const statusCode = Number((error as Error & { statusCode?: number }).statusCode || 500)
       return reply.code(statusCode).send({
@@ -170,26 +194,34 @@ export async function positionRoutes(app: FastifyInstance) {
   // 创建仓位
   app.post('/', { schema: createPositionSchema }, async (request) => {
     const { userId, assetId, quantity, avgCost, tags, labels, stopLoss, takeProfit } = request.body as any
-    return positionService.createPosition(userId, { assetId, quantity, avgCost, tags, labels, stopLoss, takeProfit })
+    const result = await positionService.createPosition(userId, { assetId, quantity, avgCost, tags, labels, stopLoss, takeProfit })
+    invalidatePositionReads(userId)
+    return result
   })
 
   // 更新仓位
   app.put('/:id', { schema: updatePositionSchema }, async (request) => {
     const { id } = request.params as any
     const data = request.body as any
-    return positionService.updatePosition(id, data)
+    const result = await positionService.updatePosition(id, data)
+    invalidatePositionReads()
+    return result
   })
 
   app.patch('/:id', { schema: updatePositionSchema }, async (request) => {
     const { id } = request.params as any
     const data = request.body as any
-    return positionService.updatePosition(id, data)
+    const result = await positionService.updatePosition(id, data)
+    invalidatePositionReads()
+    return result
   })
 
   // 删除单个仓位
   app.delete('/:id', async (request) => {
     const { id } = request.params as any
-    return positionService.deletePosition(id)
+    const result = await positionService.deletePosition(id)
+    invalidatePositionReads()
+    return result
   })
 
   // 清空所有仓位
@@ -198,7 +230,9 @@ export async function positionRoutes(app: FastifyInstance) {
     if (!userId) {
       throw new Error('userId is required')
     }
-    return positionService.clearAllPositions(userId)
+    const result = await positionService.clearAllPositions(userId)
+    invalidatePositionReads(userId)
+    return result
   })
 
   // 批量保存仓位
@@ -207,7 +241,9 @@ export async function positionRoutes(app: FastifyInstance) {
     if (!userId || !positions) {
       throw new Error('userId and positions are required')
     }
-    return positionService.batchSavePositions(userId, positions)
+    const result = await positionService.batchSavePositions(userId, positions)
+    invalidatePositionReads(userId)
+    return result
   })
 
   // 同步仓位：统一进入异步 Operation，避免绕过任务中心
@@ -222,7 +258,9 @@ export async function positionRoutes(app: FastifyInstance) {
   // 平仓
   app.post('/:id/close', async (request) => {
     const { id } = request.params as any
-    return positionService.closePosition(id)
+    const result = await positionService.closePosition(id)
+    invalidatePositionReads()
+    return result
   })
 
   // 刷新价格
@@ -236,13 +274,15 @@ export async function positionRoutes(app: FastifyInstance) {
 
   app.get('/targets/:userId', async (request) => {
     const { userId } = request.params as any
-    return positionService.getPositionTargets(userId)
+    return cachedPositionRead(`targets:${userId}`, () => positionService.getPositionTargets(userId))
   })
 
   app.put('/targets/:userId/:tag', async (request) => {
     const { userId, tag } = request.params as any
     const { targetValue } = request.body as any
-    return positionService.updatePositionTarget(userId, decodeURIComponent(tag), Number(targetValue))
+    const result = await positionService.updatePositionTarget(userId, decodeURIComponent(tag), Number(targetValue))
+    invalidatePositionReads(userId)
+    return result
   })
 
   // 计算止损止盈
@@ -254,6 +294,6 @@ export async function positionRoutes(app: FastifyInstance) {
   // 按标签分组获取仓位（粮仓可视化）
   app.get('/by-tag/:userId', async (request) => {
     const { userId } = request.params as any
-    return positionService.getPositionsByTag(userId)
+    return cachedPositionRead(`by-tag:${userId}`, () => positionService.getPositionsByTag(userId))
   })
 }

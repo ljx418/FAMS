@@ -1,0 +1,12 @@
+{
+  "schemaVersion": "dividend_low_vol_stock_v3.protocol_bundle.v2",
+  "protocolVersion": "dividend_low_vol_stock_v3.protocol.v2",
+  "baseProtocolPath": "backend/src/research/dividend-low-vol-stock-v3/protocol/protocol.v1.json",
+  "formulaAddendumPath": "backend/src/research/dividend-low-vol-stock-v3/protocol/protocol.v2.formulas.json",
+  "compositionAlgorithm": "sha256(canonicalJson({schemaVersion,protocolVersion,baseProtocolHash,formulaAddendumHash}))",
+  "hashPolicy": "canonicalJson recursively sorts object keys and preserves array order; UTF-8; no trailing newline enters canonical hashes",
+  "baseProtocolHash": "dae923d2d33119a8f8919c08a38a81c352d8d4746acca3cadeb8d35ab8552821",
+  "formulaAddendumHash": "b259ddb7611dd50ce054ea1fc0a3fd6936cf99955070eb3554cf4e94e94db065",
+  "protocolHash": "7875b888b226e5ec837fda92544c08de07569f9ae5038f2cd0e258bab2f53c8d",
+  "implementationRule": "the production verifier must recompute all three hashes and reject any mismatch"
+}

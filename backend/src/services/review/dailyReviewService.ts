@@ -1,15 +1,21 @@
 import { createHash } from 'node:crypto'
+import { Worker } from 'node:worker_threads'
 import { prisma } from '../../db/prisma.js'
 import { ensureUser } from '../../utils/user.js'
 import { assetTrendService, type AssetTrendSnapshot } from '../market-data/assetTrendService.js'
+import { holdingsHistoryPreheatService } from '../market-data/holdingsHistoryPreheatService.js'
 import { positionAdviceService, type PositionAdviceResult } from '../position/positionAdviceService.js'
 import { gridStrategyService, type DowntrendDefensiveConfig, type GridStrategyConfig } from '../strategy/gridStrategyService.js'
 import { downtrendReanchorService } from '../strategy/downtrendReanchorService.js'
+import { automaticReanchorDecision, AUTOMATIC_REANCHOR_POLICY } from '../strategy/automaticReanchorPolicy.js'
 import { valueAssessmentService, type ValueAssessmentFactSet } from '../valuation/valueAssessmentService.js'
 import { dailyReviewSynthesisService } from './dailyReviewSynthesisService.js'
 import { brokerReviewReconciliationService, type BrokerReviewReconciliationInput } from './brokerReviewReconciliationService.js'
 import { portfolioRelativeRotationService } from '../relative-rotation/portfolioRelativeRotationService.js'
 import { compileVolatilityPortfolioBudget, finalizeVolatilityDraftSafety } from './volatilityDraftSafetyService.js'
+import { withHttpAbortSignal } from '../../utils/httpJson.js'
+import { isAlipayPosition } from '../allocation/allocationPolicyService.js'
+import { projectReviewReportForPublic, projectTradePrecisionForPublic } from '../allocation/portfolioPublicProjection.js'
 
 export type DailyReviewSession = 'open' | 'pre_close' | 'manual'
 
@@ -41,6 +47,23 @@ const finite = (value: unknown): number | null => {
 }
 
 const stableHash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+
+export function currentBrokerExternalOrders(symbol: string, reconciliation: any, historical: any[]) {
+  if (!reconciliation?.readiness?.ordersFullyReconciled) return historical
+  return [...(reconciliation.proposedOrders?.observedOrdinaryOrders || []), ...(reconciliation.proposedOrders?.observedConditionalOrders || [])]
+    .filter((order: any) => String(order.symbol) === symbol)
+    .map((order: any) => ({ ...order, side: String(order.side).toLowerCase(), limitPrice: Number(order.price), status: String(order.status).toLowerCase() }))
+}
+
+export function guardReanchorReplacement(draft: any, observed: any[], reanchored: boolean) {
+  if (!reanchored || observed.length === 0) return draft
+  return { ...draft, orders: (draft.orders || []).map((order: any) => ({ ...order,
+    status: 'dormant', activationStatus: 'dormant', actionability: 'conditional', conflictStatus: 'awaiting_manual_order_replacement',
+    triggerCondition: { ...order.triggerCondition, activationStatus: 'dormant', effectiveStatus: 'dormant',
+      consumesImmediateCashBeforeFill: false, blocker: 'awaiting_manual_order_replacement',
+      blockers: [...new Set([...(order.triggerCondition?.blockers || []), 'awaiting_manual_order_replacement'])] },
+  })) }
+}
 
 function classifyMaterialChange(current: PositionAdviceResult, previous: any, valuation?: ValueAssessmentFactSet | null) {
   const news = current.factSet.news
@@ -148,6 +171,47 @@ async function withTimeout<T>(work: Promise<T>, timeoutMs: number, code: string)
   } finally {
     if (timer) clearTimeout(timer)
   }
+}
+
+export async function withAbortableTimeout<T>(work: (signal: AbortSignal) => Promise<T>, timeoutMs: number, code: string): Promise<T> {
+  const controller = new AbortController()
+  let timer: NodeJS.Timeout | undefined
+  try {
+    return await Promise.race([
+      withHttpAbortSignal(controller.signal, () => work(controller.signal)),
+      new Promise<T>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          controller.abort()
+          reject(new Error(code))
+        }, timeoutMs)
+      }),
+    ])
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
+
+export function refreshPositionEvidenceIsolated(positionId: string, timeoutMs: number): Promise<PositionAdviceResult> {
+  return new Promise((resolve, reject) => {
+    const workerUrl = import.meta.url.includes('/src/')
+      ? new URL('../../../dist/services/review/positionEvidenceWorker.js', import.meta.url)
+      : new URL('./positionEvidenceWorker.js', import.meta.url)
+    const worker = new Worker(workerUrl, { workerData: { positionId } })
+    const timer = setTimeout(() => {
+      void worker.terminate()
+      reject(new Error('daily_review_evidence_worker_timeout'))
+    }, timeoutMs)
+    worker.once('message', (message: { ok: boolean; result?: PositionAdviceResult; error?: string }) => {
+      clearTimeout(timer)
+      void worker.terminate()
+      if (message.ok && message.result) resolve(message.result)
+      else reject(new Error(message.error || 'daily_review_evidence_worker_failed'))
+    })
+    worker.once('error', (error) => {
+      clearTimeout(timer)
+      reject(error)
+    })
+  })
 }
 
 function gridChange(previous: any, next: any) {
@@ -385,6 +449,70 @@ function buildDecisionSummary(assetReviews: any[], strategyAssessment: any) {
   }
 }
 
+export function buildManualOrderDrafts(assetReviews: any[], reconciliation: any, reanchorCandidates: any[]) {
+  const candidatesBySymbol = new Map((reanchorCandidates || []).map((candidate: any) => [String(candidate.symbol), candidate]))
+  const retainedOrders = reconciliation?.proposedOrders?.retained || []
+  const orderMatches = (order: any, observed: any) => {
+    const symbol = String(order.symbol)
+    const tolerance = ['159851', '513770'].includes(symbol) ? 0.0005 : 0.005
+    return symbol === String(observed.symbol)
+      && String(order.side).toLowerCase() === String(observed.side).toLowerCase()
+      && Number(order.quantity) === Number(observed.quantity)
+      && Math.abs(Number(order.price) - Number(observed.price)) <= tolerance
+  }
+  const normalizeOrder = (asset: any, order: any) => {
+    const row = { symbol: asset.symbol, name: asset.name, ...order }
+    const retained = retainedOrders.find((observed: any) => orderMatches(row, observed))
+    return retained ? {
+      ...row,
+      actionability: 'existing_order',
+      blockers: Array.from(new Set([...(row.blockers || []), 'existing_order_already_active'])),
+      existingOrderId: retained.existingOrderId || null,
+      existingOrderKind: retained.orderKind || null,
+    } : row
+  }
+  const orderRows = assetReviews.flatMap((asset: any) => (asset.grid?.orders || []).map((order: any) => normalizeOrder(asset, order)))
+  const actionable = (order: any) => order.actionability === 'actionable'
+    || (!order.actionability && ['active', 'proposed'].includes(order.activationStatus || order.status || 'proposed'))
+  return {
+    actionableOrders: orderRows.filter(actionable),
+    nonActionableLevels: orderRows.filter((order: any) => !actionable(order)),
+    existingOrders: retainedOrders,
+    blockedReconciliationCandidates: reconciliation?.proposedOrders?.blocked || [],
+    assets: assetReviews.map((asset: any) => {
+      const candidate: any = candidatesBySymbol.get(String(asset.symbol))
+      const chart = Array.isArray(asset.trend?.chart) ? asset.trend.chart : []
+      const completedBars = chart.filter((row: any) => Number.isFinite(Number(row.close))).slice(-30)
+      const activeAnchor = asset.grid?.reanchorEvaluation?.anchor || null
+      const nextAnchor = candidate?.candidateConfig?.fixedAnchor || null
+      const orders = (asset.grid?.orders || []).map((order: any) => {
+        const normalized = normalizeOrder(asset, order)
+        return { ...normalized, actionable: actionable(normalized) }
+      })
+      return {
+        symbol: asset.symbol,
+        name: asset.name,
+        thirtyDayAnchor: {
+          completedBars: completedBars.length,
+          anchorPrice: nextAnchor?.price ?? asset.trend?.quote?.price ?? activeAnchor?.price ?? null,
+          latestCompletedDate: completedBars.at(-1)?.date || null,
+          quoteAsOf: asset.trend?.quote?.asOf || null,
+        },
+        recentReanchor: {
+          previousAnchorPrice: activeAnchor?.price ?? null,
+          previousAnchorAsOf: activeAnchor?.asOf ?? null,
+          latestReanchorPrice: nextAnchor?.price ?? activeAnchor?.price ?? null,
+          latestReanchorAsOf: nextAnchor?.asOf ?? activeAnchor?.asOf ?? null,
+          reasons: candidate?.activation ? [candidate.activation.reason] : candidate?.evaluation?.reasonCodes || [],
+          levelDiffs: candidate?.levelDiffs || [],
+        },
+        buyGrid: orders.filter((order: any) => order.side === 'buy'),
+        sellGrid: orders.filter((order: any) => order.side === 'sell'),
+      }
+    }),
+  }
+}
+
 class DailyReviewService {
   async startReview(input: StartDailyReviewInput) {
     await ensureUser(prisma, input.userId)
@@ -410,36 +538,44 @@ class DailyReviewService {
       where: { userId: input.userId, status: { in: ['completed', 'partial', 'reanchor_resolved'] } },
       orderBy: { generatedAt: 'desc' },
     })
-    const operation = await prisma.operation.create({
-      data: {
-        userId: input.userId,
-        type: 'daily_portfolio_review',
-        status: 'queued',
-        createdBy: triggerSource,
-        idempotencyKey,
-        inputJson: JSON.stringify({
+    const portfolioExposureSnapshotId = input.oneClickContext
+      && typeof input.oneClickContext === 'object'
+      ? String((input.oneClickContext as any)?.allocation?.plan?.portfolioExposureSnapshotId || '') || null
+      : null
+    const { operation, review } = await prisma.$transaction(async (tx) => {
+      const createdOperation = await tx.operation.create({
+        data: {
+          userId: input.userId,
+          type: 'daily_portfolio_review',
+          status: 'queued',
+          createdBy: triggerSource,
+          idempotencyKey,
+          inputJson: JSON.stringify({
+            sessionType,
+            triggerSource,
+            scheduledFor: scheduledFor?.toISOString() || null,
+            requireLlmSuccess: input.requireLlmSuccess === true,
+            oneClickContext: input.oneClickContext || null,
+            previousRunId: input.previousRunId || null,
+            brokerWorkflow: input.brokerWorkflow === true,
+            brokerReconciliationInput: input.brokerReconciliationInput || null,
+          }),
+          progressMessage: '等待生成每日持仓复盘',
+        },
+      })
+      const createdReview = await tx.dailyReviewRun.create({
+        data: {
+          userId: input.userId,
+          operationId: createdOperation.id,
+          portfolioExposureSnapshotId,
+          previousRunId: previous?.id || null,
           sessionType,
           triggerSource,
-          scheduledFor: scheduledFor?.toISOString() || null,
-          requireLlmSuccess: input.requireLlmSuccess === true,
-          oneClickContext: input.oneClickContext || null,
-          previousRunId: input.previousRunId || null,
-          brokerWorkflow: input.brokerWorkflow === true,
-          brokerReconciliationInput: input.brokerReconciliationInput || null,
-        }),
-        progressMessage: '等待生成每日持仓复盘',
-      },
-    })
-    const review = await prisma.dailyReviewRun.create({
-      data: {
-        userId: input.userId,
-        operationId: operation.id,
-        previousRunId: previous?.id || null,
-        sessionType,
-        triggerSource,
-        scheduledFor,
-        status: 'queued',
-      },
+          scheduledFor,
+          status: 'queued',
+        },
+      })
+      return { operation: createdOperation, review: createdReview }
     })
     const execute = () => this.executeReview(review.id).catch((error) => this.markReviewFailed(review.id, error))
     if (input.executionMode === 'queued') queueMicrotask(execute)
@@ -502,7 +638,9 @@ class DailyReviewService {
     const positions = brokerWorkflow
       ? loadedPositions.filter((position) => brokerSymbols.has(position.asset.symbol)
         || (position.asset.type === 'cash' && !`${position.tags} ${position.labels}`.includes('支付宝')))
-      : loadedPositions
+      : oneClickContext
+        ? loadedPositions.filter(isAlipayPosition)
+        : loadedPositions
     const previousReport = parseJson<any>(review.previousRun?.reportJson, {})
     const activeConfigs = await gridStrategyService.getActiveConfigs(review.userId)
     const legacyDowntrendConfigs = (reconciliation?.confirmedFacts?.downtrendGrids || {}) as Record<string, DowntrendDefensiveConfig | undefined>
@@ -510,9 +648,48 @@ class DailyReviewService {
       ? await downtrendReanchorService.resolveConfigs(review.userId, legacyDowntrendConfigs)
       : new Map()
     const investablePositions = positions.filter((position) => position.asset.type !== 'cash')
+    if (brokerWorkflow && singleConfirmationMode) {
+      const positionFingerprint = JSON.stringify(positions.map((position) => ({
+        id: position.id, assetId: position.assetId, updatedAt: position.updatedAt.toISOString(),
+        tags: position.tags, labels: position.labels,
+      })).sort((left, right) => left.id.localeCompare(right.id)))
+      const historyPreheat = await holdingsHistoryPreheatService.run({
+        userId: review.userId, scope: 'broker', assetIds: investablePositions.map((position) => position.assetId),
+      })
+      if (review.operationId) await prisma.operation.update({ where: { id: review.operationId }, data: {
+        progressPct: 15, progressMessage: '历史行情预热完成，正在复核确认与持仓',
+        resultJson: JSON.stringify({ historyPreheat }),
+      } })
+      const confirmation = (oneClickContext as any)?.singleConfirmation
+      const confirmedAt = new Date(String(confirmation?.confirmedAt || ''))
+      if (!confirmation || Number.isNaN(confirmedAt.getTime()) || Date.now() - confirmedAt.getTime() > 15 * 60_000) {
+        throw new Error('volatility_confirmation_expired_after_preheat')
+      }
+      const { volatilityWorkflowService } = await import('./volatilityWorkflowService.js')
+      const currentConfirmation = await volatilityWorkflowService.reconcile({
+        userId: review.userId, sessionType: review.sessionType as DailyReviewSession,
+        ...(operationInput.brokerReconciliationInput || {}),
+      })
+      if (currentConfirmation.confirmationRequest.checkHash !== confirmation.checkHash) {
+        throw new Error('volatility_confirmation_hash_changed_after_preheat')
+      }
+      const refreshedPositions = await prisma.position.findMany({
+        where: { userId: review.userId, status: 'open' }, include: { asset: true }, orderBy: { marketValue: 'desc' },
+      })
+      const refreshedScope = refreshedPositions.filter((position) => brokerSymbols.has(position.asset.symbol)
+        || (position.asset.type === 'cash' && !`${position.tags} ${position.labels}`.includes('支付宝')))
+      const refreshedFingerprint = JSON.stringify(refreshedScope.map((position) => ({
+        id: position.id, assetId: position.assetId, updatedAt: position.updatedAt.toISOString(),
+        tags: position.tags, labels: position.labels,
+      })).sort((left, right) => left.id.localeCompare(right.id)))
+      if (refreshedFingerprint !== positionFingerprint) throw new Error('volatility_holdings_changed_during_preheat')
+      if (historyPreheat.items.some((item) => ['failed', 'unsupported', 'provider_no_new_close'].includes(item.status))) {
+        throw new Error('volatility_history_preheat_incomplete')
+      }
+    }
     const assetTimeoutMs = Math.max(5_000, Number(process.env.FAMS_DAILY_REVIEW_ASSET_TIMEOUT_MS || 45_000))
-    const trendResults = await Promise.allSettled(investablePositions.map((position) => withTimeout(
-      assetTrendService.getSnapshot({ assetId: position.assetId, days: 30, persist: true }),
+    const trendResults = await Promise.allSettled(investablePositions.map((position) => withAbortableTimeout(
+      () => assetTrendService.getSnapshot({ assetId: position.assetId, days: 30, persist: true }),
       assetTimeoutMs,
       `daily_review_trend_timeout:${position.asset.symbol}`,
     )))
@@ -573,6 +750,16 @@ class DailyReviewService {
     const errors: Array<{ assetId: string; symbol: string; message: string }> = []
     const assetReviews: any[] = []
     const reanchorCandidates: any[] = []
+    const automaticReanchors: any[] = []
+    const priorAutomaticVersions = brokerWorkflow ? await prisma.strategyVersion.findMany({
+      where: { isActive: true, strategy: { userId: review.userId, type: 'grid_downtrend_defensive' } },
+      select: { id: true, validationJson: true },
+    }) : []
+    const previousAutomaticNotifications = priorAutomaticVersions.flatMap(version => {
+      const metadata = parseJson<any>(version.validationJson, {}).reanchor
+      return metadata?.state === 'auto_activated' && metadata.activation
+        ? [{ ...metadata.activation, versionId: version.id, recoveredFromVersion: true }] : []
+    })
     const rejectedReanchorSymbols = new Set<string>(Array.isArray((oneClickContext as any)?.reanchorDecisionContext?.rejectedSymbols)
       ? (oneClickContext as any).reanchorDecisionContext.rejectedSymbols.map(String)
       : [])
@@ -590,16 +777,23 @@ class DailyReviewService {
         let evidenceWarning: string | null = null
         try {
           [positionAdvice, externalOrders, valueAssessment] = await withTimeout(Promise.all([
-            positionAdviceService.getPositionAdvice(position.id, {
-              useCache: false,
-              externalAnalysisMode: brokerWorkflow || process.env.FAMS_DAILY_REVIEW_EXTERNAL_ANALYSIS_MODE === 'live' ? 'live' : 'cached',
-            }),
+            brokerWorkflow
+              ? positionAdviceService.getPositionAdvice(position.id, {
+                  useCache: true,
+                  cacheOnly: true,
+                  externalAnalysisMode: 'cached',
+                  skipBackgroundRefresh: true,
+                }).catch(() => refreshPositionEvidenceIsolated(position.id, Math.min(assetTimeoutMs, 12_000)))
+              : positionAdviceService.getPositionAdvice(position.id, {
+                  useCache: false,
+                  externalAnalysisMode: process.env.FAMS_DAILY_REVIEW_EXTERNAL_ANALYSIS_MODE === 'live' ? 'live' : 'cached',
+                }),
             prisma.externalOrderObservation.findMany({
               where: { userId: review.userId, assetId: position.assetId, status: { in: ['pending', 'submitted', 'partial', 'open'] } },
               orderBy: { observedAt: 'desc' },
               take: 20,
             }),
-            valueAssessmentService.assessPosition(position).catch(() => null),
+            withTimeout(valueAssessmentService.assessPosition(position), 8_000, `daily_review_value_timeout:${position.asset.symbol}`).catch(() => null),
           ]), assetTimeoutMs, `daily_review_asset_timeout:${position.asset.symbol}`)
         } catch (primaryError) {
           evidenceMode = 'cached_degraded_after_timeout'
@@ -607,6 +801,7 @@ class DailyReviewService {
           ;[positionAdvice, externalOrders, valueAssessment] = await withTimeout(Promise.all([
             positionAdviceService.getPositionAdvice(position.id, {
               useCache: true,
+              cacheOnly: true,
               externalAnalysisMode: 'cached',
               skipBackgroundRefresh: true,
             }),
@@ -641,7 +836,10 @@ class DailyReviewService {
           trend.quote.fallbackUsed ? 0.4 : trend.dataQuality.status === 'ok' ? 0.8 : 0.6,
         )
         const resolvedDowntrend = brokerWorkflow ? resolvedDowntrendConfigs.get(position.asset.symbol) : undefined
-        const downtrendConfig = resolvedDowntrend?.config
+        let downtrendConfig = resolvedDowntrend?.config
+        if (brokerWorkflow && reconciliation?.readiness?.ordersFullyReconciled) {
+          externalOrders = currentBrokerExternalOrders(position.asset.symbol, reconciliation, externalOrders)
+        }
         const atr14 = finite((indicators as any).atr14 ?? (indicators as any).atr)
         const completedGridCycles = reconciliation?.confirmedFacts?.completedGridCycles
         const completedFillCycle = reconciliation?.confirmedFacts?.completedGridCyclesEvidenceAvailable === true && Array.isArray(completedGridCycles)
@@ -663,7 +861,13 @@ class DailyReviewService {
               completedFillCycle,
             })
           : null
-        if (reanchorEvaluation?.required
+        const autoDecision = downtrendConfig && resolvedDowntrend ? automaticReanchorDecision({
+          userId: review.userId, symbol: position.asset.symbol,
+          reconciled: singleConfirmationMode && reconciliation?.readiness?.requiredInputsReady === true && reconciliation?.readiness?.ordersFullyReconciled === true,
+          sourceVersionId: resolvedDowntrend.sourceStrategyVersionId, anchor: downtrendConfig.fixedAnchor,
+          date: trend.latestClose.date, close: trend.latestClose.price, chart: trend.chart, now: startedAt,
+        }) : null
+        if (reanchorEvaluation && (reanchorEvaluation.required || autoDecision?.eligible)
           && reconciliation?.readiness?.requiredInputsReady
           && !rejectedReanchorSymbols.has(position.asset.symbol)
           && resolvedDowntrend) {
@@ -673,7 +877,7 @@ class DailyReviewService {
             assetType: gridAssetType(position.asset.type),
             market: gridMarket(position.asset.exchange),
           })
-          const persisted = await downtrendReanchorService.createCandidate({
+          let persisted = await downtrendReanchorService.createCandidate({
             userId: review.userId,
             reviewId: review.id,
             symbol: position.asset.symbol,
@@ -689,7 +893,7 @@ class DailyReviewService {
             formula: candidate.formula,
             suggestionOnly: singleConfirmationMode,
           })
-          reanchorCandidates.push({
+          const event = {
             ...persisted,
             symbol: position.asset.symbol,
             name: position.asset.name,
@@ -699,7 +903,15 @@ class DailyReviewService {
             latestCompletedClose: trend.latestClose,
             livePrice: trend.quote.price,
             atr14,
-          })
+          }
+          if (autoDecision?.eligible) {
+            persisted = await downtrendReanchorService.activateAutomatic({ userId: review.userId, reviewId: review.id,
+              versionId: persisted.candidateStrategyVersionId, chart: trend.chart, reconciled: true, now: startedAt })
+            downtrendConfig = persisted.candidateConfig
+            resolvedDowntrend.config = downtrendConfig
+            resolvedDowntrend.sourceStrategyVersionId = persisted.candidateStrategyVersionId
+            automaticReanchors.push({ ...event, ...persisted })
+          } else reanchorCandidates.push(event)
         }
         const rawGridDraft = downtrendConfig?.schemaVersion === 'fams.grid-strategy.v2'
           ? gridStrategyService.buildDowntrendDefensiveDraft({
@@ -751,7 +963,10 @@ class DailyReviewService {
         const brokerGatedGridDraft = brokerWorkflow
           ? applyBrokerOrderGates(rawGridDraft, reconciliation, position.asset.symbol, position.quantity)
           : rawGridDraft
-        const gridDraft = finalizeVolatilityDraftSafety(brokerGatedGridDraft, { singleConfirmationMode })
+        const replacementGated = guardReanchorReplacement(brokerGatedGridDraft, externalOrders,
+          automaticReanchors.some(event => event.symbol === position.asset.symbol)
+          || previousAutomaticNotifications.some(event => event.versionId === resolvedDowntrend?.sourceStrategyVersionId))
+        const gridDraft = finalizeVolatilityDraftSafety(replacementGated, { singleConfirmationMode })
         const previousPlan = await prisma.gridPlan.findFirst({
           where: { userId: review.userId, assetId: position.assetId, mode: { not: 'conditional_buyback' } },
           include: { orders: { orderBy: [{ side: 'asc' }, { level: 'asc' }] } },
@@ -1121,10 +1336,10 @@ class DailyReviewService {
       }
     }
 
-    const reconciliationForReport = portfolioReanchorBlocked && reconciliation
+    const reconciliationForReport = (portfolioReanchorBlocked || automaticReanchors.length > 0) && reconciliation
       ? (() => {
           const next = structuredClone(reconciliation)
-          const symbols = new Set(reanchorCandidates.map((candidate: any) => String(candidate.symbol)))
+          const symbols = new Set([...reanchorCandidates, ...automaticReanchors].map((candidate: any) => String(candidate.symbol)))
           const proposed = next.proposedOrders || { retained: [], cancelCandidates: [], addCandidates: [], blocked: [] }
           const staleRetained = (proposed.retained || []).filter((order: any) => symbols.has(String(order.symbol)))
           const staleAdds = (proposed.addCandidates || []).filter((order: any) => symbols.has(String(order.symbol)))
@@ -1151,10 +1366,10 @@ class DailyReviewService {
             ...(next.reconciliationDifferences || []),
             {
               scope: 'fixed_anchor_reanchor',
-              severity: 'blocking',
+              severity: portfolioReanchorBlocked ? 'blocking' : 'warning',
               symbols: [...symbols],
               message: '固定网格已触发重锚门禁：旧价格仅供审计，现存匹配委托列入人工撤销/替换候选，旧新增方案不得复制。',
-              action: 'decide_every_reanchor_candidate_then_rerun',
+              action: portfolioReanchorBlocked ? 'decide_every_reanchor_candidate_then_rerun' : 'review_new_drafts_and_manually_amend_existing_orders',
             },
           ]
           return next
@@ -1383,7 +1598,7 @@ class DailyReviewService {
       },
       strategy: {
         activeStrategyVersionIds: [
-          ...activeConfigs.map((item) => item.version.id),
+          ...activeConfigs.map((item) => item.version.id).filter(id => !automaticReanchors.some(event => event.activation.sourceVersionId === id)),
           ...[...resolvedDowntrendConfigs.values()].flatMap((item: any) => item.sourceStrategyVersionId ? [item.sourceStrategyVersionId] : []),
         ],
         fallback: activeConfigs.length === 0
@@ -1392,17 +1607,21 @@ class DailyReviewService {
         assessment: strategyAssessment,
       },
       assets: assetReviews,
+      manualOrderDrafts: buildManualOrderDrafts(assetReviews, reconciliationForReport, [...reanchorCandidates, ...automaticReanchors]),
       attentionCandidates: candidates,
       decisionSummary,
       riskConclusion,
       reanchorGate: {
         schemaVersion: 'fams.reanchor-gate.v1',
-        state: portfolioReanchorBlocked ? 'awaiting_confirmation' : reanchorCandidates.length > 0 ? 'suggestions_only' : 'clear',
+        state: portfolioReanchorBlocked ? 'awaiting_confirmation' : reanchorCandidates.length > 0 ? 'suggestions_only' : automaticReanchors.length > 0 ? 'auto_activated' : 'clear',
         scope: 'portfolio',
-        rulesVersion: 'fams.reanchor-policy.v1',
+        rulesVersion: AUTOMATIC_REANCHOR_POLICY,
         ordersActionable: !portfolioReanchorBlocked && reanchorCandidates.length === 0,
         requiresAdditionalConfirmation: portfolioReanchorBlocked,
-        candidateAutoActivationAllowed: false,
+        candidateAutoActivationAllowed: singleConfirmationMode && review.userId === 'default',
+        automaticReanchors,
+        notifications: automaticReanchors.map(event => event.activation),
+        previousAutomaticNotifications,
         candidates: reanchorCandidates,
         rejectedSymbols: [...rejectedReanchorSymbols],
       },
@@ -1547,9 +1766,14 @@ class DailyReviewService {
     })
     if (!review) throw new Error('Daily review run not found')
     if (expectedUserId && review.userId !== expectedUserId) throw new Error('Daily review does not belong to the requested user')
+    const report = parseJson<Record<string, any>>(review.reportJson, {})
+    const transactionGrade = report?.allocation?.plan?.executionDecisionBindingValid === true
+      || report?.oneClickWorkflow?.allocation?.plan?.executionDecisionBindingValid === true
     return {
       ...review,
-      report: parseJson(review.reportJson, {}),
+      advice: projectTradePrecisionForPublic(review.advice, transactionGrade),
+      gridPlans: projectTradePrecisionForPublic(review.gridPlans, transactionGrade),
+      report: projectReviewReportForPublic(report),
       dataQuality: parseJson(review.dataQualityJson, {}),
       strategyVersionIds: parseJson(review.strategyVersionIdsJson, []),
     }

@@ -13,6 +13,7 @@ import { prisma } from '../../db/prisma.js'
 import { positionService } from '../position/positionService.js'
 import { ensureUser } from '../../utils/user.js'
 import { getChinaIndexHistory, resolveChinaIndexIdentity, StockHistoryData } from '../../utils/stockUtils.js'
+import { randomUUID } from 'node:crypto'
 
 // 告警类型
 export type AlertType = 'price' | 'risk' | 'rebalance' | 'market'
@@ -101,6 +102,34 @@ interface VaRConfig {
 }
 
 class AlertService {
+  private async ensureSnoozeTable() {
+    await prisma.$executeRawUnsafe(`CREATE TABLE IF NOT EXISTS "AlertSnooze" (
+      "id" TEXT NOT NULL PRIMARY KEY,
+      "alertId" TEXT NOT NULL,
+      "userId" TEXT NOT NULL,
+      "reason" TEXT NOT NULL,
+      "expiresAt" DATETIME NOT NULL,
+      "createdBy" TEXT NOT NULL,
+      "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "revokedAt" DATETIME
+    )`)
+    await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS "AlertSnooze_alertId_revokedAt_expiresAt_idx" ON "AlertSnooze"("alertId", "revokedAt", "expiresAt")')
+    await prisma.$executeRawUnsafe('CREATE INDEX IF NOT EXISTS "AlertSnooze_userId_expiresAt_idx" ON "AlertSnooze"("userId", "expiresAt")')
+  }
+
+  private async activeSnoozes(alertIds: string[]) {
+    if (alertIds.length === 0) return new Map<string, any>()
+    await this.ensureSnoozeTable()
+    const placeholders = alertIds.map(() => '?').join(',')
+    const rows = await prisma.$queryRawUnsafe<Array<{ id: string; alertId: string; reason: string; expiresAt: string; createdBy: string; createdAt: string }>>(
+      `SELECT id, alertId, reason, expiresAt, createdBy, createdAt FROM AlertSnooze WHERE revokedAt IS NULL AND datetime(expiresAt) > datetime('now') AND alertId IN (${placeholders}) ORDER BY datetime(createdAt) DESC`,
+      ...alertIds,
+    )
+    const byAlert = new Map<string, any>()
+    for (const row of rows) if (!byAlert.has(row.alertId)) byAlert.set(row.alertId, row)
+    return byAlert
+  }
+
   // 默认 VaR 配置
   private defaultVaRConfig: VaRConfig = {
     confidenceLevel: 0.95,
@@ -284,10 +313,12 @@ class AlertService {
     if (filters.severity) where.severity = filters.severity
     if (filters.type) where.type = filters.type
 
-    return prisma.alert.findMany({
+    const alerts = await prisma.alert.findMany({
       where,
       orderBy: { createdAt: 'desc' },
     })
+    const snoozes = await this.activeSnoozes(alerts.map((alert) => alert.id))
+    return alerts.map((alert) => ({ ...alert, snooze: snoozes.get(alert.id) || null }))
   }
 
   async getMarketWatchRules(userId: string): Promise<MarketWatchRuleDto[]> {
@@ -415,9 +446,37 @@ class AlertService {
    * 获取单个告警详情
    */
   async getAlert(alertId: string) {
-    return prisma.alert.findUnique({
+    const alert = await prisma.alert.findUnique({
       where: { id: alertId },
     })
+    if (!alert) return null
+    const snoozes = await this.activeSnoozes([alert.id])
+    return { ...alert, snooze: snoozes.get(alert.id) || null }
+  }
+
+  async snoozeAlert(input: { alertId: string; userId: string; reason: string; expiresAt: string; createdBy: string }) {
+    const reason = input.reason.trim()
+    if (reason.length < 3 || reason.length > 300) throw new Error('snooze_reason_length_invalid')
+    const expiresAt = new Date(input.expiresAt)
+    const maxExpiry = Date.now() + 90 * 24 * 60 * 60 * 1000
+    if (!Number.isFinite(expiresAt.getTime()) || expiresAt.getTime() <= Date.now() || expiresAt.getTime() > maxExpiry) {
+      throw new Error('snooze_expiry_invalid')
+    }
+    const alert = await prisma.alert.findFirst({ where: { id: input.alertId, userId: input.userId } })
+    if (!alert) throw new Error('alert_not_found')
+    if (alert.status === 'resolved') throw new Error('resolved_alert_cannot_be_snoozed')
+    await this.ensureSnoozeTable()
+    const id = randomUUID()
+    await prisma.$executeRaw`INSERT INTO AlertSnooze (id, alertId, userId, reason, expiresAt, createdBy, createdAt, revokedAt)
+      VALUES (${id}, ${input.alertId}, ${input.userId}, ${reason}, ${expiresAt.toISOString()}, ${input.createdBy.trim() || 'fams_user'}, ${new Date().toISOString()}, NULL)`
+    return { id, alertId: input.alertId, userId: input.userId, reason, expiresAt: expiresAt.toISOString(), createdBy: input.createdBy.trim() || 'fams_user', revokedAt: null }
+  }
+
+  async revokeSnooze(alertId: string, userId: string) {
+    await this.ensureSnoozeTable()
+    const revokedAt = new Date().toISOString()
+    const changed = await prisma.$executeRaw`UPDATE AlertSnooze SET revokedAt = ${revokedAt} WHERE alertId = ${alertId} AND userId = ${userId} AND revokedAt IS NULL AND datetime(expiresAt) > datetime('now')`
+    return { alertId, revoked: Number(changed) > 0, revokedAt }
   }
 
   /**

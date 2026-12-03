@@ -31,8 +31,16 @@ export interface ReleaseGateInput {
 export class ReleaseGateService {
   build(args: ReleaseGateInput): PortfolioFormalTradingReleaseGateAudit {
     const runtimeStatus = typeof args.runtimeHealth?.status === 'string' ? args.runtimeHealth.status : 'unknown'
+    const runtimeDecision = args.runtimeHealth?.decision && typeof args.runtimeHealth.decision === 'object'
+      ? args.runtimeHealth.decision as Record<string, unknown>
+      : null
+    const runtimeValidationPromotionAllowed = runtimeDecision?.validationPromotionAllowed === true
+    const runtimeHealthGatePassed = runtimeStatus === 'healthy' && runtimeValidationPromotionAllowed
+    const runtimeHealthBlocker = runtimeStatus !== 'healthy'
+      ? `runtime_health_not_confirmed:${runtimeStatus}`
+      : 'runtime_full_validation_evidence_not_completed'
     const checks: PortfolioFormalTradingReleaseGateAudit['checks'] = [
-      { id: 'runtime_health', status: runtimeStatus === 'healthy' ? 'passed' : 'requires_review', blocker: runtimeStatus === 'healthy' ? undefined : `runtime_health_not_confirmed:${runtimeStatus}`, evidenceRefs: ['runtimeHealthService.check'] },
+      { id: 'runtime_health', status: runtimeHealthGatePassed ? 'passed' : 'requires_review', blocker: runtimeHealthGatePassed ? undefined : runtimeHealthBlocker, evidenceRefs: ['runtimeHealthService.check', 'runtimeHealth.decision.validationPromotionAllowed'] },
       { id: 'formal_review_readiness', status: args.formalReviewReadiness.ready ? 'passed' : 'blocked', blocker: args.formalReviewReadiness.ready ? undefined : 'formal_review_readiness_not_passed', evidenceRefs: ['portfolioBacktest.formalReviewReadiness'] },
       { id: 'long_horizon_real_data_backtest', status: args.longHorizonDataCoverageAudit.longHorizonRealDataBacktestReady ? 'passed' : 'blocked', blocker: args.longHorizonDataCoverageAudit.longHorizonRealDataBacktestReady ? undefined : 'long_horizon_real_data_backtest_not_ready', evidenceRefs: args.longHorizonDataCoverageAudit.periods.flatMap((period) => period.evidenceRefs) },
       { id: 'data_grade', status: args.dataGradeAudit.status === 'passed' ? 'passed' : 'blocked', blocker: args.dataGradeAudit.status === 'passed' ? undefined : `data_grade_${args.dataGradeAudit.status}`, evidenceRefs: args.dataGradeAudit.items.flatMap((item) => item.evidenceRefs) },

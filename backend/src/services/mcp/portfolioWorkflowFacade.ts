@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import { prisma } from '../../db/prisma.js'
 import { ensureUser } from '../../utils/user.js'
-import { allocationPolicyService, isAlipayPosition } from '../allocation/allocationPolicyService.js'
+import { isAlipayPosition } from '../allocation/allocationPolicyService.js'
 import { alipayOneClickReviewService } from '../review/alipayOneClickReviewService.js'
 import { alipayResearchWorkflowService } from '../review/alipayResearchWorkflowService.js'
 import { dailyReviewService } from '../review/dailyReviewService.js'
 import { screenshotCaptureService, type CaptureExtractionRow } from '../capture/screenshotCaptureService.js'
+import { positionService } from '../position/positionService.js'
 
 type ReviewSession = 'open' | 'pre_close' | 'manual'
 type PlanDecision = 'accepted' | 'rejected' | 'modified'
@@ -29,13 +30,13 @@ const executionBoundary = {
 class PortfolioWorkflowFacade {
   async getCurrentState(userId: string, accountScope: 'all' | 'alipay' = 'all') {
     await ensureUser(prisma, userId)
-    const [allPositions, allocationPlan, latestCapture, latestReview, pendingTransactions] = await Promise.all([
+    const [allPositions, approvedAllocationPlan, latestCapture, latestReview, pendingTransactions] = await Promise.all([
       prisma.position.findMany({
         where: { userId, status: 'open' },
         include: { asset: true },
         orderBy: { marketValue: 'desc' },
       }),
-      allocationPolicyService.getCurrentPlan(userId),
+      positionService.getApprovedAllocationPlan(userId),
       prisma.screenshotCapture.findFirst({
         where: { userId, documentType: 'fund_portfolio', status: { in: ['confirmed', 'partially_confirmed'] } },
         orderBy: [{ confirmedAt: 'desc' }, { createdAt: 'desc' }],
@@ -48,6 +49,10 @@ class PortfolioWorkflowFacade {
       }),
       prisma.transaction.count({ where: { userId, status: 'pending' } }),
     ])
+    const allocationPlan = approvedAllocationPlan
+    const activeMigrationPlan = approvedAllocationPlan.activeMigrationPlan
+    const decisionSnapshot = approvedAllocationPlan.decisionSnapshot
+    const decisionBindingValid = approvedAllocationPlan.decisionBindingValid === true
     const selected = accountScope === 'alipay' ? allPositions.filter(isAlipayPosition) : allPositions
     const positions = selected.map((position) => ({
       id: position.id,
@@ -75,6 +80,12 @@ class PortfolioWorkflowFacade {
       positionCount: positions.length,
       positions,
       allocationPlan,
+      activeMigrationPlan,
+      decisionSnapshot,
+      decisionBindingValid,
+      decisionAuthority: decisionBindingValid
+        ? 'portfolio_decision_snapshot'
+        : 'lookthrough_monitoring_only',
       pendingTransactionCount: pendingTransactions,
       latestConfirmedPortfolioCapture: latestCapture ? {
         ...latestCapture,
@@ -91,6 +102,17 @@ class PortfolioWorkflowFacade {
         positionsWithoutPrice: positions.filter((position) => position.currentPrice === null).map((position) => position.symbol),
         classificationStatus: allocationPlan.classification.status,
         unknownAlipaySymbols: allocationPlan.classification.unknownAlipaySymbols,
+        calculationMode: allocationPlan.calculationMode,
+        rebalanceDecisionBasis: allocationPlan.rebalanceDecisionBasis,
+        portfolioExposureSnapshotId: allocationPlan.portfolioExposureSnapshotId,
+        exposureInputHash: allocationPlan.exposureInputHash,
+        exposureStatus: allocationPlan.dataQuality?.status || 'blocked',
+        exposureBlockers: allocationPlan.dataQuality?.blockers || [],
+        activeMigrationPlanStatus: activeMigrationPlan?.status || 'missing',
+        decisionSnapshotStatus: decisionSnapshot?.readinessStatus || 'missing_for_active_plan',
+        decisionSnapshotIntegrity: decisionSnapshot?.integrity.status || 'missing',
+        decisionBindingValid,
+        decisionBindingBlockers: approvedAllocationPlan.decisionBindingBlockers || [],
       },
       executionBoundary,
     }
@@ -134,7 +156,9 @@ class PortfolioWorkflowFacade {
         progressMessage: '等待执行支付宝仓位管理复盘',
       },
     })
-    queueMicrotask(() => { void this.executeReviewOperation(operation.id) })
+    // Yield one event-loop turn so the MCP start response is flushed before the
+    // potentially long inline review begins in this process.
+    setTimeout(() => { void this.executeReviewOperation(operation.id) }, 250).unref()
     return this.toStartedOperation(operation, false)
   }
 
@@ -267,7 +291,7 @@ class PortfolioWorkflowFacade {
       take: 10,
       select: { id: true },
     })
-    for (const row of rows) queueMicrotask(() => { void this.executeReviewOperation(row.id) })
+    for (const row of rows) setTimeout(() => { void this.executeReviewOperation(row.id) }, 250).unref()
     return { recoveredCount: rows.length, operationIds: rows.map((row) => row.id) }
   }
 

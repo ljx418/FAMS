@@ -546,10 +546,14 @@ class MarketDataService {
 
       try {
         quote = await this.fetchQuoteFromProvider(providerKey, input)
+        if (!Number.isFinite(Number(quote.price)) || Number(quote.price) <= 0) {
+          throw new Error('invalid price')
+        }
         primaryResolvedProvider = providerKey
         this.recordProviderSuccess(providerKey)
         break
       } catch (error) {
+        quote = null
         const classified = this.classifyProviderError(providerKey, input, error)
         lastError = new Error(`[${classified.code}] ${classified.message}`)
         providerErrors.push(lastError.message)

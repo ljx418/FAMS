@@ -1,21 +1,20 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
-import { Button, Card, Col, Empty, Progress, Row, Statistic, Table, Tag, message } from 'antd'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Alert, Button, Card, Col, Empty, Progress, Row, Statistic, Table, Tag, message } from 'antd'
 import {
   AlertOutlined,
   BankOutlined,
   BarChartOutlined,
   DollarOutlined,
-  HistoryOutlined,
   InboxOutlined,
+  LineChartOutlined,
   PieChartOutlined,
   ReloadOutlined,
   RiseOutlined,
-  RobotOutlined,
-  SafetyCertificateOutlined,
   WalletOutlined,
 } from '@ant-design/icons'
 import type { ColumnsType } from 'antd/es/table'
 import axios from 'axios'
+import { useNavigate } from 'react-router-dom'
 import {
   AllocationPieChart,
   GaugeChart,
@@ -23,6 +22,87 @@ import {
 import type { AllocationItem } from '../components/charts'
 
 const USER_ID = 'default'
+const HISTORY_OPERATION_KEY = `fams:holdings-history-refresh:${USER_ID}`
+const HISTORY_SUBMISSION_KEY = `fams:holdings-history-refresh-submission:${USER_ID}`
+const HISTORY_OPERATION_PATH = '/api/v1/operations/holdings-history-refresh'
+const HISTORY_OPERATION_TYPE = 'holdings_history_refresh'
+
+interface HistoryRefreshItem {
+  symbol: string
+  name?: string | null
+  beforeLastDate?: string | null
+  afterLastDate?: string | null
+  insertedRows?: number
+  status: string
+  source?: string | null
+  errorCode?: string | null
+}
+
+interface HistoryRefreshOperation {
+  id: string
+  status: string
+  progressPct?: number | null
+  progressMessage?: string | null
+  errorSummary?: string | null
+  result?: { items?: HistoryRefreshItem[]; partialSuccess?: boolean } | null
+}
+
+const HISTORY_REFRESH_ACTIVE_STATUSES = new Set(['queued', 'pending', 'running', 'cancelling'])
+const HISTORY_REFRESH_STATUS_LABELS: Record<string, string> = {
+  queued: '排队中',
+  pending: '等待执行',
+  running: '刷新中',
+  cancelling: '正在取消',
+  completed: '已完成检查',
+  partial: '部分完成',
+  failed: '失败',
+  cancelled: '已取消',
+}
+const HISTORY_ITEM_STATUS_LABELS: Record<string, string> = {
+  updated: '已补入新历史',
+  refreshed: '已补入新历史',
+  skipped_fresh: '已有新鲜历史',
+  provider_no_new_close: '暂无新收盘数据',
+  unsupported: '暂不支持',
+  failed: '刷新失败',
+}
+
+const historyDateLabel = (value?: string | null) => value ? value.slice(0, 10) : '无可信历史'
+
+function isHistoryOperationId(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && !/[^A-Za-z0-9._~!$&'()*+,;=:@-]/.test(value)
+    && value !== '.' && value !== '..'
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+const optionalText = (value: unknown) => value == null || typeof value === 'string'
+
+function isHistoryRefreshOperation(value: unknown, expectedId?: string): value is HistoryRefreshOperation {
+  if (!record(value) || !isHistoryOperationId(value.id) || (expectedId !== undefined && value.id !== expectedId)
+    || value.userId !== USER_ID || value.type !== HISTORY_OPERATION_TYPE
+    || (value.operationId !== undefined && value.operationId !== value.id)
+    || (value.operation_id !== undefined && value.operation_id !== value.id)
+    || typeof value.status !== 'string' || !Object.prototype.hasOwnProperty.call(HISTORY_REFRESH_STATUS_LABELS, value.status)
+    || (value.progressPct != null && (typeof value.progressPct !== 'number' || !Number.isFinite(value.progressPct)
+      || value.progressPct < 0 || value.progressPct > 100))
+    || !optionalText(value.progressMessage) || !optionalText(value.errorSummary)) return false
+
+  const result = value.result
+  if (result == null) return true
+  if (!record(result) || (result.userId !== undefined && result.userId !== USER_ID)
+    || (result.partialSuccess !== undefined && typeof result.partialSuccess !== 'boolean')) return false
+  return result.items === undefined || (Array.isArray(result.items) && result.items.every(item =>
+    record(item) && typeof item.symbol === 'string' && item.symbol.length > 0
+    && typeof item.status === 'string' && Object.prototype.hasOwnProperty.call(HISTORY_ITEM_STATUS_LABELS, item.status)
+    && optionalText(item.name) && optionalText(item.beforeLastDate) && optionalText(item.afterLastDate)
+    && optionalText(item.source) && optionalText(item.errorCode)
+    && (item.insertedRows === undefined || (typeof item.insertedRows === 'number'
+      && Number.isSafeInteger(item.insertedRows) && item.insertedRows >= 0)),
+  ))
+}
 
 interface PositionRecord {
   id: string
@@ -108,47 +188,6 @@ const calculateRiskScore = (summary: PositionSummary, positions: PositionRecord[
   return Math.min(100, Math.round(30 + concentrationRisk + lowCashRisk + lossRisk))
 }
 
-const askChatBox = (messageText: string, autoSend = false) => {
-  window.dispatchEvent(new CustomEvent('fams-chat:ask', {
-    detail: { message: messageText, autoSend },
-  }))
-}
-
-const workbenchTasks = [
-  {
-    key: 'portfolio_compare',
-    title: '比较组合策略',
-    description: '用真实数据 quick-run 对比永久组合和全天候组合，查看收益与回撤曲线。',
-    prompt: '对比永久组合和全天候组合最近三年的收益和最大回撤并画图',
-    icon: <BarChartOutlined />,
-    action: '让 ChatBox 对比',
-  },
-  {
-    key: 'dividend_low_vol',
-    title: '筛选红利低波',
-    description: '查看红利低波前三候选、数据可信状态和为什么不能直接下单。',
-    prompt: '帮我看红利低波前三只候选',
-    icon: <RiseOutlined />,
-    action: '查看候选',
-  },
-  {
-    key: 'operation_status',
-    title: '追踪任务审计',
-    description: '检查最近任务、失败原因和审计 artifact，避免黑盒结果。',
-    prompt: '查看最近任务状态',
-    icon: <HistoryOutlined />,
-    action: '查看任务',
-  },
-  {
-    key: 'trade_lock',
-    title: '确认交易边界',
-    description: '解释为什么当前只能研究、观察和人工计划草案，不能创建订单。',
-    prompt: '为什么不能下单',
-    icon: <SafetyCertificateOutlined />,
-    action: '解释阻断',
-  },
-]
-
 const DashboardStatCard: React.FC<{
   icon: React.ReactNode
   title: string
@@ -165,7 +204,7 @@ const DashboardStatCard: React.FC<{
   }[tone]
 
   return (
-    <Card className="fams-stat-card fams-pressable">
+    <Card className="fams-stat-card fams-pressable h-full">
       <div className={`fams-stat-icon ${toneClass}`}>{icon}</div>
       <div className="fams-muted text-sm">{title}</div>
       <div className="mt-2 break-words text-2xl font-semibold leading-tight text-slate-950">{value}</div>
@@ -174,48 +213,8 @@ const DashboardStatCard: React.FC<{
   )
 }
 
-const UserTaskWorkbench: React.FC = () => (
-  <Card className="fams-card" styles={{ body: { padding: 18 } }}>
-    <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-      <div className="max-w-2xl">
-        <div className="inline-flex items-center gap-2 rounded-full bg-blue-50 px-3 py-1 text-xs font-medium text-blue-700">
-          <RobotOutlined />
-          普通用户工作台
-        </div>
-        <h2 className="mb-0 mt-3 text-xl font-semibold text-slate-950">先用 ChatBox 完成核心任务，再进入专家页复核证据</h2>
-        <p className="mb-0 mt-2 text-sm leading-6 text-slate-600">
-          这里保留原有多模块能力，同时把常见问题整理成低认知路径。系统只输出研究、观察、比较和人工计划草案，正式交易动作仍然锁定。
-        </p>
-      </div>
-      <Button type="primary" icon={<RobotOutlined />} onClick={() => askChatBox('今天我应该先看什么？')}>
-        打开 ChatBox
-      </Button>
-    </div>
-    <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-      {workbenchTasks.map((task) => (
-        <button
-          key={task.key}
-          type="button"
-          onClick={() => askChatBox(task.prompt, true)}
-          className="fams-pressable rounded-lg border border-slate-200 bg-slate-50 p-4 text-left"
-        >
-          <div className="flex items-start gap-3">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white text-blue-600 shadow-sm">
-              {task.icon}
-            </span>
-            <span className="min-w-0">
-              <span className="block text-sm font-semibold text-slate-950">{task.title}</span>
-              <span className="mt-1 block text-xs leading-5 text-slate-500">{task.description}</span>
-              <span className="mt-3 inline-flex text-xs font-medium text-blue-700">{task.action}</span>
-            </span>
-          </div>
-        </button>
-      ))}
-    </div>
-  </Card>
-)
-
 const Dashboard: React.FC = () => {
+  const navigate = useNavigate()
   const [loading, setLoading] = useState(false)
   const [positions, setPositions] = useState<PositionRecord[]>([])
   const [summary, setSummary] = useState<PositionSummary>({
@@ -228,6 +227,20 @@ const Dashboard: React.FC = () => {
     cashWeight: 0,
   })
   const [activeAlertCount, setActiveAlertCount] = useState(0)
+  const [historyOperationId, setHistoryOperationId] = useState<string | null>(() => {
+    try {
+      const id = window.localStorage.getItem(HISTORY_OPERATION_KEY)
+      return isHistoryOperationId(id) ? id : null
+    } catch { return null }
+  })
+  const [historyOperation, setHistoryOperation] = useState<HistoryRefreshOperation | null>(null)
+  const [historySubmitting, setHistorySubmitting] = useState(false)
+  const [historyRequestError, setHistoryRequestError] = useState<string | null>(null)
+  const [historyReadAttempt, setHistoryReadAttempt] = useState(0)
+  const historyObserver = useRef<AbortController | null>(null)
+  const historyLifetime = useRef<AbortController | null>(null)
+  const historyPendingSubmit = useRef(false)
+  const historySubmissionKey = useRef<string | null>(null)
 
   const fetchDashboard = useCallback(async () => {
     setLoading(true)
@@ -260,6 +273,108 @@ const Dashboard: React.FC = () => {
     fetchDashboard()
   }, [fetchDashboard])
 
+  useEffect(() => {
+    const lifetime = new AbortController()
+    historyLifetime.current = lifetime
+    try {
+      const saved = window.localStorage.getItem(HISTORY_OPERATION_KEY)
+      if (saved !== null && !isHistoryOperationId(saved)) window.localStorage.removeItem(HISTORY_OPERATION_KEY)
+    } catch { /* Storage may be unavailable. */ }
+    return () => lifetime.abort()
+  }, [])
+
+  useEffect(() => {
+    if (!historyOperationId) return undefined
+    const observer = new AbortController()
+    historyObserver.current = observer
+    let pollTimer: ReturnType<typeof setTimeout> | undefined
+
+    const poll = async () => {
+      if (observer.signal.aborted) return
+      try {
+        const { data: operation } = await axios.get<unknown>(
+          `${HISTORY_OPERATION_PATH}/${encodeURIComponent(historyOperationId)}`,
+          { params: { userId: USER_ID }, signal: observer.signal },
+        )
+        if (observer.signal.aborted) return
+        if (!isHistoryRefreshOperation(operation, historyOperationId)) throw new Error('历史数据刷新任务答复无效')
+        setHistoryOperation(operation)
+        setHistoryRequestError(null)
+        if (HISTORY_REFRESH_ACTIVE_STATUSES.has(operation.status)) {
+          pollTimer = setTimeout(poll, 2500)
+        }
+      } catch (error) {
+        if (observer.signal.aborted) return
+        if (axios.isAxiosError<unknown>(error) && error.response?.status === 404
+          && record(error.response.data) && error.response.data.code === 'NOT_FOUND') {
+          try {
+            if (window.localStorage.getItem(HISTORY_OPERATION_KEY) === historyOperationId) {
+              window.localStorage.removeItem(HISTORY_OPERATION_KEY)
+            }
+          } catch { /* Storage may be unavailable. */ }
+          setHistoryOperationId(null)
+          setHistoryOperation(null)
+          setHistoryRequestError('原任务已无法读取。原任务未被重新提交。你可以手动发起新任务。')
+          return
+        }
+        setHistoryRequestError('无法读取历史数据刷新结果，请稍后重试。原任务未被重新提交。')
+      }
+    }
+
+    void poll()
+    return () => {
+      observer.abort()
+      if (historyObserver.current === observer) historyObserver.current = null
+      if (pollTimer) clearTimeout(pollTimer)
+    }
+  }, [historyOperationId, historyReadAttempt])
+
+  const startHistoryRefresh = useCallback(async () => {
+    const lifetime = historyLifetime.current
+    if (!lifetime || lifetime.signal.aborted || historyPendingSubmit.current) return
+    historyPendingSubmit.current = true
+    setHistorySubmitting(true)
+    setHistoryRequestError(null)
+    try {
+      let idempotencyKey = historySubmissionKey.current
+      try { idempotencyKey ??= window.localStorage.getItem(HISTORY_SUBMISSION_KEY) } catch { /* Storage may be unavailable. */ }
+      if (!idempotencyKey || idempotencyKey.length > 200) {
+        idempotencyKey = typeof crypto !== 'undefined' && 'randomUUID' in crypto
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2)}`
+        try { window.localStorage.setItem(HISTORY_SUBMISSION_KEY, idempotencyKey) } catch { /* In-memory submission still works. */ }
+      }
+      historySubmissionKey.current = idempotencyKey
+      const { data: operation } = await axios.post<unknown>(
+        HISTORY_OPERATION_PATH,
+        { userId: USER_ID, idempotencyKey },
+      )
+      if (lifetime.signal.aborted) return
+      if (!isHistoryRefreshOperation(operation)) throw new Error('历史数据刷新任务答复无效')
+      historyObserver.current?.abort()
+      try {
+        window.localStorage.setItem(HISTORY_OPERATION_KEY, operation.id)
+        if (window.localStorage.getItem(HISTORY_SUBMISSION_KEY) === idempotencyKey) {
+          window.localStorage.removeItem(HISTORY_SUBMISSION_KEY)
+        }
+      } catch { /* Polling still works in private mode. */ }
+      historySubmissionKey.current = null
+      setHistoryOperation(operation)
+      setHistoryOperationId(operation.id)
+      setHistoryReadAttempt(count => count + 1)
+      message.info('已提交当前持仓的历史数据刷新任务')
+    } catch {
+      if (!lifetime.signal.aborted) setHistoryRequestError('提交历史数据刷新任务失败。请检查服务状态后重试，既有刷新结果仍保留。')
+    } finally {
+      historyPendingSubmit.current = false
+      if (!lifetime.signal.aborted) setHistorySubmitting(false)
+    }
+  }, [])
+
+  const historyActive = historySubmitting || Boolean(historyOperationId && (!historyOperation || HISTORY_REFRESH_ACTIVE_STATUSES.has(historyOperation.status)))
+  const historyItems = historyOperation?.result?.items || []
+  const historyNoNewCount = historyItems.filter(item => item.status === 'provider_no_new_close').length
+
   const allocationData: AllocationItem[] = useMemo(() => {
     const grouped = new Map<string, number>()
     for (const position of positions) {
@@ -280,7 +395,7 @@ const Dashboard: React.FC = () => {
   const topPositions = useMemo(() => (
     [...positions]
       .sort((a, b) => (b.marketValue || 0) - (a.marketValue || 0))
-      .slice(0, 8)
+      .slice(0, 50)
   ), [positions])
 
   const riskScore = useMemo(() => calculateRiskScore(summary, positions), [summary, positions])
@@ -333,19 +448,104 @@ const Dashboard: React.FC = () => {
     <div className="fams-page space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <div className="fams-eyebrow">普通用户首页</div>
           <h1 className="fams-page-title mb-0">总览</h1>
-          <p className="fams-muted mb-0 mt-2">从 ChatBox 和工作台开始，必要时再进入专家模块核对证据。</p>
+          <p className="fams-muted mb-0 mt-1 text-sm">
+            本页是日常入口。实仓成绩单在
+            <a href="/actual-performance" data-testid="dashboard-actual-performance-link">实仓绩效</a>
+            ，读取的是同一批已确认账户事实。
+          </p>
         </div>
-        <Button icon={<ReloadOutlined />} onClick={fetchDashboard} loading={loading}>
-          刷新总览
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            icon={<LineChartOutlined />}
+            data-testid="dashboard-actual-performance"
+            onClick={() => navigate('/actual-performance')}
+          >
+            实仓绩效
+          </Button>
+          <Button icon={<ReloadOutlined />} onClick={fetchDashboard} loading={loading}>
+            刷新总览
+          </Button>
+          <Button
+            icon={<ReloadOutlined />}
+            onClick={startHistoryRefresh}
+            loading={historySubmitting}
+            disabled={historyActive}
+            data-testid="dashboard-refresh-history"
+            aria-label="刷新当前持仓的历史数据"
+          >
+            刷新历史数据
+          </Button>
+        </div>
       </div>
 
-      <UserTaskWorkbench />
+      {(historyOperationId || historySubmitting || historyRequestError) && (
+        <Card className="fams-card" title="历史数据刷新" data-testid="dashboard-history-refresh-result">
+          <p className="fams-muted mb-3 text-sm">
+            仅检查并补齐当前持仓的历史收盘数据；不会刷新持仓市值、修改仓位或触发交易。
+            “已完成检查”不代表所有标的都有新价格。
+          </p>
+          {historyRequestError && (
+            <Alert
+              type="error"
+              showIcon
+              message={historyRequestError}
+              action={historyOperationId ? <Button size="small" onClick={() => {
+                historyObserver.current?.abort()
+                setHistoryReadAttempt(count => count + 1)
+              }}>重试读取</Button> : undefined}
+              className="mb-3"
+            />
+          )}
+          {historySubmitting && !historyOperation && <div role="status" aria-live="polite">正在提交历史数据刷新任务…</div>}
+          {historyOperation && (
+            <div role="status" aria-live="polite">
+              <div className="flex flex-wrap items-center gap-2">
+                <Tag color={historyOperation.status === 'failed' ? 'red' : historyOperation.status === 'partial' ? 'orange' : HISTORY_REFRESH_ACTIVE_STATUSES.has(historyOperation.status) ? 'blue' : historyOperation.status === 'completed' ? 'green' : 'default'}>
+                  {HISTORY_REFRESH_STATUS_LABELS[historyOperation.status]}
+                </Tag>
+                <span className="text-sm text-slate-700">{historyOperation.progressMessage || '正在读取任务状态'}</span>
+              </div>
+              {!historyActive && historyNoNewCount > 0 && (
+                <div className="mt-2 text-sm text-amber-700">{historyNoNewCount} 个标的暂无新收盘数据；旧历史不会因此变成新鲜数据。</div>
+              )}
+              {historyActive && (
+                <Progress
+                  className="mt-2 max-w-lg"
+                  percent={Math.max(0, Math.min(100, historyOperation.progressPct || 0))}
+                  size="small"
+                  status="active"
+                />
+              )}
+              {historyOperation.errorSummary && (
+                <Alert type="error" showIcon message={historyOperation.errorSummary} className="mt-3" />
+              )}
+              {historyItems.length > 0 && (
+                <ul className="mt-3 space-y-2" aria-label="各标的历史数据刷新结果">
+                  {historyItems.map((item, index) => (
+                    <li key={`${item.symbol}-${index}`} className="rounded-lg border border-slate-200 px-3 py-2 text-sm">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium text-slate-950">{item.name || item.symbol}（{item.symbol}）</span>
+                        <Tag color={item.status === 'failed' ? 'red' : item.status === 'provider_no_new_close' || item.status === 'unsupported' ? 'orange' : item.status === 'updated' || item.status === 'refreshed' ? 'green' : 'default'}>
+                          {HISTORY_ITEM_STATUS_LABELS[item.status] || item.status}
+                        </Tag>
+                      </div>
+                      <div className="fams-muted mt-1 break-words">
+                        最近可信日期：{historyDateLabel(item.beforeLastDate)} → {historyDateLabel(item.afterLastDate)}；新增 {item.insertedRows ?? 0} 条
+                        {item.source ? `；来源：${item.source}` : ''}
+                        {item.errorCode ? `；原因：${item.errorCode}` : ''}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </Card>
+      )}
 
       <Row gutter={[16, 16]}>
-        <Col xs={24} sm={12} lg={6}>
+        <Col xs={24} sm={12} lg={6} className="flex">
           <DashboardStatCard
             icon={<WalletOutlined />}
             title="总市值"
@@ -354,7 +554,7 @@ const Dashboard: React.FC = () => {
             tone="blue"
           />
         </Col>
-        <Col xs={24} sm={12} lg={6}>
+        <Col xs={24} sm={12} lg={6} className="flex">
           <DashboardStatCard
             icon={<BankOutlined />}
             title="总成本"
@@ -363,7 +563,7 @@ const Dashboard: React.FC = () => {
             tone="amber"
           />
         </Col>
-        <Col xs={24} sm={12} lg={6}>
+        <Col xs={24} sm={12} lg={6} className="flex">
           <DashboardStatCard
             icon={<RiseOutlined />}
             title="浮动盈亏"
@@ -378,8 +578,8 @@ const Dashboard: React.FC = () => {
             tone={summary.totalPnl >= 0 ? 'emerald' : 'rose'}
           />
         </Col>
-        <Col xs={24} sm={12} lg={6}>
-          <Card className="fams-stat-card fams-pressable">
+        <Col xs={24} sm={12} lg={6} className="flex">
+          <Card className="fams-stat-card fams-pressable h-full w-full cursor-pointer" hoverable onClick={() => navigate('/alerts?status=active')}>
             <div className="fams-stat-icon text-rose-600"><AlertOutlined /></div>
             <GaugeChart
               value={riskScore}
@@ -401,8 +601,8 @@ const Dashboard: React.FC = () => {
       </Row>
 
       <Row gutter={[16, 16]}>
-        <Col xs={24} lg={8}>
-          <Card title={<span className="text-slate-950">现金仓位</span>} className="fams-card fams-pressable">
+        <Col xs={24} lg={8} className="flex">
+          <Card title={<span className="text-slate-950">现金仓位</span>} className="fams-card fams-pressable h-full w-full">
             <Statistic
               title={<span className="fams-muted">现金市值</span>}
               value={summary.cashValue / 10000}
@@ -423,37 +623,33 @@ const Dashboard: React.FC = () => {
             </div>
           </Card>
         </Col>
-        <Col xs={24} lg={8}>
-          <Card title={<span className="text-slate-950">持仓数量</span>} className="fams-card fams-pressable">
+        <Col xs={24} lg={8} className="flex">
+          <Card title={<span className="text-slate-950">持仓数量</span>} className="fams-card fams-pressable h-full w-full">
             <Statistic
               title={<span className="fams-muted">开放仓位</span>}
               value={summary.positionsCount}
               suffix="个"
               valueStyle={{ color: '#2563eb' }}
             />
-            <div className="fams-muted mt-4 text-sm">
-              统计来自后端 `PositionService`，Dashboard 与资产/仓位页使用同一套口径。
-            </div>
+            <Button className="mt-4" onClick={() => navigate('/positions')}>查看仓位与策略分配</Button>
           </Card>
         </Col>
-        <Col xs={24} lg={8}>
-          <Card title={<span className="text-slate-950">告警状态</span>} className="fams-card fams-pressable">
+        <Col xs={24} lg={8} className="flex">
+          <Card title={<span className="text-slate-950">告警状态</span>} className="fams-card fams-pressable h-full w-full cursor-pointer" hoverable onClick={() => navigate('/alerts?status=active')}>
             <Statistic
               title={<span className="fams-muted">活跃告警</span>}
               value={activeAlertCount}
               suffix="条"
               valueStyle={{ color: activeAlertCount > 0 ? '#f87171' : '#34d399' }}
             />
-            <div className="fams-muted mt-4 text-sm">
-              基础止盈止损和集中度检查会进入这里。
-            </div>
+            <div className="fams-muted mt-4 text-sm">点击查看触发原因、证据和处理建议。</div>
           </Card>
         </Col>
       </Row>
 
       <Row gutter={[16, 16]}>
-        <Col xs={24} lg={12}>
-          <Card title={<span className="text-slate-950"><PieChartOutlined /> 资产类型配置</span>} className="fams-card card-lg">
+        <Col xs={24} lg={12} className="flex">
+          <Card title={<span className="text-slate-950"><PieChartOutlined /> 资产类型配置</span>} className="fams-card card-lg h-full w-full">
             {allocationData.length > 0 ? (
               <AllocationPieChart
                 data={allocationData}
@@ -475,8 +671,8 @@ const Dashboard: React.FC = () => {
             )}
           </Card>
         </Col>
-        <Col xs={24} lg={12}>
-          <Card title={<span className="text-slate-950"><DollarOutlined /> 主要持仓</span>} className="fams-card card-lg">
+        <Col xs={24} lg={12} className="flex">
+          <Card title={<span className="text-slate-950"><DollarOutlined /> 主要持仓</span>} className="fams-card card-lg h-full w-full">
             <Table
               columns={columns}
               dataSource={topPositions}
@@ -484,7 +680,7 @@ const Dashboard: React.FC = () => {
               loading={loading}
               pagination={false}
               size="small"
-              scroll={{ x: 620 }}
+              scroll={{ x: 620, y: 330 }}
               locale={{
                 emptyText: (
                   <Empty

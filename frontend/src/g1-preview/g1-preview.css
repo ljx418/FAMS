@@ -1,0 +1,99 @@
+/* G1 isolated preview shell.
+   Minimal chrome around the real workspace navigation; no floating cards, one type scale. */
+
+.g1p-shell {
+  min-height: 100vh;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+}
+
+.g1p-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 18px;
+  background: #ffffff;
+  border-bottom: 1px solid var(--border-color);
+  position: sticky;
+  top: 0;
+  z-index: 5;
+}
+
+.g1p-topbar-left {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+.g1p-brand {
+  font-weight: 700;
+  letter-spacing: 0;
+  color: var(--primary-color);
+}
+
+.g1p-topbar-title {
+  font-size: var(--font-size-body);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.g1p-body {
+  display: grid;
+  grid-template-columns: 232px minmax(0, 1fr);
+  align-items: start;
+  min-height: calc(100vh - 45px);
+}
+
+.g1p-nav {
+  border-right: 1px solid var(--border-color);
+  background: #ffffff;
+  min-height: calc(100vh - 45px);
+  overflow: auto;
+}
+
+.g1p-nav .ant-menu {
+  border-inline-end: none;
+}
+
+.g1p-main {
+  min-width: 0;
+}
+
+.g1p-not-mounted {
+  padding: 24px;
+  max-width: 720px;
+}
+
+.g1p-not-mounted-hint {
+  margin-top: 10px;
+  color: var(--text-secondary);
+  font-size: var(--font-size-caption);
+}
+
+@media (max-width: 1023px) {
+  .g1p-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .g1p-nav {
+    border-right: none;
+    border-bottom: 1px solid var(--border-color);
+    min-height: 0;
+    max-height: 220px;
+  }
+}
+
+@media (max-width: 767px) {
+  .g1p-topbar {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    padding: 8px 12px;
+  }
+
+  .g1p-not-mounted {
+    padding: 14px 12px;
+  }
+}

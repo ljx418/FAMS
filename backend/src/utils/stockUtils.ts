@@ -155,13 +155,15 @@ async function fetchSmartHistory(
   candidates: HistoryProviderCandidate[],
   requestedDays: number,
   adjustType: 'none' | 'qfq',
+  circuitScope: string,
 ): Promise<SmartHistoryResult> {
   const attempts: HistoryProviderAttempt[] = []
   const requiredDays = requestedDays
   let best: { provider: string; history: StockHistoryData[] } | null = null
 
   for (const candidate of candidates) {
-    const circuit = historyProviderCircuits.get(candidate.provider)
+    const circuitKey = `${candidate.provider}:${circuitScope}`
+    const circuit = historyProviderCircuits.get(circuitKey)
     if (circuit?.openUntil && circuit.openUntil > Date.now()) {
       attempts.push({
         provider: candidate.provider,
@@ -194,17 +196,17 @@ async function fetchSmartHistory(
 
       if (history.length > (best?.history.length || 0)) best = { provider: candidate.provider, history }
       if (sufficient) {
-        historyProviderCircuits.set(candidate.provider, { consecutiveFailures: 0, openUntil: 0 })
+        historyProviderCircuits.set(circuitKey, { consecutiveFailures: 0, openUntil: 0 })
         return { history, selectedProvider: candidate.provider, attempts }
       }
 
       // A newly listed asset can legitimately return fewer rows than requested.
       // Fresh partial coverage is useful and must not trip the provider circuit.
       if (history.length > 0 && fresh) {
-        historyProviderCircuits.set(candidate.provider, { consecutiveFailures: 0, openUntil: 0 })
+        historyProviderCircuits.set(circuitKey, { consecutiveFailures: 0, openUntil: 0 })
       } else {
         const consecutiveFailures = (circuit?.consecutiveFailures || 0) + 1
-        historyProviderCircuits.set(candidate.provider, {
+        historyProviderCircuits.set(circuitKey, {
           consecutiveFailures,
           openUntil: consecutiveFailures >= HISTORY_PROVIDER_FAILURE_THRESHOLD
             ? Date.now() + HISTORY_PROVIDER_COOLDOWN_MS
@@ -213,7 +215,7 @@ async function fetchSmartHistory(
       }
     } catch (error) {
       const consecutiveFailures = (circuit?.consecutiveFailures || 0) + 1
-      historyProviderCircuits.set(candidate.provider, {
+      historyProviderCircuits.set(circuitKey, {
         consecutiveFailures,
         openUntil: consecutiveFailures >= HISTORY_PROVIDER_FAILURE_THRESHOLD
           ? Date.now() + HISTORY_PROVIDER_COOLDOWN_MS
@@ -240,6 +242,9 @@ async function fetchSmartHistory(
 }
 
 const CHINA_INDEX_MAP: Record<string, ChinaIndexIdentity> = {
+  '000012': { symbol: '000012.SH', sinaSymbol: 'sh000012', exchange: 'SH', name: '上证国债指数' },
+  '000012.SH': { symbol: '000012.SH', sinaSymbol: 'sh000012', exchange: 'SH', name: '上证国债指数' },
+  sh000012: { symbol: '000012.SH', sinaSymbol: 'sh000012', exchange: 'SH', name: '上证国债指数' },
   '000001': { symbol: '000001.SH', sinaSymbol: 'sh000001', exchange: 'SH', name: '上证指数' },
   '000001.SH': { symbol: '000001.SH', sinaSymbol: 'sh000001', exchange: 'SH', name: '上证指数' },
   sh000001: { symbol: '000001.SH', sinaSymbol: 'sh000001', exchange: 'SH', name: '上证指数' },
@@ -475,6 +480,44 @@ async function getSinaStockRealtime(stockCode: string): Promise<StockRealtimeDat
   }
 }
 
+async function getTencentStockRealtime(stockCode: string): Promise<StockRealtimeData | null> {
+  try {
+    const marketPrefix = getSinaMarketPrefix(stockCode)
+    // Tencent rejects Axios' HTTP fingerprint on some edge nodes with 400 while the
+    // same public quote endpoint remains available to curl. Use the cancellable curl
+    // transport so this fallback is both reachable and governed by the workflow abort.
+    const text = await getTextWithCurlOnly(`https://qt.gtimg.cn/q=${marketPrefix}${stockCode}`, {
+      headers: { Referer: 'https://gu.qq.com/', 'User-Agent': 'Mozilla/5.0' },
+      timeout: 5000,
+    })
+    const match = text.match(/="(.+)";/)
+    if (!match) return null
+    const fields = match[1].split('~')
+    const price = Number(fields[3])
+    if (!Number.isFinite(price) || price <= 0) return null
+    return {
+      symbol: stockCode,
+      // curlText decodes stdout as UTF-8, while this endpoint may label legacy
+      // GB18030 bytes. Avoid emitting mojibake; callers already own the asset name.
+      name: fields[1] && !fields[1].includes('\uFFFD') ? fields[1] : stockCode,
+      price,
+      priceChange: Number(fields[31]) || 0,
+      priceChangePercent: Number(fields[32]) || 0,
+      open: Number(fields[5]) || 0,
+      high: Number(fields[33]) || 0,
+      low: Number(fields[34]) || 0,
+      volume: Number(fields[6]) || 0,
+      timestamp: /^\d{14}$/.test(fields[30] || '')
+        ? new Date(`${fields[30].slice(0, 4)}-${fields[30].slice(4, 6)}-${fields[30].slice(6, 8)}T${fields[30].slice(8, 10)}:${fields[30].slice(10, 12)}:${fields[30].slice(12, 14)}+08:00`)
+        : new Date(),
+      source: 'tencent',
+    }
+  } catch (error) {
+    console.error(`Failed to fetch Tencent realtime for ${stockCode}:`, compactHttpError(error))
+    return null
+  }
+}
+
 /**
  * 获取A股历史K线数据
  * 数据来源：东方财富
@@ -591,7 +634,11 @@ async function getTencentHistoryPages(params: {
   adjustType: 'none' | 'qfq'
   provider: string
 }) {
-  const requestedDays = Math.max(120, Math.min(3000, Math.floor(params.days)))
+  // Long-horizon asset-allocation research needs the full history of broad
+  // indexes (roughly 6,300 observations for 25 years).  Provider pages remain
+  // bounded to 800 rows, so raising this caller cap does not enlarge a single
+  // network response.
+  const requestedDays = Math.max(120, Math.min(7500, Math.floor(params.days)))
   const byDate = new Map<string, StockHistoryData>()
   let endDate = ''
   let previousOldest = ''
@@ -726,7 +773,7 @@ export async function getSmartQfqStockHistory(
   return fetchSmartHistory([
     { provider: 'eastmoney_qfq', fetch: () => getEastmoneyQfqStockHistory(stockCode, requestedDays) },
     { provider: 'tencent_qfq', fetch: () => getTencentQfqStockHistory(stockCode, requestedDays) },
-  ], requestedDays, 'qfq')
+  ], requestedDays, 'qfq', stockCode)
 }
 
 export async function getChinaStockHistory(
@@ -1079,7 +1126,7 @@ export async function getSmartChinaIndexHistory(
   if (identity.csindexCode) {
     return fetchSmartHistory([
       { provider: 'csindex_official_price_index', fetch: () => getCsindexOfficialIndexHistory(identity.symbol, requestedDays) },
-    ], requestedDays, 'none')
+    ], requestedDays, 'none', identity.symbol)
   }
   return fetchSmartHistory([
     ...(identity.yahooSymbol
@@ -1090,7 +1137,7 @@ export async function getSmartChinaIndexHistory(
       : []),
     { provider: 'sina_price_index', fetch: () => getSinaHistoryBySymbol(identity.sinaSymbol, requestedDays) },
     { provider: 'tencent_price_index', fetch: () => getTencentIndexHistory(identity.symbol, requestedDays) },
-  ], requestedDays, 'none')
+  ], requestedDays, 'none', identity.symbol)
 }
 
 export async function getChinaIndexHistory(symbol: string, days: number = 260): Promise<StockHistoryData[]> {
@@ -1244,6 +1291,8 @@ export async function getStockRealtime(stockCode: string): Promise<StockRealtime
   if (/^\d{6}$/.test(stockCode)) {
     const result = await getChinaStockRealtime(stockCode)
     if (result) return result
+    const tencentResult = await getTencentStockRealtime(stockCode)
+    if (tencentResult) return tencentResult
     const sinaResult = await getSinaStockRealtime(stockCode)
     if (sinaResult) return sinaResult
   }

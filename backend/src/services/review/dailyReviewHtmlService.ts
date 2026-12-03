@@ -127,10 +127,12 @@ class DailyReviewHtmlService {
       orderRows(gridOrders, '当日策略草案'),
     ].join('') || '<tr><td colspan="10">本轮没有订单草案。</td></tr>'
     const evidenceRefs = [...new Set(assets.flatMap((asset: any) => asset.fundamentalAndNews?.evidenceRefs || []))] as string[]
-    const reanchorMessage = reanchorGate.state === 'suggestions_only'
+    const automaticNotices = [...(reanchorGate.notifications || []), ...(reanchorGate.previousAutomaticNotifications || [])]
+    const automaticSection = automaticNotices.length === 0 ? '' : `<section class="card permission"><h2>自动重锚提示</h2><p>规则：至少3个完整交易日且收盘偏离≥3%，或新完整交易日收盘偏离≥6%。仅调整策略价格，不改仓位额度、暂停线或券商委托。</p>${automaticNotices.map((event: any) => `<p><strong>${esc(event.recoveredFromVersion ? '此前已触发（版本审计记录）' : '本轮已触发自动重锚')}</strong>：${esc(event.message)} 依据日期：${esc(event.newAnchor?.asOf)}；触发：${esc(event.reason)}；策略来源：${esc(event.sourceVersionId)}；新版本：${esc(event.versionId)}。</p><table><thead><tr><th>档位</th><th>方向</th><th>数量</th><th>旧价</th><th>新价</th></tr></thead><tbody>${(event.levelDiffs || []).map((d: any) => `<tr><td>${esc(d.orderRef)}</td><td>${esc(d.side)}</td><td>${esc(d.quantity)}</td><td>${number(d.oldPrice)}</td><td>${number(d.newPrice)}</td></tr>`).join('')}</tbody></table>`).join('')}</section>`
+    const reanchorMessage = reanchorGate.state === 'auto_activated' ? '本轮已按授权维护规则自动重锚；新价格只用于人工草案，现有券商委托须人工处理。' : reanchorGate.state === 'suggestions_only'
       ? '候选已降级为不可执行建议，不会自动激活，也不要求本工作流再次确认。'
       : '整批旧拟单均不可复制；必须逐标的确认或拒绝，全部处理后才用新策略版本续跑。'
-    const reanchorSection = reanchorGate.state === 'clear' ? '' : `<section class="card permission"><h2>固定网格重锚门禁</h2><p><strong>状态：</strong>${esc(reanchorGate.state)}。${esc(reanchorMessage)}此动作不会创建券商订单。</p><p class="muted">规则：锚点满 5 个完整交易日且偏移 ≥ 2 ATR，或任意时点偏移 ≥ 3 ATR；ATR 缺失时个股 5%、ETF 3%。新锚采用最新完整日收盘，档位按 candidate_price = latest_completed_close × (old_level_price / old_fixed_anchor) 平移，买价向下、卖价向上按最小价位取整。</p>${(reanchorGate.candidates || []).map((candidate: any) => {
+    const reanchorSection = ['clear', 'auto_activated'].includes(reanchorGate.state) ? '' : `<section class="card permission"><h2>固定网格重锚门禁</h2><p><strong>状态：</strong>${esc(reanchorGate.state)}。${esc(reanchorMessage)}此动作不会创建券商订单。</p><p class="muted">规则：锚点满 5 个完整交易日且偏移 ≥ 2 ATR，或任意时点偏移 ≥ 3 ATR；ATR 缺失时个股 5%、ETF 3%。新锚采用最新完整日收盘，档位按 candidate_price = latest_completed_close × (old_level_price / old_fixed_anchor) 平移，买价向下、卖价向上按最小价位取整。</p>${(reanchorGate.candidates || []).map((candidate: any) => {
       const evaluation = candidate.evaluation || {}
       const activeAnchor = candidate.activeAnchor || evaluation.anchor || {}
       const nextAnchor = candidate.candidateConfig?.fixedAnchor || {}
@@ -153,6 +155,7 @@ class DailyReviewHtmlService {
 <section class="card"><h2>待确认规则</h2>${list(reconciliation?.pendingRules || [], '没有待确认规则。')}</section>
 <section class="card permission"><h2>结论中的已降级风险项</h2><p><strong>${esc(report.riskConclusion?.summary || '无已降级风险项。')}</strong></p><div class="scroll"><table><thead><tr><th>标的</th><th>原动作</th><th>价格</th><th>当前状态</th><th>是否可执行</th><th>原因</th></tr></thead><tbody>${(report.riskConclusion?.items || []).map((item: any) => `<tr><td>${esc(item.symbol)} ${esc(item.name || '')}</td><td>${esc(item.originalAction)}</td><td>${esc(item.price ?? '—')}</td><td>${esc(item.currentState)}</td><td>否</td><td>${esc((item.reasons || []).join('；'))}</td></tr>`).join('') || '<tr><td colspan="6">无已降级风险项。</td></tr>'}</tbody></table></div></section>
 <section class="card"><h2>仓位目标、已部署与暂停线</h2><p class="muted">核心仓不参与网格；“剩余”是容量，不代表应立即买满。赛力斯反弹减仓成交后永久退出。</p><div class="scroll"><table><thead><tr><th>代码</th><th>核心目标</th><th>卫星目标</th><th>反弹退出目标</th><th>核心已部署</th><th>卫星已部署</th><th>反弹退出已部署</th><th>卫星剩余容量</th><th>暂停规则</th></tr></thead><tbody>${allocationRows || '<tr><td colspan="9">没有已确认的仓位分层规则。</td></tr>'}</tbody></table></div></section>
+${automaticSection}
 ${reanchorSection}
 <section class="card"><h2>拟保留／撤销／新增订单</h2><p class="muted">委托截图不完整时，“新增”只能是需人工查重的候选；等待父单成交、等待可卖和休眠档位不得提前挂入。</p><div class="scroll"><table><thead><tr><th>分类</th><th>代码</th><th>方向</th><th>角色</th><th>激活状态</th><th>父单</th><th>价格</th><th>数量</th><th>暂停线</th><th>安全校验</th><th>理由/阻断</th></tr></thead><tbody>${allOrderRows}</tbody></table></div></section>
 <section class="card permission"><h2>执行权限</h2><p>模式：${esc(reconciliation?.executionPermission?.mode || 'monitor_and_draft_only')}。formalTradingUnlocked=false，autoTradeUnlocked=false，canCreateOrder=false，orderCreateAllowed=false。用户必须在同花顺核对并手工执行。</p></section>

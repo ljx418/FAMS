@@ -137,16 +137,16 @@ class PortfolioMcpAuthService {
     return { id, revoked: true }
   }
 
-  async authenticateBearer(authorization: string | undefined): Promise<PortfolioMcpPrincipal> {
+  async authenticateBearer(authorization: string | undefined, verifyOnly = false): Promise<PortfolioMcpPrincipal> {
     const match = authorization?.match(/^Bearer\s+([^\s]+)$/i)
     if (!match) throw new Error('MCP_BEARER_TOKEN_REQUIRED')
-    await this.ensureStorage()
+    if (!verifyOnly) await this.ensureStorage()
     const record = await prisma.mcpAccessToken.findUnique({ where: { tokenHash: tokenHash(match[1]) } })
     if (!record || record.revokedAt) throw new Error('MCP_BEARER_TOKEN_INVALID')
     if (record.expiresAt && record.expiresAt.getTime() <= Date.now()) throw new Error('MCP_BEARER_TOKEN_EXPIRED')
     const scopes = parseScopes(record.scopesJson)
     if (scopes.length === 0) throw new Error('MCP_BEARER_TOKEN_HAS_NO_SCOPES')
-    await prisma.mcpAccessToken.update({ where: { id: record.id }, data: { lastUsedAt: new Date() } })
+    if (!verifyOnly) await prisma.mcpAccessToken.update({ where: { id: record.id }, data: { lastUsedAt: new Date() } })
     return {
       subject: `token:${record.id}`,
       userId: record.userId,
@@ -157,11 +157,11 @@ class PortfolioMcpAuthService {
     }
   }
 
-  async authenticateHttpBearer(authorization: string | undefined): Promise<PortfolioMcpPrincipal> {
+  async authenticateHttpBearer(authorization: string | undefined, verifyOnly = false): Promise<PortfolioMcpPrincipal> {
     const match = authorization?.match(/^Bearer\s+([^\s]+)$/i)
     if (!match) throw new Error('MCP_BEARER_TOKEN_REQUIRED')
     if (match[1].startsWith('fams_mcp_') || match[1].split('.').length !== 3) {
-      return this.authenticateBearer(authorization)
+      return this.authenticateBearer(authorization, verifyOnly)
     }
     const verified = await portfolioMcpOAuthService.verifyAccessToken(match[1])
     const user = await prisma.user.findUnique({ where: { id: verified.userId }, select: { id: true } })
