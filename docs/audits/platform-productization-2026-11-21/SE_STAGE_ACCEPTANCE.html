@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FAMS S-E 阶段验收</title>
+<style>
+:root{font:16px/1.6 "Segoe UI","Microsoft YaHei",sans-serif;color:#162126;background:#eff3f1}
+body{margin:0}main{max-width:1120px;margin:auto;padding:26px 20px 64px}h1{font-size:34px;margin:0}
+h2{font-size:22px;margin:26px 0 10px}h3{font-size:15px;margin:0 0 8px}p{margin:6px 0 12px}a{color:#075957}
+header{border-top:4px solid #0b655b;padding-top:12px}.no{color:#982b1f}.yes{color:#096247}
+table{border-collapse:collapse;background:white;width:100%;font-size:15px}td,th{border-bottom:1px solid #d7dfdc;padding:9px 12px;vertical-align:top;text-align:left}th{background:#dfeae5}td:first-child{min-width:94px}code,a{overflow-wrap:anywhere}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.pair section{background:#142522;color:#deefe6;padding:14px;border-radius:6px}pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px}
+figure{margin:12px 0}img{display:block;max-width:100%;height:auto;border:1px solid #b8c5be}figcaption{font-size:14px;margin-top:5px}
+@media(max-width:640px){.pair{grid-template-columns:1fr}td,th{padding:6px}td:first-child{min-width:0}h1{font-size:27px}}
+</style>
+<main>
+<header><p>S-E / 阶段性验收 · 2026-12-06</p><h1>FAMS 隔离 Agent 与策略接入</h1><p><strong class="no">阶段未全绿</strong> · <strong class="yes">两条隔离端到端旅程通过</strong> · 未部署现役</p></header>
+<h2 id="journey">隔离端到端 · 实测回执</h2><div class="pair"><section><h3>01 / 回车取消</h3><pre>mode: cancel&#10;step: AWAITING_REVIEW&#10;status: REVIEW_CANCELLED&#10;synthetic: true&#10;confirmCalls: 0&#10;reconnected: false&#10;cleanup: true&#10;exit: 0</pre></section><section><h3>02 / CONFIRM 确认</h3><pre>mode: confirm&#10;step: AWAITING_REVIEW&#10;status: REVIEW_CONFIRMED&#10;synthetic: true&#10;confirmCalls: 1&#10;reconnected: true&#10;cleanup: true&#10;exit: 0</pre></section></div>
+<p>取自本轮真实 PTY 执行的 JSON，仅摘录状态字段。合成账本，不是人工操作、实盘或网页截图。两个临时目录均回收，资源事件增量 0。</p>
+<h2>你要验什么</h2>
+<ol>
+<li>在 Windows PowerShell 按<a href="AGENT_FIRST_ISOLATED_HUMAN_ACCEPTANCE.md">原操作说明</a>启动隔离入口。预期看到 <code>AWAITING_REVIEW</code>、合成 <code>account-a</code> 和档案 <code>pp-acceptance-receipt</code>，交易能力关闭。</li>
+<li>第一次按回车。预期 <code>REVIEW_CANCELLED</code>，确认请求 0，<code>cleanup=true</code>。</li>
+<li>第二次输入 <code>CONFIRM</code>。预期 <code>REVIEW_CONFIRMED</code>，确认请求 1、<code>parentId</code> 等于本次 <code>draftId</code>，重连续读及清理成功。</li>
+<li>打开<a href="SE_STAGE_ARCHITECTURE.html">阶段架构设计</a>，确认图未把隔离实现标成生产。回复“隔离体验通过”或失败步骤；无需提供真实账户或批准下单。</li>
+</ol>
+<h2>PRD、目标架构与当前差距</h2>
+<p>基准：<a href="../../FAMS_INVESTMENT_PLATFORM_PRD.md">原平台 PRD</a> §3.1/§3.2/§5.1/§11、<a href="../../FAMS_PLATFORM_TARGET_ARCHITECTURE.md">原目标架构</a>、<a href="../../FAMS_PLATFORM_DEVELOPMENT_ACCEPTANCE_PLAN.md">原验收计划 S-E</a>。“Agent 优先”只调整完整网页排期，不免除必要现役功能或真实一致性。</p>
+<table><thead><tr><th>项目</th><th>当前实现与覆盖</th><th>判断及缺口</th></tr></thead><tbody>
+<tr><td>Agent 确认</td><td><code>run-agent-first-review.cjs</code> → <code>portfolioStdio.ts</code> → Fastify REST → 组合用例 → 合成 SQLite。本轮复跑取消与确认；确认端验证新连接读同一计划。</td><td>隔离通过、人工待回。传输取消和两分钟超时未在本轮重跑；不能证明生产 Prisma 物理中断。</td></tr>
+<tr><td>账户与双仓</td><td><code>twoStrategyApplicationService</code> 与前序独立账户旅程支持合成份额/预留和保存读回；现役波动流程不在写域。</td><td>支付宝维持过渡。S-E 的同事实、角色、规则、政策在 UI/API/MCP 产生相同清单及阻断，未完成真实联合验收。</td></tr>
+<tr><td>ETF 日入口</td><td><code>IndustryEtfRotationBacktestService.run</code> → registry → <code>prepareDailyEvidence</code> → 单一 <code>createGuardedRrgSimulator</code> → DTO。固定证据覆盖缺排名、独立止损、停牌、缺估值、旧默认、错版本与保存拒绝。</td><td>隔离工程已合入；定向验证复用固定字节。合成 profile 不是正式规则，无公开路由、持久化、合法独立窗口或策略准入。</td></tr>
+<tr><td>其它策略</td><td>QQQ 808 已验历史不重跑；红利与龙头无新增获准输入。</td><td>QQQ 待定 R2/R3 及独立证据；红利 insufficient；龙头 NOT_ADMITTED。工程验收不晋级策略。</td></tr>
+<tr><td>页面与部署</td><td>完整网页交互属 S-F；本轮截图只用于终端回执和架构图。</td><td>没有现役页面、生产数据或全量跨端端到端新证据，不能宣称全绿。</td></tr>
+</tbody></table>
+<h2>截图证据</h2>
+<figure><img src="SE_STAGE_JOURNEY.png" alt="Windows 无头截图：两条真实 PTY 回执的可视化"><figcaption>图 1 · 实测 PTY 回执的 HTML 排版截图，不是 FAMS 现役页面或人工验收。</figcaption></figure>
+<figure><img src="SE_STAGE_ARCHITECTURE.png" alt="Windows 无头截图：Archify 阶段图"><figcaption>图 2 · Archify 阶段图。可打开交互原件核对节点及连接。</figcaption></figure>
+<p>独审回执 <code>msg_d32693a816e6</code>：7 节点、5 边逐项与实现一致，无阻断。按发现修订回车取消、核心腿/波动腿、三端未验覆盖、ETF 完整符号及双根身份；未改变拓扑或验收结论。Archify 确定性校验 9/9、0 错误、0 警告。截图不代表全面视觉验收。</p>
+<h2>复核入口</h2>
+<p>人工命令在 Windows PowerShell 中运行，要求交互终端。报告内 PRD 等相对链接对应原本机控制根，不代表远端审阅分支同时发布原文。</p>
+<pre>wsl.exe -d Ubuntu-24.04 --cd /home/administrator/orca/workspaces/financial-asset-manager/fams-platform-g1 -- node --max-old-space-size=384 --v8-pool-size=1 backend/scripts/platform/run-agent-first-review.cjs</pre>
+<p>文档审计：旧 P0–P5/N0–N5 名称、旧分工和现行 S-A–S-F 不混算；按现行阶段归属核对。历史标签保留，不把“已研究”“候选”“已验”视为同一个状态。不能以截图替代功能、来源或生产证据。</p>
+</main>
+</html>

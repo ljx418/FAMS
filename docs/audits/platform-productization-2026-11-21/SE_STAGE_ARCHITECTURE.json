@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": { "title": "FAMS S-E：隔离实现与目标差距", "locale": "zh-CN", "quality_profile": "showcase" },
+  "components": [
+    { "id": "review", "type": "external", "label": "隔离验收终端", "sublabel": "run-agent-first-review.cjs", "pos": [30, 110], "size": [220, 72] },
+    { "id": "mcp", "type": "backend", "label": "本地 MCP", "sublabel": "正常 stdio 入口", "pos": [330, 110], "size": [200, 72] },
+    { "id": "app", "type": "backend", "label": "组合用例", "sublabel": "twoStrategyApplicationService", "pos": [610, 110], "size": [240, 72] },
+    { "id": "ledger", "type": "database", "label": "合成账本", "sublabel": "临时 SQLite", "pos": [930, 110], "size": [190, 72] },
+    { "id": "entry", "type": "backend", "label": "ETF 研究入口", "sublabel": "IndustryEtfRotationBacktestService.run", "pos": [285, 330], "size": [280, 72] },
+    { "id": "prepare", "type": "backend", "label": "逐日证据准备", "sublabel": "prepareDailyEvidence", "pos": [610, 330], "size": [240, 72] },
+    { "id": "engine", "type": "backend", "label": "连续引擎", "sublabel": "createGuardedRrgSimulator", "pos": [930, 330], "size": [230, 72] }
+  ],
+  "connections": [
+    { "id": "review-mcp", "from": "review", "to": "mcp", "label": "stdio", "variant": "emphasis" },
+    { "id": "mcp-app", "from": "mcp", "to": "app", "label": "REST", "variant": "emphasis" },
+    { "id": "app-ledger", "from": "app", "to": "ledger", "label": "事务" },
+    { "id": "entry-prepare", "from": "entry", "to": "prepare", "label": "证据" },
+    { "id": "prepare-engine", "from": "prepare", "to": "engine", "label": "逐日" }
+  ],
+  "cards": [
+    { "dot": "emerald", "title": "已证 · 隔离闭环", "items": ["仅永久组合核心腿，未串接波动腿。", "人工回车零提交；确认一次；重连读回。", "自动预演未签收；未测传输取消与两分钟超时。"] },
+    { "dot": "cyan", "title": "候选 · ETF 逐日", "items": ["仅显式合成证据，禁止持久化。", "研究和工程根字节一致；未开放 HTTP。"] },
+    { "dot": "rose", "title": "缺口 · 正式目标", "items": ["真实同户输入与策略准入未证。", "图中 REST 是隔离环回；未覆盖现役 UI / API。", "三端同事实对账及现役发布未验。"] }
+  ]
+}
