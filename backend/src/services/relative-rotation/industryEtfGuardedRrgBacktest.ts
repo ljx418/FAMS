@@ -1,4 +1,5 @@
 import type { Bar, PreparedTarget, SimulationOutput } from './industryEtfRotationBacktestService.js'
+import type { DailyEvidenceSimulationOutput, PreparedEvidenceDay } from './industryEtfDailyEvidence.js'
 
 export const guardedRrgImplementationVersion = 'guarded_rrg_engine.v4.0'
 
@@ -523,9 +524,16 @@ type Technical = { close: number; ma: number | null; fastMa: number | null; maRi
 type Candidate = { target: PreparedTarget; score: number; qualityScore: number; eligible: boolean; rrgEligible: boolean; technical: Technical }
 type Position = { shares: number; entryPrice: number; highestClose: number; pyramidLevels: Set<number>; profitLevels: Set<number>; isProbe: boolean }
 
-export function createGuardedRrgSimulator(prepared: PreparedTarget[], benchmark: Bar[], calendar: string[], initialCapital: number, fee: number) {
+type Simulate<T> = (dates: string[], startIndex?: number, p?: GuardedRrgParameters, collectDetails?: boolean) => T
+
+export function createGuardedRrgSimulator(prepared: PreparedTarget[], benchmark: Bar[], calendar: string[], initialCapital: number,
+  fee: number): Simulate<SimulationOutput>
+export function createGuardedRrgSimulator(prepared: PreparedTarget[], benchmark: Bar[], calendar: string[], initialCapital: number,
+  fee: number, dailyEvidence: ReadonlyMap<string, PreparedEvidenceDay>): Simulate<DailyEvidenceSimulationOutput>
+export function createGuardedRrgSimulator(prepared: PreparedTarget[], benchmark: Bar[], calendar: string[], initialCapital: number,
+  fee: number, dailyEvidence?: ReadonlyMap<string, PreparedEvidenceDay>) {
   const targetBySymbol = new Map(prepared.map(target => [target.symbol, target]))
-  const benchmarkByDate = new Map(benchmark.map(bar => [bar.date, bar]))
+  const baselineBenchmarkByDate = new Map(benchmark.map(bar => [bar.date, bar]))
   const calendarIndex = new Map(calendar.map((date, index) => [date, index]))
   const cache = new Map<string, Map<string, Technical>>()
   const buildTechnical = (key: string, bars: Bar[], longMa: number, fastMa: number, p: GuardedRrgParameters) => {
@@ -560,25 +568,49 @@ export function createGuardedRrgSimulator(prepared: PreparedTarget[], benchmark:
     return map
   }
 
-  return function simulate(dates: string[], startIndex = 0, p: GuardedRrgParameters = guardedRrgDefaults, collectDetails = true): SimulationOutput {
-    const market = buildTechnical('benchmark-long', benchmark, p.marketLongMa, p.marketFastMa, p)
-    const marketRecovery = buildTechnical('benchmark-recovery', benchmark, p.marketFastMa, p.recoveryMa, p)
-    const crashRecoveryMarket = buildTechnical('benchmark-crash-recovery', benchmark, p.recoveryMa, p.crashRecoveryMa, p)
-    const technicals = new Map(prepared.map(target => [target.symbol, buildTechnical(target.symbol, target.bars, p.assetMa, p.assetFastMa, p)]))
+  return function simulate(dates: string[], startIndex = 0, p: GuardedRrgParameters = guardedRrgDefaults,
+    collectDetails = true): SimulationOutput | DailyEvidenceSimulationOutput {
+    let day: PreparedEvidenceDay | undefined
+    let rankTargets = prepared
+    let benchmarkByDate = baselineBenchmarkByDate
+    let market = new Map<string, Technical>()
+    let marketRecovery = new Map<string, Technical>()
+    let crashRecoveryMarket = new Map<string, Technical>()
+    let technicals = new Map<string, Map<string, Technical>>()
+    const prepareTechnicals = (marketBars: Bar[]) => {
+      if (dailyEvidence) benchmarkByDate = new Map(marketBars.map(bar => [bar.date, bar]))
+      market = buildTechnical('benchmark-long', marketBars, p.marketLongMa, p.marketFastMa, p)
+      marketRecovery = buildTechnical('benchmark-recovery', marketBars, p.marketFastMa, p.recoveryMa, p)
+      crashRecoveryMarket = buildTechnical('benchmark-crash-recovery', marketBars, p.recoveryMa, p.crashRecoveryMa, p)
+      technicals = new Map(rankTargets.map(target => [target.symbol, buildTechnical(target.symbol, target.bars, p.assetMa, p.assetFastMa, p)]))
+    }
+    prepareTechnicals(benchmark)
     const positions = new Map<string, Position>()
     const symbolCooldownUntil = new Map<string, number>()
     const trades: SimulationOutput['trades'] = [], curve: SimulationOutput['equityCurve'] = [], slices: SimulationOutput['dailySlices'] = [], diagnostics: SimulationOutput['diagnostics'] = []
+    const evidenceDays: DailyEvidenceSimulationOutput['evidenceDays'] = []
+    let valuationComplete = true
+    let firstValuationGap: string | undefined
     let cash = initialCapital, fees = 0, slippage = 0, peak = initialCapital, riskPeak = initialCapital, maximumDrawdown = 0
     let emptyDays = 0, emptyStreak = 0, longestEmptyStreak = 0, exposureSum = 0, skipped = 0, exitCount = 0
     let brakeUntil = -1, brakeActive = false
     let marketCrisisUntil = -1, marketCrisisActive = false, crashRecoveryStreak = 0
     let consecutiveLosingExits = 0, lossStreakPauseUntil = -1
     const mark = (symbol: string, date: string, opening = false) => {
+      if (day) {
+        const row = day.holdings.get(symbol)
+        return (date === day.signalDate ? row?.signalClose : opening ? row?.openingMark : row?.valuation) ?? NaN
+      }
       const target = targetBySymbol.get(symbol)!, bar = target.barByDate.get(date)
       if (bar && (!opening || bar.open > 0)) return opening ? bar.open : bar.close
       return target.bars.slice().reverse().find(item => item.date < date)?.close || 0
     }
     const nav = (date: string, opening = false) => cash + [...positions].reduce((sum, [symbol, pos]) => sum + pos.shares * mark(symbol, date, opening), 0)
+    const executionBar = (symbol: string, date: string) => {
+      if (!day) return targetBySymbol.get(symbol)?.barByDate.get(date)
+      const quote = day.holdings.get(symbol)?.execution
+      return quote?.status === 'tradable' ? { open: quote.price } : undefined
+    }
     const rrgEligibleAt = (target: PreparedTarget, date: string) => {
       if (!p.useRrgGate) return true
       const point = target.rrgByDate.get(date)
@@ -613,7 +645,7 @@ export function createGuardedRrgSimulator(prepared: PreparedTarget[], benchmark:
     const crashBreadthAt = (date: string) => {
       const index = calendarIndex.get(date) ?? -1
       const previousDate = calendar[index - 5]
-      const rows = prepared.map(target => {
+      const rows = rankTargets.map(target => {
         const technical = technicals.get(target.symbol)!.get(date)
         const previousClose = previousDate ? target.barByDate.get(previousDate)?.close : null
         return technical && technical.fastMa !== null && previousClose
@@ -655,13 +687,13 @@ export function createGuardedRrgSimulator(prepared: PreparedTarget[], benchmark:
         : return5d !== null && return5d <= -p.marketWarningReturn5dPercent
       const warning = p.enableMarketCrashGate && warningMarketMove && (!p.enableDualConfirmationCrashOverlay || breadthStress)
       if (warning) return { name: 'market_warning', cap: p.marketWarningWeight }
-      const breadthCandidates = p.enableIndustryBreadthRegime ? prepared.map(target => candidateAt(target, date)).filter(item => item.technical.r60 !== null) : []
+      const breadthCandidates = p.enableIndustryBreadthRegime ? rankTargets.map(target => candidateAt(target, date)).filter(item => item.technical.r60 !== null) : []
       const industryBreadth = breadthCandidates.length ? breadthCandidates.filter(item => item.eligible).length / breadthCandidates.length * 100 : 0
       const strong = marketBar.close > row.ma && row.fastMa > row.ma
       const recovery = marketBar.close > recoveryRow.fastMa && recoveryRow.fastRising && marketBar.close > row.fastMa
       const earlyRecovery = p.enableEarlyRecovery && marketBar.close > recoveryRow.fastMa && recoveryRow.fastRising
       if (strong && p.enableDynamicRiskOnCaps) {
-        const valid = prepared.map(target => candidateAt(target, date)).filter(item => item.technical.r60 !== null)
+        const valid = rankTargets.map(target => candidateAt(target, date)).filter(item => item.technical.r60 !== null)
         const breadthPercent = valid.length ? valid.filter(item => item.eligible).length / valid.length * 100 : 0
         const return20d = returnAt(20), return60d = returnAt(60)
         const extreme = return20d !== null && return60d !== null
@@ -701,7 +733,7 @@ export function createGuardedRrgSimulator(prepared: PreparedTarget[], benchmark:
       return leftVariance > 0 && rightVariance > 0 ? covariance / Math.sqrt(leftVariance * rightVariance) : null
     }
     const sell = (symbol: string, date: string, signalDate: string, reason: string, fraction = 1) => {
-      const pos = positions.get(symbol), target = targetBySymbol.get(symbol), bar = target?.barByDate.get(date)
+      const pos = positions.get(symbol), target = targetBySymbol.get(symbol), bar = executionBar(symbol, date)
       if (!pos || !target || !bar || bar.open <= 0) return false
       let quantity = fraction >= 1 ? pos.shares : Math.floor(pos.shares * fraction / 100) * 100
       if (quantity < 100) return false
@@ -726,10 +758,22 @@ export function createGuardedRrgSimulator(prepared: PreparedTarget[], benchmark:
     }
     for (let i = startIndex; i < dates.length; i++) {
       const date = dates[i], ci = calendarIndex.get(date)!, signalDate = calendar[ci - 1], priorDate = calendar[ci - 2]
+      if (dailyEvidence) {
+        day = dailyEvidence.get(date)
+        if (!day || day.signalDate !== signalDate) throw new Error('ETF_DAILY_PREPARED_SESSION_MISSING')
+        rankTargets = day.rankTargets
+        cache.clear()
+        prepareTechnicals(day.benchmark)
+      }
       const reasons: Record<string, number> = {}, block = (key: string) => { reasons[key] = (reasons[key] || 0) + 1 }
       const soldToday = new Set<string>()
+      let rankActionReady = !day
+      let rankedSymbols: string[] = [], missingRanking = day?.missingRanking ?? []
       if (signalDate) {
-        for (const [symbol, pos] of positions) pos.highestClose = Math.max(pos.highestClose, mark(symbol, signalDate))
+        for (const [symbol, pos] of positions) {
+          const price = mark(symbol, signalDate)
+          if (!day || Number.isFinite(price)) pos.highestClose = Math.max(pos.highestClose, price)
+        }
         const signalNav = nav(signalDate), riskDrawdown = (riskPeak - signalNav) / riskPeak * 100
         const currentRegime = regimeAt(signalDate), priorRegime = regimeAt(priorDate)
         if (currentRegime.name === 'market_crisis') {
@@ -744,42 +788,64 @@ export function createGuardedRrgSimulator(prepared: PreparedTarget[], benchmark:
           brakeActive = true
           brakeUntil = i + p.brakeCooldownDays
         }
-        if (brakeActive && i > brakeUntil && currentRegime.name.startsWith('risk_on')) {
+        if (brakeActive && (!day || (valuationComplete && Number.isFinite(signalNav))) && i > brakeUntil && currentRegime.name.startsWith('risk_on')) {
           brakeActive = false
           riskPeak = signalNav
         }
         const brake = brakeActive
-        const ranked = prepared.map(target => candidateAt(target, signalDate)).filter(item => item.eligible)
+        const candidates = rankTargets.map(target => candidateAt(target, signalDate))
+        const rankingEvidence = day ? new Map(rankTargets.map(target => [target.symbol, target])) : targetBySymbol
+        if (day) {
+          const invalid = candidates.filter(({ technical, score }) => !Number.isFinite(score)
+            || !Number.isFinite(technical.r120) || !Number.isFinite(technical.volatility) || technical.volatility! < 0)
+          missingRanking = [...new Set([...missingRanking, ...invalid.map(item => item.target.symbol),
+            ...[...positions.keys()].filter(symbol => !rankingEvidence.has(symbol))])]
+          rankActionReady = day.rankComplete && missingRanking.length === 0 && valuationComplete && Number.isFinite(signalNav)
+            && (!p.useMarketGate || market.get(signalDate)?.ma != null)
+            && [...positions.keys()].every(symbol => Number.isFinite(mark(symbol, date, true)))
+          if (!rankActionReady) block('daily_ranking_evidence_unavailable')
+        }
+        const ranked = candidates.filter(item => item.eligible && (!day || !missingRanking.includes(item.target.symbol)))
           .sort((a, b) => b.score - a.score || a.target.symbol.localeCompare(b.target.symbol))
+        if (day) rankedSymbols = ranked.map(item => item.target.symbol)
         const weekly = week(signalDate) !== week(date)
-        const validCandidateCount = prepared.filter(target => technicals.get(target.symbol)!.get(signalDate)?.r60 !== null).length
+        const validCandidateCount = rankTargets.filter(target => technicals.get(target.symbol)!.get(signalDate)?.r60 !== null).length
         const breadthPercent = validCandidateCount ? ranked.length / validCandidateCount * 100 : 0
         const dailyBreadthConfirmed = p.dailyBreadthMinimumPercent <= 0 || breadthPercent >= p.dailyBreadthMinimumPercent
         const entryDay = weekly || (p.dailyEntry && dailyBreadthConfirmed)
         for (const [symbol, pos] of [...positions]) {
-          const target = targetBySymbol.get(symbol)!, current = technicals.get(symbol)!.get(signalDate), prior = technicals.get(symbol)!.get(priorDate)
-          const rrg = target.rrgByDate.get(signalDate), priorRrg = target.rrgByDate.get(priorDate)
+          const target = day ? rankingEvidence.get(symbol) : targetBySymbol.get(symbol)
+          const current = technicals.get(symbol)?.get(signalDate), prior = technicals.get(symbol)?.get(priorDate)
+          const rrg = target?.rrgByDate.get(signalDate), priorRrg = target?.rrgByDate.get(priorDate)
+          const close = day ? day.holdings.get(symbol)?.signalClose : current?.close
           let reason: string | null = null
           if (brake) reason = 'portfolio_drawdown_brake'
           else if (p.exitOnMarketCrisis && currentRegime.name === 'market_crisis') reason = 'market_crisis_gate'
-          else if (p.exitOnMarketRiskOff && currentRegime.name === 'risk_off' && priorRegime.name === 'risk_off') reason = 'market_risk_off_2days'
-          else if (current && current.close <= pos.entryPrice * (1 - p.stopLossPercent / 100)) reason = 'position_stop_loss'
-          else if (p.useTrailingStop && current && pos.highestClose >= pos.entryPrice * (1 + p.trailingActivationPercent / 100) && current.close <= pos.highestClose * (1 - (p.useVolatilitySizing ? Math.min(18, Math.max(p.trailingStopPercent, (current.volatility || 0) * p.volatilityRiskMultiplier)) : p.trailingStopPercent) / 100)) reason = 'trailing_profit_protection'
-          else if (current && prior && current.ma !== null && prior.ma !== null && current.close < current.ma && prior.close < prior.ma) reason = 'asset_below_ma_2days'
-          else if (rrg?.quadrant === 'lagging' && priorRrg?.quadrant === 'lagging' && (!p.rrgExitRequiresFastMaBreak || Boolean(current?.fastMa && current.close < current.fastMa))) reason = 'rrg_lagging_2days'
+          else if (p.exitOnMarketRiskOff && (!day || (market.get(signalDate)?.ma != null && market.get(priorDate)?.ma != null))
+            && currentRegime.name === 'risk_off' && priorRegime.name === 'risk_off') reason = 'market_risk_off_2days'
+          else if (close != null && close <= pos.entryPrice * (1 - p.stopLossPercent / 100)) reason = 'position_stop_loss'
+          else if (p.useTrailingStop && close != null && (!day || !p.useVolatilitySizing || Number.isFinite(current?.volatility))
+            && pos.highestClose >= pos.entryPrice * (1 + p.trailingActivationPercent / 100)
+            && close <= pos.highestClose * (1 - (p.useVolatilitySizing ? Math.min(18, Math.max(p.trailingStopPercent,
+              (current?.volatility || 0) * p.volatilityRiskMultiplier)) : p.trailingStopPercent) / 100)) reason = 'trailing_profit_protection'
+          else if (close != null && current && prior && current.ma !== null && prior.ma !== null && close < current.ma && prior.close < prior.ma) reason = 'asset_below_ma_2days'
+          else if (rrg?.quadrant === 'lagging' && priorRrg?.quadrant === 'lagging'
+            && (!p.rrgExitRequiresFastMaBreak || Boolean(current?.fastMa && close != null && close < current.fastMa))) reason = 'rrg_lagging_2days'
           if (reason && sell(symbol, date, signalDate, reason)) soldToday.add(symbol)
-          else if (current) {
-            const tier = p.profitTiers.find(item => current.close >= pos.entryPrice * (1 + item.triggerPercent / 100) && !pos.profitLevels.has(item.triggerPercent))
+          else if (day && reason) block('daily_exit_' + (day.holdings.get(symbol)?.execution.status ?? 'unknown'))
+          else if (close != null) {
+            const tier = p.profitTiers.find(item => close >= pos.entryPrice * (1 + item.triggerPercent / 100) && !pos.profitLevels.has(item.triggerPercent))
             if (tier && sell(symbol, date, signalDate, `partial_profit_${tier.triggerPercent}pct`, tier.sellFraction)) {
               pos.profitLevels.add(tier.triggerPercent)
               soldToday.add(symbol)
             }
           }
         }
-        if (weekly && p.useRankRotation && positions.size >= p.maximumPositions) {
+        if (rankActionReady && weekly && p.useRankRotation && positions.size >= p.maximumPositions) {
           const challenger = ranked.slice(0, p.entryRank).find(item => !positions.has(item.target.symbol) && !soldToday.has(item.target.symbol))
           const weakest = [...positions.keys()]
-            .map(symbol => ({ symbol, rank: ranked.findIndex(item => item.target.symbol === symbol), score: candidateAt(targetBySymbol.get(symbol)!, signalDate).score }))
+            .map(symbol => ({ symbol, rank: ranked.findIndex(item => item.target.symbol === symbol),
+              score: candidateAt(rankingEvidence.get(symbol)!, signalDate).score }))
             .filter(item => item.rank < 0 || item.rank >= p.retainRank)
             .sort((a, b) => a.score - b.score)[0]
           if (challenger && weakest && sell(weakest.symbol, date, signalDate, 'rank_rotation_exit')) soldToday.add(weakest.symbol)
@@ -798,7 +864,7 @@ export function createGuardedRrgSimulator(prepared: PreparedTarget[], benchmark:
         const fastTrackDay = p.enableFastTrackProbe && p.dailyEntry && !weekly
         const entryPoolSize = fastTrackDay ? Math.max(p.entryRank, p.fastTrackEntryRank) : p.entryRank
         const entryCap = cap > 0 ? cap : (fastTrackDay ? p.probeRiskOffWeight : 0)
-        if (entryDay && entryCap > 0) for (const item of ranked.slice(0, entryPoolSize)) {
+        if (rankActionReady && entryDay && entryCap > 0) for (const item of ranked.slice(0, entryPoolSize)) {
           const target = item.target
           if (positions.has(target.symbol) || soldToday.has(target.symbol)) continue
           const rankIndex = ranked.findIndex(candidate => candidate.target.symbol === target.symbol)
@@ -819,12 +885,15 @@ export function createGuardedRrgSimulator(prepared: PreparedTarget[], benchmark:
           const themePositions = [...positions.keys()].filter(symbol => theme(targetBySymbol.get(symbol)!) === theme(target))
           if (themePositions.length >= p.maximumPositionsPerTheme) { block('same_theme'); continue }
           const correlatedPeers = [...positions.keys()].filter(symbol => {
-            const correlation = returnCorrelation(target, targetBySymbol.get(symbol)!, signalDate)
+            const correlation = returnCorrelation(target, rankingEvidence.get(symbol)!, signalDate)
             return correlation !== null && correlation >= p.maximumEntryCorrelation
           }).length
           if (correlatedPeers >= p.maximumCorrelatedPeers) { block('correlation_cap'); continue }
-          const bar = target.barByDate.get(date)
+          const bar = executionBar(target.symbol, date)
           if (!bar || bar.open <= 0) { block('missing_open'); continue }
+          if (day && (!Number.isFinite(mark(target.symbol, signalDate)) || !Number.isFinite(mark(target.symbol, date, true)))) {
+            block('daily_entry_mark_unavailable'); continue
+          }
           const openingNav = nav(date, true), invested = openingNav - cash
           const volatilityStop = p.useVolatilitySizing ? Math.max(p.stopLossPercent, (item.technical.volatility || 0) * p.volatilityRiskMultiplier) : p.stopLossPercent
           const riskWeight = p.riskPerTrade / (volatilityStop / 100)
@@ -841,13 +910,13 @@ export function createGuardedRrgSimulator(prepared: PreparedTarget[], benchmark:
           newPositionsToday++
           trades.push({ date, signalDate, side: 'buy', symbol: target.symbol, name: target.name, quantity, price: round(price, 6), grossAmount: round(gross), fee, reason: isProbe ? 'fast_track_probe' : currentRegime.name.startsWith('risk_on') ? `rrg_trend_${currentRegime.name}` : 'rrg_trend_recovery' })
         }
-        if (entryDay && !cooldown && currentRegime.name.startsWith('risk_on')) for (const item of ranked.slice(0, p.retainRank)) {
+        if (rankActionReady && entryDay && !cooldown && currentRegime.name.startsWith('risk_on')) for (const item of ranked.slice(0, p.retainRank)) {
           const target = item.target, pos = positions.get(target.symbol)
           if (!pos || soldToday.has(target.symbol)) continue
           if (pos.isProbe) {
             const coreRank = ranked.findIndex(candidate => candidate.target.symbol === target.symbol)
             if (coreRank < 0 || coreRank >= p.entryRank) continue
-            const bar = target.barByDate.get(date)
+            const bar = executionBar(target.symbol, date)
             if (!bar || bar.open <= 0) { block('missing_open'); continue }
             const openingNav = nav(date, true), currentValue = pos.shares * bar.open, invested = openingNav - cash
             const volatilityStop = p.useVolatilitySizing ? Math.max(p.stopLossPercent, (item.technical.volatility || 0) * p.volatilityRiskMultiplier) : p.stopLossPercent
@@ -864,7 +933,7 @@ export function createGuardedRrgSimulator(prepared: PreparedTarget[], benchmark:
           const gain = (item.technical.close / pos.entryPrice - 1) * 100
           const level = p.pyramidTriggers.find(trigger => gain >= trigger && !pos.pyramidLevels.has(trigger))
           if (level === undefined) continue
-          const bar = target.barByDate.get(date)
+          const bar = executionBar(target.symbol, date)
           if (!bar || bar.open <= 0) { block('missing_open'); continue }
           const openingNav = nav(date, true), currentValue = pos.shares * bar.open, invested = openingNav - cash
           const themeValue = [...positions.keys()].filter(symbol => theme(targetBySymbol.get(symbol)!) === theme(target)).reduce((sum, symbol) => sum + positions.get(symbol)!.shares * mark(symbol, date, true), 0)
@@ -874,10 +943,22 @@ export function createGuardedRrgSimulator(prepared: PreparedTarget[], benchmark:
           cash -= gross + fee; fees += fee; slippage += quantity * (price - bar.open); pos.shares += quantity; pos.pyramidLevels.add(level)
           trades.push({ date, signalDate, side: 'buy', symbol: target.symbol, name: target.name, quantity, price: round(price, 6), grossAmount: round(gross), fee, reason: `winner_pyramid_${level}pct` })
         }
-        if (collectDetails) diagnostics.push({ date, valid: prepared.filter(target => technicals.get(target.symbol)!.get(signalDate)?.r60 !== null).length, positiveRrg: prepared.filter(target => rrgEligibleAt(target, signalDate)).length, maConfirmed: prepared.filter(target => candidateAt(target, signalDate).technical?.ma !== null && candidateAt(target, signalDate).technical.close > candidateAt(target, signalDate).technical.ma!).length, priceEligible: ranked.length, entryEligible: entryDay && cap > 0 ? Math.min(p.entryRank, ranked.length) : 0, buys: trades.filter(trade => trade.date === date && trade.side === 'buy').length, blockingReasons: reasons })
+        if (collectDetails) diagnostics.push({ date, valid: validCandidateCount, positiveRrg: rankTargets.filter(target => rrgEligibleAt(target, signalDate)).length, maConfirmed: candidates.filter(({ technical }) => technical.ma !== null && technical.close > technical.ma).length, priceEligible: ranked.length, entryEligible: rankActionReady && entryDay && cap > 0 ? Math.min(p.entryRank, ranked.length) : 0, buys: trades.filter(trade => trade.date === date && trade.side === 'buy').length, blockingReasons: reasons })
       }
       const holdings = [...positions].map(([symbol, pos]) => ({ symbol, name: targetBySymbol.get(symbol)!.name, shares: pos.shares, marketValue: pos.shares * mark(symbol, date) }))
       const investedValue = holdings.reduce((sum, holding) => sum + holding.marketValue, 0), equity = cash + investedValue
+      if (day) {
+        const valued = Number.isFinite(equity) && equity > 0
+        evidenceDays.push({ date, signalDate, rankActionReady, missingRanking, ranked: rankedSymbols, cash: round(cash),
+          equity: valued ? round(equity) : null, positions: holdings.map(({ symbol, shares, marketValue }) => ({
+            symbol, shares, marketValue: Number.isFinite(marketValue) ? round(marketValue) : null,
+          })) })
+        if (!valued) {
+          valuationComplete = false
+          firstValuationGap ??= date
+          continue
+        }
+      }
       peak = Math.max(peak, equity); riskPeak = Math.max(riskPeak, equity)
       const drawdown = (peak - equity) / peak * 100; maximumDrawdown = Math.max(maximumDrawdown, drawdown)
       if (investedValue === 0) { emptyDays++; emptyStreak++ } else emptyStreak = 0
@@ -885,13 +966,29 @@ export function createGuardedRrgSimulator(prepared: PreparedTarget[], benchmark:
       curve.push({ date, equity: round(equity), cash: round(cash), investedValue: round(investedValue), drawdownPercent: round(drawdown, 4) })
       if (collectDetails || i === dates.length - 1) slices.push({ date, equity: round(equity), cash: round(cash), cashWeightPercent: round(cash / equity * 100), positions: holdings.map(holding => ({ ...holding, marketValue: round(holding.marketValue), weightPercent: round(holding.marketValue / equity * 100) })).sort((a, b) => b.marketValue - a.marketValue) })
     }
-    const first = curve[0], last = curve.at(-1)!, ratio = last.equity / initialCapital, elapsed = (Date.parse(last.date) - Date.parse(first.date)) / 86_400_000
+    const first = curve[0], last = curve.at(-1)
+    const ratio = last ? last.equity / initialCapital : NaN
+    const elapsed = last ? (Date.parse(last.date) - Date.parse(first.date)) / 86_400_000 : NaN
     const maxProfit = curve.reduce((left, right) => left.equity > right.equity ? left : right, first)
-    return {
-      metrics: { startDate: first.date, endDate: last.date, tradingDays: curve.length, initialCapital, finalCapital: last.equity, totalReturnPercent: round((ratio - 1) * 100, 4), annualizedReturnPercent: curve.length >= 252 ? round((ratio ** (365.25 / Math.max(1, elapsed)) - 1) * 100, 4) : null, maxDrawdownPercent: round(maximumDrawdown, 4), maxProfitPercent: round((maxProfit.equity / initialCapital - 1) * 100, 4), maxProfitDate: maxProfit.date, totalFees: round(fees), totalSlippage: round(slippage), tradeCount: trades.length, buyCount: trades.filter(trade => trade.side === 'buy').length, sellCount: trades.filter(trade => trade.side === 'sell').length, rotationExitCount: exitCount, skippedInsufficientCashCount: skipped, averageExposurePercent: round(exposureSum / curve.length), emptyDays, longestEmptyStreak },
+    const metrics = last && valuationComplete
+      ? { startDate: first.date, endDate: last.date, tradingDays: curve.length, initialCapital, finalCapital: last.equity, totalReturnPercent: round((ratio - 1) * 100, 4), annualizedReturnPercent: curve.length >= 252 ? round((ratio ** (365.25 / Math.max(1, elapsed)) - 1) * 100, 4) : null, maxDrawdownPercent: round(maximumDrawdown, 4), maxProfitPercent: round((maxProfit.equity / initialCapital - 1) * 100, 4), maxProfitDate: maxProfit.date, totalFees: round(fees), totalSlippage: round(slippage), tradeCount: trades.length, buyCount: trades.filter(trade => trade.side === 'buy').length, sellCount: trades.filter(trade => trade.side === 'sell').length, rotationExitCount: exitCount, skippedInsufficientCashCount: skipped, averageExposurePercent: round(exposureSum / curve.length), emptyDays, longestEmptyStreak }
+      : null
+    const result = {
       equityCurve: collectDetails ? curve : [], trades: collectDetails ? trades : [], diagnostics,
-      dailySlices: collectDetails ? slices : [], finalPositions: slices.at(-1)!.positions,
+      dailySlices: collectDetails ? slices : [],
       quarterlySlices: collectDetails ? slices.filter((slice, index) => index === slices.length - 1 || (['03', '06', '09', '12'].includes(slice.date.slice(5, 7)) && slice.date.slice(0, 7) !== slices[index + 1].date.slice(0, 7))) : [],
     }
+    if (dailyEvidence) {
+      const end = evidenceDays.at(-1)
+      const finalPositions = end?.equity != null ? slices.at(-1)!.positions : (end?.positions ?? []).map(row => ({
+        ...row, name: targetBySymbol.get(row.symbol)!.name, weightPercent: null,
+      }))
+      return { ...result, metrics, metricsUnavailable: metrics ? null : 'MISSING_DAILY_VALUATION' as const,
+        equityCurve: result.equityCurve.map(point => firstValuationGap && point.date > firstValuationGap
+          ? { ...point, drawdownPercent: null } : point), finalPositions, evidenceDays }
+    }
+    if (!metrics) throw new Error('ETF_LEGACY_SIMULATION_EMPTY')
+    return { metrics, equityCurve: result.equityCurve, trades: result.trades, diagnostics,
+      dailySlices: result.dailySlices, finalPositions: slices.at(-1)!.positions, quarterlySlices: result.quarterlySlices }
   }
 }

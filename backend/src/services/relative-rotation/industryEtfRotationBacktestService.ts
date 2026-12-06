@@ -7,6 +7,8 @@ import { ensureUser } from '../../utils/user.js'
 import { createTrendSimulator, trendDefaults, trendStandards, analyzeTrendFailures } from './industryEtfTrendBacktest.js'
 import { createGuardedRrgSimulator, guardedRrgDefaults, guardedRrgStandards, guardedRrgImplementationVersion, mainWaveRrgDefaults, mainWaveRrgStandards, adaptiveMainWaveRrgDefaults, adaptiveMainWaveRrgStandards, adaptiveGrowth12Defaults, adaptivePeak16Defaults, adaptivePeak20Defaults, adaptiveConvictionDefaults, adaptiveSelectiveDefaults, adaptiveRankWeightedDefaults, adaptiveHybridV11Defaults, adaptiveCrashDefenseV13ADefaults, adaptiveCrashDefenseV13AStandards, adaptiveDynamicUtilizationV14Defaults, adaptiveDynamicUtilizationV14Standards, adaptiveFastTrackProbeV15Defaults, adaptiveFastTrackProbeV15Standards, adaptiveStyleQualitySatelliteV16Defaults, adaptiveStyleQualitySatelliteV16Standards, adaptiveCrashOverlayV17CDefaults, adaptiveCrashOverlayV17CStandards, type GuardedRrgParameters } from './industryEtfGuardedRrgBacktest.js'
 import { industryEtfPolicyCoverage, resolveIndustryEtfRegistry } from './industryEtfRegistry.js'
+import { prepareDailyEvidence, validateDailyEvidenceEnvelope, type DailyEvidenceRequest,
+  type DailyEvidenceSimulationOutput } from './industryEtfDailyEvidence.js'
 import {
   buildRelativeRotationSeries,
   PRICE_INDEX_CANONICAL_VERSION,
@@ -342,6 +344,7 @@ class IndustryEtfRotationBacktestService {
   }
 
   async runAndSave(request: IndustryEtfRotationBacktestRequest) {
+    if ('dailyEvidence' in request) throw new Error('ETF_DAILY_EVIDENCE_READ_ONLY')
     const report = await this.run(request)
     const existing = await prisma.strategy.findFirst({ where: { userId: request.userId, type: 'industry_etf_rotation' } })
     const strategy = existing ? await prisma.strategy.update({ where: { id: existing.id }, data: {
@@ -398,7 +401,43 @@ class IndustryEtfRotationBacktestService {
     lotSize: 100,
   })
 
-  async run(request: IndustryEtfRotationBacktestRequest) {
+  run(request: DailyEvidenceRequest): Promise<{
+    version: DailyEvidenceRequest['dailyEvidence']['version']
+    profile: DailyEvidenceRequest['dailyEvidence']['profile']
+    registryRef: string
+    sourceRef: string
+    implementationVersion: string
+    main: DailyEvidenceSimulationOutput
+  }>
+  run(request: IndustryEtfRotationBacktestRequest): ReturnType<IndustryEtfRotationBacktestService['runLegacy']>
+  async run(request: IndustryEtfRotationBacktestRequest | DailyEvidenceRequest) {
+    if ('dailyEvidence' in request) return this.runWithDailyEvidence(request)
+    return this.runLegacy(request)
+  }
+
+  private async runWithDailyEvidence(request: DailyEvidenceRequest) {
+    const input = request.dailyEvidence
+    validateDailyEvidenceEnvelope(input)
+    const { userId, studyId } = request
+    const capital = request.initialCapital ?? 100_000
+    const fee = request.transactionFee ?? 10
+    if (!userId?.trim() || !studyId?.trim() || !Number.isFinite(capital) || capital < 10_000
+      || !Number.isFinite(fee) || fee < 0 || fee > 1000 || request.years !== undefined
+      || request.entryDate !== undefined) throw new Error('ETF_DAILY_EVIDENCE_REQUEST_INVALID')
+    // A study provides scope, not historic membership. Avoid ensureUser's upsert here.
+    const study = await prisma.relativeRotationResearchStudy.findFirst({
+      where: { id: studyId, userId }, select: { market: true },
+    })
+    if (!study || study.market !== 'CN') throw new Error('ETF_DAILY_EVIDENCE_STUDY_SCOPE_INVALID')
+    const registry = await resolveIndustryEtfRegistry(userId)
+    const { calendar, dates, days, prepared } = prepareDailyEvidence(input, registry)
+    const simulate = createGuardedRrgSimulator(prepared, [], calendar, capital, fee, days)
+    return { version: input.version, profile: input.profile, registryRef: input.registryRef,
+      sourceRef: input.sourceRef, implementationVersion: guardedRrgImplementationVersion,
+      main: simulate(dates, 0, adaptiveMainWaveRrgDefaults) }
+  }
+
+  private async runLegacy(request: IndustryEtfRotationBacktestRequest) {
     const userId = String(request.userId || 'default')
     const studyId = String(request.studyId || '').trim()
     const initialCapital = Number(request.initialCapital ?? 100_000)
