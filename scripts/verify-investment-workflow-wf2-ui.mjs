@@ -18,10 +18,10 @@ async function main() {
     page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()) })
     page.on('pageerror', (error) => errors.push(error.message))
     await page.goto(`${frontendUrl}/positions`, { waitUntil: 'networkidle', timeout: 120_000 })
-    await page.getByTestId('investment-workflow-bar').waitFor({ timeout: 60_000 })
+    await page.getByTestId('global-workflow-map').waitFor({ timeout: 60_000 })
     await page.getByTestId('position-strategy-assignment-panel').waitFor({ timeout: 60_000 })
     const text = await page.locator('body').innerText()
-    for (const expected of ['基本信息确认', '仓位策略', '回测复盘', '确认每项资产采用哪类研究策略', '不限制你直接打开任何专家页面']) {
+    for (const expected of ['资产录入', '仓位分配', '策略运行', '策略回测', '晋升复核', '确认每项资产采用哪类研究策略']) {
       assert.ok(text.includes(expected), `positions workflow missing: ${expected}`)
     }
     const readinessResponse = await page.request.get('http://127.0.0.1:4000/api/v1/investment-workflow/readiness?userId=default')
@@ -36,7 +36,7 @@ async function main() {
 
     const mobile = await browser.newPage({ viewport: { width: 390, height: 844 } })
     await mobile.goto(`${frontendUrl}/positions`, { waitUntil: 'networkidle', timeout: 120_000 })
-    await mobile.getByTestId('investment-workflow-bar').waitFor({ timeout: 60_000 })
+    await mobile.getByTestId('global-workflow-map').waitFor({ timeout: 60_000 })
     const overflow = await mobile.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
     assert.ok(overflow <= 2, `mobile page overflow ${overflow}px`)
     await mobile.screenshot({ path: path.join(evidenceDir, 'wf2-positions-mobile.png'), fullPage: true })

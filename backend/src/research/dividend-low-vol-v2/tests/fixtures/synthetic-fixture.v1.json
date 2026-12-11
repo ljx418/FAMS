@@ -1,0 +1,113 @@
+{
+  "schemaVersion": "dividend-low-vol-v2.synthetic-fixture.v1",
+  "synthetic_fixture_only": true,
+  "purpose": "Stage 2 deterministic test fixture; NOT real market performance. Used by assertions only.",
+  "series": {
+    "symbol": "SYNTH_ETF_001",
+    "assetClass": "synthetic_fixture_only",
+    "mode": "rawWithExplicitEvents",
+    "cashDividendInPricePath": false,
+    "forbidExternalDividendEvents": false,
+    "forbidExternalCorpActions": false,
+    "source": {
+      "publisher": "stage2-synthetic-fixture",
+      "url": "internal://stage2-synthetic-fixture",
+      "fetchedAt": "2026-10-14T12:25:00Z",
+      "payloadSha256": null,
+      "licenseProbe": "internal; no external source used"
+    },
+    "bars": [
+      { "date": "2024-01-02", "open": 1.00, "high": 1.02, "low": 0.99, "close": 1.01, "volume": 100000 },
+      { "date": "2024-01-03", "open": 1.01, "high": 1.03, "low": 1.00, "close": 1.02, "volume": 110000 },
+      { "date": "2024-01-04", "open": 1.02, "high": 1.05, "low": 1.01, "close": 1.04, "volume": 120000 },
+      { "date": "2024-01-05", "open": 1.04, "high": 1.06, "low": 1.03, "close": 1.05, "volume": 130000 },
+      { "date": "2024-01-08", "open": 1.05, "high": 1.07, "low": 1.04, "close": 1.06, "volume": 140000 },
+      { "date": "2024-01-09", "open": 1.06, "high": 1.13, "low": 1.05, "close": 1.12, "volume": 250000 },
+      { "date": "2024-01-10", "open": 1.12, "high": 1.18, "low": 1.11, "close": 1.17, "volume": 320000 },
+      { "date": "2024-01-11", "open": 1.17, "high": 1.21, "low": 1.16, "close": 1.20, "volume": 340000 },
+      { "date": "2024-01-12", "open": 1.20, "high": 1.22, "low": 1.18, "close": 1.19, "volume": 290000 },
+      { "date": "2024-01-15", "open": 1.19, "high": 1.20, "low": 1.10, "close": 1.11, "volume": 220000 },
+      { "date": "2024-01-16", "open": 1.11, "high": 1.12, "low": 1.05, "close": 1.06, "volume": 200000 },
+      { "date": "2024-01-17", "open": 1.06, "high": 1.07, "low": 1.00, "close": 1.01, "volume": 180000 },
+      { "date": "2024-01-18", "open": 1.01, "high": 1.04, "low": 1.00, "close": 1.03, "volume": 160000 },
+      { "date": "2024-01-19", "open": 1.03, "high": 1.08, "low": 1.02, "close": 1.07, "volume": 200000 },
+      { "date": "2024-01-22", "open": 1.07, "high": 1.12, "low": 1.06, "close": 1.11, "volume": 220000 },
+      { "date": "2024-01-23", "open": 1.11, "high": 1.13, "low": 1.09, "close": 1.10, "volume": 210000 },
+      { "date": "2024-01-24", "open": 1.10, "high": 1.11, "low": 1.06, "close": 1.07, "volume": 180000 },
+      { "date": "2024-01-25", "open": 1.07, "high": 1.09, "low": 1.04, "close": 1.05, "volume": 170000 },
+      { "date": "2024-01-26", "open": 1.05, "high": 1.06, "low": 1.01, "close": 1.02, "volume": 150000 },
+      { "date": "2024-01-29", "open": 1.02, "high": 1.04, "low": 1.00, "close": 1.03, "volume": 140000 },
+      { "date": "2024-01-30", "open": 1.03, "high": 1.07, "low": 1.02, "close": 1.06, "volume": 170000 },
+      { "date": "2024-01-31", "open": 1.06, "high": 1.10, "low": 1.05, "close": 1.09, "volume": 200000 },
+      { "date": "2024-02-01", "open": 1.09, "high": 1.12, "low": 1.08, "close": 1.11, "volume": 220000 },
+      { "date": "2024-02-02", "open": 1.11, "high": 1.13, "low": 1.10, "close": 1.12, "volume": 230000 },
+      { "date": "2024-02-05", "open": 1.12, "high": 1.14, "low": 1.10, "close": 1.11, "volume": 200000 },
+      { "date": "2024-02-06", "open": 1.11, "high": 1.12, "low": 1.06, "close": 1.07, "volume": 180000 },
+      { "date": "2024-02-07", "open": 1.07, "high": 1.09, "low": 1.04, "close": 1.05, "volume": 170000 },
+      { "date": "2024-02-08", "open": 1.05, "high": 1.07, "low": 1.03, "close": 1.04, "volume": 150000 },
+      { "date": "2024-02-09", "open": 1.04, "high": 1.05, "low": 1.00, "close": 1.01, "volume": 130000 },
+      { "date": "2024-02-15", "open": 1.01, "high": 1.04, "low": 1.00, "close": 1.03, "volume": 160000 }
+    ]
+  },
+  "events": {
+    "symbol": "SYNTH_ETF_001",
+    "assetClass": "synthetic_fixture_only",
+    "mode": "rawWithExplicitEvents",
+    "dividends": [
+      {
+        "exDate": "2024-01-12",
+        "payDate": "2024-01-22",
+        "cashPerShareOrPoint": 0.02,
+        "currency": "CNY",
+        "grossCashPerShareOrPoint": 0.02,
+        "taxPolicyId": "synthetic_zero_tax",
+        "source": {
+          "publisher": "stage2-synthetic-fixture",
+          "url": "internal://stage2-synthetic-fixture#div-2024-01-12",
+          "fetchedAt": "2026-10-14T12:25:00Z",
+          "payloadSha256": null
+        }
+      }
+    ],
+    "corporateActions": []
+  },
+  "calendar": {
+    "assetClass": "synthetic_fixture_only",
+    "entries": [
+      { "date": "2024-01-02", "isTradingDay": true, "session": "morning", "halt": null },
+      { "date": "2024-01-03", "isTradingDay": true, "session": "morning", "halt": null },
+      { "date": "2024-01-04", "isTradingDay": true, "session": "morning", "halt": null },
+      { "date": "2024-01-05", "isTradingDay": true, "session": "morning", "halt": null },
+      { "date": "2024-01-08", "isTradingDay": true, "session": "morning", "halt": null },
+      { "date": "2024-01-09", "isTradingDay": true, "session": "morning", "halt": null },
+      { "date": "2024-01-10", "isTradingDay": true, "session": "morning", "halt": null },
+      { "date": "2024-01-11", "isTradingDay": true, "session": "morning", "halt": null },
+      { "date": "2024-01-12", "isTradingDay": true, "session": "morning", "halt": null },
+      { "date": "2024-01-15", "isTradingDay": false, "session": "closed", "halt": null },
+      { "date": "2024-01-16", "isTradingDay": true, "session": "morning", "halt": null },
+      { "date": "2024-01-17", "isTradingDay": true, "session": "morning", "halt": "limit_down_locked" },
+      { "date": "2024-01-18", "isTradingDay": true, "session": "morning", "halt": null },
+      { "date": "2024-01-19", "isTradingDay": true, "session": "morning", "halt": null },
+      { "date": "2024-01-22", "isTradingDay": true, "session": "morning", "halt": null },
+      { "date": "2024-01-23", "isTradingDay": true, "session": "morning", "halt": null },
+      { "date": "2024-01-24", "isTradingDay": true, "session": "morning", "halt": null },
+      { "date": "2024-01-25", "isTradingDay": true, "session": "morning", "halt": null },
+      { "date": "2024-01-26", "isTradingDay": true, "session": "morning", "halt": null },
+      { "date": "2024-01-29", "isTradingDay": true, "session": "morning", "halt": null },
+      { "date": "2024-01-30", "isTradingDay": true, "session": "morning", "halt": null },
+      { "date": "2024-01-31", "isTradingDay": true, "session": "morning", "halt": null },
+      { "date": "2024-02-01", "isTradingDay": true, "session": "morning", "halt": null },
+      { "date": "2024-02-02", "isTradingDay": true, "session": "morning", "halt": null },
+      { "date": "2024-02-05", "isTradingDay": true, "session": "morning", "halt": null },
+      { "date": "2024-02-06", "isTradingDay": true, "session": "morning", "halt": null },
+      { "date": "2024-02-07", "isTradingDay": true, "session": "morning", "halt": null },
+      { "date": "2024-02-08", "isTradingDay": true, "session": "morning", "halt": null },
+      { "date": "2024-02-09", "isTradingDay": true, "session": "morning", "halt": null },
+      { "date": "2024-02-15", "isTradingDay": true, "session": "morning", "halt": null }
+    ]
+  },
+  "taxPolicyTable": {
+    "synthetic_zero_tax": { "ratePct": 0, "holdingPeriodBucket": ">1_year" },
+    "synthetic_ten_pct": { "ratePct": 10, "holdingPeriodBucket": ">1_month_and_<=1_year" }
+  }
+}

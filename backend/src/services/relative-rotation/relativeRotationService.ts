@@ -7,6 +7,7 @@ import {
   type StockHistoryData,
 } from '../../utils/stockUtils.js'
 import { marketBarCacheService } from '../market-data/marketBarCacheService.js'
+import { canonicalDailyBarEvidence, canonicalDailySourceRefs, dailyHistoryRequestRef } from '../market-data/completedSessionFreshness.js'
 
 export const RELATIVE_ROTATION_FORMULA_VERSION = 'transparent_relative_rotation.v1'
 export const RELATIVE_ROTATION_DATA_VERSION = 'relative_rotation.v1'
@@ -146,10 +147,36 @@ export function buildRelativeRotationSeries(
   }
 }
 
-class RelativeRotationService {
+type RotationHistoryOptions = {
+  db?: Pick<typeof prisma, '$transaction' | 'marketBarCanonical' | 'marketDataCoverage'>
+  clock?: () => Date
+  stockHistory?: typeof getSmartQfqStockHistory
+  indexHistory?: typeof getSmartChinaIndexHistory
+}
+
+const DAILY_REQUEST_ROW_SOURCES = new Map([
+  ['eastmoney_qfq', 'eastmoney'],
+  ['tencent_qfq', 'tencent_qfq'],
+  ['eastmoney_price_index', 'eastmoney_price_index'],
+  ['sina_price_index', 'sina'],
+  ['tencent_price_index', 'tencent_price_index'],
+])
+
+export class RelativeRotationService {
   private readonly preferredHistoryDays = 1260
   private readonly minimumHistoryDays = 756
   private readonly maximumHistoryDays = 3000
+  private readonly historyDb: NonNullable<RotationHistoryOptions['db']>
+  private readonly clock: () => Date
+  private readonly stockHistory: typeof getSmartQfqStockHistory
+  private readonly indexHistory: typeof getSmartChinaIndexHistory
+
+  constructor(options: RotationHistoryOptions = {}) {
+    this.historyDb = options.db ?? prisma
+    this.clock = options.clock ?? (() => new Date())
+    this.stockHistory = options.stockHistory ?? getSmartQfqStockHistory
+    this.indexHistory = options.indexHistory ?? getSmartChinaIndexHistory
+  }
 
   private historyToInput(history: StockHistoryData[]): RotationInputPoint[] {
     return history
@@ -184,7 +211,7 @@ class RelativeRotationService {
   }
 
   private async loadCanonicalHistory(symbol: string, adjustType: string, dataVersion: string, days: number) {
-    const rows = await prisma.marketBarCanonical.findMany({
+    const rows = await this.historyDb.marketBarCanonical.findMany({
       where: { symbol, market: 'CN', timeframe: '1d', adjustType, dataVersion },
       orderBy: { tradeDate: 'desc' },
       take: days,
@@ -208,13 +235,21 @@ class RelativeRotationService {
     adjustType: 'none' | 'qfq'
     dataVersion: string
     expectedDays?: number
+    requestedAt: Date
+    receivedAt: Date
   }) {
     const valid = params.history
       .map((bar) => ({ bar, tradeDate: toUtcDate(bar.date) }))
       .filter(({ bar, tradeDate }) => !Number.isNaN(tradeDate.getTime()) && Number.isFinite(bar.close) && bar.close > 0)
     if (valid.length === 0) return
     const dates = valid.map((row) => row.tradeDate)
-    await prisma.$transaction(async (tx) => {
+    const canonicalWhere = {
+      symbol: params.symbol, market: 'CN', adjustType: params.adjustType, dataVersion: params.dataVersion,
+      tradeDate: { in: dates },
+    }
+    const expectedRowSource = DAILY_REQUEST_ROW_SOURCES.get(params.provider)
+    const receiptProvider = params.adjustType === 'none' ? params.provider : expectedRowSource
+    await this.historyDb.$transaction(async (tx) => {
       await tx.marketBarRaw.deleteMany({
         where: {
           symbol: params.symbol,
@@ -224,15 +259,11 @@ class RelativeRotationService {
           tradeDate: { in: dates },
         },
       })
-      await tx.marketBarCanonical.deleteMany({
-        where: {
-          symbol: params.symbol,
-          market: 'CN',
-          adjustType: params.adjustType,
-          dataVersion: params.dataVersion,
-          tradeDate: { in: dates },
-        },
-      })
+      const previous = await tx.marketBarCanonical.findMany({ where: { ...canonicalWhere, timeframe: '1d' },
+        select: { tradeDate: true, openPrice: true, highPrice: true, lowPrice: true, closePrice: true, volume: true,
+          sourceRefsJson: true, primaryProvider: true, createdAt: true, validationStatus: true } })
+      const previousByDate = new Map(previous.map((row) => [row.tradeDate.getTime(), row]))
+      await tx.marketBarCanonical.deleteMany({ where: canonicalWhere })
       await tx.marketBarRaw.createMany({
         data: valid.map(({ bar, tradeDate }) => {
           const payload = { ...bar, adjustType: params.adjustType, provider: params.provider }
@@ -259,29 +290,36 @@ class RelativeRotationService {
         }),
       })
       await tx.marketBarCanonical.createMany({
-        data: valid.map(({ bar, tradeDate }) => ({
-          symbol: params.symbol,
-          market: 'CN',
-          timeframe: '1d',
-          tradeDate,
-          adjustType: params.adjustType,
-          openPrice: bar.open,
-          highPrice: bar.high,
-          lowPrice: bar.low,
-          closePrice: bar.close,
-          volume: bar.volume,
-          primaryProvider: params.provider,
-          sourceRefsJson: JSON.stringify([`${params.provider}:${params.symbol}:${bar.date}:${params.adjustType}`]),
-          consensusScore: 1,
-          confidence: 1,
-          validationStatus: 'valid',
-          dataVersion: params.dataVersion,
-          qualityFlagsJson: '[]',
-        })),
+        data: valid.map(({ bar, tradeDate }) => {
+          const row = {
+            symbol: params.symbol, market: 'CN', timeframe: '1d', tradeDate, adjustType: params.adjustType,
+            openPrice: bar.open, highPrice: bar.high, lowPrice: bar.low, closePrice: bar.close, volume: bar.volume,
+          }
+          const refs: unknown[] = [`${params.provider}:${params.symbol}:${bar.date}:${params.adjustType}`]
+          if (expectedRowSource && receiptProvider && bar.source === expectedRowSource && bar.adjustType === params.adjustType) {
+            const prior = previousByDate.get(tradeDate.getTime())
+            const sameBar = prior?.validationStatus === 'valid' && prior.primaryProvider === params.provider && prior.openPrice === row.openPrice
+              && prior.highPrice === row.highPrice && prior.lowPrice === row.lowPrice
+              && prior.closePrice === row.closePrice && prior.volume === row.volume
+            if (sameBar) {
+              for (const ref of canonicalDailySourceRefs(prior.sourceRefsJson) || []) {
+                if (ref && typeof ref === 'object' && 'provider' in ref && ref.provider === receiptProvider
+                  && canonicalDailyBarEvidence({ ...row, createdAt: prior.createdAt, sourceRefsJson: JSON.stringify([ref]) },
+                    params.receivedAt).identity) refs.push(ref)
+              }
+            }
+            if (refs.length === 1) {
+              const receipt = dailyHistoryRequestRef({ ...row, date: bar.date }, receiptProvider, params.requestedAt, params.receivedAt)
+              if (receipt) refs.push(receipt)
+            }
+          }
+          return { ...row, primaryProvider: params.provider, sourceRefsJson: JSON.stringify(refs),
+            consensusScore: 1, confidence: 1, validationStatus: 'valid', dataVersion: params.dataVersion, qualityFlagsJson: '[]' }
+        }),
       })
     })
 
-    const persistedCoverage = await prisma.marketBarCanonical.aggregate({
+    const persistedCoverage = await this.historyDb.marketBarCanonical.aggregate({
       where: {
         symbol: params.symbol,
         market: 'CN',
@@ -296,7 +334,7 @@ class RelativeRotationService {
     const actualBarCount = persistedCoverage._count._all
     const first = persistedCoverage._min.tradeDate
     const last = persistedCoverage._max.tradeDate
-    const existingCoverage = await prisma.marketDataCoverage.findUnique({
+    const existingCoverage = await this.historyDb.marketDataCoverage.findUnique({
       where: {
         symbol_market_timeframe_adjustType_dataVersion: {
           symbol: params.symbol,
@@ -313,7 +351,7 @@ class RelativeRotationService {
       params.expectedDays || 0,
       existingCoverage?.expectedBarCount || 0,
     )
-    await prisma.marketDataCoverage.upsert({
+    await this.historyDb.marketDataCoverage.upsert({
       where: {
         symbol_market_timeframe_adjustType_dataVersion: {
           symbol: params.symbol,
@@ -363,7 +401,7 @@ class RelativeRotationService {
     const days = Math.max(120, Math.min(this.maximumHistoryDays, Math.floor(options.days || this.preferredHistoryDays)))
     const cached = await this.loadCanonicalHistory(symbol, 'qfq', QFQ_CANONICAL_VERSION, days)
     if (!options.refresh) return cached
-    const coverage = await prisma.marketDataCoverage.findUnique({
+    const coverage = await this.historyDb.marketDataCoverage.findUnique({
       where: {
         symbol_market_timeframe_adjustType_dataVersion: {
           symbol,
@@ -376,7 +414,9 @@ class RelativeRotationService {
       select: { expectedBarCount: true },
     })
     const requestedDays = coverage && coverage.expectedBarCount >= days ? Math.min(days, 180) : days
-    const selection = await getSmartQfqStockHistory(symbol, requestedDays)
+    const requestedAt = this.clock()
+    const selection = await this.stockHistory(symbol, requestedDays)
+    const receivedAt = this.clock()
     await this.recordSourceAttempts(selection.attempts)
     if (selection.history.length > 0 && selection.selectedProvider) {
       await this.persistCanonicalHistory({
@@ -386,6 +426,8 @@ class RelativeRotationService {
         adjustType: 'qfq',
         dataVersion: QFQ_CANONICAL_VERSION,
         expectedDays: requestedDays,
+        requestedAt,
+        receivedAt,
       })
     }
     return this.loadCanonicalHistory(symbol, 'qfq', QFQ_CANONICAL_VERSION, days)
@@ -395,7 +437,7 @@ class RelativeRotationService {
     const days = Math.max(120, Math.min(this.maximumHistoryDays, Math.floor(options.days || this.preferredHistoryDays)))
     const cached = await this.loadCanonicalHistory(DEFAULT_ROTATION_BENCHMARK_SYMBOL, 'none', PRICE_INDEX_CANONICAL_VERSION, days)
     if (!options.refresh) return cached
-    const coverage = await prisma.marketDataCoverage.findUnique({
+    const coverage = await this.historyDb.marketDataCoverage.findUnique({
       where: {
         symbol_market_timeframe_adjustType_dataVersion: {
           symbol: DEFAULT_ROTATION_BENCHMARK_SYMBOL,
@@ -408,17 +450,21 @@ class RelativeRotationService {
       select: { expectedBarCount: true },
     })
     const requestedDays = coverage && coverage.expectedBarCount >= days ? Math.min(days, 180) : days
-    const selection = await getSmartChinaIndexHistory(DEFAULT_ROTATION_BENCHMARK_SYMBOL, requestedDays)
+    const requestedAt = this.clock()
+    const selection = await this.indexHistory(DEFAULT_ROTATION_BENCHMARK_SYMBOL, requestedDays)
       .catch(() => ({ history: [], selectedProvider: null, attempts: [] }))
+    const receivedAt = this.clock()
     await this.recordSourceAttempts(selection.attempts)
     if (selection.history.length > 0 && selection.selectedProvider) {
       await this.persistCanonicalHistory({
         symbol: DEFAULT_ROTATION_BENCHMARK_SYMBOL,
-        history: selection.history.map((row) => ({ ...row, adjustType: 'none' })),
+        history: selection.history,
         provider: selection.selectedProvider,
         adjustType: 'none',
         dataVersion: PRICE_INDEX_CANONICAL_VERSION,
         expectedDays: requestedDays,
+        requestedAt,
+        receivedAt,
       })
     }
     return this.loadCanonicalHistory(DEFAULT_ROTATION_BENCHMARK_SYMBOL, 'none', PRICE_INDEX_CANONICAL_VERSION, days)

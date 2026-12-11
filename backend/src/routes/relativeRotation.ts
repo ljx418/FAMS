@@ -113,6 +113,20 @@ export async function relativeRotationRoutes(app: FastifyInstance) {
     )
   })
 
+  app.post('/research/refresh-operation', async (request, reply) => {
+    const body = request.body as Record<string, unknown>
+    const operation = await operationService.startRelativeRotationResearchRefreshOperation({
+      userId: typeof body.userId === 'string' ? body.userId : 'default',
+      studyId: typeof body.studyId === 'string' ? body.studyId : undefined,
+      study: body.study as ResearchStudyInput | undefined,
+      executionMode: 'inline',
+      createdBy: 'relative_rotation_research_ui',
+      idempotencyKey: typeof body.idempotencyKey === 'string' ? body.idempotencyKey : undefined,
+    })
+    reply.code(202)
+    return operation
+  })
+
   app.get('/watchlist', async (request) => {
     const query = request.query as Record<string, string | undefined>
     return relativeRotationUniverseService.listWatchlist(query.userId || 'default')

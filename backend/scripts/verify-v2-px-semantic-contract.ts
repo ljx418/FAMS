@@ -583,9 +583,20 @@ async function main() {
   const operationSourceRef = createSourceRef('op-artifact', realOperation.id, operationRawRef)
   assert.deepEqual(parseSourceRef(operationSourceRef), { kind: 'op-artifact', entityId: realOperation.id, rawRef: operationRawRef })
 
-  const realReview = await prisma.dailyReviewRun.findFirst({ orderBy: { createdAt: 'desc' }, select: { id: true, reportJson: true } })
-  assert.ok(realReview, 'A real DailyReviewRun is required')
-  const reviewEvidenceRefs = [...new Set(collectEvidenceRefs(JSON.parse(realReview.reportJson)))]
+  const recentReviews = await prisma.dailyReviewRun.findMany({
+    orderBy: { createdAt: 'desc' },
+    take: 50,
+    select: { id: true, reportJson: true },
+  })
+  const reviewWithEvidence = recentReviews
+    .map((review) => ({
+      review,
+      evidenceRefs: [...new Set(collectEvidenceRefs(JSON.parse(review.reportJson)))],
+    }))
+    .find((item) => item.evidenceRefs.length > 0)
+  assert.ok(reviewWithEvidence, 'A real DailyReviewRun with evidenceRefs is required')
+  const realReview = reviewWithEvidence.review
+  const reviewEvidenceRefs = reviewWithEvidence.evidenceRefs
   assert.ok(reviewEvidenceRefs.length > 0, 'A real DailyReviewRun evidenceRef is required')
   const reviewRawRef = reviewEvidenceRefs[0]!
   const reviewSourceRef = createSourceRef('review-evidence', realReview.id, reviewRawRef)

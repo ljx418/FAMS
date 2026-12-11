@@ -1,17 +1,23 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, App as AntApp, Button, Card, Checkbox, Col, DatePicker, Form, Input, InputNumber, Row, Segmented, Select, Tag } from 'antd'
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Alert, App as AntApp, Button, Card, Checkbox, Col, Collapse, DatePicker, Form, Input, InputNumber, Row, Segmented, Select, Spin, Tag } from 'antd'
 import axios from 'axios'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate, type To } from 'react-router-dom'
 import dayjs from 'dayjs'
 import ReactECharts from 'echarts-for-react'
 import type { EChartsOption } from 'echarts'
-import { BarChartOutlined, HistoryOutlined, LineChartOutlined, PlayCircleOutlined, RobotOutlined } from '@ant-design/icons'
+import { HistoryOutlined, PlayCircleOutlined, RobotOutlined } from '@ant-design/icons'
 import { ExperienceModeToggle, type ExperienceMode } from '../components/common/ExperienceModeToggle'
-import { PlainLanguageHelp } from '../components/common/PlainLanguageHelp'
 import { PortfolioBacktestSummaryCard } from '../components/backtest/PortfolioBacktestSummaryCard'
 import { GridReplayPanel } from '../components/backtest/GridReplayPanel'
 import { StrategyComparisonExplainer } from '../components/backtest/StrategyComparisonExplainer'
-import { InvestmentWorkflowBar } from '../components/investment-workflow/InvestmentWorkflowBar'
+import LongHorizonLookthroughPanel from '../components/backtest/LongHorizonLookthroughPanel'
+import { readPageCache, writePageCache } from '../utils/pageCache'
+import { observeOperation } from '../services/mainlineOperationObserver'
+import { navigationTarget, readWorkspaceContext } from '../navigation/strategyContext'
+import { DividendLowVolV3Workspace } from '../components/backtest/DividendLowVolV3Workspace'
+
+// G1 read-only research workspace aliases (new in this stage; they are not historical deep links).
+const ResearchHistoryWorkspace = lazy(() => import('./ResearchHistoryWorkspace'))
 
 const { RangePicker } = DatePicker
 
@@ -22,6 +28,7 @@ const formatSignedMoney = (value?: number | null) => {
   return `${amount >= 0 ? '+' : '-'}¥${Math.abs(amount).toFixed(2)}`
 }
 const getOperationId = (data: any) => data?.operation_id || data?.operationId || data?.id
+
 
 const DEFAULT_PORTFOLIO_BACKTEST_END_DATE = '2026-08-28'
 const CLASSIC_PORTFOLIO_STRATEGY_IDS = [
@@ -321,7 +328,7 @@ const FixedRuleSensitivityChart: React.FC<{
   visibleStrategyIds: string[]
   mode: 'strategy' | 'aggregate'
   metric: 'peak' | 'annualized' | 'drawdown'
-  onSelectStartDate: (startDate: string) => void
+  onSelectStartDate?: (startDate: string) => void
   showSlider: boolean
 }> = ({ study, visibleStrategyIds, mode, metric, onSelectStartDate, showSlider }) => {
   const strategies = (study?.strategies || []).filter((strategy: any) => visibleStrategyIds.includes(strategy.strategyId))
@@ -389,12 +396,12 @@ const FixedRuleSensitivityChart: React.FC<{
       style={{ height: 430, width: '100%' }}
       notMerge
       lazyUpdate
-      onEvents={{
+      onEvents={onSelectStartDate ? {
         click: (params: any) => {
           const startDate = Array.isArray(params?.value) ? String(params.value[0] || '') : ''
           if (startDate) onSelectStartDate(startDate.slice(0, 10))
         },
-      }}
+      } : undefined}
     />
   )
 }
@@ -404,7 +411,8 @@ const FixedRuleStudyPanel: React.FC<{
   userId: string
   onStartDateSelected: (startDate: string) => void
   experienceMode: ExperienceMode
-}> = ({ study, userId, onStartDateSelected, experienceMode }) => {
+  readOnly: boolean
+}> = ({ study, userId, onStartDateSelected, experienceMode, readOnly }) => {
   const { message } = AntApp.useApp()
   const [visibleStrategyIds, setVisibleStrategyIds] = useState<string[]>([])
   const [focusedStrategyId, setFocusedStrategyId] = useState('')
@@ -426,7 +434,7 @@ const FixedRuleStudyPanel: React.FC<{
   }, [study?.generatedAt])
 
   if (!study) return null
-  const activeStudy = detailStudy || study
+  const activeStudy = readOnly ? study : detailStudy || study
   const strategies = study.strategies || []
   const sensitivityDates = (strategies[0]?.sensitivity || []).map((point: any) => point.startDate)
   const sensitivityShortcuts = Array.from(new Set([
@@ -435,6 +443,7 @@ const FixedRuleStudyPanel: React.FC<{
     sensitivityDates[Math.max(0, sensitivityDates.length - 5)],
   ].filter(Boolean))) as string[]
   const loadDetail = async (startDate: string) => {
+    if (readOnly) return
     onStartDateSelected(startDate)
     if (startDate === study.actualPeriod?.startDate) {
       setDetailStudy(null)
@@ -492,7 +501,7 @@ const FixedRuleStudyPanel: React.FC<{
     <div className="space-y-4" data-testid="fixed-rule-study">
       <div className="rounded-xl border border-emerald-400/25 bg-emerald-500/10 p-4">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="text-lg font-semibold text-white">固定规则组合回测 · 起投日期敏感性</div>
+          <div className="text-lg font-semibold text-white">固定规则投资组合回测</div>
           <Tag color={study.dataTruthAudit?.status === 'passed' ? '#34d399' : '#ef4444'}>数据真实性 {study.dataTruthAudit?.status}</Tag>
           <Tag color="#38bdf8">初始资金 {formatMoney(study.initialCapital)}</Tag>
           <Tag color="#34d399">规则预先冻结</Tag>
@@ -500,7 +509,7 @@ const FixedRuleStudyPanel: React.FC<{
         </div>
         <div className="mt-2 text-sm text-slate-200">{study.methodology?.summary}</div>
         <div className="mt-2 text-xs text-slate-400">
-          实际共同交易日 {study.actualPeriod?.startDate || '--'} 至 {study.actualPeriod?.endDate || '--'}，共 {study.actualPeriod?.tradingDays || 0} 日；每周起点 {study.sensitivityConfig?.startPointCount || 0} 个。
+          实际共同交易日 {study.actualPeriod?.startDate || '--'} 至 {study.actualPeriod?.endDate || '--'}，共 {study.actualPeriod?.tradingDays || 0} 日{readOnly ? '。' : '；切换起投日时按需计算，不在首次运行中批量生成。'}
         </div>
       </div>
 
@@ -508,7 +517,7 @@ const FixedRuleStudyPanel: React.FC<{
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <div className="font-medium text-white">图形选择</div>
-            <div className="mt-1 text-xs text-gray-400">下列选择同时控制两张图；组合颜色保持一致。</div>
+            <div className="mt-1 text-xs text-gray-400">控制当前结果曲线；历史结果包含敏感性数据时会同步控制第二张图。</div>
           </div>
           <Checkbox.Group
             value={visibleStrategyIds}
@@ -525,8 +534,10 @@ const FixedRuleStudyPanel: React.FC<{
       <div className="rounded-xl border border-white/10 bg-[#0f172a99] p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <div className="font-semibold text-white">图一：指定起投日的资金与仓位曲线</div>
-            <div className="mt-1 text-xs text-gray-400">当前起点 {detailStartDate || activeStudy.actualPeriod?.startDate}，终点 {activeStudy.actualPeriod?.endDate}。</div>
+            <div className="font-semibold text-white">历史固定规则起投日曲线</div>
+            <div className="mt-1 text-xs text-gray-400">
+              {readOnly ? '已保存明细的' : '旧研究契约；不会响应上方25年穿透研究的入场时间进度条。当前'}起点 {readOnly ? study.actualPeriod?.startDate : detailStartDate || activeStudy.actualPeriod?.startDate}，终点 {activeStudy.actualPeriod?.endDate}。
+            </div>
           </div>
           <div className="flex flex-wrap gap-2">
             {(['asset', 'return', 'weight'] as const).map((view) => (
@@ -534,7 +545,7 @@ const FixedRuleStudyPanel: React.FC<{
                 {view === 'asset' ? '总资产' : view === 'return' ? '累计盈亏' : '实际权重'}
               </Button>
             ))}
-            {detailStudy && <Button size="small" onClick={() => void loadDetail(study.actualPeriod?.startDate)}>恢复主起点</Button>}
+            {!readOnly && detailStudy && <Button size="small" onClick={() => void loadDetail(study.actualPeriod?.startDate)}>恢复主起点</Button>}
           </div>
         </div>
         {primaryView === 'weight' && (
@@ -549,11 +560,11 @@ const FixedRuleStudyPanel: React.FC<{
         </div>
       </div>
 
-      <div className="rounded-xl border border-white/10 bg-[#0f172a99] p-4">
+      {sensitivityDates.length > 0 && <div className="rounded-xl border border-white/10 bg-[#0f172a99] p-4" data-testid="fixed-rule-sensitivity">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="font-semibold text-white">图二：每周起投到现在的敏感性曲线</div>
-            <div className="mt-1 text-xs text-gray-400">点击曲线点可把该起投日带入图一；不足20个交易日不展示年化收益。</div>
+            <div className="mt-1 text-xs text-gray-400">{readOnly ? '敏感性曲线可查看，未保存的其他起点明细不可用。' : '点击曲线点可把该起投日带入图一；不足20个交易日不展示年化收益。'}</div>
           </div>
           <div className="flex flex-wrap gap-2">
             <Button size="small" type={sensitivityMode === 'strategy' ? 'primary' : 'default'} onClick={() => setSensitivityMode('strategy')}>逐策略</Button>
@@ -565,14 +576,14 @@ const FixedRuleStudyPanel: React.FC<{
             ))}
           </div>
         </div>
-        <FixedRuleSensitivityChart study={study} visibleStrategyIds={visibleStrategyIds} mode={sensitivityMode} metric={sensitivityMetric} onSelectStartDate={(date) => void loadDetail(date)} showSlider={experienceMode === 'expert'} />
+        <FixedRuleSensitivityChart study={study} visibleStrategyIds={visibleStrategyIds} mode={sensitivityMode} metric={sensitivityMetric} onSelectStartDate={readOnly ? undefined : (date) => void loadDetail(date)} showSlider={experienceMode === 'expert'} />
         <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-gray-400" data-testid="sensitivity-start-shortcuts">
           <span>无障碍起点选择：</span>
           {sensitivityShortcuts.map((date) => (
-            <Button key={date} size="small" loading={detailLoading && detailStartDate === date} onClick={() => void loadDetail(date)}>起点 {date}</Button>
+            <Button key={date} size="small" disabled={readOnly} loading={detailLoading && detailStartDate === date} onClick={readOnly ? undefined : () => void loadDetail(date)}>起点 {date}</Button>
           ))}
         </div>
-      </div>
+      </div>}
 
       <div className="grid gap-3 lg:grid-cols-5">
         {(activeStudy.strategies || []).filter((strategy: any) => visibleStrategyIds.includes(strategy.strategyId)).map((strategy: any) => (
@@ -731,11 +742,71 @@ const ClassicPortfolioStudyPanel: React.FC<{ study: any }> = ({ study }) => {
   )
 }
 
-const Backtest: React.FC = () => {
+const SAVED_PORTFOLIO_RUN_DEADLINE_MS = 15_000
+const SAVED_PORTFOLIO_RUN_MESSAGES = {
+  loading: '正在读取已保存的回测',
+  restored: '已恢复保存的回测',
+  invalid_id: '运行记录 ID 无效',
+  not_found: '该运行记录不存在或不在当前用户范围内',
+  scope_mismatch: '该运行记录不在当前用户或账户范围内',
+  identity_mismatch: '返回的运行记录 ID 与请求不一致',
+  failed: '历史回测运行失败',
+  run_cancelled: '历史回测运行已中止',
+  blocked: '历史回测运行已被阻断',
+  incomplete: '历史回测运行未成功完成',
+  summary_only: '该运行只保留摘要，缺少可恢复的完整结果',
+  timeout: '读取已保存的回测超时（15 秒）',
+  wait_cancelled: '已取消本次读取，历史运行状态保持原样',
+  read_error: '读取已保存的回测失败',
+} as const
+
+type SavedPortfolioRunStatus = keyof typeof SAVED_PORTFOLIO_RUN_MESSAGES
+
+type SavedPortfolioRunMetadata = {
+  requestedAt?: string
+  completedAt?: string
+  reason?: string
+}
+
+const SAVED_PORTFOLIO_RUN_PARAMS = new Set(['mode', 'runId', 'userId', 'accountId', 'currency', 'view'])
+
+function savedPortfolioRunScopeError(params: URLSearchParams): string | null {
+  if (params.get('mode') !== 'portfolio' || params.getAll('mode').length !== 1) {
+    return '指定保存记录时必须提供唯一的 mode=portfolio。'
+  }
+  let error: string | null = null
+  params.forEach((value, name) => {
+    if (error) return
+    if (!SAVED_PORTFOLIO_RUN_PARAMS.has(name)) error = `保存记录不支持参数 ${name}。`
+    else if (params.getAll(name).length !== 1) error = `参数 ${name} 只能指定一次。`
+    else if (name === 'userId' && !value.trim()) error = '用户范围不能为空。'
+    else if (name === 'accountId' && value !== 'default') error = '保存记录仅支持默认账户。'
+    else if (name === 'currency' && value !== 'CNY') error = '保存记录仅支持 CNY。'
+  })
+  return error
+}
+
+function savedRunTime(value: unknown): string | undefined {
+  if (typeof value !== 'string' || !value.trim() || !dayjs(value).isValid()) return undefined
+  return dayjs(value).format('YYYY-MM-DD HH:mm:ss Z')
+}
+
+const LegacyBacktest: React.FC = () => {
   const { message } = AntApp.useApp()
   const location = useLocation()
-  const navigate = useNavigate()
-  const requestedWorkspaceMode = new URLSearchParams(location.search).get('mode')
+  const rawNavigate = useNavigate()
+  const navigate = (target: To) => typeof target === 'string'
+    ? rawNavigate(navigationTarget(target, readWorkspaceContext(location.search)))
+    : rawNavigate(target)
+  const query = new URLSearchParams(location.search)
+  const requestedWorkspaceMode = query.get('mode')
+  const explicitContext = readWorkspaceContext(location.search)
+  const explicitRecord = query.get('runId')
+  const savedRunId = requestedWorkspaceMode === 'portfolio' ? explicitRecord : null
+  const isSavedRun = savedRunId !== null
+  const hasExplicitRange = Boolean(explicitContext.start || explicitContext.end || explicitContext.version) || explicitRecord !== null
+  const cacheScope = JSON.stringify([explicitContext.accountId, explicitContext.strategyKey,
+    explicitContext.version, explicitContext.start, explicitContext.end, explicitRecord])
   const workspaceMode: 'review' | 'portfolio' | 'history' = requestedWorkspaceMode === 'portfolio' || requestedWorkspaceMode === 'history'
     ? requestedWorkspaceMode
     : 'review'
@@ -753,8 +824,10 @@ const Backtest: React.FC = () => {
   const [loadingExecutionReview, setLoadingExecutionReview] = useState(false)
   const [backtestOperation, setBacktestOperation] = useState<null | {
     id: string
-    status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
+    /** The real status of the operation. Every terminal state stops the observation. */
+    status: string
     progressPct?: number
+    progressMessage?: string
     result?: {
       backtestId?: string
       strategyId?: string
@@ -780,7 +853,7 @@ const Backtest: React.FC = () => {
   const [backtestResult, setBacktestResult] = useState<null | {
     id: string
     status: string
-    progress: number
+    progress?: number
     initialCapital: number
     finalCapital?: number | null
     metrics?: {
@@ -906,26 +979,57 @@ const Backtest: React.FC = () => {
   const [portfolioTemplates, setPortfolioTemplates] = useState<any[]>([])
   const [portfolioAvailableDate, setPortfolioAvailableDate] = useState(DEFAULT_PORTFOLIO_BACKTEST_END_DATE)
   const [portfolioTemplateError, setPortfolioTemplateError] = useState<string | null>(null)
+  const [templateReload, setTemplateReload] = useState(0)
+  const [templateCacheStale, setTemplateCacheStale] = useState(false)
   const [selectedPortfolioStrategyIds, setSelectedPortfolioStrategyIds] = useState<string[]>([])
   const [portfolioRuntimeHealth, setPortfolioRuntimeHealth] = useState<any | null>(null)
   const [portfolioBacktestResult, setPortfolioBacktestResult] = useState<any | null>(null)
   const [portfolioBacktestOperation, setPortfolioBacktestOperation] = useState<any | null>(null)
-  const [portfolioRunHistory, setPortfolioRunHistory] = useState<any[]>([])
+  const [portfolioHistory, setPortfolioHistory] = useState<{ userId: string; runs: any[] } | null>(null)
+  const portfolioHistoryRequest = useRef(0)
+  const [savedRunStatus, setSavedRunStatus] = useState<SavedPortfolioRunStatus>('loading')
+  const [savedRunMetadata, setSavedRunMetadata] = useState<SavedPortfolioRunMetadata | null>(null)
+  const [savedRunAttempt, setSavedRunAttempt] = useState(0)
+  const cancelSavedRun = useRef<(() => void) | null>(null)
   const [portfolioHistoryLoading, setPortfolioHistoryLoading] = useState(false)
+  const [portfolioHistoryError, setPortfolioHistoryError] = useState<string | null>(null)
+  const [historyCacheStale, setHistoryCacheStale] = useState(false)
   const [portfolioAutoRestoreStatus, setPortfolioAutoRestoreStatus] = useState<'idle' | 'loading' | 'restored' | 'empty' | 'failed'>('idle')
   const portfolioAutoRestoreKey = useRef('')
   const [portfolioManualReview, setPortfolioManualReview] = useState<any | null>(null)
   const [portfolioManualReviewLoading, setPortfolioManualReviewLoading] = useState(false)
   const [portfolioBacktestParams, setPortfolioBacktestParams] = useState({
-    userId: 'default',
+    userId: workspaceMode === 'review' ? 'default' : (query.get('userId') ?? 'default'),
     gradeMode: 'formal_review',
-    startDate: '2023-08-29',
-    endDate: DEFAULT_PORTFOLIO_BACKTEST_END_DATE,
+    startDate: explicitContext.start || '2023-08-29',
+    endDate: explicitContext.end || DEFAULT_PORTFOLIO_BACKTEST_END_DATE,
     initialCapital: 100000,
   })
   const [experienceMode, setExperienceMode] = useState<ExperienceMode>(() => (
     window.localStorage.getItem('fams.experienceMode') === 'expert' ? 'expert' : 'plain'
   ))
+  const historyUserId = portfolioBacktestParams.userId
+  const portfolioRunHistory = portfolioHistory?.userId === historyUserId ? portfolioHistory.runs : []
+  const failedPortfolioRuns = portfolioRunHistory.filter((run) => ['failed', 'cancelled', 'canceled', 'blocked'].includes(String(run.status).toLowerCase()))
+  const visiblePortfolioRuns = portfolioRunHistory.filter((run) => !['failed', 'cancelled', 'canceled', 'blocked'].includes(String(run.status).toLowerCase()))
+
+  const renderPortfolioHistoryRun = (run: any) => (
+    <div key={run.operationId} className="flex flex-col gap-3 rounded-md border border-slate-200 bg-slate-50 p-3 md:flex-row md:items-center md:justify-between">
+      <div>
+        <div className="font-medium text-slate-900">{dayjs(run.requestedAt).format('YYYY-MM-DD HH:mm')} · {run.status}</div>
+        <div className="mt-1 text-xs text-slate-600">{run.startDate || '日期未知'} ~ {run.endDate || '日期未知'} · 初始资金 {formatMoney(run.initialCapital)}</div>
+      </div>
+      <Button
+        icon={<HistoryOutlined />}
+        onClick={() => openSavedPortfolioRun(run.operationId)}
+        data-testid={`portfolio-history-restore-${run.operationId}`}
+      >
+        {['completed', 'succeeded'].includes(String(run.status).toLowerCase())
+          ? run.resultAvailable === false ? '查看摘要状态' : '恢复结果'
+          : '查看运行状态'}
+      </Button>
+    </div>
+  )
 
   const handleExperienceModeChange = (mode: ExperienceMode) => {
     setExperienceMode(mode)
@@ -933,8 +1037,20 @@ const Backtest: React.FC = () => {
   }
 
   useEffect(() => {
+    if (isSavedRun) return
     let cancelled = false
     const fetchTemplates = async () => {
+      const cached = readPageCache<any>('backtest.portfolio.templates', 2 * 60_000)
+      if (cached) {
+        setTemplateCacheStale(!cached.fresh)
+        const response = { data: cached.data }
+        const templates = response.data?.templates || []
+        setPortfolioTemplates(templates)
+        const defaults = DEFAULT_PORTFOLIO_STRATEGY_IDS.filter(id => templates.some((template: any) => template.strategyId === id))
+        setSelectedPortfolioStrategyIds(previous => previous.length ? previous : defaults)
+        setPortfolioRuntimeHealth(response.data?.runtimeHealth || null)
+        if (templateReload === 0) return
+      }
       try {
         const response = await axios.get('/api/v1/portfolio-backtest/templates')
         if (!cancelled) {
@@ -952,7 +1068,7 @@ const Backtest: React.FC = () => {
               : templates.filter((template: any) => template.strategyId !== 'custom_weight_portfolio').slice(0, 3).map((template: any) => template.strategyId)
           })
           setPortfolioRuntimeHealth(response.data?.runtimeHealth || null)
-          if (response.data?.dataObservedThrough) {
+          if (response.data?.dataObservedThrough && !hasExplicitRange) {
             const observedThrough = String(response.data.dataObservedThrough)
             setPortfolioAvailableDate(observedThrough)
             setPortfolioBacktestParams((previous) => previous.endDate === DEFAULT_PORTFOLIO_BACKTEST_END_DATE ? {
@@ -962,6 +1078,8 @@ const Backtest: React.FC = () => {
             } : previous)
           }
           setPortfolioTemplateError(null)
+          setTemplateCacheStale(false)
+          writePageCache('backtest.portfolio.templates', response.data)
         }
       } catch (error) {
         if (!cancelled) {
@@ -974,26 +1092,61 @@ const Backtest: React.FC = () => {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [templateReload, isSavedRun])
 
-  useEffect(() => {
-    let cancelled = false
-    const fetchHistory = async () => {
-      try {
-        const response = await axios.get('/api/v1/portfolio-backtest/runs', {
-          params: { userId: portfolioBacktestParams.userId || 'default', limit: 20 },
-        })
-        if (!cancelled) setPortfolioRunHistory(response.data?.runs || [])
-      } catch (error) {
-        if (!cancelled) console.error('Failed to fetch portfolio run history:', error)
-      }
+  const fetchPortfolioHistory = useCallback(async (force = false) => {
+    const request = ++portfolioHistoryRequest.current
+    setPortfolioHistoryError(null)
+    setHistoryCacheStale(false)
+    if (!historyUserId.trim()) {
+      setPortfolioHistoryLoading(false)
+      setPortfolioHistoryError('用户范围不能为空。')
+      return
     }
-    void fetchHistory()
-    return () => { cancelled = true }
-  }, [portfolioBacktestParams.userId])
+    const historyCacheKey = `backtest.portfolio.history.${historyUserId}.${cacheScope}`
+    const cached = readPageCache<any[]>(historyCacheKey, 120_000)
+    if (cached) {
+      setPortfolioHistory({ userId: historyUserId, runs: cached.data })
+      setHistoryCacheStale(!cached.fresh)
+    }
+    setPortfolioHistoryLoading(!cached)
+    if (cached && !force) return
+    try {
+      const response = await axios.get('/api/v1/portfolio-backtest/runs', {
+        params: {
+          userId: historyUserId,
+          limit: 20,
+          _: Date.now(),
+        },
+        timeout: 15_000,
+      })
+      if (request !== portfolioHistoryRequest.current) return
+      if (response.data?.userId != null && response.data.userId !== historyUserId) throw new Error('portfolio_history_scope_mismatch')
+      const runs = Array.isArray(response.data?.runs) ? response.data.runs : []
+      setPortfolioHistory({ userId: historyUserId, runs })
+      setHistoryCacheStale(false)
+      writePageCache(historyCacheKey, runs)
+    } catch (error) {
+      if (request !== portfolioHistoryRequest.current) return
+      if (cached) {
+        console.warn('Portfolio run history refresh deferred; retained cached history.', error)
+      } else {
+        console.error('Failed to fetch portfolio run history:', error)
+        setPortfolioHistoryError('策略回测历史加载失败，但已保存结果没有被删除。请重试；若仍失败，请检查后端健康状态。')
+      }
+    } finally {
+      if (request === portfolioHistoryRequest.current) setPortfolioHistoryLoading(false)
+    }
+  }, [historyUserId, cacheScope])
 
   useEffect(() => {
-    if (workspaceMode !== 'portfolio' || portfolioTemplates.length === 0) return
+    if (isSavedRun) return
+    void fetchPortfolioHistory()
+    return () => { portfolioHistoryRequest.current += 1 }
+  }, [fetchPortfolioHistory, isSavedRun])
+
+  useEffect(() => {
+    if (workspaceMode !== 'portfolio' || portfolioTemplates.length === 0 || hasExplicitRange) return
     const defaultIds = DEFAULT_PORTFOLIO_STRATEGY_IDS.filter((id) => portfolioTemplates.some((template) => template.strategyId === id))
     if (defaultIds.length === 0) return
     const restoreKey = `${portfolioBacktestParams.userId}:${defaultIds.slice().sort().join(',')}`
@@ -1008,6 +1161,7 @@ const Backtest: React.FC = () => {
             userId: portfolioBacktestParams.userId || 'default',
             strategyIds: defaultIds.join(','),
           },
+          timeout: 20_000,
         })
         if (cancelled) return
         if (!response.data?.found || !response.data?.result) {
@@ -1038,9 +1192,10 @@ const Backtest: React.FC = () => {
     }
     void restore()
     return () => { cancelled = true }
-  }, [portfolioBacktestParams.userId, portfolioTemplates, workspaceMode])
+  }, [portfolioBacktestParams.userId, portfolioTemplates, workspaceMode, hasExplicitRange])
 
   useEffect(() => {
+    if (isSavedRun) return
     let cancelled = false
     const fetchAdviceSummaries = async () => {
       setAdviceSummariesLoading(true)
@@ -1065,9 +1220,10 @@ const Backtest: React.FC = () => {
     }
     void fetchAdviceSummaries()
     return () => { cancelled = true }
-  }, [form])
+  }, [form, isSavedRun])
 
   useEffect(() => {
+    if (isSavedRun) return
     let cancelled = false
     const fetchSources = async () => {
       setPointInTimeSourcesLoading(true)
@@ -1092,7 +1248,7 @@ const Backtest: React.FC = () => {
     }
     void fetchSources()
     return () => { cancelled = true }
-  }, [form])
+  }, [form, isSavedRun])
 
   useEffect(() => {
     const params = new URLSearchParams(location.search)
@@ -1110,6 +1266,7 @@ const Backtest: React.FC = () => {
   }, [location.search, backtestResult, loadingResult])
 
   useEffect(() => {
+    if (isSavedRun) return
     const params = new URLSearchParams(location.search)
     const adviceId = params.get('adviceId')
     const backtestId = params.get('backtestId')
@@ -1135,46 +1292,164 @@ const Backtest: React.FC = () => {
         initialCapital: 100000,
       })
     }
-  }, [location.search, form])
+  }, [location.search, form, isSavedRun])
 
   useEffect(() => {
-    if (!backtestOperation?.id) return undefined
-    if (backtestOperation.status === 'completed' || backtestOperation.status === 'failed' || backtestOperation.status === 'cancelled') {
-      return undefined
+    if (savedRunId === null) return
+    // These path segments would resolve to a different route instead of an exact record.
+    if (!savedRunId.trim() || ['.', '..', 'latest-compatible'].includes(savedRunId)) {
+      setSavedRunStatus('invalid_id')
+      return
     }
 
-    let cancelled = false
-    const fetchOperation = async () => {
-      try {
-        const response = await axios.get(`/api/v1/operations/${backtestOperation.id}`)
-        if (cancelled) return
-        setBacktestOperation(response.data)
+    const controller = new AbortController()
+    const expiresAt = performance.now() + SAVED_PORTFOLIO_RUN_DEADLINE_MS
+    const stop = (status: 'timeout' | 'wait_cancelled') => {
+      controller.abort()
+      window.clearTimeout(deadline)
+      cancelSavedRun.current = null
+      setSavedRunStatus(status)
+    }
+    const deadline = window.setTimeout(() => stop('timeout'), SAVED_PORTFOLIO_RUN_DEADLINE_MS)
+    cancelSavedRun.current = () => stop('wait_cancelled')
+    const canApplyResponse = () => {
+      if (controller.signal.aborted) return false
+      if (performance.now() < expiresAt) return true
+      stop('timeout')
+      return false
+    }
+    setSavedRunStatus('loading')
+    setSavedRunMetadata(null)
+    setPortfolioBacktestResult(null)
+    setPortfolioBacktestOperation(null)
+    setPortfolioManualReview(null)
 
-        if (response.data?.status === 'completed' && response.data?.result?.backtestId) {
-          setLatestRun({
-            backtestId: response.data.result.backtestId,
-            strategyId: response.data.result.strategyId,
-            adviceId: response.data.result.adviceId,
-            status: response.data.result.status || 'running',
-            symbols: response.data.result.symbols || [],
-            startDate: response.data.result.startDate || '',
-            endDate: response.data.result.endDate || '',
-            initialCapital: response.data.result.initialCapital || 100000,
-          })
+    const restore = async () => {
+      // StrictMode's initial setup/cleanup can retire this attempt before it starts I/O.
+      await Promise.resolve()
+      if (!canApplyResponse()) return
+      try {
+        const { data } = await axios.get(`/api/v1/portfolio-backtest/runs/${encodeURIComponent(savedRunId)}`, {
+          params: { userId: historyUserId },
+          signal: controller.signal,
+        })
+        if (!canApplyResponse()) return
+        if (data?.operationId !== savedRunId) {
+          setSavedRunStatus('identity_mismatch')
+          return
         }
+        const request = data.result?.request
+        const userIds = [data.userId, request?.userId]
+        const accountIds = [data.accountId, request?.accountId]
+        if (userIds.some(id => id != null && id !== historyUserId)
+          || accountIds.some(id => id != null && id !== 'default')) {
+          setSavedRunStatus('scope_mismatch')
+          return
+        }
+
+        const reason = [data.reason, data.summaryReason, data.errorSummary, data.result?.reason]
+          .find((value): value is string => typeof value === 'string' && Boolean(value.trim()))
+        setSavedRunMetadata({
+          requestedAt: savedRunTime(data.requestedAt),
+          completedAt: savedRunTime(data.completedAt),
+          reason,
+        })
+
+        switch (String(data.status).toLowerCase()) {
+          case 'failed': setSavedRunStatus('failed'); return
+          case 'cancelled':
+          case 'canceled': setSavedRunStatus('run_cancelled'); return
+          case 'blocked': setSavedRunStatus('blocked'); return
+          case 'completed':
+          case 'succeeded': break
+          default: setSavedRunStatus('incomplete'); return
+        }
+
+        if (data.resultAvailable === false || !data.result?.runId || !Array.isArray(data.result.strategies)) {
+          setSavedRunStatus('summary_only')
+          return
+        }
+        setPortfolioBacktestOperation({ operationId: savedRunId, status: data.status, artifactRefs: data.artifactRefs || [] })
+        setPortfolioBacktestResult(data.result)
+        const strategyIds = Array.isArray(request?.portfolioStrategyIds)
+          ? request.portfolioStrategyIds
+          : data.result.strategies.flatMap((item: any) => item?.definition?.strategyId || [])
+        setSelectedPortfolioStrategyIds(strategyIds)
+        setSavedRunStatus('restored')
       } catch (error) {
-        if (cancelled) return
-        console.error('Failed to fetch backtest operation:', error)
+        if (!canApplyResponse()) return
+        const status = axios.isAxiosError(error) ? error.response?.status : undefined
+        setSavedRunStatus(status === 404 ? 'not_found' : status === 403 ? 'scope_mismatch' : 'read_error')
+      } finally {
+        window.clearTimeout(deadline)
+        if (!controller.signal.aborted) cancelSavedRun.current = null
       }
     }
+    void restore()
 
-    void fetchOperation()
-    const timer = window.setInterval(fetchOperation, 2000)
     return () => {
-      cancelled = true
-      window.clearInterval(timer)
+      cancelSavedRun.current = null
+      window.clearTimeout(deadline)
+      controller.abort()
     }
-  }, [backtestOperation?.id, backtestOperation?.status])
+  }, [savedRunId, historyUserId, savedRunAttempt])
+
+  /**
+   * The observation of the running operation.
+   *
+   * The observer owns the timer, the ten second single read, the two minute total bound
+   * and the real abort. The component only reacts to the states it receives.
+   */
+  useEffect(() => {
+    const operationId = backtestOperation?.id
+    if (!operationId) return undefined
+
+    const controller = new AbortController()
+    const { promise } = observeOperation({
+      key: `backtest-operation:${operationId}`,
+      signal: controller.signal,
+      pollIntervalMs: 2_000,
+      // Every terminal state stops the observation. `partial` keeps its own part and its
+      // own reason; it is never presented as a complete success.
+      initial: backtestOperation,
+      read: async (signal) => {
+        const response = await axios.get(`/api/v1/operations/${operationId}`, { signal })
+        return response.data as { status: string; progressPct?: number; progressMessage?: string; result?: Record<string, unknown>; error?: { message?: string } }
+      },
+      onProgress: (state) => {
+        setBacktestOperation((current) => ({
+          ...(current ?? { id: operationId, status: state.status }),
+          id: operationId,
+          status: state.status,
+          progressPct: state.progressPct,
+          progressMessage: state.progressMessage,
+          result: state.result ?? current?.result,
+        }))
+        const result = state.result
+        if (result?.backtestId) {
+          setLatestRun({
+            backtestId: String(result.backtestId),
+            strategyId: String(result.strategyId ?? ''),
+            adviceId: String(result.adviceId ?? ''),
+            status: String(result.status ?? state.status),
+            symbols: Array.isArray(result.symbols) ? (result.symbols as string[]) : [],
+            startDate: String(result.startDate ?? ''),
+            endDate: String(result.endDate ?? ''),
+            initialCapital: typeof result.initialCapital === 'number' ? result.initialCapital : 100000,
+          })
+        }
+      },
+    })
+    void promise.then((observation) => {
+      if (observation.stopped && observation.reason) {
+        setBacktestOperation((current) => (current ? {
+          ...current,
+          progressMessage: observation.reason ?? current.progressMessage,
+        } : current))
+      }
+    })
+    return () => controller.abort()
+  }, [backtestOperation?.id])
 
   useEffect(() => {
     const adviceId = selectedAdviceId || latestRun?.adviceId
@@ -1251,36 +1526,37 @@ const Backtest: React.FC = () => {
     }
   }, [selectedAdviceId, latestRun?.adviceId, latestRun?.startDate, latestRun?.endDate, form])
 
+  /**
+   * The observation of the saved result.
+   *
+   * The result of a new operation id is always read once, even when the previous result
+   * was already terminal: a new id never inherits the terminal state of the old one.
+   */
   useEffect(() => {
-    if (!latestRun?.backtestId) return undefined
+    const backtestId = latestRun?.backtestId
+    if (!backtestId) return undefined
 
-    let cancelled = false
-    const fetchResult = async () => {
-      setLoadingResult(true)
-      try {
-        const response = await axios.get(`/api/v1/backtest/results/${latestRun.backtestId}`)
-        if (cancelled) return
-        setBacktestResult(response.data)
-      } catch (error) {
-        if (cancelled) return
-        console.error('Failed to fetch backtest result:', error)
-      } finally {
-        if (!cancelled) setLoadingResult(false)
-      }
-    }
-
-    void fetchResult()
-
-    if (backtestResult?.status === 'completed' || backtestResult?.status === 'failed') {
-      return undefined
-    }
-
-    const timer = window.setInterval(fetchResult, 3000)
-    return () => {
-      cancelled = true
-      window.clearInterval(timer)
-    }
-  }, [latestRun?.backtestId, backtestResult?.status])
+    const controller = new AbortController()
+    const { promise } = observeOperation({
+      key: `backtest-result:${backtestId}`,
+      signal: controller.signal,
+      pollIntervalMs: 3_000,
+      read: async (signal) => {
+        const response = await axios.get(`/api/v1/backtest/results/${backtestId}`, { signal })
+        return response.data as { status: string; progress?: number }
+      },
+      onProgress: (state) => {
+        setLoadingResult(false)
+        setBacktestResult((current) => (current
+          ? { ...current, status: state.status, progress: state.progress ?? current.progress }
+          : null))
+      },
+    })
+    void promise.then((observation) => {
+      if (observation.stopped) setLoadingResult(false)
+    })
+    return () => controller.abort()
+  }, [latestRun?.backtestId])
 
   const handleRunFromAdvice = async () => {
     try {
@@ -1294,8 +1570,9 @@ const Backtest: React.FC = () => {
         endDate: end ? end.format('YYYY-MM-DD') : undefined,
         initialCapital: values.initialCapital,
       })
+      // The previous valid result stays visible and is marked as the result of the
+      // previous run. A new task never clears it into "no history".
       setBacktestOperation(response.data)
-      setBacktestResult(null)
       message.success(`回测任务已提交：${getOperationId(response.data)}`)
     } catch (error) {
       if ((error as any)?.errorFields) return
@@ -1357,8 +1634,16 @@ const Backtest: React.FC = () => {
   }
 
   const handleWorkspaceModeChange = (value: string | number) => {
-    const params = new URLSearchParams(location.search)
+    const params = isSavedRun ? new URLSearchParams() : new URLSearchParams(location.search)
     params.set('mode', String(value))
+    if (isSavedRun && historyUserId !== 'default') params.set('userId', historyUserId)
+    navigate({ pathname: '/backtest', search: params.toString() })
+  }
+
+  const openSavedPortfolioRun = (operationId: string) => {
+    if (operationId === savedRunId || !historyUserId.trim()) return
+    const params = new URLSearchParams({ mode: 'portfolio', runId: operationId })
+    if (historyUserId !== 'default') params.set('userId', historyUserId)
     navigate({ pathname: '/backtest', search: params.toString() })
   }
 
@@ -1391,7 +1676,7 @@ const Backtest: React.FC = () => {
         gradeMode: portfolioBacktestParams.gradeMode,
         ruleMode: 'registry_fixed',
         startDateSensitivity: {
-          enabled: true,
+          enabled: false,
           sampling: 'weekly_first_trading_day',
           minimumTradingDaysForAnnualization: 20,
         },
@@ -1410,10 +1695,7 @@ const Backtest: React.FC = () => {
       setPortfolioBacktestOperation(response.data?.operationId ? response.data : null)
       setPortfolioBacktestResult(response.data?.result || response.data)
       setPortfolioManualReview(null)
-      const historyResponse = await axios.get('/api/v1/portfolio-backtest/runs', {
-        params: { userId: portfolioBacktestParams.userId || 'default', limit: 20 },
-      }).catch(() => null)
-      if (historyResponse) setPortfolioRunHistory(historyResponse.data?.runs || [])
+      await fetchPortfolioHistory(true)
       message.success(response.data?.result || response.data?.strategies ? '组合策略研究回测已生成结果' : '组合策略研究回测任务已提交')
       window.setTimeout(() => document.getElementById('portfolio-backtest-result')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 120)
     } catch (error) {
@@ -1424,42 +1706,18 @@ const Backtest: React.FC = () => {
         setPortfolioBacktestResult(null)
         message.error('运行时健康未通过，已阻断持久化组合回测')
       } else {
-        message.error('组合策略研究回测失败')
+        const failureMessage = typeof blocked?.error === 'string'
+          ? blocked.error
+          : blocked?.error?.message || blocked?.message
+        message.error(failureMessage || '投资组合策略回测失败，请查看失败任务详情')
       }
     } finally {
       setPortfolioBacktestLoading(false)
     }
   }
 
-  const handleLoadSavedPortfolioRun = async (operationId: string) => {
-    if (!operationId) return
-    setPortfolioHistoryLoading(true)
-    try {
-      const response = await axios.get(`/api/v1/portfolio-backtest/runs/${encodeURIComponent(operationId)}`, {
-        params: { userId: portfolioBacktestParams.userId || 'default' },
-      })
-      if (!response.data?.result) throw new Error('saved_portfolio_result_missing')
-      setPortfolioBacktestOperation({ operationId, status: response.data.status, artifactRefs: response.data.artifactRefs || [] })
-      setPortfolioBacktestResult(response.data.result)
-      const request = response.data.result.request || {}
-      setPortfolioBacktestParams((previous) => ({
-        ...previous,
-        startDate: request.startDate || previous.startDate,
-        endDate: request.endDate || previous.endDate,
-        initialCapital: Number(request.initialCapital || previous.initialCapital),
-      }))
-      setSelectedPortfolioStrategyIds(request.portfolioStrategyIds || selectedPortfolioStrategyIds)
-      message.success('已恢复保存的固定规则回测')
-      window.setTimeout(() => document.getElementById('portfolio-backtest-result')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 120)
-    } catch (error) {
-      console.error('Failed to load saved portfolio run:', error)
-      message.error('读取保存的回测失败')
-    } finally {
-      setPortfolioHistoryLoading(false)
-    }
-  }
-
   const handleSavePortfolioManualReview = async () => {
+    if (isSavedRun) return
     if (!portfolioBacktestResult?.runId) {
       message.warning('当前回测结果缺少 runId，无法记录复核')
       return
@@ -1609,8 +1867,15 @@ const Backtest: React.FC = () => {
         description: '选择组合策略和时间区间后运行回测；本页只生成研究比较结果。',
       }
     }
-    const unlocked = portfolioBacktestResult.formalTradingUnlockChecklist?.formalTradingUnlocked === true
     const blockers = portfolioBacktestResult.formalTradingUnlockChecklist?.blockers || portfolioBacktestResult.formalReviewReadiness?.blockers || []
+    if (isSavedRun) {
+      return {
+        status: '该次历史运行的资格与限制',
+        color: '#64748b',
+        description: blockers.slice(0, 4).join('、'),
+      }
+    }
+    const unlocked = portfolioBacktestResult.formalTradingUnlockChecklist?.formalTradingUnlocked === true
     return {
       status: unlocked ? '正式交易待人工最终确认' : '正式交易未解锁',
       color: unlocked ? '#fbbf24' : '#ef4444',
@@ -1618,65 +1883,92 @@ const Backtest: React.FC = () => {
         ? '正式交易前置 gate 已满足；仍需人工最终确认和外部执行治理，本页不会创建订单或自动交易。'
         : `当前只能用于研究比较和计划草案。阻断原因：${blockers.slice(0, 4).join('、') || '人工确认、模型有效性或正式数据审计未完成'}`,
     }
-  }, [portfolioBacktestResult])
+  }, [isSavedRun, portfolioBacktestResult])
 
   return (
     <div className="space-y-6">
-      <h1 className="text-2xl font-bold text-slate-950 mb-6">策略回测</h1>
-      <InvestmentWorkflowBar currentStep="backtest_review" />
-      <section className="rounded-lg border border-slate-200 bg-white p-3 shadow-sm" aria-label="策略回测视图" data-testid="backtest-workspace-switcher">
-        <Segmented
-          block
-          value={workspaceMode}
-          onChange={handleWorkspaceModeChange}
-          options={[
-            { value: 'review', label: <span><LineChartOutlined className="mr-2" />建议复盘</span> },
-            { value: 'portfolio', label: <span><BarChartOutlined className="mr-2" />组合回测</span> },
-            { value: 'history', label: <span><HistoryOutlined className="mr-2" />历史运行</span> },
-          ]}
-        />
-      </section>
-      <Card className="bg-[#1a1a2e] border-surface-border" styles={{ body: { padding: 14 } }}>
-        <div className="flex flex-col gap-3 xl:flex-row xl:items-start xl:justify-between">
-          <div className="max-w-4xl">
-            <div className="text-base font-semibold text-white">本页能做什么</div>
-            <div className="mt-2 text-sm leading-6 text-gray-300">
-              {workspaceMode === 'review' ? '用同一份真实行情和成交流水，对比按建议、不执行建议与实际持仓，先看' : '用真实样本和免费数据源比较多个组合策略，先看'}
-              {' '}<PlainLanguageHelp term="收益曲线" explanation="把不同策略在同一时间段内的累计收益放在一张图上，便于看谁表现更稳定。" />、
-              {' '}<PlainLanguageHelp term="最大回撤" explanation="策略期间从高点跌到低点的最大幅度，用来衡量最难受的亏损阶段。" />、
-              {' '}<PlainLanguageHelp term="正式交易 gate" explanation="即使回测表现好，未通过数据、模型、人工签核和执行治理前，也不能生成正式交易动作。" />。
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              icon={<RobotOutlined />}
-              onClick={() => askChatBox('请用普通话解释当前策略回测页面应该怎么看，以及为什么它不是正式交易建议')}
-            >
-              用 ChatBox 解释本页
-            </Button>
-            <ExperienceModeToggle value={experienceMode} onChange={handleExperienceModeChange} />
-          </div>
+      <div className="mb-5 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+        <h1 className="m-0 text-2xl font-bold text-slate-950">
+          {workspaceMode === 'review' ? '建议复盘' : workspaceMode === 'portfolio' ? '研究回测' : '历史运行'}
+        </h1>
+        <p className="m-0 mt-1 text-sm text-slate-600">
+          {workspaceMode === 'review'
+            ? '交易网格建议复盘：同一账户、策略与区间下，建议执行、不执行与实际来源分列。'
+            : workspaceMode === 'portfolio'
+              ? '组合专属回测：原投资组合策略回测能力与其 URL 保留；它是研究回测的一种适用视图。'
+              : '历史运行：原回测与运行记录的只读检索，保留记录身份、失败记录与深链。'}
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          {!isSavedRun && <Button icon={<RobotOutlined />} onClick={() => askChatBox('请用普通话解释当前策略回测结果应该怎么看')}>用 ChatBox 解释</Button>}
+          <ExperienceModeToggle value={experienceMode} onChange={handleExperienceModeChange} />
         </div>
-      </Card>
-      {workspaceMode === 'portfolio' && <div data-testid="portfolio-backtest-workspace">
+      </div>
+      {workspaceMode === 'portfolio' && <div className="space-y-6" data-testid="portfolio-backtest-workspace">
+      {!isSavedRun && <LongHorizonLookthroughPanel />}
+      {templateCacheStale ? <Alert type="info" message="模板缓存已过期，仍保留已读取状态" action={<Button size="small" onClick={() => setTemplateReload(value => value + 1)}>刷新模板</Button>} /> : null}
+      <Collapse
+        data-testid="legacy-fixed-rule-backtest-collapse"
+        defaultActiveKey={isSavedRun ? ['legacy-fixed-rule-backtest'] : []}
+        items={[{
+          key: 'legacy-fixed-rule-backtest',
+          label: <div>
+            <div className="font-semibold text-slate-900">旧版固定规则组合回测（历史研究）</div>
+            <div className="mt-1 text-xs font-normal text-slate-500">{isSavedRun ? '查看该次保存的回测结果。' : '默认折叠，仅用于读取和复核旧研究结果；新版25年穿透研究是当前主流程。'}</div>
+          </div>,
+          children: (
       <Card
-        title={<span className="text-primary">投资组合回测</span>}
-        extra={<Button icon={<HistoryOutlined />} onClick={() => handleWorkspaceModeChange('history')}>打开历史回测</Button>}
+        title={<span className="text-primary">固定规则历史研究档案</span>}
+        extra={<Button icon={<HistoryOutlined />} onClick={() => handleWorkspaceModeChange('history')}>打开策略回测历史</Button>}
         className="bg-[#1a1a2e] border-surface-border"
       >
-        <Alert
-          className="mb-4"
-          type="warning"
-          showIcon
-          message="研究回测，不构成交易指令"
-          description="当前用于真实数据组合策略比较和正式评审前置；ADD、REDUCE、ORDER_CREATE、AUTO_TRADE 仍被禁止。免费源 total-return 只能支持 formal-review-ready，不等同官方授权正式交易数据。"
-        />
+        {isSavedRun && (
+          <Alert
+            className="mb-4"
+            data-testid="saved-portfolio-run-status"
+            data-state={savedRunStatus}
+            type={savedRunStatus === 'restored' ? 'success' : savedRunStatus === 'loading' ? 'info' : 'warning'}
+            showIcon
+            message={SAVED_PORTFOLIO_RUN_MESSAGES[savedRunStatus]}
+            description={
+              <div>
+                <div className="break-all">运行 {savedRunId || '（空）'} · 用户 {historyUserId}</div>
+                {savedRunMetadata?.requestedAt && <div>请求时间 {savedRunMetadata.requestedAt}</div>}
+                {savedRunMetadata?.completedAt && <div>完成时间 {savedRunMetadata.completedAt}</div>}
+                {savedRunStatus !== 'restored' && savedRunMetadata && (
+                  <div>记录原因 {savedRunMetadata.reason || '保存记录未提供详细原因'}</div>
+                )}
+                {savedRunStatus === 'restored' && (
+                  <div>
+                    区间 {portfolioBacktestResult?.request?.startDate || '未知'} ~ {portfolioBacktestResult?.request?.endDate || '未知'} · 初始资金 {typeof portfolioBacktestResult?.request?.initialCapital === 'number' ? formatMoney(portfolioBacktestResult.request.initialCapital) : '未知'}
+                  </div>
+                )}
+              </div>
+            }
+            action={savedRunStatus === 'loading'
+              ? <Button size="small" onClick={() => cancelSavedRun.current?.()}>取消读取</Button>
+              : savedRunStatus !== 'restored' && (
+                <Button size="small" onClick={() => setSavedRunAttempt(attempt => attempt + 1)}>重试同一记录</Button>
+              )}
+          />
+        )}
+
+        {!isSavedRun && <>
+        <Alert className="mb-4" type="warning" showIcon message="旧版持久化运行器已退役" description="本区仅用于读取和复核历史结果，不再启动同步长任务或写入研究数据库。新研究请使用上方25年穿透研究、入场日重跑与独立价格感知候选。" />
         {portfolioAutoRestoreStatus === 'loading' ? (
           <Alert className="mb-4" type="info" showIcon message="正在恢复经典组合 + 当前组合的最近兼容结果" />
         ) : portfolioAutoRestoreStatus === 'restored' ? (
           <Alert className="mb-4" type="success" showIcon message="已展示经典组合 + 当前组合的最近保存结果" description="页面没有自动重跑；可调整区间后手动运行并保存新结果。" />
         ) : portfolioAutoRestoreStatus === 'empty' ? (
           <Alert className="mb-4" type="info" showIcon message="暂无与默认组合完全匹配的历史结果" description="已默认选择经典 5 组和当前持仓；点击运行后会保存首份兼容结果。" />
+        ) : portfolioAutoRestoreStatus === 'failed' ? (
+          <Alert
+            className="mb-4"
+            type="error"
+            showIcon
+            message="最近组合结果加载失败"
+            description="保存结果没有被删除。可先打开历史回测重试读取，或刷新页面再次恢复。"
+            action={<Button size="small" onClick={() => handleWorkspaceModeChange('history')}>打开历史回测</Button>}
+          />
         ) : null}
 
         <div className="mb-4 rounded-lg border border-white/10 bg-[#0f172a99] p-4">
@@ -1697,6 +1989,7 @@ const Backtest: React.FC = () => {
             <Alert className="mb-3" type="error" showIcon message={portfolioTemplateError} action={<Button size="small" onClick={() => window.location.reload()}>重试</Button>} />
           )}
           <Checkbox.Group
+            data-testid="portfolio-strategy-selector"
             className="w-full"
             value={selectedPortfolioStrategyIds}
             onChange={(values) => setSelectedPortfolioStrategyIds(values.map(String))}
@@ -1779,8 +2072,8 @@ const Backtest: React.FC = () => {
             />
           </div>
           <div className="lg:col-span-6 flex flex-wrap items-end gap-2">
-            <Button type="primary" loading={portfolioBacktestLoading} onClick={handleRunPortfolioBacktest}>
-              运行并保存固定规则回测
+            <Button type="primary" disabled loading={portfolioBacktestLoading} onClick={handleRunPortfolioBacktest}>
+              历史运行器已退役
             </Button>
             {portfolioBacktestOperation?.operationId && (
               <Button onClick={() => navigate(`/operations?operationId=${portfolioBacktestOperation.operationId}`)}>
@@ -1789,7 +2082,7 @@ const Backtest: React.FC = () => {
             )}
             <Tag color="#64748b">模板 {portfolioTemplates.length}</Tag>
             <Tag color={selectedPortfolioStrategyIds.length > 0 ? '#38bdf8' : '#ef4444'}>已选 {selectedPortfolioStrategyIds.length}</Tag>
-            <Tag color="#38bdf8">Benchmark: free_source_total_return</Tag>
+            <Tag color="#38bdf8">含收益基准</Tag>
             {portfolioBacktestOperation?.artifactRefs?.length > 0 && (
               <Tag color="#a78bfa">产物 {portfolioBacktestOperation.artifactRefs.length}</Tag>
             )}
@@ -1800,7 +2093,7 @@ const Backtest: React.FC = () => {
               placeholder="打开已保存回测"
               className="min-w-[280px]"
               optionFilterProp="label"
-              onChange={(value) => void handleLoadSavedPortfolioRun(String(value || ''))}
+              onChange={(value) => { if (value != null) openSavedPortfolioRun(String(value)) }}
               options={portfolioRunHistory.filter((run) => run.fixedRuleAvailable).map((run) => ({
                 value: run.operationId,
                 label: `${dayjs(run.requestedAt).format('MM-DD HH:mm')} · ${run.startDate} · ¥${Number(run.initialCapital || 0).toLocaleString('zh-CN')}`,
@@ -1817,7 +2110,7 @@ const Backtest: React.FC = () => {
             <Tag color="#64748b">分红 reinvest</Tag>
             <Tag color="#34d399">固定注册表规则</Tag>
             <Tag color="#64748b">当前经典组合：季度再平衡</Tag>
-            <Tag color="#64748b">每周首个交易日起投敏感性</Tag>
+            <Tag color="#64748b">首次运行优先生成主曲线</Tag>
             <Tag color="#64748b">次日开盘 · 100份整数手</Tag>
             <Tag color="#64748b">费率 0.03% / 最低5元 / 滑点 0.05%</Tag>
           </div>
@@ -1845,7 +2138,7 @@ const Backtest: React.FC = () => {
         )}
         {portfolioBacktestOperation?.status === 'blocked' && (
           <div className="mt-4 rounded-lg border border-red-400/30 bg-red-500/10 p-3 text-sm text-red-100">
-            组合回测 Operation 已被运行时健康闸门阻断：
+            投资组合策略回测任务已被运行时健康检查阻断：
             {(portfolioBacktestOperation.blockedReasons || []).join(', ') || 'runtime health blocked'}。
             当前只能进行非持久化研究或修复数据库健康后重试。
           </div>
@@ -1856,20 +2149,44 @@ const Backtest: React.FC = () => {
             {portfolioTemplates.map((template) => <Tag key={template.strategyId} color="#64748b">{template.displayName}</Tag>)}
           </div>
         )}
-        <PortfolioBacktestSummaryCard
-          result={portfolioBacktestResult}
-          selectedStrategyCount={selectedPortfolioStrategyIds.length}
-          selectedStrategyNames={selectedTemplates.map((template: any) => template.displayName || template.strategyId)}
-          gateStatus={portfolioGateSummary.status}
-          gateDescription={portfolioGateSummary.description}
-        />
+        </>}
+        {!isSavedRun && (
+          <PortfolioBacktestSummaryCard
+            result={portfolioBacktestResult}
+            selectedStrategyCount={selectedPortfolioStrategyIds.length}
+            selectedStrategyNames={selectedTemplates.map((template: any) => template.displayName || template.strategyId)}
+            gateStatus={portfolioGateSummary.status}
+            gateDescription={portfolioGateSummary.description}
+          />
+        )}
         {portfolioBacktestResult && (
           <div id="portfolio-backtest-result" className="mt-5 space-y-4">
+            <section className="rounded-lg border border-sky-400/30 bg-sky-500/10 p-4" data-testid="selected-portfolio-results">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div><div className="font-semibold text-white">本次所选策略绩效</div><div className="mt-1 text-xs text-slate-300">按运行选择逐项核对；数据不足会保留实际状态，不会从结果中隐藏。</div></div>
+                <Tag color={(portfolioBacktestResult.strategies || []).some((item: any) => item.definition?.strategyId === 'current_holdings_buy_and_hold') ? '#34d399' : '#ef4444'}>
+                  {isSavedRun ? '该次历史运行的持仓对照' : '当前真实持仓'} {(portfolioBacktestResult.strategies || []).some((item: any) => item.definition?.strategyId === 'current_holdings_buy_and_hold') ? '已返回' : '未返回'}
+                </Tag>
+              </div>
+              <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+                {selectedPortfolioStrategyIds.map((strategyId) => {
+                  const result = (portfolioBacktestResult.strategies || []).find((item: any) => item.definition?.strategyId === strategyId)
+                  const template = portfolioTemplates.find((item: any) => item.strategyId === strategyId)
+                  return <div key={strategyId} className={`rounded-md border p-3 ${strategyId === 'current_holdings_buy_and_hold' ? 'border-sky-400 bg-sky-950/30' : 'border-white/10 bg-black/10'}`}>
+                    <div className="flex items-center justify-between gap-2"><strong className="text-sm text-white">{result?.definition?.displayName || template?.displayName || strategyId}</strong><Tag color={result ? result.status === 'completed' ? '#34d399' : '#fbbf24' : '#ef4444'}>{result?.status || '未返回'}</Tag></div>
+                    <div className="mt-2 grid grid-cols-2 gap-1 text-xs text-slate-300"><span>总收益</span><span className="text-right">{result?.metrics?.totalReturnPercent == null ? '--' : `${Number(result.metrics.totalReturnPercent).toFixed(2)}%`}</span><span>最大回撤</span><span className="text-right">{result?.metrics?.maxDrawdownPercent == null ? '--' : `${Number(result.metrics.maxDrawdownPercent).toFixed(2)}%`}</span><span>曲线点数</span><span className="text-right">{result?.equityCurve?.length || 0}</span></div>
+                  </div>
+                })}
+              </div>
+              <div className="mt-4"><PortfolioCurveChart strategies={portfolioBacktestResult.strategies || []} /></div>
+            </section>
             <div className="rounded-lg border border-white/10 bg-[#0f172a99] p-4">
               <div className="mb-2 flex flex-wrap items-center gap-2">
                 <Tag color={portfolioGateSummary.color}>{portfolioGateSummary.status}</Tag>
-                <Tag color="#38bdf8">允许 RESEARCH / OBSERVE / COMPARE / PLAN_DRAFT</Tag>
-                <Tag color="#ef4444">禁止 ADD / REDUCE / ORDER_CREATE / AUTO_TRADE</Tag>
+                {isSavedRun ? <Tag color="#38bdf8">只读档案</Tag> : <>
+                  <Tag color="#38bdf8">允许 RESEARCH / OBSERVE / COMPARE / PLAN_DRAFT</Tag>
+                  <Tag color="#ef4444">禁止 ADD / REDUCE / ORDER_CREATE / AUTO_TRADE</Tag>
+                </>}
               </div>
               <div className="text-sm text-gray-300">{portfolioGateSummary.description}</div>
             </div>
@@ -1878,6 +2195,7 @@ const Backtest: React.FC = () => {
               userId={portfolioBacktestParams.userId || 'default'}
               onStartDateSelected={(startDate) => setPortfolioBacktestParams((previous) => ({ ...previous, startDate }))}
               experienceMode={experienceMode}
+              readOnly={isSavedRun}
             />
             {!portfolioBacktestResult.fixedRuleStudy && <ClassicPortfolioStudyPanel study={portfolioBacktestResult.classicPortfolioStudy} />}
             {portfolioBacktestResult.readinessSummary && (
@@ -1885,12 +2203,14 @@ const Backtest: React.FC = () => {
                 <div className="mb-2 flex flex-wrap gap-2">
                   <Tag color={portfolioBacktestResult.readinessSummary.researchReady ? '#34d399' : '#ef4444'}>研究 {portfolioBacktestResult.readinessSummary.researchReady ? 'ready' : 'blocked'}</Tag>
                   <Tag color={portfolioBacktestResult.readinessSummary.formalReviewReady ? '#34d399' : '#fbbf24'}>正式评审 {portfolioBacktestResult.readinessSummary.formalReviewReady ? 'ready' : 'blocked'}</Tag>
-                  <Tag color={portfolioBacktestResult.readinessSummary.manualDraftReady ? '#34d399' : '#fbbf24'}>人工计划草案 {portfolioBacktestResult.readinessSummary.manualDraftReady ? 'ready' : 'blocked'}</Tag>
-                  <Tag color={portfolioBacktestResult.readinessSummary.formalTradingEligible ? '#34d399' : '#ef4444'}>正式交易资格 {portfolioBacktestResult.readinessSummary.formalTradingEligible ? '满足' : '不满足'}</Tag>
-                  <Tag color="#ef4444">formalTradingUnlocked=false</Tag>
-                  <Tag color="#ef4444">autoTradeUnlocked=false</Tag>
+                  <Tag color={portfolioBacktestResult.readinessSummary.manualDraftReady ? '#34d399' : '#fbbf24'}>{isSavedRun ? '该次历史运行的' : ''}人工计划草案 {portfolioBacktestResult.readinessSummary.manualDraftReady ? 'ready' : 'blocked'}</Tag>
+                  <Tag color={portfolioBacktestResult.readinessSummary.formalTradingEligible ? '#34d399' : '#ef4444'}>{isSavedRun ? '该次历史运行的' : ''}正式交易资格 {portfolioBacktestResult.readinessSummary.formalTradingEligible ? '满足' : '不满足'}</Tag>
+                  {!isSavedRun && <>
+                    <Tag color="#ef4444">formalTradingUnlocked=false</Tag>
+                    <Tag color="#ef4444">autoTradeUnlocked=false</Tag>
+                  </>}
                 </div>
-                <div className="text-gray-300">{portfolioBacktestResult.readinessSummary.statusMessage}</div>
+                {!isSavedRun && <div className="text-gray-300">{portfolioBacktestResult.readinessSummary.statusMessage}</div>}
                 {(portfolioBacktestResult.readinessSummary.blockers || []).length > 0 && (
                   <div className="mt-2 flex flex-wrap gap-1">
                     {portfolioBacktestResult.readinessSummary.blockers.slice(0, 10).map((blocker: string) => <Tag key={blocker} color="#ef4444">{blocker}</Tag>)}
@@ -1910,9 +2230,9 @@ const Backtest: React.FC = () => {
                 模型有效性 {portfolioBacktestResult.modelEffectiveness?.status || 'unknown'}
               </Tag>
               <Tag color="#ef4444">
-                正式交易未解锁
+                {isSavedRun ? '历史证据' : '正式交易未解锁'}
               </Tag>
-              {portfolioBacktestResult.allowedActions?.map((action: string) => <Tag key={action} color="#38bdf8">{action}</Tag>)}
+              {!isSavedRun && portfolioBacktestResult.allowedActions?.map((action: string) => <Tag key={action} color="#38bdf8">{action}</Tag>)}
               {portfolioBacktestResult.prohibitedActions?.map((action: string) => <Tag key={action} color="#ef4444">禁止 {action}</Tag>)}
               <Tag color={portfolioBacktestResult.notTradingAdvice ? '#fbbf24' : '#ef4444'}>
                 {portfolioBacktestResult.notTradingAdvice ? '非交易建议' : '风险：交易建议标记异常'}
@@ -1944,7 +2264,7 @@ const Backtest: React.FC = () => {
             {portfolioBacktestResult.formalTradingUnlockChecklist && (
               <div className="rounded-lg border border-red-400/20 bg-red-500/10 p-3 text-sm">
                 <div className="mb-2 flex flex-wrap gap-2">
-                  <Tag color="#ef4444">正式交易解锁清单 {portfolioBacktestResult.formalTradingUnlockChecklist.status}</Tag>
+                  <Tag color="#ef4444">{isSavedRun ? '该次历史运行的' : ''}正式交易解锁清单 {portfolioBacktestResult.formalTradingUnlockChecklist.status}</Tag>
                   <Tag color={portfolioBacktestResult.formalTradingUnlockChecklist.modelEffectivenessReviewed ? '#34d399' : '#fbbf24'}>
                     模型复核 {portfolioBacktestResult.formalTradingUnlockChecklist.modelEffectivenessReviewed ? '通过' : '未通过'}
                   </Tag>
@@ -1995,7 +2315,7 @@ const Backtest: React.FC = () => {
                       <Tag color="#ef4444">autoTradeUnlocked={String(portfolioBacktestResult.releaseGateAudit.autoTradeUnlocked)}</Tag>
                     </div>
                     <div className="text-gray-300">
-                      Release Gate 用于列明正式交易放行前的缺口；当前仍是正式交易前置评审，不代表交易已可用。
+                      {isSavedRun ? '该次历史运行的交易放行检查。' : 'Release Gate 用于列明正式交易放行前的缺口；当前仍是正式交易前置评审，不代表交易已可用。'}
                     </div>
                     <div className="mt-2 flex flex-wrap gap-1">
                       {(portfolioBacktestResult.releaseGateAudit.checks || []).slice(0, 9).map((check: any) => (
@@ -2170,28 +2490,31 @@ const Backtest: React.FC = () => {
                 )}
               </div>
             )}
-            <div className="rounded-lg border border-white/10 bg-[#0f172a99] p-3 text-sm">
-              <div className="mb-2 flex flex-wrap items-center gap-2">
-                <Tag color="#38bdf8">人工计划复核记录</Tag>
-                <Tag color="#ef4444">不创建订单</Tag>
-                <Tag color="#ef4444">formalTargetWeight 0%</Tag>
-                <Button size="small" loading={portfolioManualReviewLoading} onClick={handleSavePortfolioManualReview}>
-                  记录复核审计
-                </Button>
-              </div>
-              <div className="text-gray-300">
-                该操作只保存人工计划草案复核记录，用于审计追溯；不会生成 ADD、REDUCE、ORDER_CREATE 或 AUTO_TRADE。
-              </div>
-              {portfolioManualReview && (
-                <div className="mt-2 flex flex-wrap gap-1">
-                  <Tag color="#34d399">{portfolioManualReview.status}</Tag>
-                  <Tag color="#ef4444">canCreateOrder={String(portfolioManualReview.canCreateOrder)}</Tag>
-                  <Tag color="#ef4444">autoTrade={String(portfolioManualReview.autoTradeUnlocked)}</Tag>
-                  {(portfolioManualReview.review?.blockedReasons || []).slice(0, 6).map((reason: string) => <Tag key={reason} color="#ef4444">{reason}</Tag>)}
+            {isSavedRun ? (
+              <div className="rounded-lg border border-white/10 bg-[#0f172a99] p-3 text-sm text-gray-300">历史复核区仅供查看，复核审计写入不可用。</div>
+            ) : (
+              <div className="rounded-lg border border-white/10 bg-[#0f172a99] p-3 text-sm">
+                <div className="mb-2 flex flex-wrap items-center gap-2">
+                  <Tag color="#38bdf8">人工计划复核记录</Tag>
+                  <Tag color="#ef4444">不创建订单</Tag>
+                  <Tag color="#ef4444">formalTargetWeight 0%</Tag>
+                  <Button size="small" loading={portfolioManualReviewLoading} onClick={handleSavePortfolioManualReview}>
+                    记录复核审计
+                  </Button>
                 </div>
-              )}
-            </div>
-            <PortfolioCurveChart strategies={portfolioBacktestResult.strategies || []} />
+                <div className="text-gray-300">
+                  该操作只保存人工计划草案复核记录，用于审计追溯；不会生成 ADD、REDUCE、ORDER_CREATE 或 AUTO_TRADE。
+                </div>
+                {portfolioManualReview && (
+                  <div className="mt-2 flex flex-wrap gap-1">
+                    <Tag color="#34d399">{portfolioManualReview.status}</Tag>
+                    <Tag color="#ef4444">canCreateOrder={String(portfolioManualReview.canCreateOrder)}</Tag>
+                    <Tag color="#ef4444">autoTrade={String(portfolioManualReview.autoTradeUnlocked)}</Tag>
+                    {(portfolioManualReview.review?.blockedReasons || []).slice(0, 6).map((reason: string) => <Tag key={reason} color="#ef4444">{reason}</Tag>)}
+                  </div>
+                )}
+              </div>
+            )}
             <div className="grid gap-3 xl:grid-cols-3">
               {(portfolioBacktestResult.strategies || []).map((strategy: any) => (
                 <div key={strategy.definition?.strategyId} className="rounded-lg border border-white/10 bg-[#0f172a99] p-4">
@@ -2227,7 +2550,7 @@ const Backtest: React.FC = () => {
                     <div className="text-right text-white">{strategy.dataGradeAudit?.aggregateGrade || '--'}</div>
                     <div className="text-gray-400">模型有效性</div>
                     <div className="text-right text-white">{strategy.modelEffectiveness?.status || '--'}</div>
-                    <div className="text-gray-400">草案</div>
+                    <div className="text-gray-400">{isSavedRun ? '该次历史运行的草案' : '草案'}</div>
                     <div className="text-right text-white">{strategy.manualPlanDraft?.status || '--'}</div>
                     <div className="text-gray-400">正式目标仓位</div>
                     <div className="text-right text-white">{strategy.manualPlanDraft?.formalTargetWeightPercent ?? 0}%</div>
@@ -2235,7 +2558,7 @@ const Backtest: React.FC = () => {
                   {strategy.manualPlanDraft && (
                     <div className="mt-3 rounded border border-white/10 bg-black/20 p-2 text-xs text-gray-300">
                       <div className="mb-1 flex flex-wrap gap-1">
-                        {(strategy.manualPlanDraft.suggestedActionTypes || []).map((action: string) => (
+                        {!isSavedRun && (strategy.manualPlanDraft.suggestedActionTypes || []).map((action: string) => (
                           <Tag key={action} color="#38bdf8">{action}</Tag>
                         ))}
                         <Tag color="#ef4444">formalTargetWeight 0%</Tag>
@@ -2285,6 +2608,9 @@ const Backtest: React.FC = () => {
           </div>
         )}
       </Card>
+          ),
+        }]}
+      />
       </div>}
       {workspaceMode === 'review' && <div className="space-y-6" data-testid="scenario-review-workspace">
       <GridReplayPanel />
@@ -2395,7 +2721,12 @@ const Backtest: React.FC = () => {
               )}
             </div>
             <div className="text-sm text-gray-300">
-              正在创建回测任务并接入任务中心。
+              {backtestOperation.status === 'partial'
+                ? '任务只完成了一部分；下面的结果只覆盖已完成的部分，原因见任务中心。'
+                : backtestOperation.status === 'blocked' || backtestOperation.status === 'expired'
+                  ? '任务没有完成；阻断原因见任务中心。'
+                  : '正在创建回测任务并接入任务中心。'}
+              {backtestOperation.progressMessage ? ` ${backtestOperation.progressMessage}` : ''}
               {backtestOperation.error?.message ? ` 错误：${backtestOperation.error.message}` : ''}
             </div>
           </div>
@@ -2716,6 +3047,10 @@ const Backtest: React.FC = () => {
               <div className="text-2xl text-white">{backtestResult?.metrics?.tradesCount ?? '--'}</div>
               <div className="text-gray-300">状态</div>
               <div className="text-lg text-white">{backtestResult?.status || latestRun?.status || '--'} {typeof backtestResult?.progress === 'number' ? `(${backtestResult.progress}%)` : ''}</div>
+              <div className="text-gray-300">结果来源</div>
+              <div className="text-sm text-white" data-testid="backtest-result-source">
+                {latestRun?.backtestId ? `Backtest ${latestRun.backtestId.slice(0, 8)}` : '尚未生成保存结果'}
+              </div>
             </div>
           </Card>
         </Col>
@@ -2724,29 +3059,214 @@ const Backtest: React.FC = () => {
       </div>}
 
       {workspaceMode === 'history' && (
-        <Card title={<span className="text-primary">历史运行</span>} className="bg-[#1a1a2e] border-surface-border" data-testid="backtest-history-workspace">
+        <Card
+          title={<span className="text-primary">策略回测历史</span>}
+          extra={<Button icon={<HistoryOutlined />} loading={portfolioHistoryLoading} onClick={() => void fetchPortfolioHistory(true)}>刷新历史</Button>}
+          className="bg-[#1a1a2e] border-surface-border"
+          data-testid="backtest-history-workspace"
+        >
+          {historyCacheStale ? <div role="status" className="mb-2 text-xs text-slate-600">历史列表缓存已过期；点击刷新历史读取最新记录。</div> : null}
+          <div className="mb-3 flex flex-wrap items-center gap-2" data-testid="backtest-archived-history-entry">
+            <span className="text-xs text-gray-400">封存历史来源：</span>
+            <Button size="small" data-testid="backtest-archived-permanent" onClick={() => navigate('/backtest?mode=permanent-history')}>
+              永久组合封存历史
+            </Button>
+            <Button size="small" data-testid="backtest-archived-industry-etf" onClick={() => navigate('/backtest?mode=industry-etf-history')}>
+              行业ETF封存历史
+            </Button>
+            <Button size="small" data-testid="backtest-archived-catalog" onClick={() => navigate('/strategy-research/history')}>
+              策略研究历史目录
+            </Button>
+            <span className="text-xs text-gray-500">封存历史是另一组已接受来源，不是全库替换。</span>
+          </div>
           <div className="space-y-2">
-            {portfolioRunHistory.length === 0 ? (
+            {portfolioHistoryError ? (
+              <Alert
+                type="error"
+                showIcon
+                message="策略回测历史暂时不可用"
+                description={portfolioHistoryError}
+                action={<Button size="small" onClick={() => void fetchPortfolioHistory(true)}>重新加载</Button>}
+              />
+            ) : portfolioHistoryLoading && portfolioRunHistory.length === 0 ? (
+              <div className="py-10 text-center text-gray-500">正在读取已保存的回测...</div>
+            ) : portfolioRunHistory.length === 0 ? (
               <div className="py-10 text-center text-gray-500">当前没有已保存的投资组合回测</div>
-            ) : portfolioRunHistory.map((run) => (
-              <div key={run.operationId} className="flex flex-col gap-3 rounded-md border border-white/10 bg-black/10 p-3 md:flex-row md:items-center md:justify-between">
-                <div>
-                  <div className="font-medium text-white">{dayjs(run.requestedAt).format('YYYY-MM-DD HH:mm')} · {run.status}</div>
-                  <div className="mt-1 text-xs text-gray-400">{run.startDate} ~ {run.endDate} · 初始资金 {formatMoney(run.initialCapital)}</div>
-                </div>
-                <Button
-                  icon={<HistoryOutlined />}
-                  onClick={() => void handleLoadSavedPortfolioRun(run.operationId).then(() => handleWorkspaceModeChange('portfolio'))}
-                >
-                  恢复结果
-                </Button>
-              </div>
-            ))}
+            ) : (
+              <>
+                {visiblePortfolioRuns.map(renderPortfolioHistoryRun)}
+                {failedPortfolioRuns.length > 0 ? (
+                  <Collapse
+                    className="mt-3"
+                    data-testid="failed-backtest-history-collapse"
+                    items={[{
+                      key: 'failed-runs',
+                      label: `失败或中止记录（${failedPortfolioRuns.length}）`,
+                      children: <div className="space-y-2">{failedPortfolioRuns.map(renderPortfolioHistoryRun)}</div>,
+                    }]}
+                  />
+                ) : null}
+              </>
+            )}
           </div>
         </Card>
       )}
     </div>
   )
+}
+
+/**
+ * The four backtest views.
+ *
+ * Contract: FAMS mainline integration contract v1.1 sections 4 and 4.1.
+ *
+ * The bare `/backtest` URL no longer quietly starts the advice review. It shows the four
+ * views and lets the user choose one. Every view keeps its own meaning and its own old
+ * URL: the advice review, the portfolio specific backtest, the actual account
+ * performance and the run history are four different kinds of material.
+ */
+const BacktestViewSelection: React.FC = () => {
+  const navigate = useNavigate()
+  const location = useLocation()
+  const views = [
+    {
+      key: 'research',
+      title: '研究回测',
+      description: '冻结假设与历史数据的模拟。含组合专属回测、红利深度回测与已接受封存历史。',
+      path: '/backtest?mode=research',
+      icon: <PlayCircleOutlined />,
+    },
+    {
+      key: 'review',
+      title: '建议复盘',
+      description: '已保存建议、模拟执行与实际执行的关联比较。建议执行、不执行、实际分列。',
+      path: '/backtest?mode=review',
+      icon: <RobotOutlined />,
+    },
+    {
+      key: 'actual',
+      title: '实仓绩效',
+      description: '已确认账户事实的真实成绩单。默认账户总绩效，可下钻到策略仓、持仓与事件。',
+      path: '/actual-performance',
+      icon: <HistoryOutlined />,
+    },
+    {
+      key: 'history',
+      title: '历史运行',
+      description: '原回测与运行记录的只读检索，保留记录身份与失败记录；另有封存历史入口。',
+      path: '/backtest?mode=history',
+      icon: <HistoryOutlined />,
+    },
+  ]
+  return (
+    <div className="space-y-6" data-testid="backtest-view-selection">
+      <div>
+        <h1 className="m-0 text-2xl font-bold text-slate-950">策略回测</h1>
+        <p className="mb-0 mt-2 text-sm text-slate-600">
+          研究回测、建议复盘、实仓绩效与历史运行是四类不同的材料。请先选择要看哪一类；系统不会替你默认。
+        </p>
+      </div>
+      <div className="grid gap-3 md:grid-cols-2">
+        {views.map((view) => (
+          <Card key={view.key} className="bg-white" data-testid="backtest-view-card" data-view={view.key}>
+            <div className="flex items-start gap-3">
+              <span className="text-lg text-blue-700">{view.icon}</span>
+              <div className="min-w-0">
+                <div className="text-base font-semibold text-slate-950">{view.title}</div>
+                <p className="mb-3 mt-1 text-sm text-slate-600">{view.description}</p>
+                <Button type="primary" data-testid="backtest-view-open" data-view={view.key} onClick={() => navigate(navigationTarget(view.path, readWorkspaceContext(location.search)))}>
+                  打开{view.title}
+                </Button>
+              </div>
+            </div>
+          </Card>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * The research backtest view. It keeps the portfolio specific backtest, the dividend
+ * depth backtest and the accepted archived history reachable inside one page.
+ */
+const ResearchBacktestSelection: React.FC = () => {
+  const navigate = useNavigate()
+  const location = useLocation()
+  const entries = [
+    { key: 'portfolio', title: '组合专属回测', description: '原投资组合策略回测能力与原 URL 保留。', path: '/backtest?mode=portfolio' },
+    { key: 'dividend', title: '红利低波 v3 深度回测', description: '原深度回测模块与其能力限制保留。', path: '/backtest?mode=dividend-low-vol-v3' },
+    { key: 'permanent', title: '永久组合封存历史', description: '已接受的永久组合历史，只读。', path: '/backtest?mode=permanent-history' },
+    { key: 'industry-etf', title: '行业ETF封存历史', description: '已接受的行业ETF轮动历史，只读。', path: '/backtest?mode=industry-etf-history' },
+    { key: 'archive', title: '策略研究历史目录', description: '五策略的统一已接受档案入口。', path: '/strategy-research/history' },
+  ]
+  return (
+    <div className="space-y-6" data-testid="research-backtest-selection">
+      <div>
+        <h1 className="m-0 text-2xl font-bold text-slate-950">研究回测</h1>
+        <p className="mb-0 mt-2 text-sm text-slate-600">
+          冻结假设与历史数据的模拟。结果是研究结论，不是当前账户收益，也不是已生效政策。
+        </p>
+      </div>
+      <div className="grid gap-3 md:grid-cols-2">
+        {entries.map((entry) => (
+          <Card key={entry.key} className="bg-white" data-testid="research-backtest-entry" data-entry={entry.key}>
+            <div className="text-base font-semibold text-slate-950">{entry.title}</div>
+            <p className="mb-3 mt-1 text-sm text-slate-600">{entry.description}</p>
+            <Button type="primary" data-testid="research-backtest-open" data-entry={entry.key} onClick={() => navigate(navigationTarget(entry.path, readWorkspaceContext(location.search)))}>
+              打开
+            </Button>
+          </Card>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+const Backtest: React.FC = () => {
+  const location = useLocation()
+  const params = new URLSearchParams(location.search)
+  const requestedMode = params.get('mode')
+  if (params.getAll('mode').length > 1) {
+    return <Alert type="warning" showIcon message="回测模式只能指定一次" description="地址包含重复或冲突的模式，未打开任何回测工作台。" data-testid="legacy-backtest-scope-unavailable" />
+  }
+  if (params.has('runId')) {
+    const scopeError = savedPortfolioRunScopeError(params)
+    if (scopeError) {
+      return <Alert type="warning" showIcon message="保存记录的请求范围无效" description={scopeError} data-testid="legacy-backtest-scope-unavailable" />
+    }
+    const scopeKey = JSON.stringify(['saved-run', params.get('runId'), params.get('userId') ?? 'default'])
+    return <LegacyBacktest key={scopeKey} />
+  }
+  if (requestedMode === null || requestedMode === 'research') {
+    // The bare URL no longer starts the advice review by default.
+    return requestedMode === 'research' ? <ResearchBacktestSelection /> : <BacktestViewSelection />
+  }
+  if (requestedMode === 'dividend-low-vol-v3') return <DividendLowVolV3Workspace view="backtest" />
+  if (requestedMode === 'permanent-history' || requestedMode === 'industry-etf-history') {
+    return (
+      <Suspense fallback={<div className="min-h-[50vh] flex items-center justify-center"><Spin size="large" /></div>}>
+        <ResearchHistoryWorkspace
+          initialStrategy={requestedMode === 'permanent-history' ? 'permanent_portfolio' : 'industry_etf_rotation_cn'}
+        />
+      </Suspense>
+    )
+  }
+  if (requestedMode != null && !['review', 'portfolio', 'history'].includes(requestedMode)) {
+    return <Alert type="error" showIcon message="未知回测模式" description={`mode=${requestedMode} 未注册；系统没有回退到其他策略。`} data-testid="backtest-unknown-mode" />
+  }
+  if (params.getAll('accountId').some(accountId => accountId !== 'default')
+    || params.getAll('currency').some(currency => currency !== 'CNY')
+    || params.has('version')) {
+    return <Alert type="warning" showIcon message="当前旧回测入口不支持此范围" description="该入口尚不能按指定账户、币种或独立版本读取；未回退读取默认账户。请使用已封存的研究历史或提供具体运行记录。" data-testid="legacy-backtest-scope-unavailable" />
+  }
+  const userScopes = params.getAll('userId')
+  if ((requestedMode === 'portfolio' || requestedMode === 'history')
+    && (userScopes.some(userId => !userId.trim()) || userScopes.length > 1)) {
+    return <Alert type="warning" showIcon message="旧回测的用户范围或运行记录身份无效" data-testid="legacy-backtest-scope-unavailable" />
+  }
+  const scopeKey = JSON.stringify(['accountId', 'strategy', 'version', 'start', 'end', 'runId', 'userId'].map(key => params.get(key)))
+  return <LegacyBacktest key={scopeKey} />
 }
 
 export default Backtest

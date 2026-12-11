@@ -18,10 +18,12 @@ function timestamp() {
 }
 
 async function main() {
+  const lightweight = process.env.FAMS_SQLITE_HEALTH_LIGHTWEIGHT === '1'
   const runtimeHealth = await runtimeHealthService.check({
     prisma,
     includeOperations: true,
     includeProviderHealth: true,
+    lightweight,
   })
   const audit = {
     schemaVersion: 'dividend.low_vol.runtime_health_audit.v1',
@@ -45,6 +47,7 @@ async function main() {
     status: audit.status,
     path,
     sqliteHealthy: runtimeHealth.sqliteHealthy,
+    lightweight,
     strict: process.argv.includes('--strict') || process.env.FAMS_SQLITE_HEALTH_STRICT === '1',
   }, null, 2))
 

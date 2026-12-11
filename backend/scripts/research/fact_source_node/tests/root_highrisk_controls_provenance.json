@@ -1,0 +1,12 @@
+{
+  "changedLine": {
+    "after": "record('cursor_authority_plan_not_checked',found is not None,{'authorityHash':found['authorityHash'] if found else None,'planId':found['planId'] if found else None})",
+    "before": "record('cursor_authority_plan_not_checked',found is not None,{'authorityHash':found['authorityHash'],'planId':found['planId']})"
+  },
+  "difference": "the detail of the eighth control is built safely so that the script can also run against a fixed implementation",
+  "guardedCopy": "tests/root_highrisk_controls_guarded.py",
+  "guardedCopySha256": "0ddbb8ae71a50f1b910d31982ef634ea5b0059dbfc26be69fb0933635da3ad1e",
+  "rootScript": "/home/administrator/.local/share/fams-research/documents/fact-source-node-20261121/root-acceptance/c0_highrisk_controls.py",
+  "rootScriptSha256": "b2317addd279ec17ce97a113e5a9857bdb0dbaebcf592b49cd1efc1db04437e6",
+  "schema": "fams.fact-source-node.root-controls-provenance.v1"
+}

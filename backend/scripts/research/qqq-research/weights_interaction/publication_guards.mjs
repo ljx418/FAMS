@@ -1,0 +1,3 @@
+// Pure byte/identity guards for an originally absent frontend module.
+export function assertBefore(patch,actual){if(patch.beforeExists===false){if(actual!==null)throw Error('NEW_TARGET_ALREADY_EXISTS');return true}if(!actual||actual.sha256!==patch.before||!actual.regular||actual.nlink!==1)throw Error('EXISTING_TARGET_DRIFT');return true}
+export function assertOwnedNew(patch,created,actual){if(patch.beforeExists!==false||!created||!actual||!actual.regular||actual.nlink!==1||actual.sha256!==patch.after||!['ino','dev','uid'].every(k=>Number.isInteger(created[k])&&created[k]>=0&&Number.isInteger(actual[k])&&actual[k]===created[k]))throw Error('FOREIGN_NEW_SOURCE');return true}

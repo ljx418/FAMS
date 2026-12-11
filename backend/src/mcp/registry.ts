@@ -23,6 +23,19 @@ import { relativeRotationUniverseService } from '../services/relative-rotation/r
 import { relativeRotationResearchStudyService, type ResearchStudyInput } from '../services/relative-rotation/relativeRotationResearchStudyService.js'
 import { investmentWorkflowService } from '../services/investment-workflow/investmentWorkflowService.js'
 import { rotationVolatilityStrategyService } from '../services/investment-workflow/rotationVolatilityStrategyService.js'
+import { assetStrategyAssignmentService } from '../services/investment-workflow/assetStrategyAssignmentService.js'
+import { c4ForwardShadowRunService } from '../services/investment-workflow/c4ForwardShadowRunService.js'
+import { c4ForwardVirtualLedgerService } from '../services/investment-workflow/c4ForwardVirtualLedgerService.js'
+import {
+  c4ForwardDailyCycleService,
+  C4_DAILY_CYCLE_STAGES,
+} from '../services/investment-workflow/c4ForwardDailyCycleService.js'
+import { resolveEffectiveStrategy } from '../services/investment-workflow/strategyAssignmentResolver.js'
+import { operationalReadinessService } from '../services/investment-workflow/operationalReadinessService.js'
+import { forwardPerformanceService } from '../services/investment-workflow/forwardPerformanceService.js'
+import { formalProviderPreflightService } from '../services/market-data/formalProviderPreflight.js'
+import { permissionState } from '../services/investment-workflow/c4ForwardShadowRunService.js'
+import { listAssetStrategies } from '../services/strategy/assetStrategyCatalog.js'
 import { dividendLowVolStrategyService } from '../services/dividend-low-vol/dividendLowVolStrategyService.js'
 import { dividendLowVolTradingZoneService } from '../services/dividend-low-vol/dividendLowVolTradingZoneService.js'
 import { portfolioWorkflowFacade } from '../services/mcp/portfolioWorkflowFacade.js'
@@ -35,6 +48,11 @@ import {
   gridReplayResultQuerySchema,
   gridReplayService,
 } from '../services/backtest/gridReplayService.js'
+import {
+  DIVIDEND_LOW_VOL_V2_PROFILE,
+  DividendLowVolV2ResearchError,
+  dividendLowVolV2ResearchService,
+} from '../services/research/dividendLowVolV2ResearchService.js'
 import { z } from 'zod'
 
 export type PermissionMetadata = {
@@ -51,6 +69,20 @@ export type SafetyMetadata = {
   returnsNextActions: boolean
 }
 
+/**
+ * MCP-standard tool annotations, surfaced verbatim on the wire so an MCP client can
+ * reason about a tool without knowing FAMS internals.
+ *
+ * readOnlyHint     the tool changes nothing that exists outside the FAMS database.
+ * destructiveHint  the tool never deletes or overwrites existing records.
+ * idempotentHint    calling the tool twice with the same input has the same effect as once.
+ */
+export type McpToolAnnotations = {
+  readOnlyHint: boolean
+  destructiveHint: false
+  idempotentHint: boolean
+}
+
 export type McpToolDefinition = {
   name: string
   domain: string
@@ -60,6 +92,7 @@ export type McpToolDefinition = {
   outputSchema: Record<string, unknown>
   permissions: PermissionMetadata
   safety: SafetyMetadata
+  annotations?: McpToolAnnotations
   aliases?: string[]
   parameterSchema?: z.ZodTypeAny
   handler: (params: any) => Promise<any>
@@ -157,6 +190,20 @@ const asyncPermission = (scopes: string[]): PermissionMetadata => ({
   writes: true,
   requiresHumanConfirmation: false,
 })
+
+const researchReadPermission: PermissionMetadata = {
+  userContext: 'none',
+  scopes: ['dividend_low_vol_research:read'],
+  writes: false,
+  requiresHumanConfirmation: false,
+}
+
+const researchRunPermission: PermissionMetadata = {
+  userContext: 'none',
+  scopes: ['dividend_low_vol_research:run'],
+  writes: true,
+  requiresHumanConfirmation: false,
+}
 
 const tradeWritePermission = (scopes: string[]): PermissionMetadata => ({
   userContext: 'required',
@@ -385,7 +432,7 @@ const workflowUserSchema = z.object({ userId: z.string().trim().min(1) }).strict
 const workflowAssignmentConfirmationSchema = z.object({
   userId: z.string().trim().min(1),
   positionId: z.string().trim().min(1),
-  strategyFamily: z.enum(['rotation_volatility', 'dividend_low_vol', 'portfolio', 'unclassified']),
+  strategyFamily: z.enum(['rotation_volatility', 'industry_etf_rotation', 'a_share_industry_leader_c4_shadow', 'dividend_low_vol', 'portfolio', 'unclassified']),
   confirmation: deletionConfirmationSchema.optional(),
 }).strict()
 const workflowRotationRunSchema = z.object({
@@ -460,6 +507,17 @@ const workflowScenarioComparisonSchema = z.object({
   initialCapital: z.number().positive().optional(),
   commissionRate: z.number().min(0).max(0.02).default(0.0003),
   slippageRate: z.number().min(0).max(0.02).default(0.0005),
+}).strict()
+
+const researchEmptySchema = z.object({}).strict()
+const researchStartSchema = z.object({
+  profile: z.literal(DIVIDEND_LOW_VOL_V2_PROFILE).default(DIVIDEND_LOW_VOL_V2_PROFILE),
+}).strict()
+const researchJobSchema = z.object({
+  jobId: z.string().trim().regex(/^dlv2-[a-z0-9-]{20,80}$/),
+}).strict()
+const researchArtifactSchema = researchJobSchema.extend({
+  artifactId: z.string().trim().regex(/^[a-z0-9][a-z0-9-]{1,63}$/),
 }).strict()
 
 const compactRotationPoints = (points: unknown, tail: number) => (
@@ -540,7 +598,11 @@ const resolveUserContext = (
 
   return {
     ok: true as const,
-    parameters: resolvedUserId && !parameterUserId ? { ...(parameters || {}), userId: resolvedUserId } : (parameters || {}),
+    parameters: tool.permissions.userContext === 'none'
+      ? (parameters || {})
+      : resolvedUserId && !parameterUserId
+        ? { ...(parameters || {}), userId: resolvedUserId }
+        : (parameters || {}),
     userId: resolvedUserId,
     userContextSource: contextUserId
       ? context?.userContextSource
@@ -608,6 +670,101 @@ const isConfirmationBlock = (result: unknown) => (
 )
 
 export const mcpTools: Record<string, McpToolDefinition> = {
+  'dividend_low_vol_research.get_spec': {
+    name: 'dividend_low_vol_research.get_spec',
+    domain: 'dividend_low_vol_research',
+    version: 'v1',
+    description: '首先调用。读取已验收的红利低波 v2 冻结规范、H0-H3 全部结果、数据语义、机械门槛、blocked 项和绝不下单的执行边界。',
+    inputSchema: { type: 'object', additionalProperties: false, properties: {} },
+    outputSchema: successEnvelopeSchema,
+    permissions: researchReadPermission,
+    safety: readSafety,
+    parameterSchema: researchEmptySchema,
+    handler: async () => dividendLowVolV2ResearchService.getSpec(),
+  },
+
+  'dividend_low_vol_research.start_backtest': {
+    name: 'dividend_low_vol_research.start_backtest',
+    domain: 'dividend_low_vol_research',
+    version: 'v1',
+    description: '启动 frozen_stage4_v1 的真实离线回测。只在服务端生成的隔离审计目录写产物；不写数据库、不调用券商、不创建订单。返回 jobId 后轮询 get_run。',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: { profile: { type: 'string', enum: [DIVIDEND_LOW_VOL_V2_PROFILE], default: DIVIDEND_LOW_VOL_V2_PROFILE } },
+    },
+    outputSchema: successEnvelopeSchema,
+    permissions: researchRunPermission,
+    safety: asyncOperationSafety,
+    parameterSchema: researchStartSchema,
+    handler: async (params: z.infer<typeof researchStartSchema>) => dividendLowVolV2ResearchService.startBacktest(params.profile),
+  },
+
+  'dividend_low_vol_research.list_runs': {
+    name: 'dividend_low_vol_research.list_runs',
+    domain: 'dividend_low_vol_research',
+    version: 'v1',
+    description: '列出隔离研究作业及 queued/running/completed/failed 状态，不会启动新作业。',
+    inputSchema: { type: 'object', additionalProperties: false, properties: {} },
+    outputSchema: successEnvelopeSchema,
+    permissions: researchReadPermission,
+    safety: readSafety,
+    parameterSchema: researchEmptySchema,
+    handler: async () => dividendLowVolV2ResearchService.listRuns(),
+  },
+
+  'dividend_low_vol_research.get_run': {
+    name: 'dividend_low_vol_research.get_run',
+    domain: 'dividend_low_vol_research',
+    version: 'v1',
+    description: '按服务端 jobId 读取单个离线研究作业状态和失败码，不接受路径或任意命令。',
+    inputSchema: {
+      type: 'object', additionalProperties: false,
+      properties: { jobId: { type: 'string', pattern: '^dlv2-[a-z0-9-]{20,80}$' } }, required: ['jobId'],
+    },
+    outputSchema: successEnvelopeSchema,
+    permissions: researchReadPermission,
+    safety: readSafety,
+    parameterSchema: researchJobSchema,
+    handler: async (params: z.infer<typeof researchJobSchema>) => dividendLowVolV2ResearchService.getRun(params.jobId),
+  },
+
+  'dividend_low_vol_research.get_artifact': {
+    name: 'dividend_low_vol_research.get_artifact',
+    domain: 'dividend_low_vol_research',
+    version: 'v1',
+    description: '读取 completed 作业中枚举的 JSON/CSV/Markdown/HTML 产物；artifactId 不是文件路径，目录穿越和绝对路径会被拒绝。',
+    inputSchema: {
+      type: 'object', additionalProperties: false,
+      properties: {
+        jobId: { type: 'string', pattern: '^dlv2-[a-z0-9-]{20,80}$' },
+        artifactId: { type: 'string', pattern: '^[a-z0-9][a-z0-9-]{1,63}$' },
+      },
+      required: ['jobId', 'artifactId'],
+    },
+    outputSchema: successEnvelopeSchema,
+    permissions: researchReadPermission,
+    safety: readSafety,
+    parameterSchema: researchArtifactSchema,
+    handler: async (params: z.infer<typeof researchArtifactSchema>) => dividendLowVolV2ResearchService.getArtifact(params.jobId, params.artifactId),
+  },
+
+  'dividend_low_vol_research.verify_artifacts': {
+    name: 'dividend_low_vol_research.verify_artifacts',
+    domain: 'dividend_low_vol_research',
+    version: 'v1',
+    description: '按 run-local manifest 重新计算 completed 作业所有枚举产物的 SHA-256 与大小，不修改产物。',
+    inputSchema: {
+      type: 'object', additionalProperties: false,
+      properties: { jobId: { type: 'string', pattern: '^dlv2-[a-z0-9-]{20,80}$' } }, required: ['jobId'],
+    },
+    outputSchema: successEnvelopeSchema,
+    permissions: researchReadPermission,
+    safety: readSafety,
+    parameterSchema: researchJobSchema,
+    handler: async (params: z.infer<typeof researchJobSchema>) => dividendLowVolV2ResearchService.verifyArtifacts(params.jobId),
+  },
+
   get_real_time_price: {
     name: 'get_real_time_price',
     domain: 'market_data',
@@ -718,7 +875,7 @@ export const mcpTools: Record<string, McpToolDefinition> = {
       properties: {
         userId: { type: 'string' },
         positionId: { type: 'string' },
-        strategyFamily: { type: 'string', enum: ['rotation_volatility', 'dividend_low_vol', 'portfolio', 'unclassified'] },
+        strategyFamily: { type: 'string', enum: ['high_volatility_grid', 'industry_etf_rotation', 'rotation_volatility', 'dividend_low_vol', 'portfolio', 'unclassified'] },
         confirmation: humanConfirmationSchema,
       },
       required: ['userId', 'positionId', 'strategyFamily'],
@@ -1057,6 +1214,700 @@ export const mcpTools: Record<string, McpToolDefinition> = {
     handler: async (params: { userId: string; period: 'daily' | 'weekly' }) => (
       analysisService.getSuggestions(params.userId, params.period)
     ),
+  },
+
+  // FSI-1: asset strategy catalog, three-layer assignment, C4 forward shadow ledger.
+  // Every one of these tools is read-only with respect to the outside world. The one
+  // tool that writes, run_c4_forward_shadow_review, writes ONLY append-only shadow
+  // audit rows: it never touches an account, an order or a trade.
+  list_asset_strategies: {
+    name: 'list_asset_strategies',
+    domain: 'investment_workflow',
+    version: 'v1',
+    aliases: ['investment_workflow.list_asset_strategies'],
+    description: '列出资产策略目录，含生命周期、研究基线、准入状态与研究证据（只读）',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        lifecycle: { type: 'string', enum: ['live', 'forward_shadow', 'research', 'planned', 'blocked'] },
+        accountScope: { type: 'string', enum: ['tonghuashun', 'alipay', 'any'] },
+      },
+      required: [],
+      additionalProperties: false,
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        schemaVersion: { const: 'fams.asset-strategy-catalog.v1' },
+        strategies: { type: 'array' },
+        permissionState: { type: 'object' },
+      },
+      required: ['schemaVersion', 'strategies', 'permissionState'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    permissions: readPermission(['investment_workflow:read']),
+    safety: readSafety,
+    handler: async (params: { lifecycle?: string; accountScope?: string }) => {
+      const strategies = listAssetStrategies()
+        .filter((entry) => !params?.lifecycle || entry.lifecycle === params.lifecycle)
+        .filter((entry) => !params?.accountScope || entry.accountScope === params.accountScope || entry.accountScope === 'any')
+      return {
+        schemaVersion: 'fams.asset-strategy-catalog.v1',
+        strategies,
+        permissionState: { formalTradingUnlocked: false, autoTradeUnlocked: false, canCreateOrder: false, orderCreateAllowed: false },
+      }
+    },
+  },
+
+  preview_effective_strategy: {
+    name: 'preview_effective_strategy',
+    domain: 'investment_workflow',
+    version: 'v1',
+    aliases: ['investment_workflow.preview_effective_strategy'],
+    description: '预览某账户/策略篮子/投资标的最终生效策略与继承来源（instrument > basket > account，只读）',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        userId: { type: 'string' },
+        accountKey: { type: 'string' },
+        basketId: { type: 'string' },
+        symbol: { type: 'string' },
+        positionId: { type: 'string', description: '可选：已知持仓 id 时按精确持仓解析旧策略，避免同代码多持仓歧义' },
+      },
+      required: ['userId', 'symbol'],
+      additionalProperties: false,
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        schemaVersion: { const: 'fams.asset-strategy-effective.v1' },
+        symbol: { type: 'string' },
+        accountKey: { type: 'string' },
+        basketId: { type: 'string' },
+        positionId: { type: ['string', 'null'] },
+        effectiveStrategyId: { type: ['string', 'null'] },
+        blockingReasons: { type: 'array', items: { type: 'string' } },
+        researchEvidence: { type: ['object', 'null'] },
+        runnable: { type: 'boolean' },
+        lifecycle: { type: ['string', 'null'] },
+        readiness: { type: ['string', 'null'] },
+        resolutionSource: { type: 'string', enum: ['asset_strategy_assignment', 'position_strategy_assignment', 'none'] },
+        inheritedFrom: { type: 'string', enum: ['instrument', 'basket', 'account', 'legacy_position', 'none'] },
+        consideredLayers: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              scope: { type: 'string', enum: ['account', 'basket', 'instrument', 'legacy_position'] },
+              strategyId: { type: 'string' },
+              source: { type: 'string' },
+            },
+            required: ['scope', 'strategyId', 'source'],
+          },
+        },
+        conflict: {
+          type: ['object', 'null'],
+          properties: {
+            reason: { const: 'explicit_conflict' },
+            layerStrategyId: { type: 'string' },
+            legacyStrategyId: { type: 'string' },
+            legacyStatus: { type: 'string' },
+            resolution: { type: 'string' },
+          },
+          required: ['reason', 'layerStrategyId', 'legacyStrategyId', 'legacyStatus', 'resolution'],
+        },
+        ambiguity: {
+          type: ['object', 'null'],
+          properties: {
+            reason: { const: 'ambiguous_legacy_assignment' },
+            positionIds: { type: 'array', items: { type: 'string' } },
+            legacyStrategyIds: { type: 'array', items: { type: 'string' } },
+            resolution: { type: 'string' },
+          },
+          required: ['reason', 'positionIds', 'legacyStrategyIds', 'resolution'],
+        },
+      },
+      required: ['schemaVersion', 'symbol', 'effectiveStrategyId', 'inheritedFrom', 'resolutionSource', 'blockingReasons', 'consideredLayers', 'conflict', 'ambiguity'],
+      additionalProperties: true,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    permissions: readPermission(['investment_workflow:read']),
+    safety: readSafety,
+    // The MCP answer is produced by the SAME resolver the REST endpoint and the C4 runner
+    // use, so the two surfaces cannot drift apart field by field.
+    handler: async (params: { userId: string; accountKey?: string; basketId?: string; symbol: string; positionId?: string }) => ({
+      schemaVersion: 'fams.asset-strategy-effective.v1',
+      ...(await resolveEffectiveStrategy({
+        userId: params.userId,
+        accountKey: params.accountKey || '',
+        basketId: params.basketId || '',
+        symbol: params.symbol,
+        positionId: params.positionId,
+      })),
+    }),
+  },
+
+  get_duplicate_exposure_warnings: {
+    name: 'get_duplicate_exposure_warnings',
+    domain: 'investment_workflow',
+    version: 'v1',
+    aliases: ['investment_workflow.get_duplicate_exposure_warnings'],
+    description: '列出同一投资标的出现在多个账户/篮子/标的配置中的重复暴露提醒；只提示，不删除、不迁移、不合并',
+    inputSchema: {
+      type: 'object',
+      properties: { userId: { type: 'string' } },
+      required: ['userId'],
+      additionalProperties: false,
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        duplicateExposureWarning: { type: 'array' },
+        autoResolutionApplied: { const: false },
+      },
+      required: ['duplicateExposureWarning', 'autoResolutionApplied'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    permissions: readPermission(['investment_workflow:read']),
+    safety: readSafety,
+    handler: async (params: { userId: string }) => ({ ...(await assetStrategyAssignmentService.duplicateWarnings(params.userId)), permissionState }),
+    // Duplicate exposure is computed from real open positions plus BOTH configuration tables
+    // by the same implementation the REST endpoint and the resolver use.
+  },
+
+  run_c4_forward_shadow_review: {
+    name: 'run_c4_forward_shadow_review',
+    domain: 'investment_workflow',
+    version: 'v1',
+    aliases: ['investment_workflow.run_c4_forward_shadow_review'],
+    description: '运行一次 C4 前瞻影子评估。冻结日 2026-10-16 之前的数据只作历史参考，绝不补写为前瞻观察。重复调用幂等。只追加影子审计记录，不操作账户、订单或交易。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        userId: { type: 'string', minLength: 1 },
+        accountKey: { type: 'string', minLength: 1, description: '真实账户键，来自 /asset-strategy-accounts，不接受硬编码' },
+        basketId: { type: 'string', description: '可选的篮子；为空表示整个账户' },
+        tradingDate: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$', description: '已收盘的真实交易日，必须严格晚于冻结日 2026-10-16' },
+        runKey: { type: 'string', minLength: 1, description: '调用方生成的幂等键；重试必须复用同一个值' },
+      },
+      required: ['userId', 'accountKey', 'tradingDate', 'runKey'],
+      additionalProperties: false,
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        schemaVersion: { const: 'fams.c4-forward-shadow-run.v1' },
+        status: { type: 'string', enum: ['running', 'completed', 'partial', 'blocked', 'rejected'] },
+        runId: { type: ['string', 'null'] },
+        observationWritten: { type: 'boolean', description: '本次调用是否写入了影子观察；真实完成的运行可以为 true' },
+        alreadyRecorded: { type: 'boolean' },
+        inProgress: { type: 'boolean' },
+        tradingDate: { type: 'string' },
+        decisionDate: { type: 'string' },
+        intendedExecutionDate: { type: ['string', 'null'] },
+        sessionFinality: { type: 'string', enum: ['complete', 'incomplete'] },
+        signalAsOf: { type: 'string' },
+        accountKey: { type: 'string' },
+        basketId: { type: ['string', 'null'] },
+        scope: {
+          type: 'object',
+          properties: {
+            expectedSymbols: { type: 'array', items: { type: 'string' } },
+            consideredSymbols: { type: 'array', items: { type: 'string' } },
+            blockedSymbols: { type: 'array', items: { type: 'object' } },
+            symbolsOutsideFrozenUniverse: { type: 'array', items: { type: 'string' } },
+          },
+          required: ['expectedSymbols'],
+        },
+        portfolioDecision: { type: ['object', 'null'] },
+        coverage: { type: ['object', 'null'] },
+        blockedReasons: { type: 'array', items: { type: 'string' } },
+        permissionState: {
+          type: 'object',
+          properties: {
+            liveStrategyActivated: { const: false },
+            formalTradingUnlocked: { const: false },
+            autoTradeUnlocked: { const: false },
+            canCreateOrder: { const: false },
+            orderCreateAllowed: { const: false },
+            createsOrder: { const: false },
+            createsTrade: { const: false },
+            tradeWorkflowCalled: { const: false },
+          },
+          required: ['formalTradingUnlocked', 'autoTradeUnlocked', 'canCreateOrder', 'createsOrder', 'createsTrade', 'tradeWorkflowCalled'],
+        },
+      },
+      required: ['schemaVersion', 'status', 'runId', 'observationWritten', 'tradingDate', 'decisionDate', 'sessionFinality', 'blockedReasons', 'permissionState'],
+      additionalProperties: true,
+    },
+    // Writes append-only shadow audit rows only: never an account, an order or a trade,
+    // never an overwrite, and a repeated call is a no-op.
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    permissions: { userContext: 'required', scopes: ['investment_workflow:read'], writes: true, requiresHumanConfirmation: false },
+    // Writes append-only shadow audit rows. It performs no external account, order or
+    // trade action, and a repeated call is a no-op.
+    safety: { execution: 'write_requires_confirmation', returnsOperationId: false, returnsArtifactRefs: true, returnsNextActions: false },
+    handler: async (params: { userId: string; accountKey: string; basketId?: string; tradingDate: string; runKey: string }) => (
+      c4ForwardShadowRunService.run({
+        userId: params.userId,
+        accountKey: params.accountKey,
+        basketId: params.basketId ?? '',
+        tradingDate: params.tradingDate,
+        runKey: params.runKey,
+      })
+    ),
+  },
+
+  get_c4_forward_shadow_status: {
+    name: 'get_c4_forward_shadow_status',
+    domain: 'investment_workflow',
+    version: 'v1',
+    aliases: ['investment_workflow.get_c4_forward_shadow_status'],
+    description: '查询 C4 前瞻影子运行状态；尚未出现冻结日后完整交易日时返回 pending_first_post_freeze_trading_day（只读）',
+    inputSchema: {
+      type: 'object',
+      properties: { userId: { type: 'string' } },
+      required: ['userId'],
+      additionalProperties: false,
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        strategyId: { type: 'string' },
+        researchFreezeDate: { type: 'string' },
+        firstForwardObservationDate: { type: ['string', 'null'] },
+        observationCount: { type: 'integer' },
+        pendingFirstPostFreezeTradingDay: { type: 'boolean' },
+        message: { type: 'string' },
+        permissionState: { type: 'object' },
+      },
+      required: ['strategyId', 'researchFreezeDate', 'observationCount', 'pendingFirstPostFreezeTradingDay', 'message', 'permissionState'],
+      additionalProperties: true,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    permissions: readPermission(['investment_workflow:read']),
+    safety: readSafety,
+    handler: async (params: { userId: string }) => c4ForwardShadowRunService.status(params.userId),
+  },
+
+  // --- FSI-5A: operational readiness, forward performance, formal-provider preflight.
+  //     All three are read-only aggregations over the SAME services the REST endpoints use,
+  //     so the two surfaces cannot disagree. None of them can place an order.
+  get_c4_operational_readiness: {
+    name: 'get_c4_operational_readiness',
+    domain: 'investment_workflow',
+    version: 'v1',
+    aliases: ['investment_workflow.get_c4_operational_readiness'],
+    description: '读取 C4 三维运营就绪（开发就绪 / 生产可运行 / 前瞻证据充足）与逐维度阻断原因。只读，不抓取、不写入、不下单。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        userId: { type: 'string' },
+        accountKey: { type: 'string' },
+        basketId: { type: 'string' },
+        tradeDate: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' },
+      },
+      required: ['userId', 'accountKey'],
+      additionalProperties: false,
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        schemaVersion: { const: 'fams.c4-operational-readiness.v1' },
+        tradeDate: { type: 'string' },
+        evaluatedAt: { type: 'string' },
+        developmentReady: { type: 'object' },
+        productionRunReady: { type: 'object' },
+        forwardEvidenceSufficient: { type: 'object' },
+        blockingReasonsByDimension: { type: 'object' },
+        previousSession: { type: 'object' },
+        forwardCounts: { type: 'object' },
+        permissionState: { type: 'object' },
+      },
+      required: ['schemaVersion', 'developmentReady', 'productionRunReady', 'forwardEvidenceSufficient', 'blockingReasonsByDimension', 'permissionState'],
+      additionalProperties: true,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    permissions: readPermission(['investment_workflow:read']),
+    safety: readSafety,
+    handler: async (params: { userId: string; accountKey: string; basketId?: string; tradeDate?: string }) => (
+      operationalReadinessService.readiness({ ...params, basketId: params.basketId ?? '' })
+    ),
+  },
+
+  get_c4_forward_performance: {
+    name: 'get_c4_forward_performance',
+    domain: 'investment_workflow',
+    version: 'v1',
+    aliases: ['investment_workflow.get_c4_forward_performance'],
+    description: '读取四组合的前瞻绩效与历史冷启动绩效（分栏，互不混合）。样本不足时不给出年化或收益结论。只读。',
+    inputSchema: {
+      type: 'object',
+      properties: { userId: { type: 'string' }, accountKey: { type: 'string' }, basketId: { type: 'string' } },
+      required: ['userId', 'accountKey'],
+      additionalProperties: false,
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        schemaVersion: { const: 'fams.c4-forward-performance.v1' },
+        researchFreezeDate: { type: 'string' },
+        provenanceSplit: { type: 'object' },
+        forward: { type: 'object' },
+        historicalBootstrap: { type: 'object' },
+        blockers: { type: 'array' },
+        permissionState: { type: 'object' },
+      },
+      required: ['schemaVersion', 'provenanceSplit', 'forward', 'historicalBootstrap', 'permissionState'],
+      additionalProperties: true,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    permissions: readPermission(['investment_workflow:read']),
+    safety: readSafety,
+    handler: async (params: { userId: string; accountKey: string; basketId?: string }) => (
+      forwardPerformanceService.report({ ...params, basketId: params.basketId ?? '' })
+    ),
+  },
+
+  get_c4_formal_provider_preflight: {
+    name: 'get_c4_formal_provider_preflight',
+    domain: 'investment_workflow',
+    version: 'v1',
+    aliases: ['investment_workflow.get_c4_formal_provider_preflight'],
+    description: '预检正式可交易性来源：凭据存在性、封闭 provider 集合、listing/suspend/limit 三类证据覆盖。无凭据时零网络请求并返回 external_credentials_missing，绝不输出 token、绝不降级为启发式。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        tradeDate: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' },
+
+      },
+      required: ['tradeDate'],
+      additionalProperties: false,
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        schemaVersion: { const: 'fams.c4-formal-provider-preflight.v1' },
+        tradeDate: { type: 'string' },
+        credentialPresent: { type: 'boolean' },
+        credentialStatus: { type: 'string', enum: ['available', 'external_credentials_missing'] },
+        networkRequestsIssued: { const: 0, description: '本预检永不发起 provider 请求，恒为 0' },
+        storedEvidenceUsable: { type: 'boolean' },
+        refreshCapable: { type: 'boolean' },
+        symbolsWithCompleteEvidence: { type: 'number' },
+        symbolsMissingEvidence: { type: 'number' },
+        closedProviderSet: { type: 'array', items: { type: 'string' } },
+        configuredProviders: { type: 'array' },
+        requiredEvidenceCategories: { type: 'array' },
+        usableForFsi2: { type: 'boolean' },
+        blockingReasons: { type: 'array', items: { type: 'string' } },
+        coverage: { type: 'object' },
+        observed: { type: 'object' },
+        permissionState: { type: 'object' },
+      },
+      required: ['schemaVersion', 'credentialPresent', 'credentialStatus', 'networkRequestsIssued', 'usableForFsi2', 'blockingReasons'],
+      additionalProperties: true,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    permissions: readPermission(['investment_workflow:read']),
+    safety: readSafety,
+    // Read-only inspection: this tool NEVER performs a provider request.
+    handler: async (params: { tradeDate: string }) => (
+      formalProviderPreflightService.preflight({ tradeDate: params.tradeDate })
+    ),
+  },
+
+  get_c4_forward_shadow_history: {
+    name: 'get_c4_forward_shadow_history',
+    domain: 'investment_workflow',
+    version: 'v1',
+    aliases: ['investment_workflow.get_c4_forward_shadow_history'],
+    description: '查询 C4 前瞻影子观察历史，并与 r15 基线信号对比（只读）',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        userId: { type: 'string' },
+        limit: { type: 'integer', minimum: 1, maximum: 500 },
+      },
+      required: ['userId'],
+      additionalProperties: false,
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        strategyId: { type: 'string' },
+        researchFreezeDate: { type: 'string' },
+        observations: { type: 'array' },
+        actualPnlAvailable: { const: false },
+        permissionState: { type: 'object' },
+      },
+      required: ['strategyId', 'researchFreezeDate', 'observations', 'actualPnlAvailable', 'permissionState'],
+      additionalProperties: true,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    permissions: readPermission(['investment_workflow:read']),
+    safety: readSafety,
+    handler: async (params: { userId: string; limit?: number }) => c4ForwardShadowRunService.history(params.userId, params.limit ?? 50),
+  },
+
+  get_c4_research_readiness: {
+    name: 'get_c4_research_readiness',
+    domain: 'investment_workflow',
+    version: 'v1',
+    aliases: ['investment_workflow.get_c4_research_readiness'],
+    description: '查询 C4 策略的研究证据、历史指标、稳健性限制与前瞻准入状态（只读）',
+    inputSchema: { type: 'object', properties: {}, required: [], additionalProperties: false },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        schemaVersion: { const: 'fams.c4-research-readiness.v1' },
+        strategyId: { type: 'string' },
+        lifecycle: { type: 'string' },
+        forwardValidation: { type: 'string' },
+        liveEligible: { const: false },
+        autoTradeEligible: { const: false },
+        manualOrderEligible: { const: false },
+        historicalMetrics: { type: ['object', 'null'] },
+        robustness: { type: ['object', 'null'] },
+        limitations: { type: 'array', items: { type: 'string' } },
+      },
+      required: ['schemaVersion', 'strategyId', 'lifecycle', 'liveEligible', 'limitations'],
+      additionalProperties: true,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    permissions: readPermission(['investment_workflow:read']),
+    safety: readSafety,
+    handler: async () => c4ForwardShadowRunService.readiness(),
+  },
+
+  advance_c4_forward_virtual_ledger: {
+    name: 'advance_c4_forward_virtual_ledger',
+    domain: 'investment_workflow',
+    version: 'v1',
+    aliases: ['investment_workflow.advance_c4_forward_virtual_ledger'],
+    description: '用已完成的 C4 前瞻决策推进只读虚拟成交/NAV账本；仅写影子表，不创建真实订单或交易',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        userId: { type: 'string' },
+        accountKey: { type: 'string' },
+        basketId: { type: 'string' },
+        executionDate: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' },
+        advanceKey: { type: 'string' },
+      },
+      required: ['userId', 'accountKey', 'executionDate', 'advanceKey'],
+      additionalProperties: false,
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        schemaVersion: { const: 'fams.c4-forward-virtual-ledger.v1' },
+        status: { type: 'string', enum: ['advanced', 'partial', 'already_recorded', 'blocked', 'rejected'] },
+        executionDate: { type: 'string' },
+        decisionDate: { type: ['string', 'null'] },
+        sourceRunId: { type: ['string', 'null'] },
+        advancedPortfolioCount: { type: 'integer' },
+        portfolioCount: { const: 4 },
+        blockedReasons: { type: 'array', items: { type: 'string' } },
+        portfolios: { type: 'array', items: { type: 'object' } },
+        permissionState: { type: 'object' },
+      },
+      required: ['schemaVersion', 'status', 'executionDate', 'advancedPortfolioCount', 'portfolioCount', 'blockedReasons', 'permissionState'],
+      additionalProperties: true,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    permissions: { userContext: 'required', scopes: ['investment_workflow:read'], writes: true, requiresHumanConfirmation: false },
+    safety: { execution: 'write_requires_confirmation', returnsOperationId: false, returnsArtifactRefs: true, returnsNextActions: false },
+    handler: async (params: { userId: string; accountKey: string; basketId?: string; executionDate: string; advanceKey: string }) => (
+      c4ForwardVirtualLedgerService.advance({ ...params, basketId: params.basketId ?? '' })
+    ),
+  },
+
+  get_c4_forward_virtual_status: {
+    name: 'get_c4_forward_virtual_status',
+    domain: 'investment_workflow',
+    version: 'v1',
+    aliases: ['investment_workflow.get_c4_forward_virtual_status'],
+    description: '查询 C4 与 r15 基线在 5bp/20bp 情景下的虚拟持仓、NAV、费用和回撤（只读）',
+    inputSchema: {
+      type: 'object',
+      properties: { userId: { type: 'string' }, accountKey: { type: 'string' }, basketId: { type: 'string' } },
+      required: ['userId'],
+      additionalProperties: false,
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        schemaVersion: { const: 'fams.c4-forward-virtual-status.v1' },
+        migrationReady: { type: 'boolean' },
+        portfolios: { type: 'array', items: { type: 'object' } },
+        permissionState: { type: 'object' },
+      },
+      required: ['schemaVersion', 'migrationReady', 'portfolios', 'permissionState'],
+      additionalProperties: true,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    permissions: readPermission(['investment_workflow:read']),
+    safety: readSafety,
+    handler: async (params: { userId: string; accountKey?: string; basketId?: string }) => (
+      c4ForwardVirtualLedgerService.status(params.userId, params.accountKey, params.basketId)
+    ),
+  },
+
+  // FSI-3, the daily cycle. Both tools delegate to the SAME C4ForwardDailyCycleService and
+  // the same schema the REST routes and the scheduler use, so no surface can invent its own
+  // stage names or its own idea of what "complete" means.
+  get_c4_forward_daily_cycle_readiness: {
+    name: 'get_c4_forward_daily_cycle_readiness',
+    domain: 'investment_workflow',
+    version: 'v1',
+    aliases: ['investment_workflow.get_c4_forward_daily_cycle_readiness'],
+    description: '读取 C4 日终前瞻闭环的就绪状态（只读，零网络零写入）：当日是否已收盘、是否为已知休市日、qfq/raw/基准四轴覆盖缺口、是否允许手动触发。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        userId: { type: 'string', minLength: 1 },
+        accountKey: { type: 'string' },
+        basketId: { type: 'string' },
+        tradeDate: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$', description: '默认为 Asia/Shanghai 当日' },
+      },
+      required: ['userId'],
+      additionalProperties: false,
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        schemaVersion: { const: 'fams.c4-forward-daily-cycle-readiness.v1' },
+        strategyId: { type: 'string', description: '服务端派生的规范策略身份，调用方不可指定' },
+        todayInShanghai: { type: 'string' },
+        tradeDate: { type: 'string' },
+        timezone: { const: 'Asia/Shanghai' },
+        sessionFinality: { type: 'string', enum: ['complete', 'incomplete'] },
+        isWeekend: { type: 'boolean' },
+        knownLocalClosure: { type: 'boolean' },
+        benchmarkPresentOnTradeDate: { type: 'boolean' },
+        stage: { type: 'string', enum: [...C4_DAILY_CYCLE_STAGES] },
+        triggerAllowed: { type: 'boolean' },
+        triggerBlockedReason: { type: ['string', 'null'] },
+        migrationReady: { type: 'boolean' },
+        missingTables: { type: 'array', items: { type: 'string' } },
+        blockedReasons: { type: 'array', items: { type: 'string' } },
+        coverage: { type: 'object' },
+        permissionState: { type: 'object' },
+      },
+      required: ['schemaVersion', 'strategyId', 'tradeDate', 'sessionFinality', 'stage', 'triggerAllowed', 'triggerBlockedReason', 'blockedReasons', 'permissionState'],
+      additionalProperties: true,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+    permissions: readPermission(['investment_workflow:read']),
+    safety: readSafety,
+    handler: async (params: { userId: string; accountKey?: string; basketId?: string; tradeDate?: string }) => (
+      // Readiness is scoped read-only: it answers "would a trigger be legal, and why not",
+      // which does not depend on whose scope asked. Nothing here is fetched or written.
+      c4ForwardDailyCycleService.readiness({ tradeDate: params.tradeDate })
+    ),
+  },
+
+  run_c4_forward_daily_cycle: {
+    name: 'run_c4_forward_daily_cycle',
+    domain: 'investment_workflow',
+    version: 'v1',
+    aliases: ['investment_workflow.run_c4_forward_daily_cycle'],
+    // The wording that matters: this is a write AUDIT, and it explicitly does not place
+    // orders. It creates canonical market facts, Operation audit rows and ForwardShadow*
+    // shadow rows, and nothing else.
+    description: '经用户确认后运行一次 C4 日终前瞻闭环：收盘校验 → 有界基准/session 探测 → 冻结100只+沪深300的增量刷新 → 四轴覆盖审计 → 先推进 FSI-2 虚拟账本（上一交易日资格凭据）→ 再生成当日 FSI-1 决策 revision。只写入行情事实、Operation 审计与影子账本记录，绝不创建订单、交易流水、持仓或调用交易工作流。幂等键由服务端按 tradeDate+userId+accountKey+basketId+strategyId 派生。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        userId: { type: 'string', minLength: 1 },
+        accountKey: { type: 'string', minLength: 1, description: '真实账户键，来自 /asset-strategy-accounts' },
+        basketId: { type: 'string' },
+        tradeDate: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$', description: '默认为 Asia/Shanghai 当日' },
+        refreshTradeability: { type: 'boolean', default: false, description: '是否向正式 provider 请求可交易性；关闭时绝不推断' },
+        concurrency: { type: 'number', minimum: 1, maximum: 8, default: 4 },
+        lookbackDays: { type: 'number', minimum: 2, maximum: 600, default: 30 },
+        confirmation: humanConfirmationSchema,
+      },
+      required: ['userId', 'accountKey', 'confirmation'],
+      additionalProperties: false,
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        schemaVersion: { const: 'fams.c4-forward-daily-cycle.v1' },
+        stage: { type: 'string', enum: [...C4_DAILY_CYCLE_STAGES] },
+        tradeDate: { type: 'string' },
+        strategyId: { type: 'string' },
+        cycleIdempotencyKey: { type: 'string', description: '服务端派生的规范幂等键' },
+        sessionFinality: { type: 'string', enum: ['complete', 'incomplete'] },
+        runRef: { type: ['string', 'null'] },
+        operationId: { type: ['string', 'null'] },
+        resumed: { type: 'boolean' },
+        alreadyRecorded: { type: 'boolean', description: '该日期已按同一身份完成，返回的是原样存储结果，未降级' },
+        providerFetchCount: { type: 'number' },
+        sessionProbe: { type: ['object', 'null'] },
+        coverage: { type: ['object', 'null'] },
+        refresh: { type: 'object' },
+        previousTradingDate: { type: ['string', 'null'] },
+        fsi1Status: { type: ['string', 'null'], description: '与 fsi2Status 分开报告，互不代理' },
+        fsi2Status: { type: ['string', 'null'] },
+        fsi1: { type: ['object', 'null'] },
+        fsi2: { type: ['object', 'null'] },
+        blockedReasons: { type: 'array', items: { type: 'string' } },
+        nextActions: { type: 'array', items: { type: 'string' } },
+        permissionState: {
+          type: 'object',
+          properties: {
+            liveStrategyActivated: { const: false },
+            formalTradingUnlocked: { const: false },
+            autoTradeUnlocked: { const: false },
+            canCreateOrder: { const: false },
+            orderCreateAllowed: { const: false },
+            createsOrder: { const: false },
+            createsTrade: { const: false },
+            tradeWorkflowCalled: { const: false },
+          },
+          required: ['formalTradingUnlocked', 'autoTradeUnlocked', 'canCreateOrder', 'createsOrder', 'createsTrade', 'tradeWorkflowCalled'],
+        },
+      },
+      required: ['schemaVersion', 'stage', 'tradeDate', 'strategyId', 'cycleIdempotencyKey', 'sessionFinality', 'runRef', 'operationId', 'idempotencyKey', 'createdBy', 'resumed', 'alreadyRecorded', 'providerFetchCount', 'coverage', 'sessionProbe', 'refresh', 'previousTradingDate', 'fsi1Status', 'fsi2Status', 'fsi1', 'fsi2', 'blockedReasons', 'nextActions', 'permissionState'],
+      additionalProperties: true,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    // A write audit with real provider traffic and durable shadow rows. It is gated on
+    // explicit human confirmation like every other workflow write, and it still cannot
+    // create an order.
+    permissions: confirmedWritePermission(['investment_workflow:run', 'operation:write']),
+    safety: confirmedWriteSafety,
+    handler: async (params: {
+      userId: string; accountKey: string; basketId?: string; tradeDate?: string
+      refreshTradeability?: boolean; concurrency?: number; lookbackDays?: number
+      confirmation?: HumanConfirmation
+    }) => {
+      if (!hasHumanConfirmation(params.confirmation)) {
+        return buildWorkflowConfirmationBlock(
+          'run_c4_forward_daily_cycle',
+          '日终闭环会访问外部行情 provider 并写入行情事实与影子账本记录，必须先由用户明确确认。该工具不会创建订单。',
+        )
+      }
+      return c4ForwardDailyCycleService.run({
+        userId: params.userId,
+        accountKey: params.accountKey,
+        basketId: params.basketId ?? '',
+        tradeDate: params.tradeDate,
+        refreshTradeability: params.refreshTradeability ?? false,
+        concurrency: params.concurrency ?? 4,
+        lookbackDays: params.lookbackDays ?? 30,
+      }, {
+        // The audit record of WHO ran the day is this adapter's statement, never a tool
+        // argument. The tool schema is `additionalProperties: false` and the service input is
+        // `.strict()`, so an MCP caller cannot supply a `createdBy` at all.
+        createdBy: 'agent',
+      })
+    },
   },
 
   get_portfolio_analysis: {
@@ -2340,6 +3191,13 @@ export const serializeTool = (tool: McpToolDefinition) => ({
   outputSchema: tool.outputSchema,
   permissions: tool.permissions,
   safety: tool.safety,
+  // FSI-1 tools declare these explicitly; every pre-existing tool keeps the safe
+  // defaults: not read-only, never destructive, and idempotent only when it writes nothing.
+  annotations: tool.annotations ?? {
+    readOnlyHint: !tool.permissions.writes,
+    destructiveHint: false as const,
+    idempotentHint: !tool.permissions.writes,
+  },
   aliases: tool.aliases || [],
 })
 
@@ -2413,12 +3271,14 @@ export const buildDomainPackManifest = () => {
       'fams://investment-workflow/readiness',
       'fams://investment-workflow/assignments',
       'fams://investment-workflow/portfolio/current',
+      'fams://research/dividend-low-vol-v2/spec',
+      'fams://research/dividend-low-vol-v2/accepted-conclusion',
       'fams://volatility/strategy/active',
       'fams://volatility/portfolio/latest-reconciled',
       'fams://volatility/rules',
       'fams://volatility/reviews/{reviewId}',
     ],
-    prompts: ['basic-information-confirmation', 'position-strategy', 'backtest-review', 'volatility-review'],
+    prompts: ['basic-information-confirmation', 'position-strategy', 'backtest-review', 'dividend-low-vol-research-validation', 'volatility-review'],
     envelope: {
       schemaVersion: 'fams.mcp.call.v1',
       statuses: ['completed', 'blocked', 'failed'],
@@ -2523,11 +3383,12 @@ export const callMcpTool = async (
       }
     )
   } catch (error) {
+    const researchError = error instanceof DividendLowVolV2ResearchError ? error : null
     return buildCallEnvelope(name, parameters, tool, context, 'failed', {
       error: {
-        code: 'TOOL_EXECUTION_FAILED',
-        message: error instanceof Error ? error.message : 'Unknown error',
-        details: error instanceof Error ? { name: error.name } : undefined,
+        code: researchError?.code || 'TOOL_EXECUTION_FAILED',
+        message: researchError?.message || (error instanceof Error ? error.message : 'Unknown error'),
+        details: researchError?.details || (error instanceof Error ? { name: error.name } : undefined),
       },
       resolvedUser: {
         userId: resolvedUser.userId,

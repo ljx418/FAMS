@@ -1,0 +1,5 @@
+date,entity,close,label,price_basis,unit
+2026-03-16,SYN.A,10000.00,SYNTHETIC_FIXTURE,unadjusted_close,percent
+2026-03-17,SYN.A,10150.00,SYNTHETIC_FIXTURE,unadjusted_close,percent
+2026-03-16,SYN.B,5025.00,SYNTHETIC_FIXTURE,unadjusted_close,percent
+2026-03-17,SYN.B,5075.00,SYNTHETIC_FIXTURE,unadjusted_close,percent

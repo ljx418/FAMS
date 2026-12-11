@@ -1,7 +1,9 @@
 import type { PrismaClient } from '@prisma/client'
 
+type UserStore = Pick<PrismaClient, 'user'>
+
 // Runtime helper for local/default users created by the current single-user UI.
-export async function ensureUser(prisma: PrismaClient, userId: string) {
+export async function ensureUser(prisma: UserStore, userId: string) {
   if (!userId) {
     throw new Error('userId is required')
   }

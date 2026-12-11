@@ -1,0 +1,42 @@
+{
+  "calendar": "FIXTURE",
+  "fixture": true,
+  "fixtureId": "daily-prices-synthetic-20261121",
+  "label": "SYNTHETIC_FIXTURE_NOT_MARKET_DATA",
+  "priceBasis": "unadjusted_close",
+  "rows": [
+    {
+      "close": "100.00",
+      "date": "2026-03-16",
+      "entity": "SYN.A",
+      "label": "SYNTHETIC_FIXTURE",
+      "price_basis": "unadjusted_close",
+      "unit": "points"
+    },
+    {
+      "close": "101.50",
+      "date": "2026-03-17",
+      "entity": "SYN.A",
+      "label": "SYNTHETIC_FIXTURE",
+      "price_basis": "unadjusted_close",
+      "unit": "points"
+    },
+    {
+      "close": "50.25",
+      "date": "2026-03-16",
+      "entity": "SYN.B",
+      "label": "SYNTHETIC_FIXTURE",
+      "price_basis": "unadjusted_close",
+      "unit": "points"
+    },
+    {
+      "close": "50.75",
+      "date": "2026-03-17",
+      "entity": "SYN.B",
+      "label": "SYNTHETIC_FIXTURE",
+      "price_basis": "unadjusted_close",
+      "unit": "points"
+    }
+  ],
+  "statement": "Every value in this file is synthetic. It is not market data, it is not an economic observation and it must never be used for performance, ranking, NAV or any economic claim."
+}

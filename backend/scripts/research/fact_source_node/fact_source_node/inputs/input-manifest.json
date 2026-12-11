@@ -1,0 +1,138 @@
+{
+  "admissionDocuments": {
+    "authority1371": {
+      "path": "/mnt/c/workSpace/financial-asset-manager/docs/audits/2026-11-01-equity-leader-grid-backtest-fams-ux/1371_FACT_SOURCE_NODE_ROOT_AUTHORITY.json",
+      "sha256": "f1213023fe3b3a5e696d9b575cce1513be9e74f8684f159cc4dd7e5875c0b4b1"
+    },
+    "authorization1376": {
+      "path": "/mnt/c/workSpace/financial-asset-manager/docs/audits/2026-11-01-equity-leader-grid-backtest-fams-ux/1376_FACT_SOURCE_NODE_RESOURCE_AUTHORIZATION.json",
+      "sha256": "326c48802134a25447344ec14ee275fd37d81138bbf25f96d54e0b75cd79dedf"
+    },
+    "inputs1366": {
+      "path": "/mnt/c/workSpace/financial-asset-manager/docs/audits/2026-11-01-equity-leader-grid-backtest-fams-ux/1366_FACT_SOURCE_NODE_IMPLEMENTATION_INPUTS.json",
+      "sha256": "904efd00528c897f40a93cbdba34503ec7550ab60489642d787842a0680c5dd6"
+    },
+    "policy1377": {
+      "path": "/mnt/c/workSpace/financial-asset-manager/docs/audits/2026-11-01-equity-leader-grid-backtest-fams-ux/1377_FACT_SOURCE_NODE_EFFECTIVE_SOURCE_POLICY.json",
+      "sha256": "9e8235651e4c9ba220e8d30d8d72f51c5503d0c4b8a1b330426b7047a58c0c40"
+    }
+  },
+  "items": [
+    {
+      "documentKind": "inputs1366",
+      "kind": "pinnedAdmission",
+      "role": "inputs1366",
+      "target": "admission/inputs-1366.json"
+    },
+    {
+      "documentKind": "authority1371",
+      "kind": "pinnedAdmission",
+      "role": "authority1371",
+      "target": "admission/authority-1371.json"
+    },
+    {
+      "kind": "pinnedRaw",
+      "role": "real_document_pdf",
+      "target": "import/real_document_pdf.raw"
+    },
+    {
+      "kind": "pinnedRaw",
+      "role": "real_document_html",
+      "target": "import/real_document_html.raw"
+    },
+    {
+      "kind": "pinnedRaw",
+      "role": "failed_prefix_negative",
+      "target": "import/failed_prefix_negative.raw"
+    },
+    {
+      "kind": "pinnedRaw",
+      "role": "observed_membership_table",
+      "target": "import/observed_membership_table.raw"
+    },
+    {
+      "kind": "pinnedRaw",
+      "role": "observed_industry_row",
+      "target": "import/observed_industry_row.raw"
+    },
+    {
+      "inputSuffix": "pinned-pdf-runtime.zip",
+      "kind": "pinnedFile",
+      "role": "pinned_pypdf_runtime",
+      "target": "import/runtime/pinned-pdf-runtime.zip"
+    },
+    {
+      "bytes": 1152,
+      "kind": "nativeSnapshot",
+      "nativeRelative": "fixtures/daily_prices_fixture.json",
+      "role": "daily_prices_fixture.json",
+      "sha256": "b617cebc37685e268ffe60b5a0e8b9e9577553b53c7ac4b79225e26c5bccacbe",
+      "target": "import/daily_prices_fixture.json"
+    },
+    {
+      "bytes": 303,
+      "kind": "nativeSnapshot",
+      "nativeRelative": "fixtures/daily_prices_fixture.csv",
+      "role": "daily_prices_fixture.csv",
+      "sha256": "05bee892f2940cb128eb00eb930dd79cde62ed5ed30da427690ec84bd43ee00e",
+      "target": "import/daily_prices_fixture.csv"
+    },
+    {
+      "bytes": 315,
+      "kind": "nativeSnapshot",
+      "nativeRelative": "fixtures/daily_prices_percent_fixture.csv",
+      "role": "daily_prices_percent_fixture.csv",
+      "sha256": "edcdf041dc3a224f8babb05dac2f81ce90d8dd5b32bdb40d3c6f3a174f1b15f6",
+      "target": "import/daily_prices_percent_fixture.csv"
+    },
+    {
+      "bytes": 172,
+      "kind": "nativeSnapshot",
+      "nativeRelative": "fixtures/daily_prices_conflict_fixture.csv",
+      "role": "daily_prices_conflict_fixture.csv",
+      "sha256": "d4f8ded8462bb5a5406586e6e77ae383b2672cbb2d9d44195be3fbb670c8009b",
+      "target": "import/daily_prices_conflict_fixture.csv"
+    },
+    {
+      "bytes": 660,
+      "kind": "nativeSnapshot",
+      "nativeRelative": "fixtures/conflicting_document_fixture.html",
+      "role": "conflicting_document_fixture.html",
+      "sha256": "081d3fd5d8e35c3ba44011eb59f536433ed4beb699c1cc7812d9bf9b56447eb4",
+      "target": "import/conflicting_document_fixture.html"
+    },
+    {
+      "bytes": 16498,
+      "kind": "derivedPolicy",
+      "role": "policy",
+      "sha256": "164e207388d24a3e48bbc461935f35f1d139482b29308639888af936b30a2bae",
+      "target": "config/policy.json"
+    },
+    {
+      "kind": "pinnedAuthority",
+      "role": "authority",
+      "target": "config/authority.json"
+    },
+    {
+      "bytes": 2694,
+      "kind": "derivedRequests",
+      "role": "requests",
+      "sha256": "3bda0f8e62d76e63fb3ec7312fd9bdf43c8679b46ea04b72fcd2af4685ab23c9",
+      "target": "config/requests.json"
+    },
+    {
+      "kind": "pinnedPolicy",
+      "role": "effective_policy_1377",
+      "target": "config/effective-policy-1377.json"
+    },
+    {
+      "kind": "pinnedAuthorization",
+      "role": "resource_authorization_1376",
+      "target": "config/resource-authorization-1376.json"
+    }
+  ],
+  "nativeRoot": "/home/administrator/.local/share/fams-research/documents/fact-source-node-20261121/implementation",
+  "schema": "fams.fact-source-node.input-manifest.v2",
+  "sourceDirectory": "source",
+  "stageId": "FACT_SOURCE_NODE_STAGE2_3"
+}

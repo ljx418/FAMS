@@ -1,0 +1,24 @@
+#!/usr/bin/env node
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { resolve } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { parseArg } from './dlv3-data-13-common.js';
+
+const targetSurfacePath = parseArg('targets'); const denominatorPath = parseArg('denominator'); const resultsPath = parseArg('results'); const outputPath = parseArg('output'); const verifier = resolve(import.meta.dirname, 'dlv3-data-13-verify.ts');
+const caseCli = resolve(import.meta.dirname, 'dlv3-data-13-case-cli.ts');
+const originalDenominator = JSON.parse(readFileSync(denominatorPath, 'utf8')) as Record<string, any>; const originalResults = JSON.parse(readFileSync(resultsPath, 'utf8')) as Record<string, any>;
+const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T; const cases: Array<{ id: string; target: 'denominator' | 'results'; mutate: (value: Record<string, any>) => void }> = [
+  { id: 'N01-denominator-shrink', target: 'denominator', mutate: (x) => { x.cases.pop(); } },
+  { id: 'N02-denominator-duplicate-and-seed-drift', target: 'denominator', mutate: (x) => { x.cases[1] = clone(x.cases[0]); x.cases.find((row: any) => row.type === 'bootstrap').seed += 1; } },
+  { id: 'N04-result-missing-attack', target: 'results', mutate: (x) => { x.attacks.pop(); } },
+  { id: 'N05-daily-and-lookahead-drift', target: 'results', mutate: (x) => { x.overlayRecords.T2[100].value += 100; x.overlayRecords.T3[0].multiplier = 1; } },
+  { id: 'N06-input-hash-and-holdout-drift', target: 'results', mutate: (x) => { x.inputs.actionsSha256 = '0'.repeat(64); x.informationBoundary.finalHoldoutReads = 1; } },
+  { id: 'N07-gate-candidate-terminal-false-green', target: 'results', mutate: (x) => { x.gates.T2[0].pass = false; x.candidateOverlays = ['T4']; x.status = 'ALPHA_OVERLAY_ROBUSTNESS_CANDIDATE_AWAITING_HUMAN'; } },
+  { id: 'N12-conservation-drift', target: 'results', mutate: (x) => { x.overlaySummaries.T1.conservationResidual = 100; } }
+];
+const rows: Array<{ id: string; controlClean: boolean; faultRefused: boolean; recoveryClean: boolean; faultExitCode: number | null }> = [];
+const run = (d: string, r: string, o: string): number | null => spawnSync(process.execPath, ['--max-old-space-size=4096', '--import', 'tsx', verifier, '--targets', targetSurfacePath, '--denominator', d, '--results', r, '--output', o], { encoding: 'utf8' }).status;
+for (const item of cases) { const root = mkdtempSync(resolve(tmpdir(), 'dlv3-stage13-negative-')); const control = run(denominatorPath, resultsPath, resolve(root, 'control.json')); let faultDenominator = denominatorPath; let faultResults = resultsPath; if (item.target === 'denominator') { const value = clone(originalDenominator); item.mutate(value); faultDenominator = resolve(root, 'fault-denominator.json'); writeFileSync(faultDenominator, `${JSON.stringify(value)}\n`); } else { const value = clone(originalResults); item.mutate(value); faultResults = resolve(root, 'fault-results.json'); writeFileSync(faultResults, `${JSON.stringify(value)}\n`); } const fault = run(faultDenominator, faultResults, resolve(root, 'fault.json')); const recovery = run(denominatorPath, resultsPath, resolve(root, 'recovery.json')); rows.push({ id: item.id, controlClean: control === 0, faultRefused: fault !== 0, recoveryClean: recovery === 0, faultExitCode: fault }); }
+for (const id of ['future-target', 'missing-close', 'duplicate-action', 'unknown-state', 'negative-cost', 'negative-weight', 'overexposure', 'future-action', 'missing-b1', 'invalid-delay', 'invalid-haircut', 'attack-main', 'attack-monthly', 'attack-rolling', 'attack-leave-year', 'attack-rebalance', 'attack-friction', 'attack-dividend-haircut', 'attack-dividend-delay', 'attack-name', 'attack-industry', 'attack-top-five', 'attack-suspension', 'attack-market', 'attack-lucky-day', 'attack-combined', 'attack-bootstrap']) { const execute = (mode: string) => spawnSync(process.execPath, ['--import', 'tsx', caseCli, '--case', id, '--mode', mode], { encoding: 'utf8' }); const control = execute('control'); const fault = execute('fault'); const recovery = execute('recovery'); rows.push({ id: `I-${id}`, controlClean: control.status === 0, faultRefused: fault.status !== 0, recoveryClean: recovery.status === 0 && recovery.stdout === control.stdout, faultExitCode: fault.status }); }
+const failed = rows.filter((row) => !row.controlClean || !row.faultRefused || !row.recoveryClean); writeFileSync(outputPath, `${JSON.stringify({ schemaVersion: 'dlv3.stage13-falsification.v1', total: rows.length, passed: rows.length - failed.length, failed: failed.length, skipped: 0, rows }, null, 2)}\n`); process.stdout.write(`${JSON.stringify({ total: rows.length, passed: rows.length - failed.length, failed: failed.length })}\n`); if (failed.length) process.exitCode = 1;

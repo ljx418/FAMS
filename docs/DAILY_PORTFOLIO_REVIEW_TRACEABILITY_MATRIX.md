@@ -1,6 +1,8 @@
 # 每日持仓复盘需求追踪矩阵
 
-更新时间：2026-09-11
+更新时间：2026-10-23
+
+口径说明：DPR-001～DPR-030 是 1.4 已实现基线；DPR-031～DPR-035 是基金穿透增量；DPR-036～DPR-039 是长期资产大类代理穿透回测增量。各增量均以自己的真实数据证据验收。
 
 | 需求 | 主要实现 | 自动化证据 | 人类验收项 | 当前状态 |
 | --- | --- | --- | --- | --- |
@@ -34,13 +36,22 @@
 | DPR-028 | `AlipayPortfolioComparisonService`、压缩快照与 SHA-256 校验 | 私有真实运行保存完整行情、曲线、交易事件、规则和摘要；损坏/缺失拒绝静默重算 | 历史证据复核 | implemented_and_automated_accepted |
 | DPR-029 | `AlipayPortfolioComparisonService` 双窗口径、`PortfolioComparison.tsx` | 连续路径切片和窗口重启共享同一快照与有效区间；不足 20 个共同交易日阻断 | 双窗口径体验 | implemented_and_automated_accepted |
 | DPR-030 | `AllocationPolicyService`、`AnalysisWorkflowProfile`、LLM 投影和页面用途标签 | 有效期内高防御10/15/50/25仅进入手工草案，10/25/40/25仅进入研究比较；API、调度、LLM 和页面均保持隔离；过期后阻断 | 用途边界复核 | implemented_and_automated_accepted |
+| DPR-031 | `PortfolioExposureCalculator`、`PortfolioExposureSnapshot`、Allocation plan v4 | 真实 8 持仓穿透、逐分贡献、双口径、policy/input hash 和资金守恒通过；snapshot `7ab55ef0-...` | 经济暴露饼图和单基金下钻 | implemented_and_automated_accepted |
+| DPR-032 | `FundExposureSnapshotService`、一键预检、不可变 `FundExposureSnapshot` | 真实报告/合同覆盖 8/8；缺失、过期、未来、来源缺失、79.99% 超界负例通过 | 过期和缺失数据恢复动作 | implemented_and_automated_accepted |
+| DPR-033 | `PortfolioExposureCalculator` 不确定区间与 `AllocationPolicyService` 门槛规则 | 当前四桶区间均未整体越过 ±3pp，零草案；精确 3pp 不触发、3pp 以上触发边界通过 | 接近门槛提示可理解性 | implemented_and_automated_accepted |
+| DPR-034 | `simulatePostTradeExposure`、一键复盘创建事务、既有执行隔离门禁 | 混合基金转纯债按向量变化、资金守恒、锁定负例、受保护三表零变化和四项交易锁通过 | 人工草案金额与阻断原因复核 | implemented_and_automated_accepted |
+| DPR-035 | Positions、DailyReviewRun、Analysis/ChatBox、MCP 共用 v4 快照；历史回测降级 | MCP 与一键运行复用 snapshot/hash；新复盘 `48870a34-...` 原子关联；390/768/1440 headless 通过；旧回测显式 legacy | 双口径切换和历史口径提示 | implemented_and_automated_accepted |
+| DPR-036 | `lookthroughLongHorizonService`、四桶代理合同、来源哈希 | 真实共同样本 2003-02-24～2026-10-23，23.661 年、5,607 个交易日、覆盖 94.64%；当前权重读取 snapshot `7ab55ef0-...` | 代理与真实基金历史边界可理解性 | implemented_and_automated_accepted |
+| DPR-037 | `lookthroughLongHorizonEngine` 周检状态机、基础/压力成本 | 1,175 次周检；事件全部为决策日后下一共同交易日且偏差严格大于 3pp；目标固定 10/15/50/25 | 周检、阈值和费用口径复核 | implemented_and_automated_accepted |
+| DPR-038 | 引擎绩效、3/5/10 年入场敏感性、仓位切面 | 当前/目标盈亏、年化、回撤、波动、Sharpe、压力成本均为有限值；完整窗口分别为 243/219/159 个；资金首尾误差≤0.02元 | 曲线、切面和敏感性可读性 | implemented_and_automated_accepted |
+| DPR-039 | `LongHorizonLookthroughPanel`、长期运行 API/Operation、可扩展四桶策略 | 真实 HTTP E2E、checksum 历史回读、附加永久组合、受保护三表零变化；390/768/1440 Playwright、零页面横向溢出 | 页面流程与新增策略体验 | implemented_and_automated_accepted |
 
 ## 产品化工作台映射
 
 | 页面区域 | 路由/组件责任 | 覆盖需求 | 产品化状态 |
 | --- | --- | --- | --- |
 | 运行与历史 | `/daily-reviews`、运行栏、历史选择器 | DPR-001、DPR-008 | implemented_and_automated_accepted |
-| 十节点 DAG 审计 | DailyReviewWorkflowDag、DailyReviewAuditDrawer | DPR-001～DPR-030 | implemented_and_automated_accepted |
+| 十节点 DAG 审计 | DailyReviewWorkflowDag、DailyReviewAuditDrawer | DPR-001～DPR-035；穿透快照在复盘创建时关联 | implemented_and_automated_accepted |
 | 资产价格与均线 | AssetTrendChart | DPR-003 | implemented_and_automated_accepted |
 | 事实、策略与关注项 | ResearchAssessment、DailyReviewDecisionPanel | DPR-004～DPR-006、DPR-012～DPR-015 | implemented_and_automated_accepted |
 | 网格与历史比较 | DecisionSummary、OrderPlan、DerivationTrace、GridPlanTable | DPR-007、DPR-008、DPR-014、DPR-015、DPR-017～DPR-019 | implemented_and_automated_accepted |
@@ -48,7 +59,9 @@
 | 执行锁 | ExecutionBoundaryBanner | DPR-010 | implemented_and_automated_accepted |
 | 支付宝一键复核 | AlipayOneClickReviewService、DailyReviews 支付宝工作区 | DPR-020～DPR-024 | implemented_and_automated_accepted |
 | 持久化组合研究 | AlipayResearchWorkflowService、PortfolioComparison | DPR-025～DPR-030 | implemented_and_automated_accepted |
+| 穿透仓位与调仓 | PortfolioExposureCalculator、FundExposureSnapshotService、Allocation plan v4、Positions/DailyReviews/MCP | DPR-031～DPR-035 | implemented_and_automated_accepted |
+| 长期穿透代理回测 | `/backtest?mode=portfolio`、LongHorizonLookthroughPanel、lookthroughLongHorizonService/Engine | DPR-036～DPR-039 | implemented_and_automated_accepted |
 
-总体状态：需求追踪覆盖 `30/30`，DPR-001～DPR-030 均有实现和自动化证据。S2 在 2026-09-11 行情与最新已确认账户快照上重新完成全账户、持久化研究、组合回测、ChatBox、真实 API 和 24 张 headless 截图回归；DPR-020～DPR-030 的金额断言、截图和原始报告仅保存在 Git 忽略的本地私有目录，公开矩阵只记录脱敏结论。人工验收未执行。
+总体状态：需求追踪覆盖 `39/39`；DPR-001～DPR-039 已全部实现并取得自动化验收证据；新增长期回测 DPR-036～DPR-039 为 `4/4` 实现、`4/4` 自动验收通过。日常调仓使用真实基金经济暴露穿透；长期绩效使用明示的资产大类代理穿透。二者不混称。人工验收未执行，状态为 `not_performed`。
 
-延期项：六项正式发布外部门禁及权威基线未冻结的 V2-PX 需求不计入本矩阵完成率。
+下一步：执行可选人工页面复核，并通过页面按需加入其他四桶策略做同口径比较；如未来要升级为基金逐时点历史穿透，必须先补齐每个调仓日 `publishedAt <= rebalanceDate` 的基金配置快照，禁止用当前配置回填历史。

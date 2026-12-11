@@ -1,0 +1,39 @@
+{
+  "schema": "fams.c4-signal-backfill-lock.v1",
+  "artifactRelativePath": ".equity-agent-staging/research-orchestrator-2026-10-14/fsi4c-rework2-artifacts/2026-10-19T14-43-55-765Z-3946969",
+  "acceptedPackageRelativePath": ".equity-agent-staging/research-orchestrator-2026-10-14/codex-stage-arc-1-final-aligned",
+  "manifestFileSha256": "187e163fa72fe929df0d25ebad983731cc3c8c38e73c92c35de521da8e1c5b7c",
+  "manifestAggregateSha256": "1ed8580153b8a681fae77a107f4f3322afd1f5304b161f61847dc4e2c83ec8e8",
+  "manifestRowCount": 125464,
+  "reconciledSnapshotId": "f359fa4726932c85df09b7980bc0cfa3ce2da848059adaa2f781319b072734c3",
+  "signalDataVersion": "arc1-forward.qfq.v1",
+  "firstProductionShadow": {
+    "userId": "default",
+    "accountKey": "同花顺",
+    "basketId": "核心仓",
+    "tradingDate": "2026-10-19",
+    "eligibility": "ready_after_corrected_two_database_replay",
+    "expectedDecisionInputHash": "35c357589b186794e8304f53934046ad33006e67241c1df46ec7f56469ba6183",
+    "expectedResultHash": "fdc213cfb891f1f1b54043749dba6043424308fc87d044f92e4628c04c38ff25"
+  },
+  "authorizedAssignmentTransition": [
+    {
+      "id": "220ea284-5ef4-4e92-bc4b-44688ac43aa7",
+      "positionId": "e71bb0b1-7d21-48b4-9978-3ee2e1e7f611",
+      "symbol": "000651",
+      "fromStrategyFamily": "dividend_low_vol"
+    },
+    {
+      "id": "59ef1ab0-19cb-4bc7-b337-563399b8e78a",
+      "positionId": "edf1f198-c0bf-40e8-9771-ce2b93832aa8",
+      "symbol": "600276",
+      "fromStrategyFamily": "high_volatility_grid"
+    },
+    {
+      "id": "b3fe5db6-6d4f-4377-84a0-a0c7d51f2d97",
+      "positionId": "ab26372b-48bd-4af4-a82a-41a6c4732746",
+      "symbol": "601318",
+      "fromStrategyFamily": "dividend_low_vol"
+    }
+  ]
+}

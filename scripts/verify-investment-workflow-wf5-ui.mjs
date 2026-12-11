@@ -39,7 +39,7 @@ try {
     const resultText = await page.getByTestId('scenario-comparison-result').innerText()
     const scenarioLabels = ['按建议执行', '不执行建议', '实际交易流水']
     const threeScenariosVisible = scenarioLabels.every((label) => resultText.includes(label))
-    const realEvidenceVisible = resultText.includes('eastmoney') && resultText.includes('真实成交核对：exact')
+    const realEvidenceVisible = resultText.includes('行情来源：') && !resultText.includes('行情来源：未识别') && resultText.includes('真实成交核对：exact')
     const tradeBoundaryVisible = resultText.includes('ORDER_CREATE') && resultText.includes('AUTO_TRADE')
     const expertDetailsHidden = await page.getByText('建议模拟 vs 实际执行', { exact: true }).count() === 0
     const bodyOverflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)
@@ -50,10 +50,10 @@ try {
     const screenshotPath = path.join(evidenceDir, `wf5-${viewport.name}.png`)
     await page.screenshot({ path: screenshotPath, fullPage: true })
 
-    await page.getByTestId('backtest-workspace-switcher').getByText('投资组合回测', { exact: true }).click({ force: true })
+    await page.goto(`${baseUrl}/backtest?mode=portfolio`, { waitUntil: 'domcontentloaded', timeout: 120_000 })
     await page.getByTestId('portfolio-backtest-workspace').waitFor({ timeout: 30_000 })
     const portfolioWorkspaceVisible = await page.getByTestId('portfolio-backtest-workspace').isVisible()
-    await page.getByTestId('backtest-workspace-switcher').getByText('历史运行', { exact: true }).click({ force: true })
+    await page.goto(`${baseUrl}/backtest?mode=history`, { waitUntil: 'domcontentloaded', timeout: 120_000 })
     await page.getByTestId('backtest-history-workspace').waitFor({ timeout: 30_000 })
     const historyWorkspaceVisible = await page.getByTestId('backtest-history-workspace').isVisible()
 

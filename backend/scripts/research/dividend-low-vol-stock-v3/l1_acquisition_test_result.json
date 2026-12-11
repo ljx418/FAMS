@@ -1,0 +1,72 @@
+{
+  "schemaVersion": "dividend_low_vol_stock_v3.acquisition-lifecycle.v1",
+  "total": 9,
+  "passed": 9,
+  "failed": 0,
+  "networkUsed": false,
+  "cases": [
+    {
+      "id": "AC-01",
+      "name": "provider RESULTS are classified, not assumed successful",
+      "expectedGuard": "every code maps to its class",
+      "observed": "misclassified=[]; unknown codes are permanent, never transient",
+      "pass": true
+    },
+    {
+      "id": "AC-02",
+      "name": "session expiry triggers bounded re-login and then succeeds",
+      "expectedGuard": "relogin>=1 then OK, one attemptId",
+      "observed": "classification=OK relogins=2 outcomes=['relogin', 'relogin', 'fetched'] attemptIds=1",
+      "pass": true
+    },
+    {
+      "id": "AC-03",
+      "name": "session expiry beyond the cap fails deterministically",
+      "expectedGuard": "failed_session_retry_exhausted",
+      "observed": "relogins=3 finalOutcome=failed_session_retry_exhausted",
+      "pass": true
+    },
+    {
+      "id": "AC-04",
+      "name": "transient failures back off and then succeed",
+      "expectedGuard": ">=2 backoffs, increasing, then OK",
+      "observed": "backoffs=[0.1, 0.2] classification=OK",
+      "pass": true
+    },
+    {
+      "id": "AC-05",
+      "name": "a permanent parameter error is never retried into success",
+      "expectedGuard": "exactly 1 provider call, permanent_failure",
+      "observed": "calls=1 classification=PERMANENT outcome=permanent_failure",
+      "pass": true
+    },
+    {
+      "id": "AC-06",
+      "name": "valid_empty is distinct from failure and fabricates no facts",
+      "expectedGuard": "classification VALID_EMPTY, rows []",
+      "observed": "classification=VALID_EMPTY outcome=valid_empty",
+      "pass": true
+    },
+    {
+      "id": "AC-07",
+      "name": "resume skips a verified shard and refetches a tampered one",
+      "expectedGuard": "0 provider calls while valid, 1 after tamper",
+      "observed": "verifiedBeforeTamper=True verifiedAfterTamper=False callsWhileValid=0 callsAfterTamper=1",
+      "pass": true
+    },
+    {
+      "id": "AC-09",
+      "name": "a successful classification preserves the rows it received",
+      "expectedGuard": "rows carried through and persisted verbatim",
+      "observed": "classification=OK rowsInResult=2 rowsPersisted=2",
+      "pass": true
+    },
+    {
+      "id": "AC-08",
+      "name": "ledger is append-only with one final outcome per identity",
+      "expectedGuard": "2 identities, unique final outcomes",
+      "observed": "finals={'000001': 'fetched', '000002': 'permanent_failure'} entries=3",
+      "pass": true
+    }
+  ]
+}

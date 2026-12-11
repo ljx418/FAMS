@@ -530,16 +530,25 @@ export async function refreshIndustryCrowdingMarketFlow() {
   return response.data
 }
 
-export async function getRotationHoldings(frequency: 'weekly' | 'daily' = 'weekly', trail = 12) {
+/**
+ * The read functions accept an optional abort signal.
+ *
+ * The signal only cancels the request. The request parameters, the server contract, the
+ * market data collection, the holdings and the strategy computation stay exactly as they
+ * were.
+ */
+export async function getRotationHoldings(frequency: 'weekly' | 'daily' = 'weekly', trail = 12, signal?: AbortSignal) {
   const response = await axios.get<RotationHoldingsReport>('/api/v1/relative-rotation/holdings', {
     params: { userId: 'default', frequency, trail },
+    ...(signal ? { signal } : {}),
   })
   return response.data
 }
 
-export async function getPortfolioRotation(frequency: 'weekly' | 'daily' = 'weekly', years = 8) {
+export async function getPortfolioRotation(frequency: 'weekly' | 'daily' = 'weekly', years = 8, signal?: AbortSignal) {
   const response = await axios.get<PortfolioRotationReport>('/api/v1/relative-rotation/portfolio-universe', {
     params: { userId: 'default', frequency, years },
+    ...(signal ? { signal } : {}),
   })
   portfolioRotationSessionCache.set(`${frequency}:${years}`, response.data)
   return response.data
@@ -555,16 +564,18 @@ export async function refreshPortfolioRotation(targetKeys: string[] = []) {
   return response.data
 }
 
-export async function getRotationTimeline(frequency: 'weekly' | 'daily' = 'weekly', years = 8, market: RotationMarket = 'CN') {
+export async function getRotationTimeline(frequency: 'weekly' | 'daily' = 'weekly', years = 8, market: RotationMarket = 'CN', signal?: AbortSignal) {
   const response = await axios.get<RotationTimelineReport>('/api/v1/relative-rotation/universe/timeline', {
     params: { userId: 'default', frequency, years, market },
+    ...(signal ? { signal } : {}),
   })
   return response.data
 }
 
-export async function getRotationWatchlist() {
+export async function getRotationWatchlist(signal?: AbortSignal) {
   const response = await axios.get<RotationWatchlistReport>('/api/v1/relative-rotation/watchlist', {
     params: { userId: 'default' },
+    ...(signal ? { signal } : {}),
   })
   return response.data
 }
@@ -611,6 +622,15 @@ export async function refreshRotationResearchTimeline(input: { studyId?: string;
   const response = await axios.post<RotationResearchRefreshReport>('/api/v1/relative-rotation/research/refresh', {
     userId: 'default',
     ...input,
+  })
+  return response.data
+}
+
+export async function startRotationResearchRefresh(input: { studyId?: string; study?: RotationResearchStudyInput }) {
+  const response = await axios.post<OperationDto>('/api/v1/relative-rotation/research/refresh-operation', {
+    userId: 'default',
+    ...input,
+    idempotencyKey: `rrg-research-refresh:${Date.now()}`,
   })
   return response.data
 }
@@ -678,8 +698,10 @@ export async function runVolatilityDailyAnalysis() {
   return response.data
 }
 
-export async function getOperation(operationId: string) {
-  const response = await axios.get<OperationDto>(`/api/v1/operations/${operationId}`)
+export async function getOperation(operationId: string, signal?: AbortSignal) {
+  const response = await axios.get<OperationDto>(`/api/v1/operations/${operationId}`, {
+    ...(signal ? { signal } : {}),
+  })
   return response.data
 }
 

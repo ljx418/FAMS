@@ -41,7 +41,24 @@ async function moveStaleLock(lockPath: string) {
   return stalePath
 }
 
-export async function acquireSqliteWriterLock(databasePath: string): Promise<SqliteWriterLock> {
+export type SqliteWriterLockOptions = {
+  /**
+   * May a lock file whose owner cannot be proven alive be moved aside?
+   *
+   * `true` is the application behaviour: a lock whose owner is demonstrably gone is stale
+   * and is renamed out of the way. `false` is the REPAIR behaviour: ANY existing lock file
+   * refuses the acquisition, and the file is never renamed and never deleted. A PID that is
+   * invisible from this namespace may belong to a process on the other side of the mount,
+   * and a lock that cannot be explained must not be cleared by a tool.
+   */
+  allowStaleRecovery?: boolean
+}
+
+export async function acquireSqliteWriterLock(
+  databasePath: string,
+  options: SqliteWriterLockOptions = {},
+): Promise<SqliteWriterLock> {
+  const allowStaleRecovery = options.allowStaleRecovery ?? true
   const lockPath = `${databasePath}.writer.lock`
   let handle: FileHandle | null = null
 
@@ -51,6 +68,10 @@ export async function acquireSqliteWriterLock(databasePath: string): Promise<Sql
       break
     } catch (error: any) {
       if (error?.code !== 'EEXIST') throw error
+      if (!allowStaleRecovery) {
+        const existing = await readMetadata(lockPath)
+        throw new Error(`SQLite writer lock present and not recoverable (lock=${lockPath}, pid=${existing?.pid ?? 'unknown'})`)
+      }
       const existing = await readMetadata(lockPath)
       if (existing && isProcessAlive(existing.pid)) {
         throw new Error(`SQLite writer already active (pid=${existing.pid}, database=${databasePath})`)

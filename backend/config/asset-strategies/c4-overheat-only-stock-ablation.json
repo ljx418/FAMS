@@ -1,0 +1,164 @@
+{
+  "schemaVersion": "fams.asset-strategy-research-binding.v1",
+  "strategyId": "a_share_industry_leader_c4_shadow",
+  "displayName": "A股行业龙头个股（C4影子）",
+  "lifecycle": "forward_shadow",
+  "executionMode": "read_only",
+  "accountScope": "tonghuashun",
+  "assetClass": "a_share_equity",
+  "strategyFamily": "industry_leader_stock",
+  "researchBaselineId": "r15-band6",
+  "candidateId": "c4-overheat-only-stock-ablation",
+  "historicalValidation": "completed",
+  "forwardValidation": "pending",
+  "liveEligible": false,
+  "autoTradeEligible": false,
+  "manualOrderEligible": false,
+  "researchSource": {
+    "packagePath": "/mnt/c/workSpace/financial-asset-manager/.equity-agent-staging/research-orchestrator-2026-10-14/codex-stage-arc-1-final-aligned",
+    "sha256SumsSha256": "48b7a8210a30da539accc83c1665dcb4bb669b83479b0f4d2d8093fd6ad26e9d",
+    "stageId": "arc-1-final-aligned",
+    "runId": "20261017T034819Z-bf3d0bc9b96c",
+    "gateDecision": "PASS_RESEARCH_C4_FORWARD_SHADOW_ONLY",
+    "recommendation": "c4_forward_shadow_only",
+    "researchSnapshotAsOf": "2026-10-16",
+    "researchSnapshotId": "f359fa4726932c85df09b7980bc0cfa3ce2da848059adaa2f781319b072734c3",
+    "researchFreezeDate": "2026-10-16",
+    "configSha256": "2afdb715d90620ff9a1e66fdc9b21c3d0776114d279956b8652dfa88b2af50eb",
+    "engineHash": "4b3504175adad640233450f7f92b805ea90828b1462f71c1a16db5048f7c8f51",
+    "evidenceDatasetHash": "341edb5a417635158f3193fe4aff2e54371f193d6f014d12a9cedb39c498361e",
+    "sourceLockHash": "cee38aa63299308834b5f271a403d15267d3be328df5f6a3ee87801f3846dce5",
+    "replayLockHash": "693d92a9ccdf6acae226fa12d53fa0dfb2b925f01d6c7c314f8543b902cfe3ff",
+    "materializedConfig": {
+      "id": "c4-overheat-only-stock-ablation",
+      "name": "C4: -0.15 * max(0, close/MA20-1) stock overheat penalty",
+      "topGroups": 2,
+      "stocksPerGroup": 2,
+      "rebalanceDays": 1,
+      "exposure": {
+        "strong": 0.9,
+        "riskOn": 0.85,
+        "recovery": 0,
+        "riskOff": 0
+      },
+      "stopLoss": 0.09,
+      "trailingActivation": 0.18,
+      "trailingDrawdown": 0.12,
+      "maxPosition": 0.23,
+      "maxGroup": 0.46,
+      "portfolioBrake": 0.1,
+      "portfolioExit": 0.16,
+      "fundedAllocation": true,
+      "holdTrend": true,
+      "tradeBand": 0.06,
+      "fixedCalendar": true,
+      "defensiveRecovery": true,
+      "calendarAnchored": false,
+      "affordableSelection": true,
+      "confirmedRecovery": true,
+      "stable": true,
+      "stockOverheatPenalty": 0.15
+    }
+  },
+  "historicalMetrics": {
+    "window": "full",
+    "executionScenario": "base",
+    "fiveBp": {
+      "totalReturnPercent": 62.0494331,
+      "annualizedReturnPercent": 18.2689074535,
+      "maxDrawdownPercent": 14.1497575184,
+      "profitFactor": 1.7067972458,
+      "tradeCount": 332,
+      "totalFees": 5140.5669
+    },
+    "twentyBp": {
+      "totalReturnPercent": 47.0293738,
+      "annualizedReturnPercent": 14.337148974,
+      "maxDrawdownPercent": 15.1650035361,
+      "profitFactor": 1.3741412928,
+      "tradeCount": 315,
+      "totalFees": 14726.6262
+    },
+    "baselineFiveBp": {
+      "totalReturnPercent": 59.02764,
+      "annualizedReturnPercent": 17.4976286419,
+      "maxDrawdownPercent": 14.2767103921
+    }
+  },
+  "robustness": {
+    "rolling504": {
+      "count": 11,
+      "beatsBaselineCount": 8,
+      "medianReturnPercent": 59.7488366,
+      "worstReturnPercent": 43.651523,
+      "maximumDrawdownPercent": 14.4696427767
+    },
+    "rolling252": {
+      "count": 23,
+      "beatsBaselineCount": 10,
+      "medianReturnPercent": 21.9611138,
+      "worstReturnPercent": 4.9433124,
+      "maximumDrawdownPercent": 14.4177677264
+    },
+    "monthlyStart": {
+      "count": 31,
+      "beatsBaselineCount": 9,
+      "medianReturnPercent": 22.7113882,
+      "worstReturnPercent": -13.1976989,
+      "maximumDrawdownPercent": 14.6903718222
+    },
+    "leaveOneStock": {
+      "count": 54,
+      "medianDeltaVsDefaultPercent": -2.2152794500000006,
+      "worstDeltaVsDefaultPercent": -41.950880600000005,
+      "bestDeltaVsDefaultPercent": 13.731508399999996
+    },
+    "leaveOneGroup": {
+      "count": 13,
+      "medianDeltaVsDefaultPercent": -13.710880199999998,
+      "worstDeltaVsDefaultPercent": -31.7652806,
+      "bestDeltaVsDefaultPercent": 11.265686299999999
+    },
+    "conservative": {
+      "candidateId": "c4-overheat-only-stock-ablation",
+      "status": "completed",
+      "totalReturnPercent": 57.1977294,
+      "annualizedReturnPercent": 17.0259063584,
+      "maxDrawdownPercent": 14.6408039119,
+      "tradeCount": 321,
+      "deltaVsBaselinePercent": 5.7206066000000035
+    },
+    "vShape": {
+      "eventCount": 1,
+      "medianReboundDeltaVsBaselinePercent": 0,
+      "worstReboundDeltaVsBaselinePercent": 0
+    }
+  },
+  "rejectedCandidates": [
+    {
+      "candidateId": "b1-gradual-010",
+      "decision": "drop_after_robustness",
+      "reasons": [
+        "lost to baseline in 11/11 rolling-504 windows",
+        "conservative scenario delta -5.8972pp",
+        "the one observed V-shape event showed no recovery advantage"
+      ]
+    },
+    {
+      "candidateId": "b1c4-combined",
+      "decision": "drop_after_robustness",
+      "reasons": [
+        "lost to baseline in 11/11 rolling-504 windows",
+        "conservative scenario delta -1.4732pp",
+        "combining B1 with C4 diluted C4 without adding V-shape protection"
+      ]
+    }
+  ],
+  "limitations": [
+    "rolling252 只有 10/23 窗口跑赢基线，rolling126 与 rolling63 跑赢比例更低。",
+    "leave-one-stock 最差相对默认组合退化 -41.95pp，leave-one-group 最差退化 -31.77pp：结论对单一标的和单一行业高度敏感。",
+    "V-shape 反弹样本只有 1 个事件，统计意义不足。",
+    "历史窗口为 2026-10-16 冻结快照，之前瞻影子运行尚未开始，没有任何前瞻观测。",
+    "研究成本为 all-in 研究成本情景，不是券商账单精确复现。"
+  ]
+}

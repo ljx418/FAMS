@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict'
 import { unlink } from 'node:fs/promises'
-import { prisma } from '../src/db/prisma.js'
-import { screenshotCaptureService } from '../src/services/capture/screenshotCaptureService.js'
-import { investmentWorkflowService } from '../src/services/investment-workflow/investmentWorkflowService.js'
+import { prepareIsolatedDatabase, type IsolatedDatabase } from './helpers/isolated-test-db.js'
+
+// These modules are imported DYNAMICALLY, after the database URL has been pointed at a
+// throwaway file, so this acceptance run never opens prisma/dev.db for writing.
+let prisma: any
+let screenshotCaptureService: any
+let investmentWorkflowService: any
+let isolated: IsolatedDatabase
 
 const userId = `wf1-contract-${Date.now()}`
 let capturePath: string | null = null
@@ -13,6 +18,12 @@ function trace(step: string) {
 }
 
 async function main() {
+  isolated = await prepareIsolatedDatabase()
+  const prismaModule = await import('../src/db/prisma.js')
+  prisma = prismaModule.prisma
+  screenshotCaptureService = (await import('../src/services/capture/screenshotCaptureService.js')).screenshotCaptureService
+  investmentWorkflowService = (await import('../src/services/investment-workflow/investmentWorkflowService.js')).investmentWorkflowService
+  trace(`isolated-test-database:${isolated.dbFile}`)
   trace('load-real-account-baseline:start')
   const [currentPositions, fallbackAssets] = await Promise.all([
     prisma.position.findMany({
@@ -176,9 +187,17 @@ async function main() {
 main()
   .finally(async () => {
     trace('cleanup:start')
-    await prisma.user.delete({ where: { id: userId } }).catch(() => undefined)
+    if (prisma) {
+      await prisma.user.delete({ where: { id: userId } }).catch(() => undefined)
+      await prisma.$disconnect().catch(() => undefined)
+    }
     if (capturePath) await unlink(capturePath).catch(() => undefined)
-    await prisma.$disconnect()
+    // The production database must be byte-for-byte untouched by this acceptance run.
+    if (isolated) {
+      isolated.assertProductionDatabaseUnchanged()
+      console.error(`[wf-foundation] production database unchanged (${isolated.productionDatabasePath || 'not a sqlite file'})`)
+      isolated.cleanup()
+    }
     trace('cleanup:done')
   })
   .catch((error) => {

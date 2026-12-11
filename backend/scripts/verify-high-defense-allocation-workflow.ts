@@ -34,13 +34,16 @@ async function main() {
   ])
   const alipay = plan.accounts.find((account) => account.id === 'alipay')
   assert.ok(alipay)
-  assert.equal(plan.schemaVersion, 'fams.approved-allocation-plan.v3')
+  assert.equal(plan.schemaVersion, 'fams.alipay-allocation-plan.v4')
+  assert.equal(plan.calculationMode, 'economic_exposure_lookthrough')
+  assert.equal(plan.rebalanceDecisionBasis, 'effectiveExposure')
+  assert.equal(plan.dataQuality.status, 'ready', plan.dataQuality.blockers.join(','))
   assert.equal(plan.strategyContract.id, ALIPAY_ALLOCATION_STRATEGY.id)
   assert.equal(plan.strategyContract.status, 'active')
   assert.deepEqual(plan.strategyContract.weights, ALIPAY_ALLOCATION_STRATEGY.weights)
   assert.deepEqual(
     alipay.buckets.map((bucket) => [bucket.key, bucket.targetRatio]),
-    [['cash', 10], ['gold', 15], ['bond', 50], ['equity', 25]],
+    [['cash', 10], ['gold', 30], ['bond', 30], ['equity', 30]],
   )
   assert.equal(money(alipay.currentValue), money(Number(preflight.sourceSnapshot?.statedTotal)))
   assert.equal(money(alipay.buckets.reduce((sum, bucket) => sum + bucket.targetValue, 0)), money(alipay.currentValue))

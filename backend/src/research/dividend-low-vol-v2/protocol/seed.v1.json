@@ -1,0 +1,35 @@
+{
+  "schemaVersion": "dividend-low-vol-research-seed.v1",
+  "frozenAt": "2026-10-14T12:25:00Z",
+  "frozenBy": "claudecode-stage2-seed-freeze",
+  "rng": {
+    "algorithm": "mulberry32",
+    "seed": 20261014,
+    "note": "deterministic; used only for stochastic stress tests; not for signal generation"
+  },
+  "deterministicRunOrder": {
+    "caseId": "synthetic-fixture-only",
+    "windowOrder": [
+      "fixed-five-year",
+      "rolling-five-year-start-2018-01-01",
+      "rolling-five-year-start-2019-01-01",
+      "rolling-five-year-start-2020-01-01",
+      "rolling-five-year-start-2021-01-01",
+      "rolling-five-year-start-2022-01-01"
+    ],
+    "parameterOrder": [
+      { "coreRatio": 1.0, "buyThreshold": 0.05, "sellThreshold": 0.55 },
+      { "coreRatio": 0.9, "buyThreshold": 0.05, "sellThreshold": 0.55 },
+      { "coreRatio": 0.8, "buyThreshold": 0.05, "sellThreshold": 0.55 },
+      { "coreRatio": 0.7, "buyThreshold": 0.05, "sellThreshold": 0.55 },
+      { "coreRatio": 0.8, "buyThreshold": 0.0, "sellThreshold": 0.55 },
+      { "coreRatio": 0.8, "buyThreshold": 0.1, "sellThreshold": 0.55 },
+      { "coreRatio": 0.8, "buyThreshold": 0.05, "sellThreshold": 0.5 },
+      { "coreRatio": 0.8, "buyThreshold": 0.05, "sellThreshold": 0.65 }
+    ]
+  },
+  "forbiddenFields": [
+    "fabricatedReturns",
+    "fabricatedTradingHistory"
+  ]
+}

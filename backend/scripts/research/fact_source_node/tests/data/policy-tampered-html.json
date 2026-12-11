@@ -1,0 +1,521 @@
+{
+  "activeProviders": [
+    {
+      "adapter": "http_document",
+      "capabilities": [
+        "document"
+      ],
+      "claimedFamily": "unknown",
+      "credentialStatus": "not_required",
+      "enabled": true,
+      "evidenceKind": "http_body",
+      "id": "csrc_document",
+      "sourceGroup": "csrc_documents"
+    },
+    {
+      "adapter": "file_import",
+      "capabilities": [
+        "document"
+      ],
+      "claimedFamily": "unknown",
+      "credentialStatus": "not_required",
+      "enabled": true,
+      "evidenceKind": "captured_original",
+      "id": "sealed_document_import",
+      "sourceGroup": "controlled_import"
+    },
+    {
+      "adapter": "sealed_sdk_return",
+      "capabilities": [
+        "membership"
+      ],
+      "claimedFamily": "unknown",
+      "credentialStatus": "not_required",
+      "enabled": true,
+      "evidenceKind": "sdk_return",
+      "id": "sealed_membership_import",
+      "sourceGroup": "controlled_import"
+    },
+    {
+      "adapter": "json_table",
+      "capabilities": [
+        "membership",
+        "daily"
+      ],
+      "claimedFamily": "unknown",
+      "credentialStatus": "not_required",
+      "enabled": true,
+      "evidenceKind": "import",
+      "id": "json_table_import",
+      "sourceGroup": "controlled_import"
+    },
+    {
+      "adapter": "csv_table",
+      "capabilities": [
+        "membership",
+        "daily"
+      ],
+      "claimedFamily": "unknown",
+      "credentialStatus": "not_required",
+      "enabled": true,
+      "evidenceKind": "import",
+      "id": "csv_table_import",
+      "sourceGroup": "controlled_import"
+    }
+  ],
+  "adapterAliases": {
+    "registered_file_import": "file_import",
+    "registered_http_document": "http_document"
+  },
+  "allowCurrentSnapshotForEngineering": true,
+  "allowHistoricalPromotionWithoutVintageProof": false,
+  "allowPartial": true,
+  "allowPerformance": false,
+  "allowProduction": false,
+  "consumerResultContract": {
+    "mustNotRelabelPartialAsFormalSuccess": true,
+    "mustReturn": [
+      "factId",
+      "requestId",
+      "requestedUse",
+      "requestSatisfied",
+      "status",
+      "fields",
+      "missing",
+      "conflicts",
+      "evidenceRefs",
+      "policyHash",
+      "provenance",
+      "allowedUses"
+    ],
+    "requestNotSatisfiedMayOfferEngineeringBundle": true,
+    "requestedUseIsImmutableWithinRequest": true
+  },
+  "designProvidersDormant": true,
+  "disabledLiveAdapters": [
+    "arbitrary_sdk",
+    "browser",
+    "akshare_live",
+    "baostock_live",
+    "xlsx_without_validated_parser"
+  ],
+  "exampleKnownRealLocator": {
+    "completeBodyKnown": false,
+    "doNotClaimNew64MiBCapIsEnoughUntilMeasured": true,
+    "newOutcome": "NOT_FETCHED_UNDER_NEW_PROFILE",
+    "oldOutcome": "FAILED_OVER_8MiB_PREFIX_ONLY",
+    "purpose": "future complete-document probe under new frozen profile only",
+    "url": "https://www.gov.cn/gongbao/2025/issue_11946/material/gwygb202509.pdf"
+  },
+  "executionEnabled": false,
+  "firstGateBuiltinAdapters": [
+    "http_document",
+    "file_import",
+    "json_table",
+    "csv_table",
+    "sealed_sdk_return",
+    "scripted_transport_for_tests_only"
+  ],
+  "limits": {
+    "allPersistentAcrossStageMaxBytes": 4294967296,
+    "cooldownDoesNotRefundBudgets": true,
+    "cpuCores": 1,
+    "discoveryQueriesAcrossStageMax": 24,
+    "engineeringAcrossStageMaxBytes": 75497472,
+    "episodeWallSeconds": 5400,
+    "httpAttemptsAcrossStageMax": 80,
+    "memoryBytes": 2147483648,
+    "normalJobSeconds": 600,
+    "perFileBytes": {
+      "explicit_bulk": 268435456,
+      "html": 8388608,
+      "pdf": 67108864
+    },
+    "rawAcrossStageMaxBytes": 3221225472,
+    "sdkMethodCallsAcrossStageMax": 12,
+    "stageEpisodesMax": 2,
+    "swapBytes": 0
+  },
+  "network": {
+    "activeHeavyJobsMax": 1,
+    "allowPrivateAddresses": false,
+    "defaultHttpTimeoutSeconds": 45,
+    "everyRedirectConsumesHttpBudget": true,
+    "httpSchemes": [
+      "https"
+    ],
+    "inheritBusinessCredentials": false,
+    "paidEnabled": false,
+    "perHostConcurrency": 1,
+    "ports": [
+      443
+    ],
+    "redirectMustStayInRegisteredSourcePolicy": true,
+    "redirectsMax": 3,
+    "registrationWithinExistingResearchScope": "Codex may validate and register ordinary free provider/host changes with proof and versioned policy, without per-URL human approval; fees/credentials/production or changed research objective remain separate.",
+    "sdkWireCounters": "require_observation_or_mark_unknown_separate_from_sdk_method_budget",
+    "sourceGroups": {
+      "controlled_import": {
+        "networkAllowed": false,
+        "plainFilesOnly": true,
+        "root": "/work/import"
+      },
+      "csrc_documents": {
+        "hosts": [
+          "www.csrc.gov.cn"
+        ],
+        "includeSubdomainsAutomatically": false,
+        "methods": [
+          "GET"
+        ],
+        "pathPrefixes": [
+          "/csrc/c101954/c7520291/",
+          "/csrc/c100103/"
+        ],
+        "ports": [
+          443
+        ]
+      },
+      "disclosures": {
+        "hosts": [
+          "www.cninfo.com.cn",
+          "static.cninfo.com.cn",
+          "www.sse.com.cn",
+          "static.sse.com.cn",
+          "www.szse.cn",
+          "disc.static.szse.cn"
+        ],
+        "includeSubdomainsAutomatically": false,
+        "pathPolicy": "public_disclosure_document_urls_on_named_hosts",
+        "publisherAuthorityMustBeVerifiedPerFact": true
+      },
+      "government_documents": {
+        "hosts": [
+          "www.gov.cn",
+          "www.npc.gov.cn",
+          "www.ndrc.gov.cn",
+          "www.miit.gov.cn",
+          "www.stats.gov.cn"
+        ],
+        "includeSubdomainsAutomatically": false,
+        "pathPolicy": "public_document_urls_on_named_hosts",
+        "publisherAuthorityMustBeVerifiedPerFact": true
+      },
+      "industry_current_publisher": {
+        "doNotBlockUnrelatedProviders": true,
+        "hosts": [],
+        "status": "UNVERIFIED_DISCOVER_AND_REGISTER_ACTUAL_CUSTODIAN_NOT_SAC_ASSUMPTION"
+      }
+    },
+    "toolWireCounters": "unknown_if_not_exposed_do_not_fabricate",
+    "verifyTls": true
+  },
+  "nodeBindings": {
+    "cacheTtlSeconds": 3600,
+    "importRoot": "/work/import",
+    "providers": {
+      "csrc_document": {
+        "note": "live only; no local original is bound in the first gate and no Root execution ticket exists",
+        "roles": {}
+      },
+      "csv_table_import": {
+        "roles": {
+          "daily_csv_fixture": {
+            "admission": "nativeSnapshot",
+            "basis": "unadjusted_close",
+            "bytes": 303,
+            "calendar": "FIXTURE",
+            "capability": "daily",
+            "columnTypes": {
+              "close": "decimal",
+              "date": "date",
+              "entity": "string",
+              "label": "string",
+              "price_basis": "string",
+              "unit": "string"
+            },
+            "fixture": true,
+            "mediaType": "text/csv",
+            "path": "daily_prices_fixture.csv",
+            "scopes": [
+              "synthetic_daily_fixture_scope"
+            ],
+            "sha256": "05bee892f2940cb128eb00eb930dd79cde62ed5ed30da427690ec84bd43ee00e",
+            "units": "price_points"
+          }
+        }
+      },
+      "json_table_import": {
+        "roles": {
+          "daily_json_fixture": {
+            "admission": "nativeSnapshot",
+            "basis": "unadjusted_close",
+            "bytes": 1152,
+            "calendar": "FIXTURE",
+            "capability": "daily",
+            "columnTypes": {
+              "close": "decimal",
+              "date": "date",
+              "entity": "string",
+              "label": "string",
+              "price_basis": "string",
+              "unit": "string"
+            },
+            "fixture": true,
+            "mediaType": "application/json",
+            "path": "daily_prices_fixture.json",
+            "scopes": [
+              "synthetic_daily_fixture_scope"
+            ],
+            "sha256": "b617cebc37685e268ffe60b5a0e8b9e9577553b53c7ac4b79225e26c5bccacbe",
+            "units": "price_points"
+          }
+        }
+      },
+      "sealed_document_import": {
+        "roles": {
+          "failed_prefix_negative": {
+            "admission": "pinnedRaw",
+            "basis": "standard_document_identity_only",
+            "bytes": 8388608,
+            "capability": "document",
+            "mediaType": "application/pdf",
+            "negativeControlOnly": true,
+            "note": "an 8388608 byte failed prefix; it may never serve as a complete original and it is never selected as a route",
+            "path": "failed_prefix_negative.raw",
+            "scopes": [
+              "standard_document_identity_only"
+            ],
+            "sha256": "05b8cca3bbbaa8aa53a68454414497b904a8ea47103bac5d9c542ce3366968c6"
+          },
+          "real_document_html": {
+            "admission": "pinnedRaw",
+            "basis": "standard_document_identity_only",
+            "bytes": 15894,
+            "capability": "document",
+            "mediaType": "text/html",
+            "path": "real_document_html.raw",
+            "scopes": [
+              "standard_document_identity_only"
+            ],
+            "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+          },
+          "real_document_pdf": {
+            "admission": "pinnedRaw",
+            "basis": "standard_document_identity_only",
+            "bytes": 542751,
+            "capability": "document",
+            "mediaType": "application/pdf",
+            "path": "real_document_pdf.raw",
+            "scopes": [
+              "standard_document_identity_only"
+            ],
+            "sha256": "407e8f6f7cee18a68783da6ff1b06bf723149f889a25f7a86232ac0ab27ea507"
+          }
+        }
+      },
+      "sealed_membership_import": {
+        "roles": {
+          "observed_industry_row": {
+            "admission": "pinnedRaw",
+            "basis": "provider_observed_industry_frame",
+            "bytes": 293,
+            "calendar": "provider_frame_argument_echo",
+            "capability": "membership",
+            "columnTypes": {
+              "code": "string",
+              "code_name": "string",
+              "industry": "string",
+              "industryClassification": "string",
+              "updateDate": "date"
+            },
+            "frameId": "PF_INDUSTRY_2026",
+            "mediaType": "application/octet-stream",
+            "path": "observed_industry_row.raw",
+            "scopes": [
+              "provider_observed_industry_row_scope"
+            ],
+            "sha256": "df3fc0770dea27e0ace61514b2d3d214b64bca05d1b2be21024a275400bc9789",
+            "units": "classification_label"
+          },
+          "observed_membership_table": {
+            "admission": "pinnedRaw",
+            "basis": "provider_observed_listing_frame",
+            "bytes": 264509,
+            "calendar": "provider_frame_argument_echo",
+            "capability": "membership",
+            "columnTypes": {
+              "code": "string",
+              "code_name": "string",
+              "tradeStatus": "string"
+            },
+            "frameId": "PF_UNIVERSE_2026",
+            "mediaType": "application/octet-stream",
+            "path": "observed_membership_table.raw",
+            "scopes": [
+              "provider_observed_listing_scope"
+            ],
+            "sha256": "f5aabfbafb70cff1e7c2978a05e31f5c427d0f8f033923d78005468a2b3ac271",
+            "units": "count_of_listed_codes"
+          }
+        }
+      }
+    },
+    "rootExpectationPath": null,
+    "rootTicketPath": null,
+    "runtimeRoot": "/work/import/runtime"
+  },
+  "nodeBindingsNote": "nodeBindings binds the registered providers to the pinned originals and to the fixed controlled import root; removing this block and nodeBindingsNote reproduces the effective source policy 1377 byte for byte",
+  "parsers": {
+    "default": [
+      "accepted_html",
+      "accepted_pypdf",
+      "json",
+      "csv"
+    ],
+    "ocrFinancialValuesRequireValidation": true,
+    "optionalNotInstalled": [
+      "docling",
+      "xlsx_reader"
+    ]
+  },
+  "permissionPrecedence": "contract intersect activeProfile intersect RootTicket intersect jobPlan; deny wins",
+  "providers": [
+    {
+      "adapter": "registered_http_document",
+      "authority": "verify_per_fact_not_domain_brand",
+      "enabledWhenAdapterAccepted": true,
+      "id": "official_archive_http",
+      "routes": [
+        "original_fulltext",
+        "formal_archive_pdf"
+      ],
+      "status": "PENDING_CAPABILITY_SAMPLE",
+      "upstreamFamily": "actual_issuing_authority_unverified_until_discovery"
+    },
+    {
+      "adapter": "registered_http_document",
+      "authority": "official_reprint_only_when_attribution_and_body_verified",
+      "enabledWhenAdapterAccepted": true,
+      "id": "official_reprint_http",
+      "status": "PENDING_CAPABILITY_SAMPLE",
+      "upstreamFamily": "record_original_custodian_same_text_is_not_independence"
+    },
+    {
+      "adapter": "registered_file_import",
+      "allowedInputRoot": "/work/import",
+      "allowedTypes": [
+        "pdf",
+        "html",
+        "csv",
+        "json",
+        "xlsx"
+      ],
+      "authority": "unknown_unless_original_custody_is_verified",
+      "denyBusinessOrDbPaths": true,
+      "enabledWhenAdapterAccepted": true,
+      "id": "local_import",
+      "upstreamFamily": "must_be_claimed_and_verified_or_unknown"
+    }
+  ],
+  "providersAreExecutable": false,
+  "purpose": "Reusable multi-source acquisition and use qualification, not a business database or economic permission",
+  "qualification": {
+    "currentMembershipIsNotHistorical": true,
+    "dimensions": [
+      "authority",
+      "vintage_proof",
+      "coverage",
+      "freshness",
+      "field_validity",
+      "independent_families",
+      "conflicts",
+      "license"
+    ],
+    "downgradeInvalidatesOnlyAffectedConsumers": true,
+    "fullPeerRequirementForFormalRanking": true,
+    "historyExposureAndEconomicBudgetSeparate": true,
+    "profiles": [
+      "discovery_only",
+      "engineering_scoped",
+      "current_verified",
+      "historical_pit"
+    ],
+    "promotionRequiresEvidenceAndRuleVersion": true,
+    "sdkDecodedOutputIsNotAutomaticallyRawHttp": true,
+    "unknownIsNotZero": true
+  },
+  "requestedUse": "engineering_scoped",
+  "requiredFields": [
+    "subject",
+    "period",
+    "source_refs"
+  ],
+  "resourceAuthorization": {
+    "liveStillDisabled": true,
+    "maxAdditionalJobs": 8,
+    "path": "1376_FACT_SOURCE_NODE_RESOURCE_AUTHORIZATION.json",
+    "sha256": "326c48802134a25447344ec14ee275fd37d81138bbf25f96d54e0b75cd79dedf"
+  },
+  "routing": {
+    "circuitBreaker": {
+      "cooldownSeconds": 1800,
+      "failuresToOpen": 2,
+      "halfOpenRequiresRemainingBudget": true
+    },
+    "doNotBlindRetry": [
+      "captcha",
+      "auth_required",
+      "payment_required",
+      "explicit_access_denied"
+    ],
+    "maxAttemptsPerRoute": 2,
+    "maxRoutesPerFact": 4,
+    "onMissing": "RETURN_LOCAL_PARTIAL_NOT_GLOBAL_SUCCESS_OR_GLOBAL_PIPELINE_HALT",
+    "onSemanticConflict": "QUARANTINE_AFFECTED_FIELDS_NO_AVERAGING",
+    "preferVerifiedCompleteCache": true,
+    "respectRetryAfter": true,
+    "retryStatuses": [
+      429,
+      500,
+      502,
+      503,
+      504
+    ]
+  },
+  "schema": "fams.fact-source-node.policy.v1",
+  "sdkRule": "First gate tests method counting/evidence sdk_return with injected sealed/scripted adapters; live SDK0, no installed library or live coverage claim.",
+  "stageFirstGate": {
+    "allowedHttpHosts": [
+      "www.csrc.gov.cn"
+    ],
+    "allowedHttpPathPrefixes": [
+      "/csrc/c101954/c7520291/",
+      "/csrc/c100103/"
+    ],
+    "claudeLiveNetwork": false,
+    "doNotSpendSecondGateRemainderAutomatically": true,
+    "headers": "no credentials, identity encoding, public TLS",
+    "liveAcceptanceGate": "fixed source/config hashes, body/SSRF/redirect/counter/isolation/cleanup controls pass; consumed stage receipt before first request",
+    "liveOwner": "Codex_only_after_transport_boundary_acceptance",
+    "maxDiscoveryAcrossFirstGate": 0,
+    "maxHttpAcrossFirstGate": 8,
+    "maxSdkAcrossFirstGate": 0,
+    "method": "GET",
+    "newMarketAndFinancialAcquisition": false,
+    "purpose": "limited public original-document real wiring only, not issuer/membership/history acquisition",
+    "rootLiveProfileEnabled": false,
+    "rootMayChooseUrlWithinPolicyWithoutPerUrlHumanApproval": true
+  },
+  "stageId": "FACT_SOURCE_NODE_STAGE2_3",
+  "status": "FROZEN_ENGINEERING_ONLY_LIVE_TICKET_REQUIRED",
+  "store": {
+    "attempts": "jsonl_append_only",
+    "businessPrismaAllowed": false,
+    "optionalIndex": "private_sqlite_only",
+    "raw": "content_addressed_append_only",
+    "root": "/work/fact-source-node",
+    "unverifiedCleanupRemainsUnsettled": true
+  },
+  "version": "node-first-gate-1.2-resource-only"
+}

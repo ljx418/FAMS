@@ -9,6 +9,8 @@ export type AlipayAllocationAsset = {
   proportion: number
   pnl: number
   pnlPercent: number
+  reportDate?: string | null
+  rawFundCashPct?: number | null
 }
 
 export type AlipayAllocationSlice = {
@@ -23,12 +25,15 @@ export type AlipayAllocationSlice = {
   deviationPctPoint: number
   triggered: boolean
   triggerReason: string
+  lowerPct?: number
+  upperPct?: number
   assets: AlipayAllocationAsset[]
 }
 
 type AlipayAllocationDonutProps = {
   slices: AlipayAllocationSlice[]
   totalValue: number
+  modeLabel?: string
   onAssetClick?: (symbol: string, name: string) => void
 }
 
@@ -46,6 +51,7 @@ const formatSignedPercentPoint = (value: number) => `${value > 0 ? '+' : ''}${va
 export default function AlipayAllocationDonut({
   slices,
   totalValue,
+  modeLabel,
   onAssetClick,
 }: AlipayAllocationDonutProps) {
   const chartContainerRef = useRef<HTMLDivElement>(null)
@@ -186,7 +192,7 @@ export default function AlipayAllocationDonut({
     >
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="text-base font-bold text-slate-950">支付宝资产配置</h3>
+          <h3 className="text-base font-bold text-slate-950">支付宝资产配置{modeLabel ? ` · ${modeLabel}` : ''}</h3>
           <p className="mt-1 text-sm text-slate-600">悬停或获焦查看内部结构；手机点击可锁定详情。</p>
         </div>
         <div className="flex items-center gap-4 text-xs font-semibold text-slate-700" aria-label="图表图例">
@@ -248,6 +254,9 @@ export default function AlipayAllocationDonut({
                   <dt className="text-xs text-slate-500">当前</dt>
                   <dd className="mt-0.5 font-bold text-slate-950">{formatPercent(activeSlice.currentRatio)}</dd>
                   <dd className="text-xs text-slate-600">{formatCurrency(activeSlice.currentValue)}</dd>
+                  {activeSlice.lowerPct !== undefined && activeSlice.upperPct !== undefined && (
+                    <dd className="mt-1 text-[11px] text-slate-500">区间 {formatPercent(activeSlice.lowerPct)}～{formatPercent(activeSlice.upperPct)}</dd>
+                  )}
                 </div>
                 <div className="rounded-lg border border-dashed border-slate-400 bg-white p-2">
                   <dt className="text-xs text-slate-500">批准目标</dt>
@@ -288,6 +297,7 @@ export default function AlipayAllocationDonut({
                           <span className={`mt-0.5 block text-[11px] ${asset.pnl >= 0 ? 'text-red-700' : 'text-emerald-700'}`}>
                             持有盈亏 {asset.pnl >= 0 ? '+' : ''}{formatCurrency(asset.pnl)} ({asset.pnlPercent >= 0 ? '+' : ''}{asset.pnlPercent.toFixed(2)}%)
                           </span>
+                          {asset.reportDate && <span className="mt-0.5 block text-[10px] text-slate-500">配置报告 {asset.reportDate}</span>}
                         </span>
                       </button>
                     ))}

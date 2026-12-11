@@ -1,0 +1,20 @@
+#!/usr/bin/env node
+import { writeFileSync } from 'node:fs';
+import { enhanceCashflowRow, linkDividendReportPeriod, normalizeDividendLineage, Stage7a1Error } from '../../../src/research/dividend-low-vol-stock-v3/data/stage7a1-input-enhancement.js';
+const out=process.argv[process.argv.indexOf('--output')+1]; const cases:Array<{id:string;ok:boolean}>=[];const check=(id:string,fn:()=>boolean)=>{let ok=false;try{ok=fn();}catch{ok=false;}cases.push({id,ok});};
+const cash=(rawValue:string,availableAt='2024-03-01')=>({symbol:'600036',reportPeriod:'2023-12-31',availableAt,values:{CFOToNP:{rawValue,value:null,canonicalUnit:'unknown',transformId:'identity',usable:false}}});
+check('U01-ratio-identity',()=>enhanceCashflowRow(cash('-2.309735')).value===-2.309735);
+check('U02-no-percent-rescale',()=>enhanceCashflowRow(cash('0.8')).value===0.8);
+check('U03-empty-stays-null',()=>enhanceCashflowRow(cash('')).value===null&&!enhanceCashflowRow(cash('')).usable);
+check('U04-nonfinite-invalid',()=>enhanceCashflowRow(cash('NaN')).value===null);
+check('U05-future-rejected',()=>{try{enhanceCashflowRow(cash('1','2024-10-01'));return false;}catch(e){return e instanceof Stage7a1Error&&e.code==='STAGE7A1_FUTURE_AVAILABLE_AT';}});
+const source=normalizeDividendLineage({SECURITY_CODE:'600036',REPORT_DATE:'2023-12-31 00:00:00',NOTICE_DATE:'2024-07-04 00:00:00',PLAN_NOTICE_DATE:'2024-03-26 00:00:00',EQUITY_RECORD_DATE:'2024-07-10 00:00:00',EX_DIVIDEND_DATE:'2024-07-11 00:00:00',PRETAX_BONUS_RMB:19.72,BONUS_RATIO:0,IT_RATIO:0});
+check('U06-report-period-source',()=>source.reportPeriod==='2023-12-31');
+check('U07-per-ten-conversion',()=>source.cashDividendPerShare===1.972);
+check('U08-available-at-plan-notice',()=>source.availableAt==='2024-03-26');
+const action={eventKey:'a',symbol:'600036',announcementDate:'2024-03-26',recordDate:'2024-07-10',exDate:'2024-07-11',cashDividendPerShare:1.972,stockDividendPerShare:0,reserveToStockPerShare:0,conflict:false};
+check('U09-exact-link',()=>linkDividendReportPeriod(action,[source]).reportPeriod==='2023-12-31');
+check('U10-unmatched-not-guessed',()=>linkDividendReportPeriod({...action,cashDividendPerShare:9},[source]).status==='unmatched');
+check('U11-conflict-refused',()=>linkDividendReportPeriod({...action,conflict:true},[source]).status==='parent_conflict');
+check('U12-future-notice-rejected',()=>{try{normalizeDividendLineage({...source,SECURITY_CODE:'600036',REPORT_DATE:'2023-12-31',NOTICE_DATE:'2024-10-01'} as never);return false;}catch(e){return e instanceof Stage7a1Error&&e.code==='STAGE7A1_DIVIDEND_FUTURE_ROW';}});
+const result={schemaVersion:'dlv3.stage7a1.unit.v1',passed:cases.filter(x=>x.ok).length,failed:cases.filter(x=>!x.ok).length,cases};if(out)writeFileSync(out,JSON.stringify(result,null,2)+'\n');console.log(JSON.stringify(result));if(result.failed)process.exitCode=1;

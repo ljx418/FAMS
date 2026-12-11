@@ -1,0 +1,664 @@
+/**
+ * LEADER-RESULTS-UI-20261115 — the styles of the sealed results page.
+ *
+ * The page reuses the existing FAMS light theme of `src/index.css`: the same background, the
+ * same border colour, the same radius, the same typography scale and the same local fonts.
+ * No new theme, no gradient, no decorative animation and no remote font is introduced.
+ *
+ * Layout rules that this file enforces:
+ *   - every grid child declares `min-width: 0`, so no block can push the page sideways;
+ *   - every wide table lives inside its own horizontally scrollable container with a visible
+ *     label, so the page itself never scrolls horizontally at 390 / 768 / 1440;
+ *   - the control row wraps at narrow widths, and the curve column stacks above the day
+ *     summary below 1024px.
+ */
+
+.rr-page {
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 24px 24px 48px;
+  min-width: 0;
+}
+
+.rr-page * {
+  box-sizing: border-box;
+}
+
+/* ---------------------------------------------------------------- header */
+
+.rr-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+  min-width: 0;
+}
+
+.rr-title {
+  margin: 0;
+  font-size: 28px;
+  line-height: 1.3;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.rr-subtitle {
+  margin: 4px 0 0;
+  font-size: 14px;
+  color: var(--text-secondary);
+  max-width: 76ch;
+}
+
+.rr-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* ------------------------------------------------------- qualification */
+
+.rr-banner {
+  border: 1px solid var(--border-color);
+  border-left: 4px solid var(--primary-color);
+  border-radius: 8px;
+  background: var(--bg-card);
+  padding: 12px 16px;
+  margin-bottom: 16px;
+  min-width: 0;
+}
+
+.rr-banner-engineering {
+  border-left-color: var(--warning-color);
+  background: #fffbeb;
+}
+
+.rr-banner-blocked {
+  border-left-color: var(--danger-color);
+  background: #fef2f2;
+}
+
+.rr-banner-label {
+  font-size: 12px;
+  color: var(--text-muted);
+  display: block;
+  margin-bottom: 2px;
+}
+
+.rr-banner-text {
+  font-size: 14px;
+  color: var(--text-primary);
+  margin: 0;
+}
+
+.rr-banner-list {
+  margin: 6px 0 0;
+  padding-left: 20px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+/* ------------------------------------------------------------ controls */
+
+.rr-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  align-items: flex-end;
+  padding: 16px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  margin-bottom: 16px;
+  min-width: 0;
+}
+
+.rr-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.rr-field-label {
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.rr-field-note {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.rr-field .ant-select {
+  min-width: 0;
+  width: 100%;
+}
+
+.rr-field .ant-select-selector {
+  min-width: 0;
+}
+
+/* ---------------------------------------------------------------- meta */
+
+.rr-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 1px;
+  background: var(--border-light);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  overflow: hidden;
+  margin-bottom: 16px;
+}
+
+.rr-meta-item {
+  background: var(--bg-card);
+  padding: 10px 12px;
+  min-width: 0;
+}
+
+.rr-meta-key {
+  font-size: 12px;
+  color: var(--text-muted);
+  display: block;
+}
+
+.rr-meta-value {
+  font-size: 14px;
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+/* -------------------------------------------------------------- panels */
+
+.rr-panel {
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 16px;
+  margin-bottom: 16px;
+  min-width: 0;
+}
+
+.rr-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+  min-width: 0;
+}
+
+.rr-panel-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.rr-panel-title-sm {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.rr-panel-note {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.rr-section {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-light);
+  min-width: 0;
+}
+
+.rr-section:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
+}
+
+.rr-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.rr-layout > * {
+  min-width: 0;
+}
+
+/* -------------------------------------------------------------- curves */
+
+.rr-chart {
+  width: 100%;
+  height: 320px;
+  min-width: 0;
+}
+
+.rr-chart-note {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin: 8px 0 0;
+}
+
+.rr-datebar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 12px;
+  margin-top: 12px;
+  min-width: 0;
+}
+
+.rr-datebar .ant-select {
+  min-width: 180px;
+  max-width: 100%;
+}
+
+.rr-datebar-current {
+  font-size: 13px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* -------------------------------------------------------------- tables */
+
+.rr-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--border-light);
+  border-radius: 8px;
+  min-width: 0;
+}
+
+.rr-table-wrap .ant-table {
+  min-width: 100%;
+}
+
+.rr-table-wrap th {
+  white-space: nowrap;
+}
+
+.rr-table-wrap table {
+  font-variant-numeric: tabular-nums;
+}
+
+.rr-table-caption {
+  font-size: 12px;
+  color: var(--text-muted);
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border-light);
+  background: var(--bg-hover);
+}
+
+.rr-paging {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.rr-paging-spacer {
+  flex: 1 1 auto;
+}
+
+.rr-nowrap {
+  white-space: nowrap;
+}
+
+.rr-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+
+.rr-empty {
+  padding: 16px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  background: var(--bg-hover);
+  border: 1px dashed var(--border-color);
+  border-radius: 8px;
+}
+
+.rr-unknown {
+  color: var(--warning-color);
+}
+
+.rr-known-zero {
+  color: var(--text-primary);
+}
+
+/* -------------------------------------------------------------- metrics */
+
+.rr-metric-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 1px;
+  background: var(--border-light);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.rr-metric {
+  background: var(--bg-card);
+  padding: 10px 12px;
+  min-width: 0;
+}
+
+.rr-metric-label {
+  font-size: 12px;
+  color: var(--text-muted);
+  display: block;
+}
+
+.rr-metric-value {
+  font-size: 16px;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  word-break: break-word;
+}
+
+.rr-metric-note {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin: 4px 0 0;
+}
+
+.rr-metric-status {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+/* ----------------------------------------------------------- risk grid */
+
+.rr-risk-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.rr-risk-cell {
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 8px 10px;
+  min-width: 0;
+  background: var(--bg-card);
+}
+
+.rr-risk-cell-fail {
+  border-color: #fecaca;
+  background: #fef2f2;
+}
+
+.rr-risk-cell-head {
+  font-size: 12px;
+  color: var(--text-muted);
+  display: block;
+}
+
+.rr-risk-cell-value {
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.rr-risk-cell-reason {
+  font-size: 12px;
+  color: var(--text-secondary);
+  word-break: break-word;
+}
+
+/* -------------------------------------------------------------- chains */
+
+.rr-chain {
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  background: var(--bg-card);
+  min-width: 0;
+}
+
+.rr-chain-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: baseline;
+  font-size: 13px;
+  min-width: 0;
+}
+
+.rr-chain-body {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.rr-kv {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 4px 0 0;
+}
+
+.rr-kv-item {
+  font-size: 12px;
+  color: var(--text-secondary);
+  min-width: 0;
+  word-break: break-word;
+}
+
+.rr-kv-key {
+  color: var(--text-muted);
+  margin-right: 4px;
+}
+
+/* ------------------------------------------------------------ evidence */
+
+.rr-evidence-detail {
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 12px;
+  background: var(--bg-hover);
+  margin-top: 12px;
+  min-width: 0;
+}
+
+.rr-evidence-detail dl {
+  margin: 0;
+  display: grid;
+  grid-template-columns: minmax(120px, max-content) minmax(0, 1fr);
+  gap: 4px 12px;
+}
+
+.rr-evidence-detail dt {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.rr-evidence-detail dd {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-primary);
+  word-break: break-all;
+}
+
+/* --------------------------------------------------------------- lists */
+
+.rr-list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.rr-list li {
+  margin-bottom: 4px;
+}
+
+.rr-gap {
+  border: 1px solid var(--border-color);
+  border-left: 3px solid var(--warning-color);
+  border-radius: 8px;
+  padding: 8px 12px;
+  margin-bottom: 8px;
+  background: var(--bg-card);
+  min-width: 0;
+}
+
+.rr-gap-blocked {
+  border-left-color: var(--danger-color);
+}
+
+.rr-gap-not-applicable {
+  border-left-color: var(--border-color);
+}
+
+.rr-gap-head {
+  font-size: 13px;
+  color: var(--text-primary);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.rr-gap-message {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin: 4px 0 0;
+  word-break: break-word;
+}
+
+/* --------------------------------------------------------------- tags */
+
+.rr-tag {
+  display: inline-block;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  padding: 0 6px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-secondary);
+  background: var(--bg-hover);
+  margin-right: 6px;
+  white-space: nowrap;
+}
+
+.rr-tag-warn {
+  border-color: #fde68a;
+  background: #fffbeb;
+  color: var(--warning-color);
+}
+
+.rr-tag-block {
+  border-color: #fecaca;
+  background: #fef2f2;
+  color: var(--danger-color);
+}
+
+.rr-tag-pass {
+  border-color: #a7f3d0;
+  background: #ecfdf5;
+  color: var(--success-color);
+}
+
+/* -------------------------------------------------------------- links */
+
+.rr-link {
+  color: var(--primary-color);
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.rr-link:focus-visible,
+.rr-action:focus-visible,
+.rr-datebar select:focus-visible {
+  outline: 2px solid var(--primary-color);
+  outline-offset: 2px;
+}
+
+.rr-action {
+  font: inherit;
+  font-size: 13px;
+  color: var(--primary-color);
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+
+.rr-action:disabled {
+  color: var(--text-muted);
+  cursor: not-allowed;
+  background: var(--bg-hover);
+}
+
+/* --------------------------------------------------------- responsive */
+
+@media (max-width: 1023px) {
+  .rr-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 767px) {
+  .rr-page {
+    padding: 12px 12px 32px;
+  }
+
+  .rr-title {
+    font-size: 20px;
+  }
+
+  .rr-panel {
+    padding: 12px;
+  }
+
+  .rr-field {
+    flex: 1 1 100%;
+  }
+
+  .rr-risk-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .rr-evidence-detail dl {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .rr-evidence-detail dd {
+    margin-bottom: 6px;
+  }
+
+  .rr-chart {
+    height: 260px;
+  }
+}
+
+@media (max-width: 419px) {
+  .rr-risk-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

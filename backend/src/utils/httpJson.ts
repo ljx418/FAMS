@@ -1,6 +1,13 @@
 import axios, { AxiosRequestConfig } from 'axios'
 import { execFile } from 'node:child_process'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { URLSearchParams } from 'node:url'
+
+const httpAbortContext = new AsyncLocalStorage<AbortSignal>()
+
+export function withHttpAbortSignal<T>(signal: AbortSignal, work: () => Promise<T>): Promise<T> {
+  return httpAbortContext.run(signal, work)
+}
 
 export function compactHttpError(error: unknown) {
   const anyError = error as any
@@ -25,12 +32,16 @@ function buildUrl(url: string, params?: Record<string, unknown>) {
 }
 
 async function curlText(method: 'GET' | 'POST', url: string, options: AxiosRequestConfig = {}): Promise<string> {
+  const signal = (options.signal || httpAbortContext.getStore()) as AbortSignal | undefined
   const timeoutSeconds = Math.max(1, Math.ceil((options.timeout || 10000) / 1000))
   // Some public market-data nodes leave a proxy socket half-open unless curl
   // has a bounded connection phase.  --max-time alone retries the same stuck
   // state and made an otherwise available alternate node look unavailable.
   const connectTimeoutSeconds = Math.max(1, Math.min(5, timeoutSeconds))
-  const args = ['-sS', '-L', '--connect-timeout', String(connectTimeoutSeconds), '--max-time', String(timeoutSeconds), '-X', method]
+  // Long market-history responses are occasionally reset by the local proxy's
+  // HTTP/2 stream while the same endpoint is stable over HTTP/1.1.  Pinning the
+  // curl fallback avoids partial JSON/CSV without changing provider semantics.
+  const args = ['-sS', '-L', '--http1.1', '--connect-timeout', String(connectTimeoutSeconds), '--max-time', String(timeoutSeconds), '-X', method]
   const headers = options.headers as Record<string, string> | undefined
 
   for (const [key, value] of Object.entries(headers || {})) {
@@ -47,9 +58,11 @@ async function curlText(method: 'GET' | 'POST', url: string, options: AxiosReque
 
   let lastError: unknown
   for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (signal?.aborted) throw new Error('HTTP request aborted')
     try {
       return await new Promise<string>((resolve, reject) => {
-        execFile('curl', args, { maxBuffer: 10 * 1024 * 1024 }, (error, stdout, stderr) => {
+        const child = execFile('curl', args, { maxBuffer: 10 * 1024 * 1024 }, (error, stdout, stderr) => {
+          signal?.removeEventListener('abort', abort)
           if (error) {
             reject(new Error(stderr.trim() || error.message))
             return
@@ -57,9 +70,15 @@ async function curlText(method: 'GET' | 'POST', url: string, options: AxiosReque
 
           resolve(stdout)
         })
+        const abort = () => {
+          child.kill('SIGKILL')
+          reject(new Error('HTTP request aborted'))
+        }
+        signal?.addEventListener('abort', abort, { once: true })
       })
     } catch (error) {
       lastError = error
+      if (signal?.aborted) throw error
       await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)))
     }
   }
@@ -77,11 +96,13 @@ async function curlJson<T>(method: 'GET' | 'POST', url: string, options: AxiosRe
 }
 
 export async function getJson<T>(url: string, options: AxiosRequestConfig = {}): Promise<T> {
+  const signal = (options.signal || httpAbortContext.getStore()) as AbortSignal | undefined
   try {
-    const response = await axios.get<T>(url, options)
+    const response = await axios.get<T>(url, { ...options, signal })
     return response.data
   } catch (error) {
-    return curlJson<T>('GET', url, options)
+    if (signal?.aborted) throw error
+    return curlJson<T>('GET', url, { ...options, signal })
   }
 }
 
@@ -94,10 +115,12 @@ export async function getTextWithCurlOnly(url: string, options: AxiosRequestConf
 }
 
 export async function postJson<T>(url: string, data: unknown, options: AxiosRequestConfig = {}): Promise<T> {
+  const signal = (options.signal || httpAbortContext.getStore()) as AbortSignal | undefined
   try {
-    const response = await axios.post<T>(url, data, options)
+    const response = await axios.post<T>(url, data, { ...options, signal })
     return response.data
   } catch (error) {
-    return curlJson<T>('POST', url, { ...options, data })
+    if (signal?.aborted) throw error
+    return curlJson<T>('POST', url, { ...options, data, signal })
   }
 }

@@ -28,7 +28,7 @@ export interface BrokerReviewReconciliationInput {
 
 type StrategyState = Record<string, any>
 
-const ACTIVE_ORDER_STATUSES = new Set(['pending', 'submitted', 'partial', 'open', 'triggered'])
+const ACTIVE_ORDER_STATUSES = new Set(['pending', 'submitted', 'partial', 'open', 'triggered', 'running', 'active'])
 const CAPTURE_FRESHNESS_MS = 15 * 60 * 1000
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..')
 const defaultStatePath = resolve(repoRoot, '波动交易工作流迁移-20260908/strategy_state.json')
@@ -89,6 +89,10 @@ function orderKind(capture: any, raw: Record<string, unknown>) {
 
 function priceTolerance(symbol: string) {
   return ['159851', '513770'].includes(symbol) ? 0.0005 : 0.005
+}
+
+export function shouldResolveBrokerCapture(explicitCaptureId: string | undefined, explicitZeroConfirmed: boolean | undefined) {
+  return Boolean(explicitCaptureId) || explicitZeroConfirmed !== true
 }
 
 class BrokerReviewReconciliationService {
@@ -262,9 +266,15 @@ class BrokerReviewReconciliationService {
     const resolvedDowntrendConfigs = await downtrendReanchorService.resolveConfigs(input.userId, legacyDowntrendConfigs)
     const [holdingsCapture, tradesCapture, ordinaryCapture, conditionalCapture, positions, transactions] = await Promise.all([
       this.captureByRole(input.userId, input.holdingsCaptureId, 'holding'),
-      this.captureByRole(input.userId, input.tradesCaptureId, 'trade'),
-      this.captureByRole(input.userId, input.ordinaryOrdersCaptureId, 'ordinary'),
-      this.captureByRole(input.userId, input.conditionalOrdersCaptureId, 'conditional'),
+      shouldResolveBrokerCapture(input.tradesCaptureId, input.zeroNewTradesConfirmed)
+        ? this.captureByRole(input.userId, input.tradesCaptureId, 'trade')
+        : Promise.resolve(null),
+      shouldResolveBrokerCapture(input.ordinaryOrdersCaptureId, input.zeroOrdinaryOrdersConfirmed)
+        ? this.captureByRole(input.userId, input.ordinaryOrdersCaptureId, 'ordinary')
+        : Promise.resolve(null),
+      shouldResolveBrokerCapture(input.conditionalOrdersCaptureId, input.zeroConditionalOrdersConfirmed)
+        ? this.captureByRole(input.userId, input.conditionalOrdersCaptureId, 'conditional')
+        : Promise.resolve(null),
       prisma.position.findMany({ where: { userId: input.userId, status: 'open' }, include: { asset: true } }),
       prisma.transaction.findMany({
         where: { userId: input.userId },
@@ -413,7 +423,10 @@ class BrokerReviewReconciliationService {
         }))
       : state?.conditional_followup_proposals || []
     for (const proposal of pendingProposals) {
-      const match = this.matchOrder(ordinaryOrders, proposal)
+      // A strategy level can be represented at the broker either as a normal
+      // pending order or as a price-triggered conditional order. Deduplicate
+      // against both confirmed screens before proposing another order.
+      const match = this.matchOrder([...ordinaryOrders, ...conditionalOrders], proposal)
       const row = {
         proposalId: proposal.plan_id,
         symbol: String(proposal.symbol), side: String(proposal.side).toUpperCase(),
@@ -428,7 +441,7 @@ class BrokerReviewReconciliationService {
         blockedOrders.push({ ...row, disposition: 'blocked', blocker: proposal.activation_status, message: '该档位尚未满足可卖/父单条件，当前不得挂单。' })
       } else if (match) {
         matchedIds.add(match.id)
-        retained.push({ ...row, disposition: 'retain_candidate', message: '观察到匹配的普通委托；仅可提请保留，策略价格仍未获用户批准。' })
+        retained.push({ ...row, orderKind: match.orderKind, disposition: 'retain_candidate', message: `观察到匹配的${match.orderKind === 'conditional' ? '条件单' : '普通委托'}；仅可提请保留，策略价格仍未获用户批准。` })
       } else if (!requiredReady) {
         blockedOrders.push({ ...row, disposition: 'blocked', blocker: 'required_capture_reconciliation_incomplete' })
       } else if (!ordinaryFreshness.fresh) {
@@ -460,7 +473,7 @@ class BrokerReviewReconciliationService {
       }
     }
     for (const check of state?.proposed_cancel_or_pause_checks || []) {
-      const match = this.matchOrder(ordinaryOrders, { ...check, quantity: check.quantity ?? null, limit_price: check.price ?? null })
+      const match = this.matchOrder([...ordinaryOrders, ...conditionalOrders], { ...check, quantity: check.quantity ?? null, limit_price: check.price ?? null })
       if (!match) continue
       matchedIds.add(match.id)
       cancelCandidates.push({

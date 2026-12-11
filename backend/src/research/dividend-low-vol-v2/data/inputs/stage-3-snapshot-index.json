@@ -1,0 +1,130 @@
+{
+  "schemaVersion": "dividend-low-vol-v2-stage3-snapshot-index.v2",
+  "refreshStartedAt": "2026-10-14T13:55:48.855Z",
+  "refreshCompletedAt": "2026-10-14T13:55:51.325Z",
+  "policy": {
+    "networkUsedOnlyByRefresh": true,
+    "oneHttpRequestPerCapture": true,
+    "replayRequiresHashMatchBeforeParse": true
+  },
+  "captures": [
+    {
+      "sourceId": "csindex_official_H00300",
+      "url": "https://www.csindex.com.cn/csindex-home/perf/index-perf?indexCode=H00300&startDate=20160101&endDate=20261014",
+      "file": "csindex_H00300_2016-01-01_2026-10-14.json",
+      "fetchedAt": "2026-10-14T13:55:48.856Z",
+      "httpStatus": 200,
+      "contentType": "application/json;charset=UTF-8",
+      "byteLength": 934178,
+      "sha256": "6b3f2ca94cf0ff2a14e49f20ae7441fb89087c379e8f070fad483d8be58406a4"
+    },
+    {
+      "sourceId": "csindex_official_H30269",
+      "url": "https://www.csindex.com.cn/csindex-home/perf/index-perf?indexCode=H30269&startDate=20160101&endDate=20261014",
+      "file": "csindex_H30269_2016-01-01_2026-10-14.json",
+      "fetchedAt": "2026-10-14T13:55:49.337Z",
+      "httpStatus": 200,
+      "contentType": "application/json;charset=UTF-8",
+      "byteLength": 1017781,
+      "sha256": "1743e8141a5851576caa546ace214c3679c8315f5bb63f2bcdcf0a59d07a63ff"
+    },
+    {
+      "sourceId": "tencent_512890_qfq_page_001",
+      "url": "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh512890%2Cday%2C%2C%2C800%2Cqfq",
+      "file": "512890_qfq_tencent_page-001_through-2026-10-14.json",
+      "fetchedAt": "2026-10-14T13:55:49.573Z",
+      "httpStatus": 200,
+      "contentType": "text/html; charset=UTF-8",
+      "byteLength": 50408,
+      "sha256": "c801eb34cd7744619c10855a03cc9a6912cb6f57ff9ca1e1dcad82ce370d06e3"
+    },
+    {
+      "sourceId": "tencent_512890_qfq_page_002",
+      "url": "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh512890%2Cday%2C%2C2023-06-20%2C800%2Cqfq",
+      "file": "512890_qfq_tencent_page-002_through-2026-10-14.json",
+      "fetchedAt": "2026-10-14T13:55:49.942Z",
+      "httpStatus": 200,
+      "contentType": "text/html; charset=UTF-8",
+      "byteLength": 48957,
+      "sha256": "66885c932e7db5fee9483a83c26332eee2510e120803c628237bc53825eebc40"
+    },
+    {
+      "sourceId": "tencent_512890_qfq_page_003",
+      "url": "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh512890%2Cday%2C%2C2020-03-04%2C800%2Cqfq",
+      "file": "512890_qfq_tencent_page-003_through-2026-10-14.json",
+      "fetchedAt": "2026-10-14T13:55:50.099Z",
+      "httpStatus": 200,
+      "contentType": "text/html; charset=UTF-8",
+      "byteLength": 17611,
+      "sha256": "8e2af8b5570121b67c44fba82e47863462900d46ef4611049a69e5989e12adab"
+    },
+    {
+      "sourceId": "tencent_512890_bfq_page_001",
+      "url": "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh512890%2Cday%2C%2C%2C800%2Cbfq",
+      "file": "512890_bfq_tencent_page-001_through-2026-10-14.json",
+      "fetchedAt": "2026-10-14T13:55:50.262Z",
+      "httpStatus": 200,
+      "contentType": "text/html; charset=UTF-8",
+      "byteLength": 50321,
+      "sha256": "1280eb34af43d91a6e4731fd5cb899d5cdd4bd8c431ee5cfc08a83e58d3ae7a4"
+    },
+    {
+      "sourceId": "tencent_512890_bfq_page_002",
+      "url": "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh512890%2Cday%2C%2C2023-06-25%2C800%2Cbfq",
+      "file": "512890_bfq_tencent_page-002_through-2026-10-14.json",
+      "fetchedAt": "2026-10-14T13:55:50.438Z",
+      "httpStatus": 200,
+      "contentType": "text/html; charset=UTF-8",
+      "byteLength": 48924,
+      "sha256": "ad0e3b60b9cd704f2b20d34a5638c2a3e83de319c2c05eb81adbc4f41f950060"
+    },
+    {
+      "sourceId": "tencent_512890_bfq_page_003",
+      "url": "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh512890%2Cday%2C%2C2020-03-05%2C800%2Cbfq",
+      "file": "512890_bfq_tencent_page-003_through-2026-10-14.json",
+      "fetchedAt": "2026-10-14T13:55:50.586Z",
+      "httpStatus": 200,
+      "contentType": "text/html; charset=UTF-8",
+      "byteLength": 17634,
+      "sha256": "9be7d10c12f0f66d004b8f2fd1f02a89406172d353398a02f06bb9a73c007a2a"
+    },
+    {
+      "sourceId": "sina_512890_raw_full",
+      "url": "https://money.finance.sina.com.cn/quotes_service/api/json_v2.php/CN_MarketData.getKLineData?symbol=sh512890&scale=240&ma=no&datalen=3000",
+      "file": "512890_raw_sina_through-2026-10-14.json",
+      "fetchedAt": "2026-10-14T13:55:50.750Z",
+      "httpStatus": 200,
+      "contentType": "application/json; charset=gbk",
+      "byteLength": 188795,
+      "sha256": "0716003a4c74f9a5c793d3cdac38523e5a9eea4c74beb3733997c589bf8939d4"
+    },
+    {
+      "sourceId": "csindex_official_H20269",
+      "url": "https://www.csindex.com.cn/csindex-home/perf/index-perf?indexCode=H20269&startDate=20160101&endDate=20261014",
+      "file": "csindex_H20269_2016-01-01_2026-10-14.json",
+      "fetchedAt": "2026-10-15T02:22:03.896Z",
+      "httpStatus": 200,
+      "contentType": "application/json;charset=UTF-8",
+      "byteLength": 1088379,
+      "sha256": "0bb2ef3f121c70fe30595113e496b5ef30f00d5d5c42c8851825b0e0007bb5c5"
+    }
+  ],
+  "failures": [
+    {
+      "sourceId": "eastmoney_512890_qfq_full",
+      "url": "https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=1.512890&fields1=f1%2Cf2%2Cf3%2Cf4%2Cf5%2Cf6&fields2=f51%2Cf52%2Cf53%2Cf54%2Cf55%2Cf56%2Cf57%2Cf58%2Cf59%2Cf60%2Cf61&klt=101&fqt=1&beg=20160101&end=20261014&lmt=3000",
+      "fetchedAt": "2026-10-14T13:55:51.325Z",
+      "error": "fetch failed"
+    }
+  ],
+  "incrementalRefreshes": [
+    {
+      "indexCode": "H20269",
+      "startedAt": "2026-10-15T02:22:03.896Z",
+      "completedAt": "2026-10-15T02:22:04.329Z",
+      "sourceId": "csindex_official_H20269",
+      "file": "csindex_H20269_2016-01-01_2026-10-14.json",
+      "sha256": "0bb2ef3f121c70fe30595113e496b5ef30f00d5d5c42c8851825b0e0007bb5c5"
+    }
+  ]
+}

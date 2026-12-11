@@ -5,6 +5,7 @@ import {
   type StockHistoryData,
 } from '../../utils/stockUtils.js'
 import { createHash } from 'node:crypto'
+import { isAlipayPosition } from '../allocation/allocationPolicyService.js'
 
 export type AlipayComparisonPriceBar = {
   date: string
@@ -128,6 +129,9 @@ export type ComparisonStrategy = {
 
 export type AlipayPortfolioComparisonStudy = {
   schemaVersion: 'portfolio.alipay_comparison.v1'
+  calculationMode: 'product_bucket_legacy'
+  rebalanceDecisionBasis: 'product_bucket_labels'
+  lookthroughStatus: 'not_available_without_point_in_time_fund_exposure_history'
   generatedAt: string
   status: 'completed' | 'insufficient'
   userId: string
@@ -219,6 +223,9 @@ export type AlipayPortfolioComparisonStudy = {
 
 export type AlipayPortfolioWindowComparison = {
   schemaVersion: 'portfolio.alipay_comparison.window.v1'
+  calculationMode: 'product_bucket_legacy'
+  rebalanceDecisionBasis: 'product_bucket_labels'
+  lookthroughStatus: 'not_available_without_point_in_time_fund_exposure_history'
   generatedAt: string
   sourceRunHash: string
   requestedPeriod: { startDate: string; endDate: string }
@@ -239,6 +246,7 @@ const FUND_NAMES: Record<string, string> = {
   '013597': '招商中证全指证券公司指数C',
   '013785': '东方红优质甄选一年持有期混合C',
   '014086': '兴全恒悦180天持有期债券A',
+  '020045': '东方红中债0-3年政策性金融债指数C',
   '021634': '招商中证香港科技ETF联接(QDII)C',
   '022430': '华夏中证A500ETF联接A',
 }
@@ -940,7 +948,7 @@ export class AlipayPortfolioComparisonService {
       include: { asset: true },
       orderBy: { createdAt: 'asc' },
     })
-    const alipay = positions.filter((position) => `${position.tags} ${position.labels}`.includes('支付宝'))
+    const alipay = positions.filter(isAlipayPosition)
     const snapshotPositions = alipay.map((position) => ({
       symbol: position.asset.symbol,
       name: position.asset.name,
@@ -955,7 +963,7 @@ export class AlipayPortfolioComparisonService {
     for (const symbol of FUND_SYMBOLS) {
       const assetId = assetBySymbol.get(symbol)
       const rows = assetId ? await prisma.priceHistory.findMany({
-        where: { assetId, isValid: true, closePrice: { gt: 0 } },
+        where: { assetId, source: 'eastmoney_cumulative_nav', isValid: true, closePrice: { gt: 0 } },
         orderBy: { timestamp: 'asc' },
         select: { timestamp: true, closePrice: true, source: true },
       }) : []
@@ -1013,6 +1021,7 @@ export class AlipayPortfolioComparisonService {
       seriesBySymbol.set('013785', stitchBeforeInception(directFundSeries.get('013785')!, extendedAClass, '013785', '009725_CHAIN'))
       seriesBySymbol.set('013597', stitchBeforeInception(directFundSeries.get('013597')!, etfSeries.get('512880')!, '013597', '512880'))
       seriesBySymbol.set('014086', stitchBeforeInception(directFundSeries.get('014086')!, longBondProxy, '014086', 'BENCH_014086_95B_5CASH'))
+      seriesBySymbol.set('020045', stitchBeforeInception(directFundSeries.get('020045')!, etfSeries.get('511010')!, '020045', '511010'))
       seriesBySymbol.set('021634', stitchBeforeInception(directFundSeries.get('021634')!, extendedHongKongTech, '021634', '159750_CHAIN'))
       seriesBySymbol.set('022430', stitchBeforeInception(directFundSeries.get('022430')!, a500BroadMarketProxy, '022430', 'PROXY_A500_70CSI300_30CSI500'))
       seriesBySymbol.set('159985', stitchBeforeInception(etfSeries.get('159985')!, m0Series, '159985', 'M0'))
@@ -1040,6 +1049,12 @@ export class AlipayPortfolioComparisonService {
         proxyRationale: '近似基金95%中债综合财富/5%一年期存款基准；无法完整复现信用债、久期和主动管理',
         proxyRisk: 'high',
       })
+      proxyPolicies.set('020045', {
+        proxySymbols: ['511010'],
+        proxyMethod: '基金成立前使用五年国债ETF作短久期利率债研究代理并在首个净值日缩放衔接',
+        proxyRationale: '补齐当前支付宝债券仓的历史比较窗口；代理不能替代基金真实净值和信用暴露',
+        proxyRisk: 'high',
+      })
       proxyPolicies.set('021634', {
         proxySymbols: ['159750', '513180', '513050'],
         proxyMethod: '基金成立前依次使用目标ETF、恒生科技ETF、中概互联网ETF分层回溯并逐层缩放衔接',
@@ -1059,12 +1074,19 @@ export class AlipayPortfolioComparisonService {
         proxyRisk: 'medium',
       })
     } else {
+      seriesBySymbol.set('020045', stitchBeforeInception(directFundSeries.get('020045')!, etfSeries.get('511010')!, '020045', '511010'))
       seriesBySymbol.set('021634', stitchBeforeInception(directFundSeries.get('021634')!, etfSeries.get('513770')!, '021634', '513770'))
       seriesBySymbol.set('022430', stitchBeforeInception(directFundSeries.get('022430')!, etfSeries.get('510300')!, '022430', '510300'))
       proxyPolicies.set('021634', {
         proxySymbols: ['513770'],
         proxyMethod: '成立前使用港股互联网ETF并在首个真实净值日衔接',
         proxyRationale: '旧版三年研究口径',
+        proxyRisk: 'high',
+      })
+      proxyPolicies.set('020045', {
+        proxySymbols: ['511010'],
+        proxyMethod: '基金成立前使用五年国债ETF作短久期利率债研究代理并在首个净值日衔接',
+        proxyRationale: '旧版三年研究口径，用于避免新增真实持仓缺少价格序列时中断整个组合比较',
         proxyRisk: 'high',
       })
       proxyPolicies.set('022430', {
@@ -1233,6 +1255,9 @@ export class AlipayPortfolioComparisonService {
 
     return {
       schemaVersion: 'portfolio.alipay_comparison.v1',
+      calculationMode: 'product_bucket_legacy',
+      rebalanceDecisionBasis: 'product_bucket_labels',
+      lookthroughStatus: 'not_available_without_point_in_time_fund_exposure_history',
       generatedAt: capturedAt,
       status: blockers.length === 0 && completed.length === strategies.length ? 'completed' : 'insufficient',
       userId,
@@ -1261,6 +1286,7 @@ export class AlipayPortfolioComparisonService {
         items: dataItems,
         blockers,
         warnings: [
+          '本历史比较没有逐时点基金资产配置快照，调仓触发仍按产品标签归桶（product_bucket_legacy）；不得作为当前穿透调仓结论的证据。',
           '基金累计净值来自项目本地Eastmoney历史缓存，属于研究级免费数据。',
           'ETF及代理序列来自腾讯前复权日线，属于研究级免费数据。',
           ...(dataSourceProfile === 'expanded_seven_year_v2'
@@ -1399,12 +1425,16 @@ export class AlipayPortfolioComparisonService {
     })
     return {
       schemaVersion: 'portfolio.alipay_comparison.window.v1',
+      calculationMode: 'product_bucket_legacy',
+      rebalanceDecisionBasis: 'product_bucket_labels',
+      lookthroughStatus: 'not_available_without_point_in_time_fund_exposure_history',
       generatedAt: new Date().toISOString(),
       sourceRunHash: study.sourceSnapshot.sourceHash,
       requestedPeriod: { startDate: requestedStartDate, endDate: requestedEndDate },
       effectivePeriod: { startDate, endDate, tradingDays: dates.length },
       sampleQuality: dates.length >= 252 ? 'standard' : 'short',
       warnings: [
+        '本窗口沿用产品标签归桶（product_bucket_legacy），尚无逐时点基金穿透历史，不得用于证明当前经济暴露穿透策略。',
         ...(dates.length < 252 ? ['所选窗口不足252个交易日，年化指标对起止日期敏感。'] : []),
         '连续路径切片回答该段历史经历；窗口重启回答从该日起重新执行规则的结果。',
         '历史回测不构成未来收益承诺。',

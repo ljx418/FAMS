@@ -71,12 +71,12 @@ try {
 
     await page.goto(`${baseUrl}/assets`, { waitUntil: 'domcontentloaded', timeout: 120_000 })
     await page.getByTestId('asset-screenshot-primary-entry').waitFor({ timeout: 120_000 })
-    await page.getByTestId('investment-workflow-bar').waitFor({ timeout: 30_000 })
+    await page.getByTestId('global-workflow-map').waitFor({ timeout: 30_000 })
     await closeNotifications(page)
     const duplicateNavRemoved = await page.getByText('持仓组合对比', { exact: true }).count() === 0
     if (viewport.name === 'desktop') await page.screenshot({ path: path.join(evidenceDir, 'wf6-step-1-assets.png'), fullPage: true })
 
-    await page.getByTestId('investment-workflow-bar').getByRole('button', { name: /2\. 仓位策略/ }).evaluate((element) => element.click())
+    await page.locator('[data-flow-node="positions"]').evaluate((element) => element.click())
     await page.waitForURL(/\/positions/, { timeout: 30_000 })
     await page.getByTestId('position-strategy-assignment-panel').waitFor({ timeout: 120_000 })
     await page.getByTestId('position-strategy-next-actions').waitFor({ timeout: 30_000 })
@@ -99,7 +99,7 @@ try {
     const strategyRecoveryVisible = await page.getByText('前往仓位管理确认归类', { exact: false }).isVisible().catch(() => false)
     if (viewport.name === 'desktop') await page.screenshot({ path: path.join(evidenceDir, 'wf6-step-3-strategy.png'), fullPage: true })
 
-    await page.getByTestId('investment-workflow-bar').getByRole('button', { name: /3\. 回测复盘/ }).evaluate((element) => element.click())
+    await page.locator('[data-flow-node="strategy-backtest"]').evaluate((element) => element.click())
     await page.waitForURL(/\/backtest/, { timeout: 30_000 })
     await page.goto(`${baseUrl}/backtest?mode=review&adviceId=${encodeURIComponent(realAdviceId)}`, { waitUntil: 'domcontentloaded', timeout: 120_000 })
     await page.getByTestId('run-scenario-comparison').waitFor({ timeout: 120_000 })

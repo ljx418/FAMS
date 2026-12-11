@@ -1,66 +1,55 @@
-import { useEffect, useRef, useState } from 'react'
-import { Outlet } from 'react-router-dom'
-import { Button, Drawer, Layout as AntLayout, Menu, notification } from 'antd'
-import {
-  DashboardOutlined,
-  BankOutlined,
-  WalletOutlined,
-  SwapOutlined,
-  LineChartOutlined,
-  RiseOutlined,
-  ExperimentOutlined,
-  HistoryOutlined,
-  BellOutlined,
-  MenuOutlined,
-  AuditOutlined,
-  ReadOutlined,
-  RadarChartOutlined,
-  QuestionCircleOutlined,
-  SettingOutlined,
-} from '@ant-design/icons'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Link, Outlet } from 'react-router-dom'
+import { Breadcrumb, Button, Drawer, Layout as AntLayout, Menu, notification } from 'antd'
+import { ApiOutlined, MenuOutlined, QuestionCircleOutlined } from '@ant-design/icons'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { FamsChatBox } from '../chat/FamsChatBox'
 import { API_BASE } from '../../config/api'
 import { businessGlossary } from '../../content/businessGlossary'
+import {
+  findWorkspaceNavigationLeaf,
+  resolveWorkspaceNavigation,
+  workspaceNavigationBreadcrumb,
+  workspaceNavigationItems,
+  workspaceNavigationOpenKeys,
+} from '../../navigation/workspaceNavigation'
+import { isReadOnlyShellPath } from '../../navigation/readOnlyShell'
+import { navigationTarget, readWorkspaceContext } from '../../navigation/strategyContext'
+import { ServiceControlMenu } from '../system/ServiceControlMenu'
+import { GlobalWorkflowMap } from './GlobalWorkflowMap'
+import GlobalRequestProgress from '../common/GlobalRequestProgress'
+import { isQQQAppIsolation, isQQQAppPath, ResearchScopeNotice } from '../../qqq-app-integration/isolation'
 
 const { Sider, Content } = AntLayout
 
-const menuItems = [
-  { key: 'dashboard', icon: <DashboardOutlined />, label: '总览' },
-  { key: 'fams-user-guide', icon: <ReadOutlined />, label: '使用指南' },
-  {
-    key: 'portfolio-management',
-    type: 'group' as const,
-    label: '资产与组合',
-    children: [
-      { key: 'assets', icon: <BankOutlined />, label: '资产管理' },
-      { key: 'positions', icon: <WalletOutlined />, label: '仓位管理' },
-      { key: 'investment-policy', icon: <SettingOutlined />, label: '投资政策' },
-      { key: 'daily-reviews', icon: <AuditOutlined />, label: '每日复盘' },
-      { key: 'transactions', icon: <SwapOutlined />, label: '交易记录' },
-    ],
-  },
-  {
-    key: 'strategy-research',
-    type: 'group' as const,
-    label: '策略研究',
-    children: [
-      { key: 'analysis', icon: <LineChartOutlined />, label: '分析建议' },
-      { key: 'dividend-low-vol', icon: <RiseOutlined />, label: '红利低波策略' },
-      { key: 'relative-rotation', icon: <RadarChartOutlined />, label: '相对轮动与波动仓' },
-      { key: 'backtest', icon: <ExperimentOutlined />, label: '策略回测' },
-    ],
-  },
-  {
-    key: 'execution-governance',
-    type: 'group' as const,
-    label: '执行治理',
-    children: [
-      { key: 'alerts', icon: <BellOutlined />, label: '风险告警' },
-      { key: 'operations', icon: <HistoryOutlined />, label: '任务中心' },
-    ],
-  },
-]
+/**
+ * The application shell.
+ *
+ * Contract: FAMS mainline integration contract v1.1 section 4.
+ *
+ * The shell owns the navigation, the breadcrumb, the workflow map and the service control
+ * entry. It never starts a task: the workflow map only navigates and the service control
+ * is mounted after the user asked for it, so a read only page never polls the controller.
+ */
+
+function readStoredOpenKeys(): string[] {
+  try {
+    const raw = window.localStorage.getItem('fams.navigation.openKeys.v3')
+    const parsed = raw ? JSON.parse(raw) : []
+    return Array.isArray(parsed) ? parsed.map(String) : []
+  } catch {
+    return []
+  }
+}
+
+function ServiceControlEntry({ compact }: { compact: boolean }) {
+  const [mounted, setMounted] = useState(false)
+  return mounted ? <ServiceControlMenu compact={compact} /> : (
+    <Button icon={<ApiOutlined />} data-testid="service-control-lazy-trigger" onClick={() => setMounted(true)}>
+      服务控制
+    </Button>
+  )
+}
 
 export function Layout() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
@@ -69,26 +58,72 @@ export function Layout() {
   const notifiedReminderIds = useRef(new Set<string>())
   const navigate = useNavigate()
   const location = useLocation()
-  const pathKey = location.pathname.split('/')[1] || 'dashboard'
-  const selectedKey = pathKey === 'fund'
-    ? 'assets'
-    : pathKey === 'stock'
-      ? 'analysis'
-      : pathKey
-  const currentLabel = menuItems
-    .flatMap((item: any) => item.children || [item])
-    .find((item: any) => item.key === selectedKey)?.label || 'FAMS'
+  const activeNavigation = useMemo(
+    () => resolveWorkspaceNavigation(location.pathname, location.search),
+    [location.pathname, location.search],
+  )
+  const [openKeys, setOpenKeys] = useState<string[]>(readStoredOpenKeys)
+
+  const requiredOpenKeys = useMemo(
+    () => workspaceNavigationOpenKeys(activeNavigation),
+    [activeNavigation],
+  )
+  const requiredSignature = requiredOpenKeys.join('|')
+  const appliedSignatureRef = useRef<string>('')
+
+  // The parent of the current route is opened once when the route needs it. The user
+  // still decides to keep a parent open: the parent is never re-added on every render,
+  // so a folder can be closed again.
+  useEffect(() => {
+    if (appliedSignatureRef.current === requiredSignature) return
+    appliedSignatureRef.current = requiredSignature
+    setOpenKeys((keys) => Array.from(new Set([...keys, ...requiredOpenKeys])))
+  }, [requiredSignature, requiredOpenKeys])
+
+  const selectedKey = activeNavigation.menuKey
+  const currentLabel = activeNavigation.label
+  const breadcrumbItems = useMemo(
+    () => workspaceNavigationBreadcrumb(activeNavigation),
+    [activeNavigation],
+  )
+  const readOnlyShell = isReadOnlyShellPath(location.pathname, location.search)
+  /**
+   * The travelling context of the current route. Every navigation carries the part of it
+   * that applies to the target, so the scope survives the menu, the workflow map, the
+   * breadcrumb and the browser history.
+   */
+  const workspaceContext = useMemo(
+    () => readWorkspaceContext(location.search),
+    [location.search],
+  )
+
+  const [compactHeader, setCompactHeader] = useState(() => window.matchMedia('(max-width: 767px)').matches)
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 767px)')
+    const update = () => setCompactHeader(media.matches)
+    media.addEventListener('change', update)
+    return () => media.removeEventListener('change', update)
+  }, [])
+
   const handleNavigate = (key: string) => {
-    if (key === 'fams-user-guide') {
-      setMobileNavOpen(false)
-      window.open('/fams-user-guide.html', '_blank', 'noopener,noreferrer')
-      return
-    }
-    navigate(`/${key}`)
+    const leaf = findWorkspaceNavigationLeaf(key)
+    if (!leaf) return
+    navigate(navigationTarget(leaf.path, workspaceContext))
     setMobileNavOpen(false)
   }
+  const handleOpenChange = (keys: string[]) => {
+    setOpenKeys(keys)
+    try {
+      window.localStorage.setItem('fams.navigation.openKeys.v3', JSON.stringify(keys))
+    } catch {
+      // a browser that refuses local storage simply loses the preference
+    }
+  }
   useEffect(() => {
+    if (isQQQAppIsolation()) return
+    if (readOnlyShell) return
     let cancelled = false
+    let inFlight: AbortController | null = null
     const storageKey = 'fams.brokerReviewReminder.seen.v1'
     try {
       notifiedReminderIds.current = new Set(JSON.parse(window.localStorage.getItem(storageKey) || '[]'))
@@ -97,7 +132,12 @@ export function Layout() {
     }
     const poll = async () => {
       try {
-        const response = await fetch(`${API_BASE}/api/v1/alerts/unread?userId=default&limit=30`)
+        inFlight?.abort()
+        const controller = new AbortController()
+        inFlight = controller
+        const response = await fetch(`${API_BASE}/api/v1/alerts/unread?userId=default&limit=30`, {
+          signal: controller.signal,
+        })
         if (!response.ok || cancelled) return
         const alerts = await response.json() as Array<{ id: string; title: string; message: string }>
         const reminders = alerts.filter((item) => item.title.startsWith('[券商复盘提醒]'))
@@ -125,26 +165,37 @@ export function Layout() {
     }
     void poll()
     const timer = window.setInterval(() => void poll(), 60_000)
-    return () => { cancelled = true; window.clearInterval(timer) }
-  }, [navigate, notificationApi])
+    return () => {
+      cancelled = true
+      inFlight?.abort()
+      window.clearInterval(timer)
+    }
+  }, [navigate, notificationApi, readOnlyShell])
   const navigationMenu = (
     <nav aria-label="FAMS 主导航">
       <Menu
         mode="inline"
         selectedKeys={[selectedKey]}
-        items={menuItems}
+        openKeys={openKeys}
+        items={workspaceNavigationItems}
         onClick={({ key }) => handleNavigate(String(key))}
+        onOpenChange={(keys) => handleOpenChange(keys.map(String))}
         className="bg-transparent border-0 mt-2"
         theme="light"
       />
     </nav>
   )
 
+  const serviceControl = (compact: boolean) => !isQQQAppIsolation() && compact === compactHeader && (
+    <ServiceControlEntry key={location.key} compact={compact} />
+  )
+
   return (
     <AntLayout className="min-h-screen min-w-0">
+      <GlobalRequestProgress />
       {notificationContext}
       <Sider
-        width={200}
+        width={248}
         breakpoint="md"
         collapsedWidth={0}
         trigger={null}
@@ -162,6 +213,20 @@ export function Layout() {
         </div>
       </Sider>
       <AntLayout className="min-w-0 bg-[#f4f7fb]">
+        <header className="sticky top-0 z-20 hidden h-14 items-center justify-between border-b border-slate-200 bg-white/95 px-6 md:flex">
+          <div className="min-w-0">
+            <div className="truncate text-sm font-semibold text-slate-950">{currentLabel}</div>
+            <Breadcrumb
+              className="fams-breadcrumb"
+              items={breadcrumbItems.map((item) => ({
+                title: item.path
+                  ? <Link to={navigationTarget(item.path, workspaceContext)}>{item.label}</Link>
+                  : item.label,
+              }))}
+            />
+          </div>
+          {serviceControl(false)}
+        </header>
         <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b border-slate-200 bg-white/95 px-4 md:hidden">
           <Button
             type="text"
@@ -174,13 +239,7 @@ export function Layout() {
             <div className="text-sm font-semibold text-slate-950">{currentLabel}</div>
             <div className="text-[11px] text-slate-500">研究与组合管理</div>
           </div>
-          <Button
-            type="text"
-            icon={<QuestionCircleOutlined />}
-            aria-label="打开业务术语表"
-            onClick={() => setGlossaryOpen(true)}
-            className="text-slate-950"
-          />
+          {serviceControl(true)}
         </header>
         <Drawer
           title="FAMS 导航"
@@ -208,10 +267,11 @@ export function Layout() {
             ))}
           </div>
         </Drawer>
-        <Content className="fams-content min-w-0 overflow-x-hidden p-4 md:p-6">
-          <Outlet />
+        {!isQQQAppIsolation() && <GlobalWorkflowMap />}
+        <Content className="fams-content min-w-0 overflow-x-clip p-4 md:p-6">
+          {isQQQAppIsolation() && !isQQQAppPath(location.pathname) ? <ResearchScopeNotice /> : <Outlet />}
         </Content>
-        <FamsChatBox />
+        {!isQQQAppIsolation() && !readOnlyShell && <FamsChatBox />}
       </AntLayout>
     </AntLayout>
   )

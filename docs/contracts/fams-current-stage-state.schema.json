@@ -15,6 +15,7 @@
     "benchmarkEnumContract",
     "formalValidationMetricDefinitions",
     "formalValidationProfileContract",
+    "activeDevelopmentPortfolio",
     "implementationApprovalRequired",
     "implementationApproved",
     "implementationApprovalEvidence",
@@ -43,6 +44,7 @@
     "benchmarkEnumContract": {"const": "docs/BENCHMARK_ENUM_CONTRACT.md"},
     "formalValidationMetricDefinitions": {"const": "docs/FORMAL_VALIDATION_METRIC_DEFINITIONS.md"},
     "formalValidationProfileContract": {"const": "docs/FORMAL_VALIDATION_PROFILE_CONTRACT.md"},
+    "activeDevelopmentPortfolio": {"const": "docs/current-development-portfolio.json"},
     "supersedes": {"type": "array", "items": {"type": "string", "minLength": 1}},
     "implementationApprovalRequired": {"type": "boolean"},
     "implementationApproved": {"type": "boolean"},
@@ -95,7 +97,10 @@
         "fullAutomationRegression",
         "invalidatedFtr6Run",
         "acceptanceAudit",
-        "prdSpecReview"
+        "prdSpecReview",
+        "a6HumanAcceptanceWorkbench",
+        "a6GuideImageMetadata",
+        "a6DraftContract"
       ],
       "properties": {
         "ftr4DeferredHumanReviewQueue": {"type": "string", "pattern": "^backend/data/gpt-audit/formal-release-readiness/FTR-4/"},
@@ -103,7 +108,10 @@
         "fullAutomationRegression": {"type": "string", "pattern": "^backend/data/gpt-audit/next-stage-automation/"},
         "invalidatedFtr6Run": {"type": "string", "pattern": "^backend/data/gpt-audit/formal-release-readiness/FTR-6/.+/INVALIDATED\\.json$"},
         "acceptanceAudit": {"const": "docs/automation-audits/formal-release-readiness/FTR-6/2026-09-15-ftr6-acceptance-audit.md"},
-        "prdSpecReview": {"const": "docs/automation-audits/formal-release-readiness/FTR-6/2026-09-15-ftr6-prd-spec-review.md"}
+        "prdSpecReview": {"const": "docs/automation-audits/formal-release-readiness/FTR-6/2026-09-15-ftr6-prd-spec-review.md"},
+        "a6HumanAcceptanceWorkbench": {"const": "frontend/public/formal-release-human-checklist.html"},
+        "a6GuideImageMetadata": {"const": "frontend/public/human-acceptance-guide/evidence-metadata.json"},
+        "a6DraftContract": {"const": "docs/contracts/ftr-a6-human-acceptance-draft.schema.json"}
       }
     },
     "documentationSupportsControlledNextStageDevelopment": {"const": true},
@@ -140,6 +148,13 @@
         "formalReleaseReviewPackageGenerationImplemented": {"const": true},
         "formalTradingReleaseReviewReady": {"type": "boolean"},
         "batchHumanReviewReady": {"type": "boolean"},
+        "a6HumanAcceptanceWorkbenchImplemented": {"type": "boolean"},
+        "a6HumanAcceptanceWorkbenchRuntimePassed": {"type": "boolean"},
+        "a6IllustratedStepCoveragePassed": {"type": "boolean"},
+        "a6IllustratedStepCount": {"type": "integer", "minimum": 0},
+        "a6IllustratedStepCoveragePercent": {"type": "integer", "minimum": 0, "maximum": 100},
+        "a6InstructionalDiagramStepCount": {"type": "integer", "minimum": 0},
+        "a6ManualChromeCaptureRequiredStepCount": {"type": "integer", "minimum": 0},
         "finalFormalReleaseReviewPackageReady": {"type": "boolean"},
         "formalTradingReleaseReady": {"const": false},
         "formalTradingUnlocked": {"const": false},

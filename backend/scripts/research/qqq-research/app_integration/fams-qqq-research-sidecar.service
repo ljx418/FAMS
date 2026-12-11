@@ -1,0 +1,19 @@
+[Unit]
+Description=FAMS sealed QQQ research sidecar (deployment authorization required)
+StartLimitIntervalSec=300
+StartLimitBurst=3
+
+[Service]
+Type=exec
+WorkingDirectory=/mnt/c/workspace/financial-asset-manager
+ExecStart=/usr/bin/node /mnt/c/workspace/financial-asset-manager/scripts/qqq-app-controller.mjs start
+Restart=always
+RestartSec=3
+TimeoutStopSec=15
+KillMode=control-group
+MemoryMax=2G
+CPUQuota=100%
+TasksMax=64
+
+[Install]
+WantedBy=default.target

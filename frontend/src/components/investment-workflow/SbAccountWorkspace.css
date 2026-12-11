@@ -1,0 +1,49 @@
+.sb-workspace{width:100%;min-width:0;padding:16px 0;border-top:1px solid #dbe2ea;color:#172033;letter-spacing:0}
+.sb-workspace header,.sb-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.sb-workspace h2{font-size:18px;font-weight:600;margin:0}.sb-workspace h3{font-size:15px;font-weight:600;margin:12px 0}
+.sb-workspace p{overflow-wrap:anywhere}
+.sb-workspace header .ant-select{min-width:170px;max-width:100%}.sb-workspace .ant-table-cell{vertical-align:top}
+.sb-workspace .ant-collapse{margin-top:12px}.sb-empty,.sb-disconnected{padding:12px 0;font-size:13px;color:#526078}
+.sb-result{border-top:1px solid #dbe2ea;margin-top:16px;padding-top:12px}.sb-draft{max-height:360px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}
+.sb-slice-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:end;border-bottom:1px solid #dbe2ea;padding:12px 0}.sb-slice-fields .ant-form-item{min-width:0;margin-bottom:0}
+.sb-plan{border:1px solid #dbe2ea;border-radius:6px;padding:12px;margin-bottom:16px;background:#fff}
+.sb-plan .sb-toolbar h3{margin:0}.sb-plan label{display:block;font-size:13px;color:#526078}
+.sb-plan label .ant-select,.sb-plan label input{width:100%;margin-top:4px}
+.sb-plan-note{margin:8px 0;font-size:13px;color:#526078}
+.sb-plan-leg{border-bottom:1px solid #dbe2ea;padding:8px 0}
+.sb-plan-leg .sb-slice-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(max-width:600px){.sb-workspace{padding:12px 0}.sb-workspace header>.ant-space{width:100%}.sb-workspace header .ant-select{min-width:130px}.sb-toolbar .ant-space{flex-wrap:wrap}.sb-workspace .ant-modal{max-width:calc(100% - 24px)}}
+.sb-archive { margin-block: 12px; min-width: 0; overflow-wrap: anywhere; }
+.sb-archive-holdings { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 8px; }
+.sb-archive-holdings dl { margin: 0; padding: 8px 0; }
+.sb-archive-holdings dt { font-weight: 600; }
+.sb-archive-holdings dd { margin: 0; }
+
+.sb-attachment .sb-archive-holdings dl { min-width: 0; overflow-wrap: anywhere; }
+.sb-transition-panel{min-width:0;border-block:1px solid #dbe2ea;padding:12px 0;margin:12px 0;overflow-wrap:anywhere}
+.sb-transition-layers{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.sb-transition-layers>section{min-width:0}.sb-transition-layers h4{font-size:14px;font-weight:600;margin:12px 0 8px}
+.sb-transition-layers p{font-size:13px;color:#526078;margin:0 0 8px}
+.sb-transition-reference{padding-left:24px;margin:0}.sb-transition-reference li{padding:6px 0}
+.sb-transition-reference li>span{display:block;font-size:12px;color:#526078}
+.sb-transition-panel .ant-btn-link{max-width:100%;height:auto;white-space:normal;overflow-wrap:anywhere;text-align:left;padding-inline:0}
+.sb-transition-editor{min-width:0}.sb-transition-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-bottom:12px}
+.sb-transition-fields label,.sb-transition-reason{display:block;min-width:0;font-size:13px;color:#344256}
+.sb-transition-fields .ant-select,.sb-transition-fields .ant-input,.sb-transition-fields .ant-input-number{width:100%;margin-top:4px}
+.sb-transition-reason{margin:12px 0}.sb-transition-reason textarea{margin-top:4px}
+.sb-transition-withdraw{border-top:1px solid #dbe2ea;margin-top:16px;padding-top:8px}
+.sb-transition-history-detail{min-width:0;overflow-wrap:anywhere;color:#172033}
+.sb-transition-history-detail h4{font-size:14px;margin:16px 0 8px;font-weight:600}
+.sb-transition-history-detail .ant-descriptions-item-content{overflow-wrap:anywhere;word-break:break-word}
+.sb-transition-history-detail .ant-table-wrapper{max-width:100%}
+@media(max-width:900px){.sb-transition-layers{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.sb-transition-fields{grid-template-columns:minmax(0,1fr)}}
+
+@media (max-width: 600px) {
+  .sb-attachment { width: 100%; min-width: 0; }
+  .sb-attachment .ant-descriptions-view table { width: 100%; table-layout: fixed; }
+  .sb-attachment .ant-descriptions-item-label,
+  .sb-attachment .ant-descriptions-item-content { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+}
+.sb-audit-filter { margin: 8px 0; max-width: 100%; }
+.sb-audit-request-id { margin: 8px 0; overflow-wrap: anywhere; color: #475569; }

@@ -1,5 +1,21 @@
 # 红利低波行业龙头策略 PRD
 
+## 2026-10-26 Gate 6 后新增产品化目标
+
+Gate 6 已接受三年机制预验证。新增目标不是改写已接受的 R0/R1/R2 结果，而是将其建设为
+可研究、可回测、可版本化、可前向观察且对普通用户可解释的完整产品能力。权威增量 PRD、
+研究合同、UI/运行合同及阶段门限位于：
+
+- `audits/2026-10-15-dividend-low-vol-dynamic-stock-v3/productization-2026-10-26/01_PRD_AND_REMAINING_ROADMAP.md`
+- `audits/2026-10-15-dividend-low-vol-dynamic-stock-v3/productization-2026-10-26/02_RESEARCH_AND_BACKTEST_CONTRACT.md`
+- `audits/2026-10-15-dividend-low-vol-dynamic-stock-v3/productization-2026-10-26/03_STRATEGY_RUNTIME_AND_UI_CONTRACT.md`
+- `audits/2026-10-15-dividend-low-vol-dynamic-stock-v3/productization-2026-10-26/04_DEVELOPMENT_AND_ACCEPTANCE_PLAN.md`
+
+新增范围包括时间敏感性、参数/费用/成交/集中度鲁棒性、Sharpe 及不确定性解释、统一回测
+artifact、不可变策略版本、策略摘要/详情、回测入口、前向影子状态和当前活动人工计划。
+页面信息架构参考 `/strategy-run/portfolio` 与 `/backtest?mode=portfolio`，但核心算法和指标仍
+只有一套后端实现。开发阶段不授权最终 hold-out、生产调度、下单、券商或自动交易。
+
 ## 2026-09-14 FTR-3 validation profile 修订
 
 FTR-3 真实探测证明旧七对象统一门槛会把工程路径样本、当前持仓快照、研究参照和产品候选混为一类。项目所有者已批准按 `FORMAL_VALIDATION_PROFILE_CONTRACT.md` 重入：七对象全部保留并显示真实结果，但本轮只有 `dividend_low_vol_basket` 以 `product_release_candidate / equity_selection_release_v1` 进入产品 release gate，并绑定已验收的 H00300 total-return benchmark。

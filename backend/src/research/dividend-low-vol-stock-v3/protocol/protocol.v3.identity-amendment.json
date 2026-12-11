@@ -1,0 +1,49 @@
+{
+  "schemaVersion": "dividend_low_vol_stock_v3.protocol_identity_amendment.v3",
+  "strategyId": "dividend_low_vol_stock_v3",
+  "protocolVersion": "dividend_low_vol_stock_v3.protocol.v3",
+  "status": "codex_identity_correction_for_gate3",
+  "approvedBy": "Codex",
+  "approvedOn": "2026-10-20",
+  "baseProtocol": {
+    "version": "dividend_low_vol_stock_v3.protocol.v2",
+    "canonicalProtocolHash": "7875b888b226e5ec837fda92544c08de07569f9ae5038f2cd0e258bab2f53c8d",
+    "immutability": "protocol.v1.json, protocol.v2.formulas.json and protocol.v2.bundle.json remain byte-for-byte unchanged"
+  },
+  "reason": "The v1 B1 description correctly requires the CSI Dividend Low Volatility Total Return Index but associates that semantic identity with H30269. The CSI public authority identifies H30269 as the price index and H20269 as the total-return index. This amendment corrects only the index identity; strategy semantics, dates, formulas, thresholds and execution rules are unchanged.",
+  "formalBenchmarkArms": [
+    {
+      "armId": "B0",
+      "strategyBenchmarkId": "csi300_total_return",
+      "indexCode": "H00300",
+      "authoritativeNameCn": "沪深300全收益指数",
+      "authoritativeNameEn": "CSI 300 Total Return Index",
+      "requiredSemantics": "total_return"
+    },
+    {
+      "armId": "B1",
+      "strategyBenchmarkId": "csi_dividend_low_vol_total_return",
+      "indexCode": "H20269",
+      "authoritativeNameCn": "中证红利低波动全收益指数",
+      "authoritativeNameEn": "CSI Dividend Low Volatility Total Return Index",
+      "requiredSemantics": "total_return",
+      "supersedesMistypedIndexCode": "H30269"
+    }
+  ],
+  "negativeIdentityEvidence": {
+    "indexCode": "H30269",
+    "authoritativeNameCn": "中证红利低波动指数",
+    "authoritativeNameEn": "CSI Dividend Low Volatility Index",
+    "semantics": "price_only",
+    "mustNeverSatisfyArm": "B1"
+  },
+  "invariants": {
+    "strategyBenchmarkIdsUnchanged": true,
+    "benchmarkSemanticsUnchanged": true,
+    "windowsUnchanged": true,
+    "formulasUnchanged": true,
+    "thresholdsUnchanged": true,
+    "executionRulesUnchanged": true,
+    "oldProtocolBytesUnchanged": true
+  }
+}

@@ -16,9 +16,15 @@
     "verify:usability-grid-replay-runtime": "node scripts/verify-usability-grid-replay-runtime.mjs",
     "verify:grid-replay-runtime": "node scripts/verify-grid-replay-runtime.mjs",
     "verify:investment-policy-runtime": "node scripts/verify-investment-policy-runtime.mjs",
+    "verify:price-aware-portfolio": "node ../backend/node_modules/tsx/dist/cli.mjs scripts/verify-price-aware-portfolio-observability.ts",
     "verify:v2-px-host-bridge": "node scripts/verify-v2-px-host-bridge.mjs",
     "verify:daily-review-static-report": "node scripts/verify-static-daily-review-report.mjs",
-    "verify:alipay-threshold-sensitivity": "node scripts/verify-alipay-ytd-threshold-sensitivity-runtime.mjs"
+    "verify:alipay-threshold-sensitivity": "node scripts/verify-alipay-ytd-threshold-sensitivity-runtime.mjs",
+    "verify:fsi1-c4-shadow": "node ../backend/node_modules/tsx/dist/cli.mjs scripts/verify-fsi1-c4-shadow-static.ts",
+    "verify:dividend-low-vol-stock-v3-stage8": "node scripts/verify-dividend-low-vol-stock-v3-stage8.mjs",
+    "verify:dividend-low-vol-stock-v3-u2-ui-browser": "node scripts/verify-dividend-low-vol-stock-v3-u2-ui-browser.mjs",
+    "verify:dividend-low-vol-stock-v3-backtest-deep-browser": "node scripts/verify-dividend-low-vol-stock-v3-backtest-deep-browser.mjs",
+    "verify:dividend-low-vol-stock-v3-stage8-browser": "node scripts/verify-dividend-low-vol-stock-v3-stage8-browser.mjs"
   },
   "dependencies": {
     "react": "^18.2.0",

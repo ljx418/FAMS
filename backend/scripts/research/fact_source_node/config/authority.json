@@ -1,0 +1,228 @@
+{
+  "schema": "fams.fact-source-node.root-authority.v1",
+  "stageId": "FACT_SOURCE_NODE_STAGE2_3",
+  "version": "root-authority-1",
+  "issuedBy": "Codex_outside_candidate",
+  "factRequestInitial": {
+    "schemaVersion": "fams.fact-request.v1",
+    "factType": "document",
+    "subject": "CN.CSRC.JRT0020-2024",
+    "period": {
+      "start": "2024-11-20",
+      "end": "2024-11-20"
+    },
+    "asOf": "2026-11-21T00:00:00Z",
+    "scope": "standard_document_identity_only",
+    "tableContract": null,
+    "requiredFields": [
+      "effectiveDate",
+      "standardCode",
+      "title"
+    ],
+    "requestedUse": "engineering_scoped"
+  },
+  "factRequestPromoted": {
+    "schemaVersion": "fams.fact-request.v1",
+    "factType": "document",
+    "subject": "CN.CSRC.JRT0020-2024",
+    "period": {
+      "start": "2024-11-20",
+      "end": "2024-11-20"
+    },
+    "asOf": "2026-11-21T00:00:00Z",
+    "scope": "standard_document_identity_only",
+    "tableContract": null,
+    "requiredFields": [
+      "effectiveDate",
+      "standardCode",
+      "title"
+    ],
+    "requestedUse": "current_verified"
+  },
+  "trustedRawRoles": [
+    {
+      "role": "real_document_pdf",
+      "path": "/home/administrator/.local/share/fams-research/jobs/policy-stage3-1-20261121-raw_classification_dictionary-01/response.raw",
+      "sha256": "407e8f6f7cee18a68783da6ff1b06bf723149f889a25f7a86232ac0ab27ea507",
+      "bytes": 542751,
+      "use": "complete captured JR/T0020-2024 original, not current membership",
+      "allowedUse": "engineering_scoped",
+      "independentEconomicEvidence": false,
+      "verifiedFamily": "CSRC_JRT0020_2024_ISSUER",
+      "complete": true
+    },
+    {
+      "role": "real_document_html",
+      "path": "/home/administrator/.local/share/fams-research/jobs/policy-input-admission-20261120-doc-r2-tax2024-01/response.raw",
+      "sha256": "29813336cf074ccc3d3492a0be7c5f4ca0d355e4abfeb328c9ca7fd3f5aca92b",
+      "bytes": 15894,
+      "use": "complete original announcement HTML, same fact source family as PDF",
+      "allowedUse": "engineering_scoped",
+      "independentEconomicEvidence": false,
+      "verifiedFamily": "CSRC_JRT0020_2024_ISSUER",
+      "complete": true
+    },
+    {
+      "role": "failed_prefix_negative",
+      "path": "/home/administrator/.local/share/fams-research/jobs/policy-stage3-1-20261121-raw_previous_report-01/response.raw",
+      "sha256": "05b8cca3bbbaa8aa53a68454414497b904a8ea47103bac5d9c542ce3366968c6",
+      "bytes": 8388608,
+      "use": "8388608-byte failed/truncated prefix, never fulltext cache",
+      "allowedUse": "engineering_scoped",
+      "independentEconomicEvidence": false,
+      "verifiedFamily": "unknown",
+      "complete": false
+    },
+    {
+      "role": "observed_membership_table",
+      "path": "/home/administrator/.local/share/fams-research/jobs/policy-feasibility-20261120-financial-continuation01/PF_UNIVERSE_2026.response.raw",
+      "sha256": "f5aabfbafb70cff1e7c2978a05e31f5c427d0f8f033923d78005468a2b3ac271",
+      "bytes": 264509,
+      "use": "already-exposed provider snapshot at2026-03 cutoff; not full official industry membership or current snapshot",
+      "allowedUse": "engineering_scoped",
+      "independentEconomicEvidence": false,
+      "verifiedFamily": "BAOSTOCK_PROVIDER_OBSERVED",
+      "complete": true
+    },
+    {
+      "role": "observed_industry_row",
+      "path": "/home/administrator/.local/share/fams-research/jobs/policy-feasibility-20261120-financial-continuation01/PF_INDUSTRY_2026.response.raw",
+      "sha256": "df3fc0770dea27e0ace61514b2d3d214b64bca05d1b2be21024a275400bc9789",
+      "bytes": 293,
+      "use": "one prior observed provider row, never full peer denominator",
+      "allowedUse": "engineering_scoped",
+      "independentEconomicEvidence": false,
+      "verifiedFamily": "BAOSTOCK_PROVIDER_OBSERVED",
+      "complete": true
+    }
+  ],
+  "documentAnchors": {
+    "real_document_pdf": {
+      "page": 1,
+      "contains": [
+        "上市公司行业统计分类与代码",
+        "2024-11-20发布 2024-11-20实施"
+      ]
+    },
+    "real_document_html": {
+      "locator": "HTML正文",
+      "contains": [
+        "上市公司行业统计分类与代码",
+        "2024年11月20日"
+      ]
+    }
+  },
+  "proofs": [
+    {
+      "id": "CSRC_DOCUMENT_IDENTITY_V1",
+      "ruleVersion": "csrc-standard-identity.v1",
+      "roles": [
+        "real_document_pdf",
+        "real_document_html"
+      ],
+      "fields": {
+        "title": "上市公司行业统计分类与代码",
+        "standardCode": "JR/T 0020-2024",
+        "effectiveDate": "2024-11-20"
+      },
+      "family": "CSRC_JRT0020_2024_ISSUER",
+      "scope": "standard_document_identity_only",
+      "validFrom": "2026-11-21T00:00:00Z",
+      "expiresAt": "2026-11-28T00:00:00Z",
+      "maximumUse": "current_verified",
+      "historicalPIT": false,
+      "independentFamilyCount": 1
+    }
+  ],
+  "revokedProofIds": [],
+  "frameDescriptors": {
+    "PF_UNIVERSE_2026": {
+      "id": "PF_UNIVERSE_2026",
+      "method": "query_all_stock",
+      "requestType": "35",
+      "responseType": "36",
+      "arguments": [
+        "2026-03-16"
+      ],
+      "page": 1,
+      "perPage": 10000,
+      "bodySegments": [
+        "query_all_stock",
+        "anonymous",
+        "1",
+        "10000",
+        "2026-03-16"
+      ],
+      "dependsOn": [
+        "PF_LOGIN",
+        "PF_CAL_2026"
+      ],
+      "cycle": "2026",
+      "requireCalendarMatch": true,
+      "fieldIndex": 8,
+      "requestEchoArguments": [
+        "2026-03-16"
+      ]
+    },
+    "PF_INDUSTRY_2026": {
+      "id": "PF_INDUSTRY_2026",
+      "method": "query_stock_industry",
+      "requestType": "59",
+      "responseType": "60",
+      "arguments": [
+        "sh.600519",
+        "2026-03-16"
+      ],
+      "page": 1,
+      "perPage": 10000,
+      "bodySegments": [
+        "query_stock_industry",
+        "anonymous",
+        "1",
+        "10000",
+        "sh.600519",
+        "2026-03-16"
+      ],
+      "dependsOn": [
+        "PF_LOGIN",
+        "PF_CAL_2026"
+      ],
+      "cycle": "2026",
+      "requireCalendarMatch": true,
+      "fieldIndex": 9,
+      "requestEchoArguments": [
+        "sh.600519",
+        "2026-03-16"
+      ]
+    }
+  },
+  "packageFixedRoles": {
+    "inputs": [
+      "real_document_pdf",
+      "real_document_html",
+      "failed_prefix_negative",
+      "observed_membership_table",
+      "observed_industry_row"
+    ],
+    "config": [
+      "policy",
+      "authority",
+      "requests"
+    ],
+    "results": [
+      "document-initial",
+      "document-promoted",
+      "membership",
+      "daily-fixture"
+    ],
+    "evidence": [
+      "attempts",
+      "checkpoint",
+      "capabilities",
+      "acceptance"
+    ]
+  },
+  "currentOfficialMembership": false,
+  "independentHistoricalEconomicEvidence": false,
+  "policyClaimsCannotOverrideAuthority": true
+}

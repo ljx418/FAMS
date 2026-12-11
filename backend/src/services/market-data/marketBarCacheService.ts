@@ -1,6 +1,31 @@
 import { createHash } from 'node:crypto'
 import { prisma } from '../../db/prisma.js'
-import { getSinaStockHistory, getStockHistory, type StockHistoryData } from '../../utils/stockUtils.js'
+import {
+  getSmartChinaIndexHistory,
+  getSmartQfqStockHistory,
+  getSinaStockHistory,
+  getStockHistory,
+  getTencentRawStockHistory,
+  type SmartHistoryResult,
+  type StockHistoryData,
+} from '../../utils/stockUtils.js'
+
+/**
+ * Basis-aware daily bar contract (FSI-3).
+ *
+ * The general preheat path above only produces raw canonical bars. The C4 forward-shadow
+ * cycle additionally needs the forward-adjusted basis on the same session, and it must never
+ * be able to mistake one for the other. These two entries are the ONLY sanctioned pairing
+ * of an adjustment with a canonical data version; the writer below refuses any bar that
+ * does not carry the adjustment its basis declares.
+ */
+export type CanonicalBarBasis = 'qfq' | 'raw' | 'benchmark'
+
+export const CANONICAL_BAR_BASIS_CONTRACT: Record<CanonicalBarBasis, { adjustType: 'qfq' | 'none'; dataVersion: string }> = {
+  qfq: { adjustType: 'qfq', dataVersion: 'canonical.qfq.v1' },
+  raw: { adjustType: 'none', dataVersion: 'canonical.v1' },
+  benchmark: { adjustType: 'none', dataVersion: 'benchmark.price_index.v1' },
+}
 
 export interface MarketBarCacheStats {
   symbol: string
@@ -901,6 +926,335 @@ class MarketBarCacheService {
     if (/^(0|2|3)/.test(symbol)) return 'SZ'
     if (/^(4|8)/.test(symbol)) return 'BJ'
     return undefined
+  }
+
+  // -------------------------------------------------------------------------
+  // FSI-3: bounded, basis-exact incremental refresh of a single session.
+  //
+  // These two methods are the minimal extension the C4 daily cycle needs. They add no HTTP
+  // parser: both reuse the adapters that already exist in stockUtils, and both write through
+  // the same canonical table the rest of the application reads.
+  // -------------------------------------------------------------------------
+
+  /** Today in Asia/Shanghai. A bar dated after this is a future bar and is never stored. */
+  private shanghaiDateKey(now = new Date()) {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Shanghai',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(now)
+    const value = (type: string) => parts.find((item) => item.type === type)?.value || ''
+    return `${value('year')}-${value('month')}-${value('day')}`
+  }
+
+  /**
+   * The two unadjusted-price providers, behind one seam each.
+   *
+   * They exist so the fallback contract — a provider that throws must not end the fetch —
+   * can be tested without a network, and so the provider actually consulted is always
+   * explicit at the call site.
+   */
+  private async rawTencentProvider(symbol: string, days: number) {
+    return getTencentRawStockHistory(symbol, days)
+  }
+
+  private async rawSinaProvider(symbol: string, days: number) {
+    return getSinaStockHistory(symbol, days)
+  }
+
+  /**
+   * Fetch one symbol's daily history on a declared basis, using the provider adapters that
+   * already exist. Nothing here is CSI-300 specific and nothing is written to the database;
+   * the caller decides which session to keep.
+   */
+  async fetchBasisDailyBars(
+    symbol: string,
+    basis: Exclude<CanonicalBarBasis, 'benchmark'>,
+    days: number,
+  ): Promise<SmartHistoryResult & { fetchedFromNetwork: boolean; blockedReason?: string | null }> {
+    const requestedDays = Math.max(2, Math.min(3000, Math.floor(days)))
+    if (basis === 'qfq') {
+      const result = await getSmartQfqStockHistory(symbol, requestedDays)
+      return { ...result, fetchedFromNetwork: result.attempts.some((attempt) => attempt.status !== 'skipped') }
+    }
+    // Raw. Tencent first because it labels the series explicitly as unadjusted; Sina is the
+    // existing fallback the general cache path already trusts.
+    //
+    // Every provider is tried in turn and EVERY attempt is reported, whether it succeeded,
+    // returned nothing, or threw. A provider that throws is a failure of that provider, not
+    // of the fetch: the next provider still gets its turn, and the error is kept so the
+    // caller can see WHY the preferred source did not answer. Nothing is swallowed and only
+    // the final request is never enough on its own.
+    const attempts: any[] = []
+    const providers: Array<{ name: string; run: () => Promise<any[]> }> = [
+      { name: 'tencent_raw', run: () => this.rawTencentProvider(symbol, requestedDays) },
+      { name: 'sina_raw', run: () => this.rawSinaProvider(symbol, requestedDays) },
+    ]
+
+    let selectedProvider: string | null = null
+    let history: any[] = []
+    for (const provider of providers) {
+      const startedAt = Date.now()
+      try {
+        const rows = await provider.run()
+        const durationMs = Date.now() - startedAt
+        if (rows.length > 0) {
+          attempts.push({ provider: provider.name, status: 'success', requestedDays, returnedDays: rows.length, firstDate: rows[0]?.date ?? null, lastDate: rows.at(-1)?.date ?? null, durationMs })
+          selectedProvider = provider.name
+          history = rows
+          break
+        }
+        // An empty answer is an answer: this provider has no rows, so the next one is tried.
+        attempts.push({ provider: provider.name, status: 'empty', requestedDays, returnedDays: 0, firstDate: null, lastDate: null, durationMs })
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error)
+        attempts.push({ provider: provider.name, status: 'failed', requestedDays, returnedDays: 0, firstDate: null, lastDate: null, durationMs: Date.now() - startedAt, reason })
+      }
+    }
+
+    if (selectedProvider === null) {
+      // Both providers failed. The caller gets the whole trail and stays blocked; there is
+      // no degraded basis to fall back on, because a qfq or hfq series mislabelled as raw
+      // would be worse than no bar at all.
+      const reasons = attempts.map((attempt) => `${attempt.provider}:${attempt.status}${attempt.reason ? `:${attempt.reason}` : ''}`)
+      return {
+        history: [],
+        selectedProvider: null,
+        attempts,
+        fetchedFromNetwork: true,
+        blockedReason: `raw_providers_unavailable:${reasons.join('|')}`,
+      }
+    }
+    return { history, selectedProvider, attempts, fetchedFromNetwork: true }
+  }
+
+  /** The benchmark uses the existing index adapters; it is never proxied by a stock adapter. */
+  async fetchBenchmarkDailyBars(symbol: string, days: number): Promise<SmartHistoryResult & { fetchedFromNetwork: boolean }> {
+    const requestedDays = Math.max(2, Math.min(3000, Math.floor(days)))
+    try {
+      const result = await getSmartChinaIndexHistory(symbol, requestedDays)
+      return { ...result, fetchedFromNetwork: true }
+    } catch {
+      return { history: [], selectedProvider: null, attempts: [{ provider: 'index_smart', status: 'failed', requestedDays, returnedDays: 0, firstDate: null, lastDate: null, durationMs: 0, reason: 'index_identity_unsupported' }], fetchedFromNetwork: true }
+    }
+  }
+
+  /**
+   * The shared front half of a canonical write: the contract, the rejection rules and the
+   * content hash, with no database access at all.
+   *
+   * Splitting it out is what lets FSI-3 ask "what would this payload hash to?" BEFORE it
+   * writes anything, so an already-successful cell whose content changed underneath the
+   * cycle can be reported as drift instead of being overwritten by a decision the system
+   * is not entitled to make on its own.
+   */
+  private prepareCanonicalSessionBar(input: {
+    symbol: string
+    basis: CanonicalBarBasis
+    tradeDate: string
+    history: StockHistoryData[]
+    provider: string | null
+    /**
+     * Optional target data version. A caller that keeps its signal series in its own
+     * versioned store (the C4 forward signal version) passes it here, so a qfq refresh is
+     * never written into the shared canonical store by accident.
+     */
+    dataVersion?: string
+    now?: Date
+  }) {
+    const contract = input.dataVersion
+      ? { ...CANONICAL_BAR_BASIS_CONTRACT[input.basis], dataVersion: input.dataVersion }
+      : CANONICAL_BAR_BASIS_CONTRACT[input.basis]
+    const base = {
+      symbol: input.symbol,
+      basis: input.basis,
+      tradeDate: input.tradeDate,
+      adjustType: contract.adjustType,
+      dataVersion: contract.dataVersion,
+      provider: input.provider ?? null,
+      contentHash: null as string | null,
+    }
+    const now = input.now ?? new Date()
+    const today = this.shanghaiDateKey(now)
+    const retrievedAt = now
+    const reject = (rejectedReason: string) => ({ base, contract, ok: false as const, rejectedReason, bar: null, payloadHash: null, qualityFlags: [] as string[], retrievedAt })
+
+    // A row that declares the OTHER basis is refused outright. Labelling an adjusted
+    // series as raw would silently corrupt every execution price, NAV and cost figure
+    // downstream, so it is a hard rejection rather than a coercion.
+    const mismatchedBasis = input.history.find((row) => row.adjustType !== undefined && row.adjustType !== contract.adjustType)
+    if (mismatchedBasis) {
+      return reject(`provider_basis_mismatch:${mismatchedBasis.adjustType}!=${contract.adjustType}`)
+    }
+
+    if (input.tradeDate > today) return reject('future_session_rejected')
+    const bar = input.history.find((item) => String(item.date).slice(0, 10) === input.tradeDate)
+    if (!bar) return reject('session_absent_from_provider_history')
+    if (!Number.isFinite(bar.close) || bar.close <= 0) return reject('non_positive_close_rejected')
+    if (bar.adjustType && bar.adjustType !== contract.adjustType) {
+      return reject(`adjustment_mismatch_declared_${bar.adjustType}_expected_${contract.adjustType}`)
+    }
+
+    const qualityFlags = [
+      ...(!Number.isFinite(bar.open) || bar.open <= 0 ? ['missing_open'] : []),
+      ...(!Number.isFinite(bar.high) || bar.high <= 0 ? ['missing_high'] : []),
+      ...(!Number.isFinite(bar.low) || bar.low <= 0 ? ['missing_low'] : []),
+      ...(!Number.isFinite(bar.volume) || bar.volume < 0 ? ['invalid_volume'] : []),
+    ]
+    return {
+      base, contract, ok: true as const, rejectedReason: null, bar,
+      payloadHash: this.hashPayload({ ...bar, provider: input.provider ?? 'unknown' }),
+      qualityFlags, retrievedAt,
+    }
+  }
+
+  /**
+   * The content hash a payload WOULD be stored under, without storing it.
+   *
+   * Returns `rejectedReason` instead of a hash when the payload fails the same fail-closed
+   * rules `writeCanonicalSessionBar` applies, so a caller can never hash its way past a
+   * future session, an absent session or a mismatched adjustment basis.
+   */
+  computeCanonicalSessionBarHash(input: {
+    symbol: string
+    basis: CanonicalBarBasis
+    tradeDate: string
+    history: StockHistoryData[]
+    provider: string | null
+    now?: Date
+  }): { rejectedReason: string | null; contentHash: string | null; adjustType: string; dataVersion: string } {
+    const prepared = this.prepareCanonicalSessionBar(input)
+    return {
+      rejectedReason: prepared.rejectedReason,
+      contentHash: prepared.payloadHash,
+      adjustType: prepared.contract.adjustType,
+      dataVersion: prepared.contract.dataVersion,
+    }
+  }
+
+  /**
+   * Write exactly one session of one basis into MarketBarCanonical, idempotently.
+   *
+   * Fail-closed rules, all of them deliberate:
+   *   - the bar must exist for the requested session;
+   *   - the session may not be in the future relative to Asia/Shanghai;
+   *   - a bar that declares an adjustment must declare the one its basis requires, so a qfq
+   *     payload can never be persisted as raw or the other way round;
+   *   - a bar without a usable close is rejected rather than stored as zero.
+   *
+   * On success the row keeps its provider, retrieval time, source refs and validation status
+   * so the FSI-3 coverage audit can tell a stored fact from an inferred one.
+   */
+  async writeCanonicalSessionBar(input: {
+    symbol: string
+    basis: CanonicalBarBasis
+    tradeDate: string
+    history: StockHistoryData[]
+    provider: string | null
+    market?: string
+    dataVersion?: string
+    now?: Date
+  }): Promise<{ written: boolean; symbol: string; basis: CanonicalBarBasis; tradeDate: string; adjustType: string; dataVersion: string; provider: string | null; rejectedReason: string | null; contentHash: string | null }> {
+    const prepared = this.prepareCanonicalSessionBar(input)
+    const { base, contract, ok, rejectedReason, bar, payloadHash, qualityFlags } = prepared
+    if (!ok || !bar) return { ...base, written: false, rejectedReason }
+    const tradeDateValue = new Date(`${input.tradeDate}T00:00:00.000Z`)
+    const retrievedAt = prepared.retrievedAt
+
+    await prisma.marketBarCanonical.upsert({
+      where: {
+        symbol_market_tradeDate_adjustType_dataVersion: {
+          symbol: input.symbol,
+          market: input.market ?? 'CN',
+          tradeDate: tradeDateValue,
+          adjustType: contract.adjustType,
+          dataVersion: contract.dataVersion,
+        },
+      },
+      create: {
+        symbol: input.symbol,
+        market: input.market ?? 'CN',
+        timeframe: '1d',
+        tradeDate: tradeDateValue,
+        adjustType: contract.adjustType,
+        openPrice: Number.isFinite(bar.open) ? bar.open : null,
+        highPrice: Number.isFinite(bar.high) ? bar.high : null,
+        lowPrice: Number.isFinite(bar.low) ? bar.low : null,
+        closePrice: bar.close,
+        volume: Number.isFinite(bar.volume) ? bar.volume : null,
+        amount: Number.isFinite(bar.amount as number) ? (bar.amount as number) : null,
+        primaryProvider: input.provider ?? null,
+        sourceRefsJson: JSON.stringify([{
+          provider: input.provider ?? 'unknown',
+          symbol: input.symbol,
+          tradeDate: input.tradeDate,
+          basis: input.basis,
+          retrievedAt: retrievedAt.toISOString(),
+          hash: payloadHash,
+        }]),
+        consensusScore: 1,
+        confidence: qualityFlags.length > 0 ? 0.85 : 1,
+        validationStatus: qualityFlags.length > 0 ? 'valid_with_warnings' : 'valid',
+        dataVersion: contract.dataVersion,
+        qualityFlagsJson: JSON.stringify(qualityFlags),
+      },
+      update: {
+        openPrice: Number.isFinite(bar.open) ? bar.open : null,
+        highPrice: Number.isFinite(bar.high) ? bar.high : null,
+        lowPrice: Number.isFinite(bar.low) ? bar.low : null,
+        closePrice: bar.close,
+        volume: Number.isFinite(bar.volume) ? bar.volume : null,
+        amount: Number.isFinite(bar.amount as number) ? (bar.amount as number) : null,
+        primaryProvider: input.provider ?? null,
+        sourceRefsJson: JSON.stringify([{
+          provider: input.provider ?? 'unknown',
+          symbol: input.symbol,
+          tradeDate: input.tradeDate,
+          basis: input.basis,
+          retrievedAt: retrievedAt.toISOString(),
+          hash: payloadHash,
+        }]),
+        validationStatus: qualityFlags.length > 0 ? 'valid_with_warnings' : 'valid',
+        qualityFlagsJson: JSON.stringify(qualityFlags),
+      },
+    })
+
+    return { ...base, written: true, rejectedReason: null, contentHash: payloadHash }
+  }
+
+  /**
+   * The stored content hash of one canonical cell, or null when nothing is stored there.
+   *
+   * FSI-3 compares this against the hash of a freshly fetched payload BEFORE writing, so a
+   * cell whose content changed underneath an already-successful unit is reported as drift
+   * instead of being silently replaced.
+   */
+  async readCanonicalSessionBarHash(input: {
+    symbol: string
+    basis: CanonicalBarBasis
+    tradeDate: string
+    market?: string
+  }): Promise<{ contentHash: string | null; validationStatus: string | null; primaryProvider: string | null }> {
+    const contract = CANONICAL_BAR_BASIS_CONTRACT[input.basis]
+    const row = await prisma.marketBarCanonical.findUnique({
+      where: {
+        symbol_market_tradeDate_adjustType_dataVersion: {
+          symbol: input.symbol,
+          market: input.market ?? 'CN',
+          tradeDate: new Date(`${input.tradeDate}T00:00:00.000Z`),
+          adjustType: contract.adjustType,
+          dataVersion: contract.dataVersion,
+        },
+      },
+      select: { sourceRefsJson: true, validationStatus: true, primaryProvider: true },
+    })
+    if (!row) return { contentHash: null, validationStatus: null, primaryProvider: null }
+    // The hash lives inside the sourceRefs entry this writer produced. A row written by
+    // anything else has no comparable hash and is reported as null, never invented.
+    const refs = (() => { try { return JSON.parse(row.sourceRefsJson) as any[] } catch { return [] as any[] } })()
+    const own = Array.isArray(refs) ? refs.find((ref) => ref && typeof ref === 'object' && typeof ref.hash === 'string') : null
+    return { contentHash: own?.hash ?? null, validationStatus: row.validationStatus, primaryProvider: row.primaryProvider }
   }
 }
 

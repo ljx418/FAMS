@@ -287,10 +287,14 @@ class RelativeRotationResearchStudyService {
     }
   }
 
-  async refreshTimeline(userId: string, request: ResearchTimelineRequest) {
+  async refreshTimeline(
+    userId: string,
+    request: ResearchTimelineRequest,
+    onProgress?: (progress: { completedTargets: number; totalTargets: number; targetName?: string; message: string }) => void | Promise<void>,
+  ) {
     await ensureUser(prisma, userId)
     const { config, study } = await this.requestConfig(userId, request)
-    const refresh = await relativeRotationUniverseService.refreshResearchTimeline(userId, this.toTimelineInput(config))
+    const refresh = await relativeRotationUniverseService.refreshResearchTimeline(userId, this.toTimelineInput(config), onProgress)
     return {
       ...refresh,
       study,

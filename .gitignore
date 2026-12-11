@@ -80,6 +80,9 @@ docs/audits/2026-09-17-frontend-usability-grid-replay/
 docs/audits/2026-10-08-volatility-draft-safety/
 docs/workflows/*
 !docs/workflows/REGISTRY.md
+!docs/workflows/WORKFLOW-holdings-history-preheat.md
 !docs/workflows/WORKFLOW-trade-fact-ingestion-reconciliation.md
 !docs/workflows/WORKFLOW-trade-plan-execution-lifecycle.md
 波动交易工作流迁移-*/
+*.db.bak-*-journal
+*.db.task-recovery

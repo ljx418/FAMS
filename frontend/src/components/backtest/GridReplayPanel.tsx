@@ -60,7 +60,7 @@ type GridReplayResult = {
 }
 
 const strategyLabel: Record<string, string> = {
-  rotation_volatility: '相对轮动与波动仓',
+  rotation_volatility: '行业 ETF 轮动策略',
   dividend_low_vol: '红利低波',
   portfolio_allocation: '投资组合',
   unclassified: '尚未归类',

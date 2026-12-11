@@ -28,6 +28,19 @@ const refreshPricesSchema = {
   },
 }
 
+const holdingsHistoryRefreshSchema = {
+  body: {
+    type: 'object', required: ['userId'], additionalProperties: false,
+    properties: {
+      userId: { type: 'string', minLength: 1 },
+      idempotencyKey: { type: 'string', minLength: 1, maxLength: 200 },
+      symbols: { type: 'array' },
+      assetIds: { type: 'array' },
+      scope: { type: 'string' },
+    },
+  },
+}
+
 const checkAlertsSchema = {
   body: {
     type: 'object',
@@ -195,6 +208,24 @@ const dividendLowVolDailyScanSchema = {
 }
 
 export async function operationRoutes(app: FastifyInstance) {
+  app.post('/holdings-history-refresh', { schema: holdingsHistoryRefreshSchema }, async (request) => {
+    const body = request.body as { userId: string; idempotencyKey?: string; symbols?: unknown; assetIds?: unknown; scope?: unknown }
+    if ('symbols' in body || 'assetIds' in body || 'scope' in body) {
+      const error = new Error('holdings_history_scope_must_be_resolved_by_server') as Error & { statusCode: number }
+      error.statusCode = 400
+      throw error
+    }
+    const { userId, idempotencyKey } = body
+    return operationService.startHoldingsHistoryRefreshOperation({ userId, idempotencyKey })
+  })
+
+  app.get('/holdings-history-refresh/:id', async (request) => {
+    const { id } = request.params as { id: string }
+    const { userId } = request.query as { userId?: string }
+    if (!userId) throw new Error('userId is required')
+    return operationService.getHoldingsHistoryRefreshOperation(id, userId)
+  })
+
   app.get('/schedulers/factset-refresh', async () => {
     return factsetRefreshScheduler.getStatus()
   })

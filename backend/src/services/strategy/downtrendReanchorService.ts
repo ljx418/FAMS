@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { prisma } from '../../db/prisma.js'
 import { ensureUser } from '../../utils/user.js'
+import { automaticReanchorDecision } from './automaticReanchorPolicy.js'
 import {
   downtrendDefensiveConfigSchema,
   resolveGridTradingRules,
@@ -81,13 +82,19 @@ export interface ReanchorDecisionInput {
   reviewId: string
   versionId: string
   candidateHash: string
-  decision: 'confirm' | 'reject'
+  decision: 'confirm' | 'accept' | 'reject'
   confirmedBy: string
   acknowledgedNoBrokerExecution: boolean
   reason?: string
 }
 
 const stableHash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+
+export function normalizeReanchorDecision(value: ReanchorDecisionInput['decision'] | string) {
+  if (value === 'accept' || value === 'confirm') return 'confirm' as const
+  if (value === 'reject') return 'reject' as const
+  throw new Error(`Unsupported reanchor decision: ${value}`)
+}
 
 const parseJson = <T>(value: string | null | undefined, fallback: T): T => {
   try { return value ? JSON.parse(value) as T : fallback } catch { return fallback }
@@ -436,6 +443,44 @@ class DowntrendReanchorService {
     return this.describeCandidate(version)
   }
 
+  async activateAutomatic(input: { userId: string; reviewId: string; versionId: string; chart: ReanchorChartPoint[]; reconciled: boolean; now: Date }) {
+    return prisma.$transaction(async tx => {
+      const version = await tx.strategyVersion.findUnique({ where: { id: input.versionId }, include: { strategy: true } })
+      if (!version || version.strategy.userId !== input.userId) throw new Error('automatic_candidate_not_owned')
+      const validation = parseJson<any>(version.validationJson, {})
+      const meta = validation.reanchor
+      if (meta?.reviewId !== input.reviewId) throw new Error('automatic_candidate_review_mismatch')
+      if (meta.state === 'auto_activated') {
+        if (!version.isActive) throw new Error('automatic_version_superseded')
+        return this.describeCandidate(version)
+      }
+      const source = meta.sourceStrategyVersionId ? await tx.strategyVersion.findUnique({ where: { id: meta.sourceStrategyVersionId } }) : null
+      if (!source?.isActive || source.strategyKey !== version.strategyKey) throw new Error('automatic_source_changed')
+      const sourceConfig = downtrendDefensiveConfigSchema.parse(JSON.parse(source.versionBundleJson))
+      const evaluation: DowntrendReanchorEvaluation = meta.evaluation
+      const decision = automaticReanchorDecision({ userId: input.userId, symbol: meta.symbol, reconciled: input.reconciled,
+        sourceVersionId: source.id, anchor: sourceConfig.fixedAnchor, date: evaluation.market.latestCompletedDate,
+        close: evaluation.market.latestCompletedClose, chart: input.chart, now: input.now })
+      if (!decision.eligible) throw new Error(`automatic_policy_blocked:${decision.reason}`)
+      const rebuilt = this.buildCandidate({ config: sourceConfig, evaluation, assetType: meta.assetType, market: meta.market })
+      if (JSON.stringify(rebuilt.config) !== JSON.stringify(JSON.parse(version.versionBundleJson))) throw new Error('automatic_candidate_config_mismatch')
+      const switched = await tx.strategyVersion.updateMany({ where: { id: source.id, isActive: true }, data: { isActive: false } })
+      if (switched.count !== 1) throw new Error('automatic_source_compare_and_swap_failed')
+      const config = { ...rebuilt.config, status: 'active' }
+      const activation = { mode: 'automatic_policy', policyVersion: decision.policyVersion, reason: decision.reason,
+        oldAnchor: sourceConfig.fixedAnchor, newAnchor: config.fixedAnchor, sourceVersionId: source.id,
+        reviewId: input.reviewId, versionId: version.id, levelDiffs: rebuilt.levelDiffs, activatedAt: input.now.toISOString(), createsBrokerOrder: false,
+        message: `已触发自动重锚：${meta.symbol} ${sourceConfig.fixedAnchor.price} → ${config.fixedAnchor.price}；仅更新策略和人工草案，现有券商委托未修改。` }
+      const updated = await tx.strategyVersion.update({ where: { id: version.id }, data: {
+        isActive: true, activatedAt: input.now, versionBundleJson: JSON.stringify(config),
+        auditHash: stableHash({ config, candidateHash: meta.candidateHash }),
+        validationJson: JSON.stringify({ ...validation, activatable: true, reanchor: { ...meta, state: 'auto_activated', activation } }),
+      } })
+      await tx.strategy.update({ where: { id: version.strategyId }, data: { isActive: true, parameters: JSON.stringify(config) } })
+      return this.describeCandidate(updated)
+    })
+  }
+
   private describeCandidate(version: any) {
     const validation = parseJson<any>(version.validationJson, {})
     const config = parseJson<DowntrendDefensiveConfig>(version.versionBundleJson, {} as DowntrendDefensiveConfig)
@@ -446,6 +491,7 @@ class DowntrendReanchorService {
       candidateHash: validation.reanchor?.candidateHash || null,
       state: validation.reanchor?.state || 'unknown',
       decision: validation.reanchor?.decision || null,
+      activation: validation.reanchor?.activation || null,
       symbol: validation.reanchor?.symbol || null,
       evaluation: validation.reanchor?.evaluation || null,
       levelDiffs: validation.reanchor?.levelDiffs || [],
@@ -495,14 +541,26 @@ class DowntrendReanchorService {
     if (!review || !version || version.strategy.userId !== input.userId) return { status: 'blocked', code: 'REANCHOR_CANDIDATE_NOT_FOUND' }
     const validation = parseJson<any>(version.validationJson, {})
     const metadata = validation.reanchor
+    const normalizedDecision = normalizeReanchorDecision(input.decision)
     if (!metadata || metadata.reviewId !== input.reviewId || metadata.candidateHash !== input.candidateHash) {
       return { status: 'blocked', code: 'REANCHOR_CANDIDATE_HASH_MISMATCH' }
     }
-    if (metadata.state === 'suggestion_only' || validation.activatable === false) {
-      return { status: 'blocked', code: 'SINGLE_CONFIRMATION_SUGGESTION_NOT_ACTIVATABLE', requiresHumanConfirmation: false }
+    // A one-click workflow confirmation may only *produce* a suggestion; it must
+    // never activate one implicitly. A later decide_reanchor call, however, is a
+    // separate symbol-specific human decision carrying the candidate hash and the
+    // no-broker-execution acknowledgement. Promote only schema-valid suggestions
+    // at that explicit boundary. Other non-activatable candidates remain blocked.
+    if (metadata.state === 'suggestion_only') {
+      if (validation.schema?.valid !== true) {
+        return { status: 'blocked', code: 'REANCHOR_CANDIDATE_SCHEMA_INVALID', requiresHumanConfirmation: false }
+      }
+      validation.activatable = true
+      validation.reanchor = { ...metadata, state: 'awaiting_confirmation' }
+    } else if (validation.activatable === false) {
+      return { status: 'blocked', code: 'REANCHOR_CANDIDATE_NOT_ACTIVATABLE', requiresHumanConfirmation: false }
     }
     if (metadata.decision) {
-      if (metadata.decision.value !== input.decision) return { status: 'blocked', code: 'REANCHOR_DECISION_CONFLICT', decision: metadata.decision }
+      if (normalizeReanchorDecision(metadata.decision.value) !== normalizedDecision) return { status: 'blocked', code: 'REANCHOR_DECISION_CONFLICT', decision: metadata.decision }
       return this.resolutionState(input.userId, input.reviewId, version.id)
     }
     const freshnessBlocker = await this.freshnessBlocker(version, review, metadata)
@@ -516,7 +574,7 @@ class DowntrendReanchorService {
       ...metadata,
       state: 'decision_recorded',
       decision: {
-        value: input.decision,
+        value: normalizedDecision,
         confirmedBy: input.confirmedBy.trim(),
         decidedAt: new Date().toISOString(),
         reason: input.reason?.trim() || null,
@@ -553,7 +611,8 @@ class DowntrendReanchorService {
         remainingCandidates: remaining.map(({ row, validation }) => ({ versionId: row.id, symbol: validation.reanchor?.symbol })),
       }
     }
-    const confirmed = candidates.filter(({ validation }) => validation.reanchor?.decision?.value === 'confirm')
+    const confirmed = candidates.filter(({ validation }) => validation.reanchor?.decision
+      && normalizeReanchorDecision(validation.reanchor.decision.value) === 'confirm')
     const rejected = candidates.filter(({ validation }) => validation.reanchor?.decision?.value === 'reject')
     const review = await prisma.dailyReviewRun.findFirst({ where: { id: reviewId, userId } })
     if (!review) return { status: 'blocked', code: 'REANCHOR_REVIEW_NOT_FOUND' }

@@ -1,0 +1,313 @@
+{
+  "schemaVersion": "dividend_low_vol_stock_v3.protocol.v1",
+  "strategyId": "dividend_low_vol_stock_v3",
+  "protocolVersion": "dividend_low_vol_stock_v3.protocol.v1",
+  "frozenAt": "2026-10-15T12:55:21.161Z",
+  "frozenBy": "claudecode-stage2-protocol-freeze-v3",
+  "status": "pre_registered_research",
+  "autoTradeAllowed": false,
+  "brokerWriteAllowed": false,
+  "executionBoundary": {
+    "researchAllowed": true,
+    "backtestAllowed": true,
+    "planDraftAllowed": true,
+    "strategyRegistrationAllowed": false,
+    "brokerWriteAllowed": false,
+    "autoTradeAllowed": false,
+    "defaultFeatureFlag": false
+  },
+  "universe": {
+    "alias": "A300",
+    "indexCode": "000300.SH",
+    "providerFamily": "csi300_historical_constituents",
+    "membershipRule": "historical_effective_membership_at_decision_date",
+    "forbidCurrentBackfill": true,
+    "assetClass": "cn_stock_a_share"
+  },
+  "windows": {
+    "warmup": { "from": "2018-01-01", "to": "2021-09-30" },
+    "backtest": { "from": "2021-10-01", "to": "2026-09-30" },
+    "holdout": { "from": "2025-10-01", "to": "2026-09-30" }
+  },
+  "capital": {
+    "primary": { "currency": "CNY", "amount": 300000 },
+    "sensitivity": [
+      { "currency": "CNY", "amount": 100000 },
+      { "currency": "CNY", "amount": 500000 },
+      { "currency": "CNY", "amount": 1000000 }
+    ]
+  },
+  "benchmarks": {
+    "B0": {
+      "id": "csi300_total_return",
+      "assetClass": "cn_index_csi300_total_return",
+      "mode": "officialIndexTotalReturn",
+      "description": "沪深300全收益指数（H00300.SH 全收益）"
+    },
+    "B1": {
+      "id": "csi_dividend_low_vol_total_return",
+      "assetClass": "cn_index_csi_dividend_low_vol",
+      "mode": "officialIndexTotalReturn",
+      "description": "中证红利低波全收益指数（H30269 / 红利低波全收益）"
+    }
+  },
+  "proxyBenchmarks": {
+    "P0": {
+      "id": "512890_proxy",
+      "assetClass": "cn_etf",
+      "symbol": "512890",
+      "mode": "rawWithExplicitEvents",
+      "description": "512890 ETF 五年买入持有旁证，不构成 v3 正式绩效"
+    }
+  },
+  "strategyArms": {
+    "B0": "benchmark_csi300_total_return",
+    "B1": "benchmark_csi_dividend_low_vol_total_return",
+    "R0": "dynamic_selection_hold_only",
+    "R1": "R0_plus_build_40_30_30_no_satellite",
+    "R2": "R1_plus_core_satellite_70_30",
+    "P0": "512890_buy_and_hold_proxy_only"
+  },
+  "dataModeConstraints": {
+    "default": "rawWithExplicitEvents",
+    "forbidQfqPlusExplicitCashDividend": true,
+    "rejectionOnViolation": "fail_closed",
+    "allowInternalBenchmarkTotalReturn": "officialIndexTotalReturn"
+  },
+  "costModel": {
+    "commission": {
+      "formula": "max(minCommission_cny, grossAmount * feeRate_bps / 10000)",
+      "feeRateBps": 5,
+      "minCommissionCny": 10,
+      "appliesTo": ["buy", "sell"],
+      "currency": "CNY"
+    },
+    "stampDuty": {
+      "appliesTo": ["sell"],
+      "assetClassSpecific": {
+        "cn_stock_a_share": { "rateBps": 5 }
+      },
+      "fallbackRateBps": 5
+    },
+    "slippageBps": {
+      "baseline": 0,
+      "stressLevels": [0, 5, 10, 20]
+    },
+    "dividendTaxPolicy": {
+      "stageStatus": "pending_primary_source",
+      "defaultForSyntheticFixture": {
+        "cn_stock_a_share": { "ratePct": 0, "holdingPeriodBucket": ">1_year" }
+      }
+    }
+  },
+  "lotConstraints": {
+    "cn_stock_a_share": { "lotSize": 100, "rounding": "down", "allowZeroOnLiquidation": true }
+  },
+  "executionTiming": {
+    "monthlyDecisionAt": "last_trading_day_close",
+    "dailySignalAt": "close",
+    "allExecutionsAt": "next_trading_day_open",
+    "forbidSameBarExecution": true,
+    "forbidLookAheadRead": true,
+    "noExecutionOnHaltOrLimit": true,
+    "maxUnfilledDelayBars": 5
+  },
+  "pitPolicy": {
+    "asOfQueryRequired": true,
+    "fieldAvailableAtRule": "availableAt <= decisionAt",
+    "historyBackfillOfCurrentConstituentsForbidden": true,
+    "futureAnnouncementForbidden": true,
+    "missingFieldDefaultBehavior": "fail_closed"
+  },
+  "eligibilityHardFilters": [
+    { "id": "E01", "rule": "membership_at_decision_in_csi300", "severity": "block" },
+    { "id": "E02", "rule": "asset_class_cn_stock_a_share_with_complete_identity", "severity": "block" },
+    { "id": "E03", "rule": "not_ST_not_suspended_not_delisted", "severity": "block" },
+    { "id": "E04", "rule": "listed_at_least_3_years", "severity": "block" },
+    { "id": "E05", "rule": "consecutive_cash_dividend_years >= 3", "severity": "block" },
+    { "id": "E06", "rule": "ttm_dividend_yield >= 0.04", "severity": "block" },
+    { "id": "E07", "rule": "avg_3y_dividend_yield >= 0.035", "severity": "block" },
+    { "id": "E08", "rule": "industry_leader_score >= 75 and not_seed_label_backfill", "severity": "block" },
+    { "id": "E09", "rule": "avg_60d_turnover_cny >= 50000000", "severity": "block" },
+    { "id": "E10", "rule": "total_market_cap_cny >= 10000000000", "severity": "block" },
+    { "id": "E11", "rule": "payout_ratio in [0.20, 0.80] for general; [0.20, 0.90] for bank/insurance/utility/highway/power", "severity": "block" },
+    { "id": "E12", "rule": "dps_3y_growth_not_negative", "severity": "block" },
+    { "id": "E13", "rule": "non_financial_ocf_to_net_income >= 0.8", "severity": "block" },
+    { "id": "E14", "rule": "max_drawdown_250d <= 0.35", "severity": "block" },
+    { "id": "E15", "rule": "max_drawdown_60d <= 0.18", "severity": "block" },
+    { "id": "E16", "rule": "low_vol_score >= 60", "severity": "block" },
+    { "id": "E17", "rule": "evidence_quality_score >= 50", "severity": "block" }
+  ],
+  "missingFieldPolicy": {
+    "defaultBehavior": "data_insufficient",
+    "notPassed": "explicit_block"
+  },
+  "rankingAndAllocation": {
+    "scoreFunction": "evidenceAdjustedScore_v3_pit",
+    "maxConstituents": 20,
+    "maxSingleStockWeight": 0.05,
+    "maxIndustryWeight": 0.25,
+    "insufficientConstituentsPolicy": "keep_cash_no_substitute_fill",
+    "postLotAndCashConstraintExecution": true,
+    "reportTargetAndActualWeights": true
+  },
+  "build": {
+    "trigger": "first_valid_low_zone_signal",
+    "phases": [
+      { "phase": "build-1", "targetWeightFraction": 0.40, "additionalGates": ["first_valid_low_zone_signal"] },
+      { "phase": "build-2", "targetWeightFraction": 0.30, "additionalGates": ["min_10_trading_days_since_build_1", "second_valid_low_zone_signal"] },
+      { "phase": "build-3", "targetWeightFraction": 0.30, "additionalGates": ["min_10_trading_days_since_build_2", "rules_still_valid", "no_breach_of_portfolio_caps"] }
+    ],
+    "noPriceLowOnlyRule": "no_additional_build_on_new_low_without_reevaluating_all_gates",
+    "recheckGatesPerPhase": ["dividend", "quality", "low_vol", "valuation", "tradeability", "cash", "position_caps"]
+  },
+  "buildEligibility": {
+    "dividendYieldPercentile3y >= 75": true,
+    "valuationScore >= 70": true,
+    "dividendQualityScore >= 70": true,
+    "lowVolScore >= 65": true,
+    "lowZoneScore >= 70": true
+  },
+  "coreSatellite": {
+    "coreWeightOfCompletedTarget": 0.70,
+    "satelliteWeightOfCompletedTarget": 0.30,
+    "coreDoesNotParticipateInBollingerSell": true,
+    "satellite": {
+      "type": "bollingerPercentB",
+      "lookback": 20,
+      "standardDeviations": 2,
+      "buyPercentBThreshold": 0.05,
+      "sellPercentBThreshold": 0.55,
+      "maxUnfilledDelayBars": 5,
+      "satelliteCannotUseSeparateCash": true,
+      "satelliteCannotBorrowCoreQuantity": true,
+      "satelliteEmptySellNoTrade": true,
+      "satelliteFullBuyNoTrade": true
+    }
+  },
+  "exit": {
+    "immediateRisk": [
+      "ST_or_delist_risk_with_reliable_history",
+      "identity_or_corp_action_unsafe",
+      "dividend_cancelled_or_abnormal_with_hard_filter_failed"
+    ],
+    "monthlyFundamental": {
+      "rule": "consecutive_two_decision_months_hard_filter_failed",
+      "executionAt": "next_tradable_open",
+      "recordFirstFailConfirmFailSubmitFillDates": true
+    },
+    "notConsideredExit": [
+      "single_day_or_short_term_drop",
+      "unrealized_loss",
+      "unconfirmed_news_speculation",
+      "end_of_backtest_window_for_pnl_only"
+    ],
+    "endOfPeriod": {
+      "default": "MTM_no_liquidation",
+      "liquidationRequiresExplicitFlag": true
+    }
+  },
+  "feeAndExecution": {
+    "buyLotRounding": "down",
+    "sellLotRounding": "exchange_constraint",
+    "tPlusOneEnforced": true,
+    "negativeCashForbidden": true,
+    "shortSellingForbidden": true,
+    "marginForbidden": true,
+    "futureCashForbidden": true
+  },
+  "economicCost": {
+    "externalRecoveryFormula": "netCashDividend + realizedSatelliteProfit - allCosts",
+    "economicRemainingCostFormula": "max(0, cumulativeExternalContribution - externalRecovery)",
+    "recoveryRatioFormula": "externalRecovery / cumulativeExternalContribution",
+    "coreSellPrincipalNotCountedAsRecovery": true,
+    "zeroCostRequiresExternalPrincipalRecoveredToZero": true,
+    "zeroCostRequiresCoreHoldingRetained": true
+  },
+  "weeklyStartSensitivity": {
+    "rule": "every_first_trading_day_of_week",
+    "effectiveMinimumDays": 365,
+    "shortStartsReportedSeparately": true,
+    "lossOrZeroFillStartsNotRemoved": true
+  },
+  "parameterNeighborhood": {
+    "ttmDividendYieldPct": [3.5, 4.0, 4.5],
+    "avg3yDividendYieldPct": [3.0, 3.5, 4.0],
+    "coreRatioPct": [60, 70, 80],
+    "bollingerSellThreshold": [0.50, 0.55, 0.60],
+    "slippageBps": [0, 5, 10, 20]
+  },
+  "marketAndIndustrySlices": {
+    "regimes": ["rising", "falling", "sideways"],
+    "volatilityBuckets": ["high_vol", "low_vol"],
+    "yearAndQuarter": true,
+    "industry": true,
+    "marketCapBuckets": true,
+    "liquidityBuckets": true,
+    "excludeTopContributor": "report_without_top_profit_stock_required"
+  },
+  "attribution": {
+    "comparisons": [
+      "R0_vs_B0 -> selection_alpha",
+      "R0_vs_B1 -> selection_alpha_vs_dividend_low_vol",
+      "R1_vs_R0 -> phased_entry_contribution",
+      "R2_vs_R1 -> satellite_contribution",
+      "raw_price_plus_cash -> dividend_vs_capital_gain",
+      "before_fee_vs_after_fee -> cost_impact"
+    ],
+    "sameDataVersionAndFeeModelRequired": true
+  },
+  "forbiddenBehaviors": [
+    "current_constituents_backfilling_history",
+    "future_announcement_reuse",
+    "qfq_plus_explicit_cash_dividend_double_counting",
+    "same_bar_signal_and_execution",
+    "selling_principal_counted_as_recovery",
+    "missing_data_silently_treated_as_zero",
+    "removing_failed_start_dates_or_windows",
+    "tuning_against_final_holdout",
+    "overwriting_v2_artifacts",
+    "generating_or_sending_live_broker_orders",
+    "selling_on_limit_down_or_halt_day"
+  ],
+  "dataLevelGates": {
+    "L0": { "sample": 50, "years": 3, "purpose": "engine_smoke", "tradeEligible": false },
+    "L1": { "universe": "csi300_historical", "years": 3, "purpose": "mechanism_prevalidation", "tradeEligible": false },
+    "L2": { "universe": "csi300_historical", "years": 5, "warmupYears": 3, "purpose": "formal_research", "tradeEligible": "requires_full_gates" }
+  },
+  "coverageThresholdsL2": {
+    "membershipCoveragePct": 100,
+    "marketAndTradeStateCoveragePct": 99,
+    "pitFundamentalCoveragePct": 95,
+    "selectedCandidateCoreFactCoveragePct": 100,
+    "heldCorporateActionCoveragePct": 100,
+    "benchmarkCommonDayCoveragePct": 99,
+    "missingBehavesAs": "fail_closed"
+  },
+  "ledgerInvariants": {
+    "totalEquityEquals": "cashAvailable + cashReceivable + sum(positionMarketValue)",
+    "totalQuantityEquals": "coreQuantity + satelliteQuantity",
+    "cashAvailableGteZero": true,
+    "allQuantitiesGteZero": true,
+    "sellQuantityLteSellableQuantity": true,
+    "dailyInternalToleranceCny": 0.01
+  },
+  "statusStates": [
+    "BLOCKED_DATA",
+    "FAILED_CORRECTNESS",
+    "FAILED_STRATEGY",
+    "PASSED_RESEARCH",
+    "ELIGIBLE_FOR_USER_REVIEW",
+    "USER_APPROVED_TRADE_CANDIDATE",
+    "PAPER_VALIDATED"
+  ],
+  "errorCodes": [
+    "DLV3_DATA_BLOCKED",
+    "DLV3_PIT_VIOLATION",
+    "DLV3_LEDGER_MISMATCH",
+    "DLV3_UNSUPPORTED_ACTION",
+    "DLV3_PROVIDER_RATE_LIMIT",
+    "DLV3_ARTIFACT_INVALID",
+    "DLV3_PROMOTION_BLOCKED"
+  ]
+}

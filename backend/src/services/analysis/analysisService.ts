@@ -27,9 +27,9 @@ import { deriveProhibitedActions } from './fivdRProhibitedActions.js'
 import { researchAssetIdentityService } from '../asset/researchAssetIdentityService.js'
 import { alternativeAssetFactsetService } from '../valuation/alternativeAssetFactsetService.js'
 import { ensureUser } from '../../utils/user.js'
-import { allocationPolicyService } from '../allocation/allocationPolicyService.js'
 import { ALIPAY_ALLOCATION_STRATEGY } from '../allocation/alipayAllocationStrategy.js'
 import { portfolioRelativeRotationService } from '../relative-rotation/portfolioRelativeRotationService.js'
+import { projectOneClickContextForPublic, projectTradePrecisionForPublic } from '../allocation/portfolioPublicProjection.js'
 
 type AdviceActionType = 'buy' | 'sell' | 'hold' | 'rebalance' | 'grid_order' | 'dca'
 type SuggestionType = 'grid_order' | 'dca_plan' | 'stop_loss' | 'take_profit' | 'rebalance' | 'buy_candidate' | 'reduce_position' | 'hold_review'
@@ -92,21 +92,26 @@ interface StructuredAdvicePayload {
     target_pct: number
     suggestion: 'increase' | 'decrease' | 'maintain'
     current_value?: number
-    target_value?: number
-    gap_value?: number
+    target_value?: number | null
+    gap_value?: number | null
     deviation_pct_point?: number
     triggered?: boolean
   }>
   allocation_plan?: {
     schema_version: string
     account: string
+    plan_hash?: string | null
+    decision_snapshot_id?: string | null
+    decision_kernel_hash?: string | null
+    decision_binding_valid: boolean
+    execution_eligible: boolean
     threshold_pct_point: number
     comparison: string
     execution_boundary: string
     tranches: Array<{
       index: number
       ratio: number
-      state: 'draft_ready' | 'pending_rrg_data'
+      state: string
       gate: string
     }>
     target_gates: Array<{
@@ -125,24 +130,24 @@ interface StructuredAdvicePayload {
     account_name: string
     strategy: string
     current_value: number
-    status: 'rebalance_required' | 'risk_reduction_required' | 'within_policy'
-    trade_action_ready: false
+    status: 'research_only' | 'rebalance_required' | 'risk_reduction_required' | 'within_policy'
+    trade_action_ready: boolean
     buckets: Array<{
       key: string
       label: string
       current_pct: number
       target_pct: number
       current_value: number
-      target_value: number
-      gap_value: number
+      target_value: number | null
+      gap_value: number | null
       triggered: boolean
     }>
     actions: Array<{
       sequence: number
       action: string
       symbol?: string
-      amount: number
-      first_tranche_amount?: number
+      amount: number | null
+      first_tranche_amount?: number | null
       candidate_symbols?: string[]
       state: 'manual_review' | 'blocked_pending_research'
       reason: string
@@ -307,14 +312,15 @@ class AnalysisService {
   private buildPortfolioTargets(allocationPlan?: any) {
     const alipay = allocationPlan?.accounts?.find((account: any) => account.id === 'alipay')
     if (!alipay) return []
+    const transactionGrade = this.isTransactionGradeAllocationPlan(allocationPlan)
     return alipay.buckets.map((bucket: any) => ({
       bucket: bucket.label,
       current_pct: Number((bucket.currentRatio / 100).toFixed(6)),
       target_pct: Number((bucket.targetRatio / 100).toFixed(6)),
       suggestion: bucket.triggered ? (bucket.gapValue > 0 ? 'increase' : 'decrease') : 'maintain',
       current_value: bucket.currentValue,
-      target_value: bucket.targetValue,
-      gap_value: bucket.gapValue,
+      target_value: transactionGrade ? bucket.targetValue : null,
+      gap_value: transactionGrade ? bucket.gapValue : null,
       deviation_pct_point: bucket.deviationPctPoint,
       triggered: bucket.triggered,
     }))
@@ -326,21 +332,34 @@ class AnalysisService {
     return allocationGroup?.items || groups.flatMap((group: any) => group.items)
   }
 
+  private isTransactionGradeAllocationPlan(allocationPlan?: any) {
+    const migrationPlan = allocationPlan?.activeMigrationPlan
+    return allocationPlan?.executionDecisionBindingValid === true
+      && allocationPlan?.decisionBindingValid === true
+      && migrationPlan?.executionEligible === true
+      && allocationPlan?.decisionSnapshot?.readinessStatus === 'transaction_grade_candidate'
+  }
+
   private buildAccountSummaries(allocationPlan?: any): StructuredAdvicePayload['account_summaries'] {
     if (!allocationPlan) return undefined
-    const firstTranche = (amount: number) => Number((Math.max(0, amount) * 0.25).toFixed(2))
     const accountById = new Map((allocationPlan.accounts || []).map((account: any) => [account.id, account]))
     const alipay: any = accountById.get('alipay')
     const broker: any = accountById.get('tonghuashun')
-    const actionPlan = allocationPlan.strategyActions
+    const migrationPlan = allocationPlan.activeMigrationPlan
+    const transactionGrade = this.isTransactionGradeAllocationPlan(allocationPlan)
+    const migrationLegs = transactionGrade
+      ? (migrationPlan?.plan?.nearTermPlan || migrationPlan?.plan?.fourMonthPlan || [])
+        .flatMap((phase: any) => phase.legs || [])
+        .filter((leg: any) => ['buy', 'redeem'].includes(String(leg.action)))
+      : []
     const buckets = (account: any) => (account?.buckets || []).map((bucket: any) => ({
       key: bucket.key,
       label: bucket.label,
       current_pct: Number((bucket.currentRatio / 100).toFixed(6)),
       target_pct: Number((bucket.targetRatio / 100).toFixed(6)),
       current_value: bucket.currentValue,
-      target_value: bucket.targetValue,
-      gap_value: bucket.gapValue,
+      target_value: transactionGrade ? bucket.targetValue : null,
+      gap_value: transactionGrade ? bucket.gapValue : null,
       triggered: bucket.triggered,
     }))
     const brokerBucket = (key: string) => broker?.buckets?.find((bucket: any) => bucket.key === key)
@@ -348,40 +367,32 @@ class AnalysisService {
       {
         account_id: 'alipay',
         account_name: '支付宝',
-        strategy: `长期配置：${ALIPAY_ALLOCATION_STRATEGY.label}`,
+        strategy: migrationPlan?.plan?.implementationTarget?.stageName || `长期配置：${ALIPAY_ALLOCATION_STRATEGY.label}`,
         current_value: alipay?.currentValue || 0,
-        status: alipay?.buckets?.some((bucket: any) => bucket.triggered) ? 'rebalance_required' : 'within_policy',
+        status: transactionGrade && alipay?.buckets?.some((bucket: any) => bucket.triggered)
+          ? 'rebalance_required'
+          : 'within_policy',
         trade_action_ready: false,
         buckets: buckets(alipay),
-        actions: [
-          {
-            sequence: 1, action: 'reduce_bond', symbol: '009725/013785', amount: actionPlan.bondReductionTarget,
-            first_tranche_amount: firstTranche(actionPlan.bondReductionTarget), state: 'manual_review',
-            reason: '先核验可赎回份额与实际费用，低成本优先，尽量保留014086；释放资金用于其余三个缺口。',
-          },
-          ...actionPlan.equityExits.map((item: any, index: number) => ({
-            sequence: index + 2, action: 'sell_transition_equity', symbol: item.symbol, amount: item.amount,
-            first_tranche_amount: firstTranche(item.amount), state: 'manual_review' as const, reason: item.reason,
-          })),
-          {
-            sequence: 4, action: 'increase_gold', symbol: '002611', amount: actionPlan.goldIncreaseTarget,
-            first_tranche_amount: firstTranche(actionPlan.goldIncreaseTarget), state: 'manual_review',
-            reason: '补足黄金目标；后续批次只读取统一跨资产RRG，不再读取同类黄金ETF跟踪差。',
-          },
-          ...actionPlan.equityBuys.map((item: any, index: number) => ({
-            sequence: index + 5, action: 'increase_target_equity', symbol: item.symbol, amount: item.amount,
-            first_tranche_amount: firstTranche(item.amount), state: 'manual_review' as const,
-            reason: `补到单项最终目标市值 ¥${item.finalTargetValue.toFixed(2)}；后续批次等待统一RRG新周频点。`,
-          })),
-          {
-            sequence: 7, action: 'retain_cash', amount: actionPlan.cashIncreaseTarget,
-            first_tranche_amount: firstTranche(actionPlan.cashIncreaseTarget), state: 'manual_review',
-            reason: `债券减持资金不全部再投入，保留到现金${ALIPAY_ALLOCATION_STRATEGY.weights.cash}%的目标水平。`,
-          },
-        ].filter((action) => Number(action.amount) > 0),
+        actions: migrationLegs.flatMap((leg: any, index: number) => {
+          const amount = leg.action === 'buy' ? leg.implementationApprovedAmount : leg.estimatedAmount
+          if (!Number.isFinite(Number(amount)) || Number(amount) <= 0) return []
+          return [{
+            sequence: index + 1,
+            action: leg.action === 'buy' ? 'increase_from_approved_plan_leg' : 'redeem_from_approved_plan_leg',
+            symbol: String(leg.symbol || ''),
+            amount: Number(amount),
+            first_tranche_amount: Number(amount),
+            state: 'manual_confirmation_required' as const,
+            reason: `${leg.reason || leg.condition || '按不可变计划腿执行人工复核'}；计划腿 ${leg.id}，计划日 ${leg.scheduledDate}。`,
+          }]
+        }),
         guardrails: [
+          transactionGrade
+            ? '金额只来自已绑定的不可变迁移计划腿；旧 strategyActions 永不参与当前建议。'
+            : '当前未达到 transaction_grade_candidate 且 executionEligible=false；不显示任何买卖金额。',
           '严格偏离大于3个百分点才触发；触发后以完整目标为方向。',
-          '第一批25%只进入人工复核；第二至四批必须等待统一RRG新的周频点。',
+          '后续批次必须重新读取最新快照、成交事实和周频价格证据。',
           '支付宝总额型基金只记名义金额流水，真实份额继续等待截图对账。',
         ],
       },
@@ -395,28 +406,9 @@ class AnalysisService {
           : 'within_policy',
         trade_action_ready: false,
         buckets: buckets(broker),
-        actions: [
-          {
-            sequence: 1, action: 'pause_new_volatility_buys', amount: 0, state: 'manual_review',
-            candidate_symbols: ['513770', '159851', '601127'],
-            reason: '波动仓已经超过25%上限，完成结构降仓前不新增波动仓。',
-          },
-          {
-            sequence: 2, action: 'reduce_volatility_exposure', amount: Math.max(0, -(brokerBucket('volatility')?.gapValue || 0)),
-            state: 'blocked_pending_research', candidate_symbols: ['513770', '159851', '601127'],
-            reason: '优先复核标记为待退出非A股的513770；其余标的须经过最新基本面、趋势和交易成本复核，不按亏损幅度机械卖出。',
-          },
-          {
-            sequence: 3, action: 'increase_core_exposure', amount: Math.max(0, brokerBucket('core')?.gapValue || 0),
-            state: 'blocked_pending_research', candidate_symbols: ['000651', '600276', '601318'],
-            reason: '核心仓候选限于现有格力电器、恒瑞医药、中国平安；正式数量须等待统一RRG和基本面复核，不把高波动亏损仓直接改名为核心仓。',
-          },
-          {
-            sequence: 4, action: 'restore_trading_cash', amount: Math.max(0, brokerBucket('trading_cash')?.gapValue || 0),
-            state: 'manual_review', reason: '减仓所得至少保留到交易现金25%的下限，其余资金才可进入已通过复核的核心仓。',
-          },
-        ],
+        actions: [],
         guardrails: [
+          '同花顺当前没有绑定到本次不可变迁移计划腿，因此只展示研究分桶，不输出买卖金额。',
           '同花顺目标是账户内部子层，不与支付宝缺口相互抵消。',
           '当前策略验证仍为研究观察状态，禁止把结构金额直接转换为券商订单。',
           '波动仓减持顺序由退出标签、基本面失效、趋势和交易成本共同决定，不能只因为账面亏损执行。',
@@ -425,101 +417,79 @@ class AnalysisService {
     ]
   }
 
-  private buildAlipayAllocationSuggestions(allocationPlan: any, positions: any[], generatedAt: Date, portfolioRrg?: any): SuggestionRecord[] {
+  private buildAlipayAllocationSuggestions(allocationPlan: any, positions: any[], generatedAt: Date, _portfolioRrg?: any): SuggestionRecord[] {
     const positionBySymbol = new Map(positions.map((position) => [position.asset.symbol, position]))
-    const rrgItems = this.allocationGateItems(portfolioRrg).map((item: any) => ({ ...item, groupKey: 'all' }))
-    const rrgBySymbol = new Map(rrgItems.map((item: any) => [item.symbol, item]))
-    const firstTranche = (amount: number) => Number((amount * 0.25).toFixed(2))
-    const sharedGate = {
-      trancheCount: 4,
-      currentTranche: 1,
-      currentTrancheState: 'draft_ready',
-      laterTrancheGate: '仅在出现新的周频点，目标标的位于 Improving/Leading，公式充分、数据延迟不超过1且无硬阻断时，才释放下一批。',
-      confirmationMode: 'notional_ledger_only',
-      mutatesPositionOnConfirmation: false,
-      createsExternalOrder: false,
+    const migrationPlan = allocationPlan.activeMigrationPlan
+    const decisionSnapshot = allocationPlan.decisionSnapshot
+    const decisionBindingValid = allocationPlan.decisionBindingValid === true
+      && migrationPlan?.dynamicValidity?.status === 'ready_for_manual_review'
+      && migrationPlan?.decisionKernelBindingValid === true
+      && decisionSnapshot?.integrity?.status === 'verified'
+      && decisionSnapshot?.decision?.evidenceContract?.decisionKernelHash
+        === migrationPlan?.plan?.decisionKernel?.decisionKernelHash
+    if (migrationPlan?.plan && decisionBindingValid) {
+      const nearTermLegs = (migrationPlan.plan.nearTermPlan || migrationPlan.plan.fourMonthPlan || [])
+        .flatMap((phase: any) => phase.legs || [])
+        .filter((leg: any) => ['buy', 'redeem'].includes(String(leg.action)))
+      const transactionGrade = decisionSnapshot.readinessStatus === 'transaction_grade_candidate'
+        && migrationPlan.executionEligible === true
+      return nearTermLegs.flatMap((leg: any, index: number) => {
+        const amount = leg.action === 'buy'
+          ? leg.implementationApprovedAmount
+          : leg.estimatedAmount
+        if (amount == null || Number(amount) <= 0) return []
+        const actionType: AdviceActionType = leg.action === 'buy' ? 'buy' : 'rebalance'
+        const blocked = !transactionGrade || ['blocked', 'observe', 'price_evidence_pending'].includes(String(leg.executionStatus))
+        return [{
+          id: `portfolio_decision_${migrationPlan.planHash}_${leg.id}_${index}`,
+          type: leg.action === 'buy' ? 'buy_candidate' as const : 'rebalance' as const,
+          title: `${leg.action === 'buy' ? '计划增配' : '计划赎回'} - ${leg.name || leg.symbol}`,
+          description: `${leg.reason || leg.condition || '按当前阶段计划复核'}；计划腿 ${leg.id}，日期 ${leg.scheduledDate}。${blocked ? '当前证据只允许研究/人工复核，不形成可执行订单。' : '仍需人工确认并按事实状态机记录真实成交。'}`,
+          priority: 'high' as const,
+          targetSymbol: String(leg.symbol),
+          assetId: positionBySymbol.get(String(leg.symbol))?.assetId,
+          actionType,
+          suggestedAmount: blocked ? undefined : Number(amount),
+          confidence: blocked ? 0.5 : 0.85,
+          parameters: {
+            strategy: 'portfolio_decision_snapshot',
+            planHash: migrationPlan.planHash,
+            planVersion: migrationPlan.version,
+            decisionSnapshotId: decisionSnapshot.id,
+            decisionSnapshotHash: decisionSnapshot.decisionHash,
+            decisionReadiness: decisionSnapshot.readinessStatus,
+            decisionIntegrity: decisionSnapshot.integrity.status,
+            fullAmount: blocked ? null : Number(amount),
+            firstTrancheAmount: blocked ? null : Number(amount),
+            currentState: blocked ? 'blocked_by_decision_evidence' : 'manual_confirmation_required',
+            executionStatus: leg.executionStatus,
+            scheduledDate: leg.scheduledDate,
+            legId: leg.id,
+            createsExternalOrder: false,
+            laterTrancheState: 'must_recalculate_from_new_decision_snapshot',
+          },
+          createdAt: generatedAt.toISOString(),
+        }]
+      })
     }
-    const actionPlan = allocationPlan.strategyActions
-    const rows: Array<{
-      symbol: string
-      type: SuggestionType
-      actionType: AdviceActionType
-      title: string
-      description: string
-      fullAmount: number
-      priority: 'low' | 'medium' | 'high'
-      extra?: Record<string, unknown>
-    }> = [
-      {
-        symbol: '009725', type: 'rebalance', actionType: 'rebalance', priority: 'high',
-        title: '债券减持来源复核 - 东方红优质甄选',
-        description: `债券仓需合计降低 ¥${actionPlan.bondReductionTarget.toFixed(2)}。第一批参考 ¥${firstTranche(actionPlan.bondReductionTarget).toFixed(2)}；必须先核验 009725/013785 可赎回份额和实际费用，低成本优先，并尽量保留 014086。证据不足前不记成交。`,
-        fullAmount: actionPlan.bondReductionTarget,
-        extra: { blockedUntil: ['redeemability_verified', 'actual_fee_verified'], sourceCandidates: ['009725', '013785'], preserve: ['014086'] },
+    return [{
+      id: `portfolio_decision_authority_blocked_${generatedAt.getTime()}`,
+      type: 'hold_review',
+      title: '组合建议已阻断 - 统一决策权威不可用',
+      description: '当前活动计划、动态有效性、不可变决策快照或决策内核哈希未形成完整绑定；系统不会回退旧分桶，也不会生成调仓金额。请重新运行仓位工作流并核对最新快照。',
+      priority: 'high',
+      actionType: 'hold',
+      suggestedAmount: undefined,
+      confidence: 1,
+      parameters: {
+        strategy: 'portfolio_decision_authority',
+        currentState: 'blocked_by_missing_or_stale_decision_authority',
+        decisionBindingValid: false,
+        decisionBindingBlockers: allocationPlan.decisionBindingBlockers || ['unified_decision_authority_unavailable'],
+        createsExternalOrder: false,
       },
-      ...actionPlan.equityExits.map((item: any) => ({
-        symbol: item.symbol, type: 'reduce_position' as const, actionType: 'sell' as const, priority: 'high' as const,
-        title: `退出过渡权益 - ${positionBySymbol.get(item.symbol)?.asset?.name || item.symbol}`,
-        description: `${item.reason}；完整退出金额 ¥${item.amount.toFixed(2)}，第一批名义金额 ¥${firstTranche(item.amount).toFixed(2)}。确认后只记本地名义金额流水并等待真实份额对账。`,
-        fullAmount: item.amount,
-      })),
-      {
-        symbol: '002611', type: 'buy_candidate', actionType: 'buy', priority: 'high',
-        title: `增配黄金 - ${positionBySymbol.get('002611')?.asset?.name || '博时黄金ETF联接C'}`,
-        description: `黄金目标缺口 ¥${actionPlan.goldIncreaseTarget.toFixed(2)}，第一批名义金额 ¥${firstTranche(actionPlan.goldIncreaseTarget).toFixed(2)}；后续批次受黄金组周频 RRG 门控。`,
-        fullAmount: actionPlan.goldIncreaseTarget,
-      },
-      ...actionPlan.equityBuys.map((item: any) => ({
-        symbol: item.symbol, type: 'buy_candidate' as const, actionType: 'buy' as const, priority: 'high' as const,
-        title: `增配目标权益 - ${positionBySymbol.get(item.symbol)?.asset?.name || item.symbol}`,
-        description: `最终目标市值 ¥${item.finalTargetValue.toFixed(2)}，尚需增配 ¥${item.amount.toFixed(2)}，第一批名义金额 ¥${firstTranche(item.amount).toFixed(2)}；后续批次受对应权益组周频 RRG 门控。`,
-        fullAmount: item.amount,
-      })),
-    ]
-    return rows.filter((row) => row.fullAmount > 0).map((row, index) => {
-      const position = positionBySymbol.get(row.symbol)
-      const amount = firstTranche(row.fullAmount)
-      const rrg = rrgBySymbol.get(row.symbol) as any
-      const laterTrancheState = row.actionType === 'buy'
-        ? rrg?.gateEligible
-          ? 'rrg_condition_met_wait_new_weekly_point'
-          : 'blocked_by_current_rrg'
-        : row.actionType === 'sell'
-          ? 'structural_exit_wait_manual_confirmation'
-          : 'blocked_by_redeemability_and_fee_evidence'
-      return {
-        id: `allocation_v3_${row.symbol}_${generatedAt.getTime()}_${index}`,
-        type: row.type,
-        title: row.title,
-        description: row.description,
-        priority: row.priority,
-        targetSymbol: row.symbol,
-        assetId: position?.assetId,
-        actionType: row.actionType,
-        suggestedAmount: amount,
-        confidence: row.actionType === 'rebalance' ? 0.7 : 0.85,
-        parameters: {
-          strategy: ALIPAY_ALLOCATION_STRATEGY.id,
-          fullAmount: row.fullAmount,
-          firstTrancheAmount: amount,
-          ...sharedGate,
-          laterTrancheState,
-          rrgCurrent: rrg ? {
-            group: rrg.groupKey,
-            quadrant: rrg.latestQuadrant,
-            readiness: rrg.readiness,
-            formulaSufficient: rrg.formulaSufficient,
-            freshness: rrg.freshness,
-            freshnessLag: rrg.freshnessLag,
-            gateEligible: rrg.gateEligible,
-            gateReason: rrg.gateReason,
-            commonAsOfDate: rrg.commonAsOfDate,
-          } : null,
-          ...(row.extra || {}),
-        },
-        createdAt: generatedAt.toISOString(),
-      }
-    })
+      createdAt: generatedAt.toISOString(),
+    }]
   }
 
   private summarizeReliability(params: {
@@ -787,6 +757,7 @@ class AnalysisService {
       : params.riskLevel === 'medium'
       ? 'medium'
       : 'low'
+    const transactionGrade = this.isTransactionGradeAllocationPlan(params.allocationPlan)
 
     return {
       schema_version: 'v1',
@@ -803,33 +774,48 @@ class AnalysisService {
       },
       portfolio_targets: this.buildPortfolioTargets(params.allocationPlan),
       account_summaries: this.buildAccountSummaries(params.allocationPlan),
-      allocation_plan: params.allocationPlan ? {
-        schema_version: params.allocationPlan.schemaVersion,
-        account: 'alipay',
-        threshold_pct_point: params.allocationPlan.rebalancePolicy.thresholdPctPoint,
-        comparison: params.allocationPlan.rebalancePolicy.comparison,
-        execution_boundary: '人工确认后仅记名义金额流水；不自动下单，不在未对账时修改总额型基金持仓。',
-        tranches: [1, 2, 3, 4].map((index) => ({
-          index,
-          ratio: 0.25,
-          state: index === 1 ? 'draft_ready' as const : 'pending_rrg_data' as const,
-          gate: index === 1
-            ? '配置偏离已严格超过3个百分点，可进入人工复核。'
-            : '等待新的周频点，且目标位于Improving/Leading、公式充分、延迟≤1、无硬阻断。',
-        })),
-        target_gates: this.allocationGateItems(params.portfolioRrg)
-          .filter((item: any) => ['002611', '007467', '022430', '009725', '013785'].includes(item.symbol))
-          .map((item: any) => ({
-            symbol: item.symbol,
-            group: 'all',
-            quadrant: item.latestQuadrant,
-            readiness: item.readiness,
-            freshness_lag: item.freshnessLag,
-            current_condition_passed: item.gateEligible,
-            later_tranche_state: item.gateEligible ? 'condition_met_wait_new_weekly_point' : 'blocked_by_current_rrg',
-            reason: item.gateReason,
+      allocation_plan: params.allocationPlan ? (() => {
+        const activePlan = params.allocationPlan.activeMigrationPlan
+        const decisionBindingValid = params.allocationPlan.decisionBindingValid === true
+        const phases = decisionBindingValid
+          ? (activePlan?.plan?.nearTermPlan || activePlan?.plan?.fourMonthPlan || [])
+          : []
+        const legs = phases.flatMap((phase: any) => phase.legs || [])
+        return {
+          schema_version: activePlan?.schemaVersion || params.allocationPlan.schemaVersion,
+          account: 'alipay',
+          plan_hash: activePlan?.planHash || null,
+          decision_snapshot_id: params.allocationPlan.decisionSnapshot?.id || null,
+          decision_kernel_hash: params.allocationPlan.decisionKernelHash || null,
+          decision_binding_valid: decisionBindingValid,
+          execution_eligible: decisionBindingValid && activePlan?.executionEligible === true,
+          threshold_pct_point: Number(activePlan?.plan?.rules?.driftThresholdPercentagePoints
+            ?? params.allocationPlan.rebalancePolicy?.thresholdPctPoint
+            ?? 3),
+          comparison: activePlan?.plan?.rules?.comparison
+            || params.allocationPlan.rebalancePolicy?.comparison
+            || 'strictly_greater_than',
+          execution_boundary: decisionBindingValid
+            ? '只读取不可变决策快照和成交事实链；未达到交易级时不输出金额，且始终不创建外部订单。'
+            : '统一决策权威未完整绑定；禁止回退旧分桶、禁止生成调仓金额。',
+          tranches: phases.map((phase: any, index: number) => ({
+            index: index + 1,
+            ratio: phases.length > 0 ? Number((1 / phases.length).toFixed(6)) : 0,
+            state: String(phase.status || phase.state || 'manual_review_only'),
+            gate: String(phase.objective || phase.condition || '到账、冷静期和最新穿透全部核对后才能进入下一阶段。'),
           })),
-      } : undefined,
+          target_gates: legs.map((leg: any) => ({
+            symbol: String(leg.symbol || ''),
+            group: String(leg.allocationControls?.targetBucket || 'portfolio'),
+            quadrant: null,
+            readiness: String(leg.executionStatus || 'manual_review'),
+            freshness_lag: null,
+            current_condition_passed: false,
+            later_tranche_state: 'must_recalculate_from_new_decision_snapshot',
+            reason: String(leg.reason || leg.condition || '需按最新决策快照和事实状态机复核。'),
+          })),
+        }
+      })() : undefined,
       actions: params.suggestions.map((suggestion) => ({
         asset_code: suggestion.targetSymbol,
         asset_name: suggestion.title.split(' - ')[1] || suggestion.title,
@@ -838,8 +824,8 @@ class AnalysisService {
         priority: suggestion.priority,
         confidence: suggestion.confidence,
         reason: suggestion.description,
-        suggested_quantity: suggestion.suggestedQuantity ?? null,
-        suggested_amount: suggestion.suggestedAmount ?? null,
+        suggested_quantity: transactionGrade ? suggestion.suggestedQuantity ?? null : null,
+        suggested_amount: transactionGrade ? suggestion.suggestedAmount ?? null : null,
         suggested_price: suggestion.suggestedPrice ?? null,
         target_position_pct: typeof suggestion.parameters?.targetPositionPct === 'number'
           ? suggestion.parameters.targetPositionPct
@@ -1420,7 +1406,7 @@ class AnalysisService {
         where: { userId: normalizedUserId, status: 'open' },
         include: { asset: true },
       }),
-      allocationPolicyService.getCurrentPlan(normalizedUserId),
+      positionService.getApprovedAllocationPlan(normalizedUserId, { includeSensitiveTradeAmounts: true }),
       portfolioRelativeRotationService.getReport(normalizedUserId, { frequency: 'weekly', years: 8 }),
       prisma.externalFundLedgerEntry.findMany({
         where: { userId: normalizedUserId, accountId: 'alipay' },
@@ -1456,14 +1442,15 @@ class AnalysisService {
       firstTrancheAmount: suggestion.parameters.firstTrancheAmount,
       currentTranche: 1,
       trancheCount: 4,
-      currentState: suggestion.actionType === 'rebalance' ? 'blocked_pending_redeemability_and_fee' : 'manual_confirmation_required',
+      currentState: suggestion.parameters.currentState
+        || (suggestion.actionType === 'rebalance' ? 'blocked_pending_redeemability_and_fee' : 'manual_confirmation_required'),
       laterTrancheState: suggestion.parameters.laterTrancheState,
       rrgCurrent: suggestion.parameters.rrgCurrent,
       blockers: suggestion.actionType === 'rebalance' ? suggestion.parameters.blockedUntil || [] : [],
       reason: suggestion.description,
     }))
     const pendingLedger = ledgerEntries.filter((entry) => entry.status === 'pending')
-    return {
+    const context = {
       schemaVersion: 'fams.alipay-one-click-context.v1',
       generatedAt: generatedAt.toISOString(),
       allocation: {
@@ -1494,6 +1481,7 @@ class AnalysisService {
       },
       executionBoundary: allocationPlan.executionBoundary,
     }
+    return projectOneClickContextForPublic(context, this.isTransactionGradeAllocationPlan(allocationPlan))
   }
 
   /**
@@ -1716,7 +1704,7 @@ class AnalysisService {
     const generatedAt = new Date()
     const [allocationPlan, portfolioRrg] = !query
       ? await Promise.all([
-          allocationPolicyService.getCurrentPlan(normalizedUserId),
+          positionService.getApprovedAllocationPlan(normalizedUserId, { includeSensitiveTradeAmounts: true }),
           portfolioRelativeRotationService.getReport(normalizedUserId, { frequency: 'weekly', years: 8 }),
         ])
       : [null, null]
@@ -1762,7 +1750,19 @@ class AnalysisService {
       allocation,
       dataReliability,
     }
-    const sortedSuggestions = [...suggestions].sort((a, b) => this.getPriorityScore(b.priority) - this.getPriorityScore(a.priority))
+    const amountBearingSuggestions = this.isTransactionGradeAllocationPlan(allocationPlan)
+      ? suggestions
+      : suggestions.map((suggestion) => ({
+          ...suggestion,
+          suggestedQuantity: undefined,
+          suggestedAmount: undefined,
+          parameters: {
+            ...projectTradePrecisionForPublic(suggestion.parameters, false),
+            currentState: 'research_only_amounts_withheld',
+            createsExternalOrder: false,
+          },
+        }))
+    const sortedSuggestions = [...amountBearingSuggestions].sort((a, b) => this.getPriorityScore(b.priority) - this.getPriorityScore(a.priority))
     const structuredAdvice = this.buildStructuredAdvicePayload({
       suggestions: sortedSuggestions,
       positions,

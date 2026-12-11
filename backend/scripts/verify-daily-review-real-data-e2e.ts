@@ -77,6 +77,7 @@ async function allowedCounts(client: PrismaClient = prisma) {
 const startedAt = new Date()
 const runStamp = startedAt.toISOString().replace(/[:.]/g, '-')
 const resumeReviewId = process.env.FAMS_REAL_E2E_REVIEW_ID?.trim() || null
+const existingReadOnly = process.argv.includes('--existing-read-only') || process.env.FAMS_REAL_E2E_EXISTING_READ_ONLY === '1'
 const resumeBackupPath = process.env.FAMS_REAL_E2E_PRE_RUN_DB?.trim() || null
 const evidenceDir = resumeBackupPath ? resolve(resumeBackupPath, '..') : resolve(evidenceRoot, runStamp)
 const auditDir = resolve(auditRoot, runStamp)
@@ -102,14 +103,20 @@ try {
       include: { asset: true },
       orderBy: { asset: { symbol: 'asc' } },
     }),
-    baselineClient.dailyReviewRun.findFirst({ where: { userId: USER_ID }, orderBy: { generatedAt: 'desc' }, select: { id: true } }),
+    baselineClient.dailyReviewRun.findFirst({
+      where: existingReadOnly
+        ? { userId: USER_ID, status: { in: ['completed', 'partial', 'reanchor_resolved'] } }
+        : { userId: USER_ID },
+      orderBy: { generatedAt: 'desc' },
+      select: { id: true },
+    }),
   ])
   assert.ok(nonCashPositions.length > 0, '真实 E2E 至少需要一个非现金持仓')
   await writeFile(resolve(evidenceDir, 'pre-run-protected-snapshot.json'), `${JSON.stringify({ capturedAt: new Date().toISOString(), protectedBefore, countsBefore }, null, 2)}\n`, 'utf8')
 
   const idempotencyKey = resumeReviewId ? 'read-only-resume-existing-review' : `drv1-7-real-e2e:${startedAt.toISOString()}`
-  let reviewId = resumeReviewId || ''
-  if (!resumeReviewId) {
+  let reviewId = resumeReviewId || (existingReadOnly ? String(latestBefore?.id || '') : '')
+  if (!resumeReviewId && !existingReadOnly) {
     const runResult = await apiJson<any>('/api/v1/daily-reviews/run', {
       method: 'POST',
       body: JSON.stringify({
@@ -126,7 +133,7 @@ try {
     reviewId = String(runResult.review?.id || '')
   }
   assert.ok(reviewId, '真实复盘缺少 reviewId')
-  assert.notEqual(reviewId, latestBefore?.id, '真实复盘没有生成新记录')
+  if (!existingReadOnly) assert.notEqual(reviewId, latestBefore?.id, '真实复盘没有生成新记录')
 
   const [detail, workflow] = await Promise.all([
     apiJson<any>(`/api/v1/daily-reviews/${encodeURIComponent(reviewId)}?userId=${USER_ID}`),
@@ -242,7 +249,11 @@ try {
 
   const [protectedAfter, countsAfter] = await Promise.all([protectedSnapshot(), allowedCounts()])
   assert.deepEqual(protectedAfter, protectedBefore, '受保护的仓位/交易/外部委托观察发生漂移')
-  assert.equal(countsAfter.dailyReviews, countsBefore.dailyReviews + 1, '本轮没有且仅新增一条 DailyReviewRun')
+  assert.equal(
+    countsAfter.dailyReviews,
+    countsBefore.dailyReviews + (existingReadOnly ? 0 : 1),
+    existingReadOnly ? '只读复验不得新增 DailyReviewRun' : '本轮没有且仅新增一条 DailyReviewRun',
+  )
 
   const finishedAt = new Date()
   const audit = {
@@ -253,7 +264,11 @@ try {
     reviewId,
     operationId: detail.operationId,
     idempotencyKey,
-    validationMode: resumeReviewId ? 'read_only_resume_after_acceptance_precision_fix' : 'single_real_api_run',
+    validationMode: existingReadOnly
+      ? 'existing_real_run_read_only'
+      : resumeReviewId
+        ? 'read_only_resume_after_acceptance_precision_fix'
+        : 'single_real_api_run',
     backupPath,
     backupMode: resumeReviewId ? 'read_only_resume_backup' : 'protected_table_hashes_without_live_full_database_copy',
     nonCashPositions: nonCashPositions.map((position) => ({ symbol: position.asset.symbol, assetId: position.assetId, positionId: position.id })),
@@ -280,7 +295,9 @@ try {
       llmSynthesisRequiredAndAvailable: process.env.FAMS_REAL_E2E_REQUIRE_LLM === '1',
       dagContractV2: true,
       allNonCashPositionsAccountedFor: true,
-      oneNewReviewOnly: true,
+      ...(existingReadOnly
+        ? { existingReadOnlyNoMutation: countsAfter.dailyReviews === countsBefore.dailyReviews }
+        : { oneNewReviewOnly: true }),
       protectedTablesUnchanged: true,
       tradingBoundaryUnchanged: true,
     },

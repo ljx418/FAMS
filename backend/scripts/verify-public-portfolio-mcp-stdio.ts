@@ -25,12 +25,12 @@ async function main() {
   assert.notEqual(current.isError, true)
   const currentState = current.structuredContent as any
   assert.equal(currentState?.executionBoundary?.canCreateOrder, false)
-  assert.equal(currentState?.allocationPlan?.strategyContract?.id, 'approved_allocation_v3_high_defense_10_15_50_25_2026')
+  assert.equal(currentState?.allocationPlan?.strategyContract?.id, 'approved_allocation_v5_balanced_10_30_30_30_2026')
   assert.equal(currentState?.allocationPlan?.strategyContract?.status, 'active')
   assert.deepEqual(
     currentState?.allocationPlan?.accounts?.find((account: any) => account.id === 'alipay')?.buckets
       ?.map((bucket: any) => [bucket.key, bucket.targetRatio]),
-    [['cash', 10], ['gold', 15], ['bond', 50], ['equity', 25]],
+    [['cash', 10], ['gold', 30], ['bond', 30], ['equity', 30]],
   )
   assert.equal(currentState?.allocationPlan?.strategyActions?.rebalanceRequired, false)
   await client.close()

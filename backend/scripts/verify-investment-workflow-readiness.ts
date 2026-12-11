@@ -1,11 +1,19 @@
 import assert from 'node:assert/strict'
-import { prisma } from '../src/db/prisma.js'
-import { investmentStrategyResultSchema } from '../src/services/investment-workflow/investmentStrategyResultContract.js'
-import { investmentWorkflowService } from '../src/services/investment-workflow/investmentWorkflowService.js'
+import { prepareIsolatedDatabase, type IsolatedDatabase } from './helpers/isolated-test-db.js'
+
+// Imported dynamically after the database URL points at a throwaway file.
+let prisma: any
+let investmentWorkflowService: any
+let investmentStrategyResultSchema: any
+let isolated: IsolatedDatabase
 
 const userId = `wf2-contract-${Date.now()}`
 
 async function main() {
+  isolated = await prepareIsolatedDatabase()
+  prisma = (await import('../src/db/prisma.js')).prisma
+  investmentWorkflowService = (await import('../src/services/investment-workflow/investmentWorkflowService.js')).investmentWorkflowService
+  investmentStrategyResultSchema = (await import('../src/services/investment-workflow/investmentStrategyResultContract.js')).investmentStrategyResultSchema
   const assets = await prisma.asset.findMany({ where: { type: { in: ['stock', 'etf'] } }, orderBy: { updatedAt: 'desc' }, take: 200 })
   const assetBySymbol = new Map(assets.map((candidate) => [candidate.symbol.replace(/\.(SH|SZ|BJ|SS)$/i, ''), candidate]))
   const latestBar = await prisma.marketBarCanonical.findFirst({
@@ -114,8 +122,15 @@ async function main() {
 
 main()
   .finally(async () => {
-    await prisma.user.delete({ where: { id: userId } }).catch(() => undefined)
-    await prisma.$disconnect()
+    if (prisma) {
+      await prisma.user.delete({ where: { id: userId } }).catch(() => undefined)
+      await prisma.$disconnect().catch(() => undefined)
+    }
+    if (isolated) {
+      isolated.assertProductionDatabaseUnchanged()
+      console.error(`[wf-readiness] production database unchanged (${isolated.productionDatabasePath || 'not a sqlite file'})`)
+      isolated.cleanup()
+    }
   })
   .catch((error) => {
     console.error(error)

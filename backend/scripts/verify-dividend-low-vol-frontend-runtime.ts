@@ -21,13 +21,15 @@ async function main() {
   const pagePath = resolve(repoRoot, 'frontend/src/pages/DividendLowVol.tsx')
   const servicePath = resolve(repoRoot, 'frontend/src/services/analysisService.ts')
   const layoutPath = resolve(repoRoot, 'frontend/src/components/layout/AppLayout.tsx')
+  const navigationPath = resolve(repoRoot, 'frontend/src/navigation/workspaceNavigation.tsx')
   const appPath = resolve(repoRoot, 'frontend/src/App.tsx')
   const strategyRoutePath = resolve(process.cwd(), 'src/routes/strategy.ts')
 
-  const [pageSource, serviceSource, layoutSource, appSource, strategyRouteSource, v2Artifact] = await Promise.all([
+  const [pageSource, serviceSource, layoutSource, navigationSource, appSource, strategyRouteSource, v2Artifact] = await Promise.all([
     readFile(pagePath, 'utf8'),
     readFile(servicePath, 'utf8'),
     readFile(layoutPath, 'utf8'),
+    readFile(navigationPath, 'utf8'),
     readFile(appPath, 'utf8'),
     readFile(strategyRoutePath, 'utf8'),
     latestV2Artifact(),
@@ -35,7 +37,10 @@ async function main() {
 
   const checks = {
     defaultAllALimit6000: /const\s+DEFAULT_ALL_A_LIMIT\s*=\s*6000/.test(pageSource),
-    pageUsesPersistedOnlyAllScope: /getDividendLowVolCandidates\('',\s*scanLimit,\s*\{\s*scope:\s*'all',\s*persistedOnly:\s*true\s*\}\)/.test(pageSource),
+    pageUsesPersistedOnlyAllScope: /getDividendLowVolCandidates\('',\s*Math\.min\(scanLimit,\s*DEFAULT_CANDIDATE_DISPLAY_LIMIT\),\s*\{\s*scope:\s*'all',\s*persistedOnly:\s*true\s*\}\)/.test(pageSource),
+    pageCapsInitialCandidateDisplay: pageSource.includes('const DEFAULT_CANDIDATE_DISPLAY_LIMIT = 300'),
+    pageKeepsExplicitFullUniverseScan: pageSource.includes('const DEFAULT_ALL_A_LIMIT = 6000')
+      && pageSource.includes("startDividendLowVolDailyScanOperation({ universe: 'all_a', limit: scanLimit, executionMode: 'queued' })"),
     pageLoadsV2ResearchValidation: pageSource.includes('getDividendLowVolV2ResearchValidation()'),
     pageLoadsManualDraftReadiness: pageSource.includes('getDividendLowVolManualDraftReadiness()'),
     pageLoadsManualTradeDraft: pageSource.includes('getDividendLowVolManualTradeDraft(3)'),
@@ -78,7 +83,9 @@ async function main() {
     pageShowsV2ResearchCard: pageSource.includes('V2 研究验证诊断'),
     pageShowsManualDraftGate: pageSource.includes('人工交易计划草案 Gate') && pageSource.includes('草案复核'),
     pageShowsManualDraftTop3: pageSource.includes('本次 Top 3 人工草案') && pageSource.includes('suggestedDraftWeightPercent'),
-    pageKeepsResearchOnlyWarning: pageSource.includes('不构成交易指令') && pageSource.includes('AUTO_TRADE'),
+    pageKeepsConciseTradeBoundary: pageSource.includes('AUTO_TRADE')
+      && pageSource.includes('正式交易锁定')
+      && !pageSource.includes('研究回测，不构成交易指令'),
     scanButtonUsesQueuedOperation: pageSource.includes("executionMode: 'queued'"),
     serviceExposesV2Endpoint: serviceSource.includes('/api/v1/strategy/dividend-low-vol/v2/research-validation'),
     serviceExposesManualDraftEndpoint: serviceSource.includes('/api/v1/strategy/dividend-low-vol/manual-draft-readiness'),
@@ -96,7 +103,9 @@ async function main() {
     serviceExposesRollingBacktestEndpoint: serviceSource.includes('/api/v1/strategy/dividend-low-vol/rolling-backtest'),
     serviceCanPersistManualTradeDraft: serviceSource.includes('createDividendLowVolManualTradeDraft') && serviceSource.includes("method: 'POST'"),
     serviceCanReviewManualTradeDraft: serviceSource.includes('reviewDividendLowVolManualTradeDraft') && serviceSource.includes('/review') && serviceSource.includes("method: 'POST'"),
-    leftMenuHasIndependentEntry: layoutSource.includes("key: 'dividend-low-vol'") && layoutSource.includes('红利低波策略'),
+    leftMenuHasIndependentEntry: layoutSource.includes('workspaceNavigationItems')
+      && navigationSource.includes("key: 'dividend-low-vol'")
+      && navigationSource.includes('A股红利低波动态'),
     appRouteHasIndependentPage: appSource.includes('path="dividend-low-vol"') && appSource.includes('<DividendLowVol />'),
     backendFiltersPersistedTradingZonesBySymbols: strategyRouteSource.includes('requestedSymbolSet') && strategyRouteSource.includes('pool.candidates.filter'),
     v2ArtifactResearchOnly: Boolean(
@@ -123,8 +132,9 @@ async function main() {
       pagePath,
       servicePath,
       route: '/dividend-low-vol',
-      defaultLoadMode: 'persisted_all_latest_by_symbol',
-      defaultLimit: 6000,
+      defaultLoadMode: 'persisted_all_latest_by_symbol_capped_for_interactive_display',
+      defaultDisplayLimit: 300,
+      explicitQueuedScanLimit: 6000,
       rebuildRequiresExplicitQueuedScan: true,
     },
     v2ResearchValidation: {

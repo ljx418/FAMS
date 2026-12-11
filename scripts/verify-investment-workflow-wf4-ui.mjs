@@ -50,7 +50,7 @@ try {
     await page.goto(`${baseUrl}/dividend-low-vol`, { waitUntil: 'domcontentloaded', timeout: 120_000 })
     await page.getByText('普通模式：先看结论和下一步').waitFor({ timeout: 120_000 })
     await page.getByTestId('dividend-plain-next-step').waitFor({ timeout: 30_000 })
-    const workflowVisible = await page.getByTestId('investment-workflow-bar').isVisible()
+    const workflowVisible = await page.getByTestId('global-workflow-map').isVisible()
     const expertWorkbenchHidden = await page.getByTestId('dividend-expert-workbench').count() === 0
     const expertTitleHidden = await page.getByText('红利低波 5 步工作台').count() === 0
     const bodyOverflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)

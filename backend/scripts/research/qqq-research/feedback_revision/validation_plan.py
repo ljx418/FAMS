@@ -1,0 +1,19 @@
+"""Dormant fixed-rule validation plan only. Never imports or runs the economic engine."""
+import os,sys,json,hashlib,calendar,bisect
+from pathlib import Path
+from datetime import date
+assert os.environ.get('FAMS_RESEARCH_SANDBOX')=='offline-v1'
+if '--execute' in sys.argv:raise SystemExit('VALIDATION_AUTHORIZATION_AND_ACCEPTED_INPUT_REQUIRED; economic execution disabled')
+r=Path('/work');out=r/'validation-entry';out.mkdir();ids=json.loads((r/'input-identities.json').read_bytes());b=(r/'inputs/calendar.jsonl').read_bytes();assert hashlib.sha256(b).hexdigest()==ids['dataQAInputs']['calendar.jsonl']['sha256'];ds=[json.loads(x)['date'] for x in b.splitlines()];dates=[d for d in ds if '2016-01-01'<=d<='2025-12-31'];assert dates==sorted(set(dates)) and dates;entries=list({d[:7]:d for d in reversed(dates)}.values());entries.sort();assert len(entries)==120
+configs=['Q0','Q1','Q2','Q3','S0','S1','S2','CASH','STATIC_0256892_BH','STATIC_0256892_M','STATIC_050_M','STATIC_090_M','SPY_BH'];tasks=[]
+def plus_months(s,m):
+ d=date.fromisoformat(s);y=d.year+(d.month-1+m)//12;mo=(d.month-1+m)%12+1;return date(y,mo,min(d.day,calendar.monthrange(y,mo)[1])).isoformat()
+for c in configs:
+ for entry in entries:
+  for months in [12,24,36,120,'END']:
+   target=dates[-1] if months=='END' else plus_months(entry,months);complete=target<=dates[-1];end=dates[bisect.bisect_right(dates,target)-1] if complete else None;tasks.append({'config':c,'requestedEntry':entry,'actualEntry':entry,'months':months,'targetEnd':target,'actualEnd':end,'plannedCalendarStatus':'COMPLETE_RANGE' if complete else 'CENSORED_RANGE','executionStatus':'NOT_AUTHORIZED_NOT_RUN','inputGate':'NOT_ACCEPTED','capitalUSD':5000,'paymentProfile':'P0','sourceChain':'PROPOSED_SINGLE_MAIN_CHAIN'})
+ forContinuous={'config':c,'kind':'CONTINUOUS_2016_2025','actualEntry':dates[0],'actualEnd':dates[-1],'months':'CONTINUOUS_CALENDAR_YEARS','plannedCalendarStatus':'COMPLETE_RANGE','executionStatus':'NOT_AUTHORIZED_NOT_RUN','inputGate':'NOT_ACCEPTED','capitalUSD':5000};tasks.append(forContinuous)
+assert len(tasks)==7813
+profiles=[{'id':'QQQ_VALIDATION_2016_2025_'+c+'_P0','config':c,'sourceChain':'PROPOSED_SINGLE_MAIN_CHAIN','paymentProfile':'P0','rules':'09_SCHEME_C_RESEARCH_CONTRACT.md including final clarifications','status':'DORMANT_NOT_AUTHORIZED','newAlpha':False,'countedWhenActivated':True} for c in configs];plan={'schema':'qqq.validation.dormant-plan.v1','state':'PLANNED_BLOCKED_ACCEPTED_INPUT_AND_ACTIVATION','developmentEnd':'2015-12-31','validationStart':dates[0],'validationEnd':dates[-1],'configs':configs,'plannedProfiles':13,'plannedTaskRecords':len(tasks),'maximumTaskRecords':7813,'newEconomicExecutions':0,'previousRemainingEconomic':2,'previousRemainingControls':0,'requestedSupplementaryExecutionProfiles':13,'supplementaryProfilesAuthorized':False,'capitalUSD':5000,'integerShares':True,'slippageBpsPerSide':5,'commissionUSD':0,'execution':'next-open; predetermined terminal close','cashRate':0,'rf':0,'noNewAlphaOrTuning':True,'acceptedInputRequired':True,'formalFAccepted':False,'QQQ1Accepted':False,'QQQ2Accepted':False,'2026PricesOpened':False,'requiredBeforeActivation':['Accepted exact main input manifest and field eligibility receipt','Legal causal prehistory and split-unit mapping for each arm or explicit blocked arm','Exact ex/amount/pay/missing assumptions and catalog scope','Human activation of13 supplementary fixed-rule profiles; old cumulative ledger unchanged','One minimalQ0 independent ledger proof before scale; no substituted prices or free extra profile']}
+for n,data in [('plan.json',plan),('profiles.json',profiles)]: (out/n).write_text(json.dumps(data,ensure_ascii=False,sort_keys=True,indent=2)+'\n')
+(out/'tasks.jsonl').write_bytes(b''.join((json.dumps(t,sort_keys=True)+'\n').encode() for t in tasks));print(json.dumps({'state':'DORMANT_VALIDATION_ENTRY_READY','profiles':13,'tasks':len(tasks),'economicExecutions':0}),flush=True)

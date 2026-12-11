@@ -1,0 +1,80 @@
+{
+  "schemaVersion": "fams.c4-forward-model-state.v1",
+  "stageId": "arc-1",
+  "runId": "20261017T034819Z-bf3d0bc9b96c",
+  "researchFreezeDate": "2026-10-16",
+  "stateAsOf": "2026-10-16",
+  "window": {
+    "startIndex": 531,
+    "endIndex": 1260,
+    "startDate": "2023-10-12",
+    "endDate": "2026-10-16",
+    "sessionCount": 730,
+    "canonicalWindowReused": "full window start index of REPLAY_LOCK.canonicalWindows[full]"
+  },
+  "cost": {
+    "id": "5bp",
+    "additionalOneWayImpactBp": 5
+  },
+  "executionScenario": {
+    "id": "base",
+    "scenarioImpactBp": 2,
+    "participationRate": 0.1
+  },
+  "provenance": {
+    "packageRoot": "/mnt/c/workSpace/financial-asset-manager/.equity-agent-staging/research-orchestrator-2026-10-14/codex-stage-arc-1-final-aligned",
+    "replayLockFileSha256": "8e2f99920dc809131d7aa0b5277d7f6070431bbd1ab2bf8310f923ff4f18ed49",
+    "evidenceDatasetHash": "341edb5a417635158f3193fe4aff2e54371f193d6f014d12a9cedb39c498361e",
+    "executionEngineHash": "4b3504175adad640233450f7f92b805ea90828b1462f71c1a16db5048f7c8f51",
+    "executionPolicyHash": "420cc580a04ef1cc30934c9aa7618c4d889c26a0147e026d3626448b718f9be5",
+    "sourceLockHash": "cee38aa63299308834b5f271a403d15267d3be328df5f6a3ee87801f3846dce5",
+    "generationMethod": "single deterministic replay per candidate over the frozen dataset, extended from the canonical window end to the research freeze date",
+    "matrixNotRun": "the 2,832-cell canonical matrix was NOT re-run; no parameter search was performed; no price was re-fetched",
+    "permissionState": {
+      "liveStrategyActivated": false,
+      "formalTradingUnlocked": false,
+      "autoTradeUnlocked": false,
+      "canCreateOrder": false
+    }
+  },
+  "strategies": {
+    "c4-overheat-only-stock-ablation": {
+      "candidateId": "c4-overheat-only-stock-ablation",
+      "candidateConfigSha256": "2afdb715d90620ff9a1e66fdc9b21c3d0776114d279956b8652dfa88b2af50eb",
+      "stateAsOf": "2026-10-16",
+      "decisionDateOfLastModelDecision": "2026-10-15",
+      "equity": 162049.4331,
+      "cash": 162049.4331,
+      "positionsMarketValue": 0,
+      "reportingPeak": 188758.2707,
+      "localPeak": 188758.2707,
+      "recoveryCounter": 0,
+      "riskState": "NORMAL",
+      "rebuildCounter": 0,
+      "portfolioCooldownUntilDate": null,
+      "holdingCount": 0,
+      "holdings": [],
+      "traceDays": 729,
+      "fillCount": 332
+    },
+    "r15-band6": {
+      "candidateId": "r15-band6",
+      "candidateConfigSha256": "b7f65844fdbeb586cdeb6a423fe6db86efa800da1de01590ddec68b9bcec7c89",
+      "stateAsOf": "2026-10-16",
+      "decisionDateOfLastModelDecision": "2026-10-15",
+      "equity": 159027.6400000001,
+      "cash": 159027.6400000001,
+      "positionsMarketValue": 0,
+      "reportingPeak": 185512.7594000001,
+      "localPeak": 185512.7594000001,
+      "recoveryCounter": 0,
+      "riskState": "NORMAL",
+      "rebuildCounter": 0,
+      "portfolioCooldownUntilDate": null,
+      "holdingCount": 0,
+      "holdings": [],
+      "traceDays": 729,
+      "fillCount": 321
+    }
+  }
+}

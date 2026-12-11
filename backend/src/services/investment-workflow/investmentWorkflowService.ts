@@ -5,7 +5,10 @@ import { ensureUser } from '../../utils/user.js'
 import { marketDataFreshnessService } from '../market-data/marketDataFreshnessService.js'
 import { fundamentalDataProvider } from '../technical/fundamentalDataProvider.js'
 
-const strategyFamilySchema = z.enum(['rotation_volatility', 'dividend_low_vol', 'portfolio', 'unclassified'])
+// The legacy family vocabulary is the one the result contract and the rotation strategy
+// service speak. FSI-1 adds the C4 forward shadow family so this flow and the asset
+// strategy catalog name the same strategy instead of drifting apart.
+const strategyFamilySchema = z.enum(['rotation_volatility', 'industry_etf_rotation', 'a_share_industry_leader_c4_shadow', 'dividend_low_vol', 'portfolio', 'unclassified'])
 const accountSourceSchema = z.enum(['tonghuashun', 'alipay'])
 
 export type InvestmentStrategyFamily = z.infer<typeof strategyFamilySchema>
@@ -65,10 +68,10 @@ function suggestStrategy(position: {
     return { strategyFamily: 'dividend_low_vol' as const, confidence: 0.92, reasons: ['dividend_or_low_vol_marker_present'] }
   }
   if (accountSource === 'tonghuashun' && ['stock', 'etf'].includes(position.asset.type)) {
-    return { strategyFamily: 'rotation_volatility' as const, confidence: 0.78, reasons: ['tonghuashun_tradable_asset', 'requires_user_confirmation_for_dividend_exception'] }
+    return { strategyFamily: 'rotation_volatility' as const, confidence: 0.7, reasons: ['tonghuashun_tradable_asset', 'rotation_volatility_is_the_default_only_until_user_confirmation'] }
   }
   if (['stock', 'etf'].includes(position.asset.type)) {
-    return { strategyFamily: 'rotation_volatility' as const, confidence: 0.6, reasons: ['tradable_asset_without_account_marker', 'low_confidence_requires_user_confirmation'] }
+    return { strategyFamily: 'rotation_volatility' as const, confidence: 0.5, reasons: ['tradable_asset_without_account_marker', 'low_confidence_requires_user_confirmation'] }
   }
   return { strategyFamily: 'unclassified' as const, confidence: 0.2, reasons: ['no_supported_strategy_rule_matched'] }
 }
@@ -103,7 +106,7 @@ export class InvestmentWorkflowService {
       }))),
     ])
     const assignmentByPosition = new Map(assignments.map((item) => [item.positionId, item]))
-    const strategyFamilies = ['rotation_volatility', 'dividend_low_vol', 'portfolio'] as const
+    const strategyFamilies = ['rotation_volatility', 'industry_etf_rotation', 'dividend_low_vol', 'a_share_industry_leader_c4_shadow', 'portfolio'] as const
     const strategies = []
     for (const strategyFamily of strategyFamilies) {
       const familyAssignments = assignments.filter((item) => item.strategyFamily === strategyFamily)

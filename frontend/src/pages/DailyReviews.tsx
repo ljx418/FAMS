@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import ReactECharts from 'echarts-for-react'
 import {
@@ -244,6 +244,7 @@ export default function DailyReviews() {
   const [portfolioState, setPortfolioState] = useState<'unchanged' | 'changed'>('unchanged')
   const [preflight, setPreflight] = useState<OneClickPreflight>()
   const [preflightLoading, setPreflightLoading] = useState(false)
+  const preflightRequest = useRef<AbortController | null>(null)
   const [historySession, setHistorySession] = useState<string>('all')
   const [historyStatus, setHistoryStatus] = useState<string>('all')
   const [historyOpen, setHistoryOpen] = useState(false)
@@ -280,22 +281,33 @@ export default function DailyReviews() {
   }
 
   const checkPreflight = useCallback(async () => {
+    if (preflightRequest.current) return undefined
+    const controller = new AbortController()
+    preflightRequest.current = controller
+    const timeout = window.setTimeout(() => controller.abort(), 10_000)
+    setPreflight(undefined)
     setPreflightLoading(true)
     try {
       const result = await apiJson<OneClickPreflight>('/api/v1/daily-reviews/alipay-one-click/preflight', {
         method: 'POST',
+        signal: controller.signal,
         body: JSON.stringify({
           userId: USER_ID,
           portfolioChangedSinceLastCapture: portfolioState === 'changed',
         }),
       })
+      if (controller.signal.aborted) return undefined
       setPreflight(result)
       return result
     } catch (nextError) {
-      message.error(nextError instanceof Error ? nextError.message : '预检失败')
+      if (preflightRequest.current === controller) message.error(controller.signal.aborted ? '预检超时，请重试' : nextError instanceof Error ? nextError.message : '预检失败')
       return undefined
     } finally {
-      setPreflightLoading(false)
+      window.clearTimeout(timeout)
+      if (preflightRequest.current === controller) {
+        preflightRequest.current = null
+        setPreflightLoading(false)
+      }
     }
   }, [portfolioState])
 
@@ -341,7 +353,15 @@ export default function DailyReviews() {
   }, [loadHistory, loadReview, navigate, reviewId])
 
   useEffect(() => { void refresh() }, [refresh])
-  useEffect(() => { void checkPreflight() }, [checkPreflight])
+  useEffect(() => {
+    setPreflight(undefined)
+    setPreflightLoading(false)
+    return () => {
+      const pending = preflightRequest.current
+      preflightRequest.current = null
+      pending?.abort()
+    }
+  }, [portfolioState])
 
   useEffect(() => {
     if (!workflow?.reviewId) {
@@ -661,7 +681,7 @@ export default function DailyReviews() {
             <div className="inline-flex items-center gap-2 rounded-full border border-blue-200 bg-white px-3 py-1 text-xs font-semibold text-blue-700">
               <AuditOutlined /> 每日持仓复盘 · 公开审计工作台
             </div>
-            <h1 className="mb-0 mt-4 text-3xl font-semibold text-slate-950 md:text-4xl">券商与支付宝持仓，每日可追溯复盘。</h1>
+            <h1 className="fams-page-title">每日复盘</h1>
             <p className="mb-0 mt-3 max-w-3xl text-sm leading-7 text-slate-600 md:text-base">
               券商流程先核对持仓、可卖数量、资金、新成交和现有委托，再刷新真实价格、均线、日频 RRG 与消息证据；支付宝仍保留原有一键配置复盘。两条流程都只产出人工计划，不连接外部下单。
             </p>
@@ -695,24 +715,25 @@ export default function DailyReviews() {
             />
               <Segmented
                 aria-label="声明支付宝持仓是否变化"
+                disabled={preflightLoading}
                 value={portfolioState}
                 onChange={(next) => setPortfolioState(next as 'unchanged' | 'changed')}
                 options={[{ label: '持仓没变化，复用截图', value: 'unchanged' }, { label: '持仓有变化', value: 'changed' }]}
               />
             </div>
             <div className="flex flex-wrap gap-2">
-              <Button loading={preflightLoading} onClick={() => void checkPreflight()}>重新检查</Button>
+              <Button loading={preflightLoading} onClick={() => void checkPreflight()}>检查运行条件</Button>
               <Button type="primary" size="large" icon={<PlayCircleOutlined />} loading={runLoading} disabled={!preflight?.canRun} onClick={confirmRun}>一键生成复盘与金额草案</Button>
             </div>
           </div>
           <Alert
             className="mt-4"
-            type={preflight?.canRun ? 'success' : 'warning'}
+            type={!preflight ? 'info' : preflight.canRun ? 'success' : 'warning'}
             showIcon
-            message={preflightLoading ? '正在检查运行条件' : preflight?.canRun ? '可以运行' : '运行前还需处理'}
+            message={preflightLoading ? '正在检查运行条件' : !preflight ? '尚未检查运行条件' : preflight.canRun ? '可以运行' : '运行前还需处理'}
             description={preflight?.canRun
               ? `持仓截图已逐分对账（${formatMoney(preflight.sourceSnapshot?.statedTotal)}，数据日 ${preflight.sourceSnapshot?.asOfDate ? new Date(preflight.sourceSnapshot.asOfDate).toLocaleDateString('zh-CN') : '未记录'}）；LLM：${preflight.llm?.provider || 'unknown'} / ${preflight.llm?.model || 'unknown'}。`
-              : (preflight?.blockers || ['正在读取预检结果']).map(readableBlocker).join('；')}
+              : preflight ? preflight.blockers.map(readableBlocker).join('；') : '检查后可生成复盘；浏览历史记录无需预检。'}
           />
         </div>
       </section>
@@ -792,7 +813,7 @@ export default function DailyReviews() {
 
           {oneClick ? (
             <Card className="fams-card" styles={{ body: { padding: 20 } }} data-testid="alipay-one-click-result">
-              <SectionHeading eyebrow="ONE-CLICK RESULT" title="本轮支付宝配置与金额草案" description="金额来自已确认持仓总额和2026年高防御10/15/50/25配置；仅当任一大类严格偏离超过3个百分点才生成草案。" />
+              <SectionHeading eyebrow="ONE-CLICK RESULT" title="本轮支付宝配置与金额草案" description="金额来自已确认的支付宝投资账户总额和10/30/30/30配置，账户外现金不纳入；仅当任一大类严格偏离超过3个百分点才生成草案。" />
               <Alert
                 type={oneClick.readyForHumanReview ? 'success' : 'error'}
                 showIcon

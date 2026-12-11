@@ -39,10 +39,10 @@ import {
   SwapOutlined,
   PlusOutlined,
 } from '@ant-design/icons'
+import { PageLoadNotice } from '../components/system/PageLoadNotice'
 import { RotationChart } from '../components/relative-rotation/RotationChart'
 import { RelativeRotationResearchWorkbench } from '../components/relative-rotation/RelativeRotationResearchWorkbench'
 import { IndustryCrowdingWorkbench } from '../components/relative-rotation/IndustryCrowdingWorkbench'
-import { InvestmentWorkflowBar } from '../components/investment-workflow/InvestmentWorkflowBar'
 import { RotationStrategyDecisionPanel } from '../components/investment-workflow/RotationStrategyDecisionPanel'
 import {
   activateSleeve,
@@ -70,6 +70,7 @@ import {
   type PortfolioRotationGroupKey,
   type PortfolioRotationReport,
 } from '../services/relativeRotationService'
+import { observeOperation } from '../services/mainlineOperationObserver'
 import { PlainLanguageHelp } from '../components/common/PlainLanguageHelp'
 
 const quadrantMeta = {
@@ -84,7 +85,7 @@ const formatQuantity = (value?: number | null) => Number(value || 0).toLocaleStr
 const formatPercent = (value?: number | null) => `${Number(value || 0).toFixed(1)}%`
 
 const operationIdOf = (operation: OperationDto) => operation.operationId || operation.id || ''
-const terminalOperationStatuses = new Set(['completed', 'succeeded', 'partial', 'failed', 'cancelled'])
+
 const HIDDEN_TARGETS_STORAGE_KEY = 'fams.rrg.hidden-targets.default.v1'
 
 const marketOptions = [
@@ -245,7 +246,16 @@ export default function RelativeRotation() {
   })
   const [loading, setLoading] = useState(true)
   const [workingLabel, setWorkingLabel] = useState('')
-  const [operationProgress, setOperationProgress] = useState(0)
+  // `null` means that the backend did not report a real percentage. The bar is then
+  // indeterminate; it never shows a fabricated number.
+  const [operationProgress, setOperationProgress] = useState<number | null>(null)
+  /** The controller of the in-flight page read. */
+  const loadControllerRef = useRef<AbortController | null>(null)
+  /** The controller of the observation of a running task. */
+  const operationControllerRef = useRef<AbortController | null>(null)
+  /** The scope the page currently shows. A slow answer of another scope is dropped. */
+  const scopeRef = useRef(`${universeMode}:${frequency}:${market}`)
+  scopeRef.current = `${universeMode}:${frequency}:${market}`
   const [selectedItem, setSelectedItem] = useState<RotationHoldingItem | null>(null)
   const [activationOpen, setActivationOpen] = useState(false)
   const [transferOpen, setTransferOpen] = useState(false)
@@ -261,6 +271,20 @@ export default function RelativeRotation() {
   const [transferForm] = Form.useForm()
   const [confirmForm] = Form.useForm()
 
+  // Leaving the page stops the observation and its timer. A task that is still running
+  // keeps running in the background and stays visible in the task center.
+  useEffect(() => () => {
+    // Leaving the page aborts the in-flight read and the observation of a task.
+    loadControllerRef.current?.abort()
+    operationControllerRef.current?.abort()
+  }, [])
+
+  /**
+   * The read of the page.
+   *
+   * The request is really abortable and it carries the scope it was issued for. A slow
+   * answer of an older frequency or market is never written into the new scope.
+   */
   const load = useCallback(async () => {
     const sessionSnapshot = universeMode === 'portfolio' ? peekPortfolioRotation(frequency, 8) : null
     if (sessionSnapshot) {
@@ -270,22 +294,31 @@ export default function RelativeRotation() {
       setHeadIndex(Math.max(0, snapshotTimeline.dates.length - 1))
     }
     setLoading(!sessionSnapshot)
+    const controller = new AbortController()
+    loadControllerRef.current?.abort()
+    loadControllerRef.current = controller
+    const scopeKey = `${universeMode}:${frequency}:${market}`
+    const scopeAtStart = scopeKey
     try {
       if (universeMode === 'research' || universeMode === 'industry_crowding') return
-      const nextReportPromise = getRotationHoldings(frequency, frequency === 'weekly' ? 12 : 20)
+      const nextReportPromise = getRotationHoldings(frequency, frequency === 'weekly' ? 12 : 20, controller.signal)
       const [nextReport, selectedTimeline] = universeMode === 'portfolio'
         ? await Promise.all([
           nextReportPromise,
-          getPortfolioRotation(frequency, 8).then((nextPortfolioReport) => {
+          getPortfolioRotation(frequency, 8, controller.signal).then((nextPortfolioReport) => {
+            if (scopeRef.current !== scopeAtStart) return null
             setPortfolioReport(nextPortfolioReport)
             return timelineFromPortfolio(nextPortfolioReport, portfolioGroupRef.current)
           }),
         ])
         : await Promise.all([
           nextReportPromise,
-          getRotationTimeline(frequency, 8, market),
-          getRotationWatchlist().then((nextWatchlist) => setWatchlist(nextWatchlist)),
+          getRotationTimeline(frequency, 8, market, controller.signal),
+          getRotationWatchlist(controller.signal).then((nextWatchlist) => {
+            if (scopeRef.current === scopeAtStart) setWatchlist(nextWatchlist)
+          }),
         ]).then(([holdings, nextTimeline]) => [holdings, nextTimeline] as const)
+      if (controller.signal.aborted || scopeRef.current !== scopeAtStart || !selectedTimeline) return
       setReport(nextReport)
       setTimeline(selectedTimeline)
       const preservedDate = headDateRef.current
@@ -294,9 +327,11 @@ export default function RelativeRotation() {
         : selectedTimeline.dates.length - 1
       setHeadIndex(Math.max(0, preservedIndex))
     } catch (error) {
+      if (controller.signal.aborted) return
       console.error(error)
       message.error('相对轮动数据加载失败')
     } finally {
+      if (loadControllerRef.current === controller) loadControllerRef.current = null
       setLoading(false)
     }
   }, [frequency, market, universeMode])
@@ -344,55 +379,79 @@ export default function RelativeRotation() {
     return () => window.clearInterval(timer)
   }, [playbackSpeed, playing, timelineDates.length])
 
+  /**
+   * The observation of a running task.
+   *
+   * The observer owns the ten second single read, the two minute total bound and the real
+   * abort of the underlying request. The page only reacts to the states it receives.
+   */
   const waitForOperation = async (operation: OperationDto) => {
     const operationId = operationIdOf(operation)
     if (!operationId) throw new Error('任务未返回 operationId')
-    const startedAt = Date.now()
-    let current = operation
-    while (!terminalOperationStatuses.has(current.status)) {
-      if (Date.now() - startedAt > 12 * 60 * 1000) throw new Error('任务仍在运行，请前往任务中心查看')
-      await new Promise((resolve) => setTimeout(resolve, 1500))
-      current = await getOperation(operationId)
-      setOperationProgress(current.progressPct || 0)
+    const controller = new AbortController()
+    operationControllerRef.current?.abort()
+    operationControllerRef.current = controller
+    const { promise } = observeOperation({
+      key: `relative-rotation-operation:${operationId}`,
+      signal: controller.signal,
+      pollIntervalMs: 1_500,
+      initial: operation,
+      read: async (signal) => getOperation(operationId, signal),
+      onProgress: (state) => {
+        setOperationProgress(typeof state.progressPct === 'number' ? state.progressPct : null)
+      },
+    })
+    const observation = await promise
+    if (observation.stopped) {
+      throw new Error(observation.reason ?? '任务仍在运行，已停止观察；请前往任务中心查看该任务。')
     }
-    if (current.status === 'failed' || current.status === 'cancelled') {
-      throw new Error(current.progressMessage || '任务执行失败')
+    const current = observation.operation
+    if (current.status === 'failed' || current.status === 'cancelled' || current.status === 'blocked' || current.status === 'expired') {
+      throw new Error(current.progressMessage || '任务执行失败；请前往任务中心查看详情。')
     }
     return current
   }
 
   const runTrackedOperation = async (label: string, start: () => Promise<OperationDto>) => {
+    // One run at a time. A second click never starts a second task.
+    if (workingLabel) return
     setWorkingLabel(label)
-    setOperationProgress(2)
+    setOperationProgress(null)
     try {
       const operation = await start()
-      await waitForOperation(operation)
-      message.success(`${label}完成`)
+      const finished = await waitForOperation(operation)
+      if (finished.status === 'partial') {
+        message.warning(`${label}只完成了一部分：${finished.progressMessage || '结果没有覆盖全部范围，请打开任务中心查看原因'}`)
+      } else if (finished.status === 'blocked' || finished.status === 'expired') {
+        message.warning(`${label}未完成（${finished.status}）：${finished.progressMessage || '请打开任务中心查看阻断原因'}`)
+      } else {
+        message.success(`${label}完成`)
+      }
       await load()
     } catch (error) {
       message.error(error instanceof Error ? error.message : `${label}失败`)
     } finally {
       setWorkingLabel('')
-      setOperationProgress(0)
+      setOperationProgress(null)
     }
   }
 
   const runUniverseRefresh = async (label: string, targetKeys: string[]) => {
     if (targetKeys.length === 0) return
+    if (workingLabel) return
     setWorkingLabel(label)
-    setOperationProgress(15)
+    setOperationProgress(null)
     try {
       const result = universeMode === 'portfolio'
         ? await refreshPortfolioRotation(targetKeys)
         : await refreshRotationUniverse(market, targetKeys, 8)
-      setOperationProgress(100)
       message.success(`${label}完成：${result.completedTargets}/${result.requestedTargets} 个数据标的就绪`)
       await load()
     } catch (error) {
       message.error(error instanceof Error ? error.message : `${label}失败`)
     } finally {
       setWorkingLabel('')
-      setOperationProgress(0)
+      setOperationProgress(null)
     }
   }
 
@@ -574,7 +633,12 @@ export default function RelativeRotation() {
 
   return (
     <div className="relative-rotation-page min-w-0 space-y-5">
-      <InvestmentWorkflowBar currentStep="position_strategy" />
+      <PageLoadNotice
+        active={loading || Boolean(workingLabel)}
+        title="正在准备行业 ETF 轮动分析"
+        description={workingLabel || '正在读取持仓、共同基准、最近行情和已保存的分析结果。'}
+        onRetry={() => void load()}
+      />
       <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
         <div className="grid gap-5 px-5 py-6 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end lg:px-7">
           <div className="min-w-0">
@@ -583,7 +647,7 @@ export default function RelativeRotation() {
               <Tag>当前持仓优先</Tag>
               <Tag color="gold">人工确认</Tag>
             </div>
-            <h1 className="m-0 text-2xl font-semibold tracking-tight text-slate-950 md:text-3xl">相对轮动与波动仓</h1>
+            <h1 className="m-0 text-2xl font-semibold tracking-tight text-slate-950 md:text-3xl">行业 ETF 轮动策略</h1>
             <p className="mt-3 max-w-3xl text-sm leading-6 text-slate-600">
               用共同基准识别持仓的相对趋势环境，再用价格波动条件管理同一标的内部的波动仓。核心仓不会被每日分析修改。
             </p>
@@ -642,9 +706,20 @@ export default function RelativeRotation() {
           <div className="border-t border-slate-100 bg-slate-50 px-5 py-3 lg:px-7">
             <div className="mb-2 flex items-center justify-between text-xs text-slate-600">
               <span>{workingLabel}执行中；正在补齐真实行情或计算证据</span>
-              <span>{operationProgress}%</span>
+              <span>{operationProgress === null ? '进度未知' : `${operationProgress}%`}</span>
             </div>
-            <Progress percent={operationProgress} size="small" showInfo={false} strokeColor="#2563eb" />
+            {operationProgress === null ? (
+              <div
+                className="h-1 w-full overflow-hidden rounded bg-blue-100"
+                role="progressbar"
+                aria-valuetext="执行中，进度未知"
+                data-testid="relative-rotation-indeterminate-progress"
+              >
+                <div className="fams-indeterminate-progress h-full w-1/3 bg-blue-600" />
+              </div>
+            ) : (
+              <Progress percent={operationProgress} size="small" showInfo={false} strokeColor="#2563eb" />
+            )}
           </div>
         )}
       </section>
@@ -727,7 +802,7 @@ export default function RelativeRotation() {
           showIcon
           message={universeMode === 'portfolio'
             ? portfolioGroup === 'all'
-              ? '14项非现金持仓使用同一个高防御10/15/50/25多资产价格代理基准；2项现金列示但不生成坐标。该图用于跨资产相对趋势和后续批次门控，不是精确总收益归因。'
+              ? '14项非现金持仓使用同一个10/30/30/30多资产价格代理基准；2项现金列示但不生成坐标。该图用于跨资产相对趋势和后续批次门控，不是精确总收益归因。'
               : portfolioGroup === 'gold'
                 ? '该分组只观察002611相对同类黄金ETF的跟踪差，不代表黄金资产轮动，也不参与黄金配置门控。黄金配置门控请查看“全部同图”。'
                 : '当前为分组诊断视图；正式配置门控统一读取“全部同图”，累计净值与价格代理的口径差异会明确披露。'

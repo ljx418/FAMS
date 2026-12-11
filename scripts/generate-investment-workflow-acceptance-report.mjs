@@ -28,7 +28,7 @@ const wf5 = await readJson('docs/automation-audits/investment-workflow/WF-5/evid
 const wf6 = await readJson('docs/automation-audits/investment-workflow/WF-6/evidence/wf6-cross-page-ui-audit.json')
 
 const traceability = [
-  ['IW-01', '保留专家导航，以三段工作流解释模块关系', 'InvestmentWorkflowBar.tsx / AppLayout.tsx', 'test:investment-workflow-cross-page', 'WF-6/evidence/wf6-cross-page-ui-audit.json', 'PASS'],
+  ['IW-01', '保留专家导航，以全局 DAG 解释模块依赖和晋升路径', 'GlobalWorkflowMap.tsx / AppLayout.tsx / StrategyPromotion.tsx', 'test:investment-workflow-cross-page', 'WF-6/evidence/wf6-cross-page-ui-audit.json', 'PASS'],
   ['IW-02', '同花顺、支付宝截图为资产录入主入口', 'Assets.tsx / ScreenshotCapturePanel.tsx', 'WF-1 Headless E2E', 'WF-1/evidence/wf1_ui_e2e_audit.json', 'PASS'],
   ['IW-03', '截图识别须逐行纠错并由用户最终确认', 'ScreenshotCapturePanel.tsx / capture routes', '人工确认不可自批', 'WF-7/evidence/wf7-full-e2e-audit.json', 'HUMAN_PENDING'],
   ['IW-04', '行情与指标携带 provider、as-of 和数据健康', 'investmentWorkflowService / priceService', 'test:investment-workflow-foundation', 'WF-1/2026-09-15-acceptance-audit.md', 'PASS'],
@@ -88,7 +88,7 @@ for (const file of evidenceFiles) {
 const screenshotCards = e2e.viewports.flatMap((viewport) => Object.entries(viewport.screenshots).map(([step, screenshot]) => ({ viewport: viewport.name, step, screenshot })))
 const architectureRows = [
   ['真实账户事实层', 'Position / Transaction / ScreenshotCapture / canonical market bars', '已实现；WF-7 前后快照一致'],
-  ['基本信息确认层', 'Assets.tsx / ScreenshotCapturePanel / InvestmentWorkflowBar', '自动路径已实现；逐行纠错与最终确认待人工'],
+  ['基本信息确认层', 'Assets.tsx / ScreenshotCapturePanel / GlobalWorkflowMap', '自动路径已实现；逐行纠错与最终确认待人工'],
   ['策略归类层', 'positionStrategyAssignmentService / PositionStrategyAssignmentPanel', `已实现；默认账户 ${e2e.realAccount.pendingAssignmentCount} 项待用户确认`],
   ['行业轮动与波动仓', 'rotationVolatilityStrategyService / RelativeRotation.tsx', '合同已实现；当前真实账户因未确认归类而受控阻断'],
   ['红利低波', 'dividendLowVolStrategyService / DividendLowVol.tsx', '普通/专家双轨已实现'],

@@ -54,12 +54,16 @@ async function main() {
 
   const account = plan.accounts.find((item) => item.id === 'alipay')
   assert.ok(account)
+  assert.equal(plan.schemaVersion, 'fams.alipay-allocation-plan.v4')
+  assert.equal(plan.calculationMode, 'economic_exposure_lookthrough')
+  assert.equal(plan.rebalanceDecisionBasis, 'effectiveExposure')
+  assert.equal(plan.dataQuality.status, 'ready', plan.dataQuality.blockers.join(','))
   assert.equal(money(account.currentValue), money(Number(snapshot?.statedTotal)))
   assert.deepEqual(
     account.buckets.map((bucket) => [bucket.key, bucket.targetRatio]),
-    [['cash', 10], ['gold', 15], ['bond', 50], ['equity', 25]],
+    [['cash', 10], ['gold', 30], ['bond', 30], ['equity', 30]],
   )
-  assert.equal(plan.strategyContract.id, 'approved_allocation_v3_high_defense_10_15_50_25_2026')
+  assert.equal(plan.strategyContract.id, 'approved_allocation_v5_balanced_10_30_30_30_2026')
   assert.equal(plan.strategyContract.status, 'active')
   assert.equal(money(account.buckets.reduce((sum, bucket) => sum + bucket.currentValue, 0)), money(account.currentValue))
   assert.equal(money(account.buckets.reduce((sum, bucket) => sum + bucket.targetValue, 0)), money(account.currentValue))
@@ -85,6 +89,7 @@ async function main() {
   })
   assert.equal(result.started, true, `one-click review blocked: ${result.preflight.blockers.join(',')}`)
   assert.ok(result.review)
+  assert.equal(result.review.portfolioExposureSnapshotId, plan.portfolioExposureSnapshotId)
   let resolvedReview: any = result.review
   let report = JSON.parse(result.review.reportJson || '{}') as any
   let llmRetryCount = 0
@@ -130,6 +135,12 @@ async function main() {
 
   assert.ok(result.comparison)
   assert.equal(result.comparison?.operation.status, 'completed')
+  assert.equal(result.comparison?.summary?.calculationMode, 'product_bucket_legacy')
+  assert.equal(result.comparison?.summary?.rebalanceDecisionBasis, 'product_bucket_labels')
+  assert.equal(
+    result.comparison?.summary?.lookthroughStatus,
+    'not_available_without_point_in_time_fund_exposure_history',
+  )
   assert.equal(result.context.workflowContract.contract.executionBoundary.createsExternalOrder, false)
   assert.deepEqual(
     result.comparison?.summary?.prohibitedActions,

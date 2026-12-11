@@ -2,6 +2,14 @@
 @tailwind components;
 @tailwind utilities;
 
+.fams-page-load-notice-wrap {
+  pointer-events: none;
+}
+
+.fams-page-load-notice-wrap .ant-modal {
+  pointer-events: auto;
+}
+
 :root {
   /* UX-F7 light-first 设计系统 */
   --primary-color: #1d4ed8;
@@ -41,6 +49,15 @@
   --font-weight-medium: 500;
   --font-weight-semibold: 600;
   --font-weight-bold: 700;
+
+  /* FAMS 文字层级：页面 / 区块 / 卡片 / 正文 / 辅助信息 */
+  --font-size-page-title: 28px;
+  --font-size-section-title: 20px;
+  --font-size-card-title: 16px;
+  --font-size-body: 14px;
+  --font-size-caption: 12px;
+  --line-height-heading: 1.3;
+  --line-height-body: 1.6;
 }
 
 body {
@@ -50,8 +67,8 @@ body {
   -moz-osx-font-smoothing: grayscale;
   background: var(--bg-primary);
   color: var(--text-primary);
-  font-size: 16px;
-  line-height: 1.55;
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
 }
 
 #root {
@@ -547,12 +564,67 @@ a:hover {
   color: var(--text-primary);
 }
 
+.fams-page :is(td, th, .ant-alert-description) {
+  overflow-wrap: anywhere;
+}
+
 .fams-page-title {
   color: var(--text-primary);
-  font-size: 28px;
-  line-height: 1.2;
+  font-size: var(--font-size-page-title);
+  line-height: var(--line-height-heading);
   font-weight: 700;
   letter-spacing: 0;
+}
+
+.fams-page h1:not(.sr-only) {
+  font-size: var(--font-size-page-title);
+  line-height: var(--line-height-heading);
+  font-weight: 700;
+  letter-spacing: 0;
+}
+
+.fams-page h2 {
+  font-size: var(--font-size-section-title);
+  line-height: var(--line-height-heading);
+  font-weight: 650;
+  letter-spacing: 0;
+}
+
+.fams-page h3 {
+  font-size: var(--font-size-card-title);
+  line-height: var(--line-height-heading);
+  font-weight: 650;
+  letter-spacing: 0;
+}
+
+.fams-section-title {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--font-size-section-title);
+  line-height: var(--line-height-heading);
+  font-weight: 650;
+  letter-spacing: 0;
+}
+
+.fams-card-title,
+.fams-page .ant-card-head-title {
+  color: var(--text-primary);
+  font-size: var(--font-size-card-title);
+  line-height: var(--line-height-heading);
+  font-weight: 650;
+  letter-spacing: 0;
+}
+
+.fams-body-text {
+  color: var(--text-secondary);
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
+}
+
+.fams-caption {
+  color: var(--text-muted);
+  font-size: var(--font-size-caption);
+  line-height: 1.5;
 }
 
 .fams-eyebrow {
@@ -925,6 +997,58 @@ a:hover {
   background: #fff;
 }
 
+/* 方案 B：可折叠工作流和稳定等高总览 */
+.fams-workflow-overview.ant-collapse {
+  overflow: hidden;
+  border: 1px solid #dbe3ee;
+  border-radius: 8px;
+  background: #ffffff;
+  box-shadow: 0 8px 24px rgb(15 23 42 / 5%);
+}
+
+.fams-workflow-overview .ant-collapse-header {
+  align-items: center !important;
+  padding: 14px 16px !important;
+}
+
+.fams-workflow-overview .ant-collapse-content-box {
+  padding: 16px !important;
+}
+
+.fams-workflow-node.ant-btn {
+  border-color: #dbe3ee;
+  background: #f8fafc;
+}
+
+.fams-workflow-node.ant-btn:hover,
+.fams-workflow-node.ant-btn:focus-visible {
+  border-color: #2563eb;
+  background: #ffffff;
+}
+
+.fams-stat-card.ant-card,
+.fams-card.h-full.ant-card {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+
+.fams-stat-card.ant-card > .ant-card-body,
+.fams-card.h-full.ant-card > .ant-card-body {
+  flex: 1 1 auto;
+}
+
+.ant-menu-light .ant-menu-item-selected,
+.ant-menu-light .ant-menu-submenu-selected > .ant-menu-submenu-title {
+  color: #ffffff !important;
+  background: #1d4ed8 !important;
+}
+
+.ant-menu-light .ant-menu-item-selected :is(span, svg),
+.ant-menu-light .ant-menu-submenu-selected > .ant-menu-submenu-title :is(span, svg) {
+  color: #ffffff !important;
+}
+
 /* ChatBox：大工作区、摘要优先、细节折叠 */
 .fams-chat-drawer .ant-drawer-content-wrapper {
   max-width: 100vw;
@@ -970,5 +1094,420 @@ a:hover {
 
   .fams-chat-drawer .ant-drawer-extra .ant-btn > span:last-child {
     display: none;
+  }
+}
+.fams-global-flow .ant-collapse-header {
+  min-height: 36px;
+  align-items: center !important;
+}
+
+.ant-layout-sider.ant-layout-sider-zero-width {
+  min-width: 0 !important;
+  max-width: 0 !important;
+  overflow: hidden;
+}
+
+.fams-global-flow .ant-collapse-content-box {
+  padding: 8px 14px 14px !important;
+}
+
+.fams-global-flow-heading {
+  color: #0f172a;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+
+.fams-global-flow-heading > span {
+  margin-left: 8px;
+  color: #64748b;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.fams-workflow-toolbar {
+  display: flex;
+  min-height: 32px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.fams-workflow-legend {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  color: #64748b;
+  font-size: 11px;
+}
+
+.fams-workflow-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fams-workflow-legend i {
+  display: inline-block;
+  width: 22px;
+  height: 3px;
+  border-radius: 2px;
+  background: #2563eb;
+}
+
+.fams-workflow-legend i.is-research {
+  background: #0891b2;
+}
+
+.fams-workflow-dag {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-areas:
+    "assets positions policy running governance"
+    ".      .       research backtest promotion";
+  column-gap: 30px;
+  row-gap: 42px;
+  isolation: isolate;
+  padding: 30px 12px 18px;
+  border: 1px solid #dbe4ef;
+  border-radius: 7px;
+  background: #f8fafc;
+  overflow: hidden;
+}
+
+.fams-workflow-lane {
+  position: absolute;
+  right: 8px;
+  left: 8px;
+  z-index: 0;
+  border-radius: 6px;
+  pointer-events: none;
+}
+
+.fams-workflow-lane span {
+  position: absolute;
+  top: 6px;
+  left: 8px;
+  color: #64748b;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+
+.fams-workflow-lane-main {
+  top: 4px;
+  height: calc(50% - 7px);
+  border: 1px solid #dbeafe;
+  background: rgba(239, 246, 255, 0.55);
+}
+
+.fams-workflow-lane-research {
+  bottom: 4px;
+  height: calc(50% - 7px);
+  border: 1px solid #cffafe;
+  background: rgba(236, 254, 255, 0.48);
+}
+
+.fams-workflow-dag-lines {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.fams-workflow-edge {
+  fill: none;
+  stroke: #2563eb;
+  stroke-width: 2.25;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+  marker-end: url(#fams-flow-arrow-main);
+  transition: opacity 160ms ease, stroke 160ms ease, stroke-width 160ms ease;
+}
+
+.fams-workflow-dag-lines > g {
+  opacity: 0.52;
+  transition: opacity 160ms ease;
+}
+
+#fams-flow-arrow-main path {
+  fill: #2563eb;
+}
+
+#fams-flow-arrow-research path {
+  fill: #0891b2;
+}
+
+#fams-flow-arrow-active path {
+  fill: #2563eb;
+}
+
+.fams-workflow-dag-lines g.research .fams-workflow-edge {
+  stroke: #0891b2;
+  marker-end: url(#fams-flow-arrow-research);
+}
+
+.fams-workflow-dag-lines g.is-emphasized .fams-workflow-edge {
+  stroke: #1d4ed8;
+  stroke-width: 3.5;
+  marker-end: url(#fams-flow-arrow-active);
+}
+
+.fams-workflow-dag-lines g.is-emphasized {
+  opacity: 1;
+}
+
+.fams-workflow-dag-lines g.is-muted {
+  opacity: 0.18;
+}
+
+.fams-workflow-edge-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 12;
+}
+
+.fams-workflow-edge-label rect {
+  fill: #ffffff;
+  stroke: #dbe4ef;
+}
+
+.fams-workflow-edge-label text {
+  fill: #475569;
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0;
+}
+
+.fams-workflow-dag-lines g.is-emphasized .fams-workflow-edge-label rect {
+  fill: #eff6ff;
+  stroke: #93c5fd;
+}
+
+.fams-workflow-dag-lines g.is-emphasized .fams-workflow-edge-label text {
+  fill: #1d4ed8;
+}
+
+.fams-global-flow-node {
+  position: relative;
+  z-index: 2;
+  display: flex !important;
+  min-width: 0;
+  min-height: 62px;
+  height: auto !important;
+  align-items: center;
+  justify-content: flex-start !important;
+  gap: 10px;
+  padding: 9px 10px !important;
+  text-align: left;
+  border-color: #cbd5e1 !important;
+  background: #ffffff !important;
+  color: #0f172a !important;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+  transition: border-color 160ms ease, box-shadow 160ms ease, opacity 160ms ease, transform 160ms ease !important;
+}
+
+.fams-global-flow-node:hover,
+.fams-global-flow-node:focus-visible {
+  border-color: #60a5fa !important;
+  box-shadow: 0 5px 12px rgba(37, 99, 235, 0.12) !important;
+  transform: translateY(-1px);
+}
+
+.fams-global-flow-node.is-muted {
+  opacity: 0.34;
+}
+
+.fams-global-flow-node.is-traced:not(.is-active) {
+  border-color: #93c5fd !important;
+  background: #f8fbff !important;
+  box-shadow: inset 3px 0 0 #60a5fa, 0 3px 9px rgba(37, 99, 235, 0.1);
+}
+
+.fams-global-flow-node.is-traced:not(.is-active) .fams-global-flow-icon {
+  background: #e0f2fe;
+  color: #1d4ed8;
+}
+
+.fams-global-flow-icon {
+  display: inline-flex;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  background: #f1f5f9;
+  color: #334155;
+}
+
+.fams-global-flow-title,
+.fams-global-flow-detail {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  letter-spacing: 0;
+}
+
+.fams-global-flow-title {
+  font-size: 14px;
+  line-height: 1.35;
+  font-weight: 650;
+}
+
+.fams-global-flow-detail {
+  margin-top: 2px;
+  color: #64748b;
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.fams-global-flow-node.lane-facts {
+  border-left: 3px solid #2563eb !important;
+}
+
+.fams-global-flow-node.lane-production {
+  border-left: 3px solid #047857 !important;
+}
+
+.fams-global-flow-node.lane-research {
+  border-left: 3px solid #0891b2 !important;
+}
+
+.fams-global-flow-node.is-active {
+  border-color: #2563eb !important;
+  background: #eff6ff !important;
+  box-shadow: inset 3px 0 0 #2563eb, 0 4px 12px rgba(37, 99, 235, 0.13);
+}
+
+/* The breadcrumb of the application shell. */
+.fams-breadcrumb {
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.fams-breadcrumb .ant-breadcrumb-link {
+  color: #64748b;
+}
+
+.fams-breadcrumb .ant-breadcrumb-separator {
+  color: #94a3b8;
+}
+
+/* A selected row of a contribution or history table. */
+.fams-table-row-selected > td {
+  background: #eff6ff !important;
+}
+
+.fams-global-flow-node.is-active .fams-global-flow-icon {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+@media (max-width: 1320px) {
+  .fams-workflow-dag {
+    column-gap: 24px;
+  }
+
+  .fams-global-flow-detail {
+    font-size: 10px;
+  }
+}
+
+@media (max-width: 760px) {
+  html {
+    scroll-padding-top: 64px;
+  }
+
+  .fams-workflow-toolbar {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .fams-workflow-dag {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "assets"
+      "positions"
+      "policy"
+      "running"
+      "governance"
+      "research"
+      "backtest"
+      "promotion";
+    gap: 12px;
+    /* The left rail carries the relations on the narrow layout. */
+    padding: 34px 12px 14px 34px;
+  }
+
+  .fams-workflow-lane-main,
+  .fams-workflow-lane-research {
+    display: none;
+  }
+
+  .fams-workflow-edge-label {
+    display: none;
+  }
+
+  .fams-global-flow-node.lane-facts {
+    border-left: 3px solid #2563eb !important;
+  }
+
+  .fams-global-flow-node.lane-production {
+    border-left: 3px solid #047857 !important;
+  }
+
+  .fams-global-flow-node.lane-research {
+    border-left: 3px solid #0891b2 !important;
+  }
+}
+
+@media (max-width: 560px) {
+  .fams-workflow-legend {
+    flex-wrap: wrap;
+  }
+
+  .fams-global-flow-node::before {
+    left: 28px;
+    height: 13px;
+  }
+
+}
+
+@media (max-width: 767px) {
+  .ant-menu-submenu-popup {
+    display: none !important;
+  }
+}
+
+/* The global request bar is indeterminate: it never shows a simulated percentage. */
+.fams-indeterminate-progress {
+  animation: fams-indeterminate-progress 1.15s ease-in-out infinite;
+  will-change: transform;
+}
+
+@keyframes fams-indeterminate-progress {
+  0% {
+    transform: translateX(-110%);
+  }
+
+  100% {
+    transform: translateX(330%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fams-indeterminate-progress {
+    animation: none;
+    width: 100%;
+    opacity: 0.6;
   }
 }

@@ -862,6 +862,26 @@ class RelativeRotationUniverseService {
       const providerAttempts: unknown[] = []
       try {
         selected = await this.fetchYahooHistory(market, symbol, days, true)
+        providerAttempts.push({
+          provider: selected.provider,
+          returnedDays: selected.history.length,
+          lastDate: selected.history.at(-1)?.date || null,
+          status: this.isCacheCurrent(selected.history) ? 'success' : 'stale',
+        })
+        if (!this.isCacheCurrent(selected.history)) {
+          try {
+            const fallback = await this.fetchPublicFallbackHistory(market, symbol, days, false)
+            providerAttempts.push({
+              provider: fallback.provider,
+              returnedDays: fallback.history.length,
+              lastDate: fallback.history.at(-1)?.date || null,
+              status: fallback.history.length > 0 ? 'success' : 'empty',
+            })
+            if ((fallback.history.at(-1)?.date || '') > (selected.history.at(-1)?.date || '')) selected = fallback
+          } catch (fallbackError) {
+            providerAttempts.push({ provider: 'public_fallback', status: 'failed', reason: fallbackError instanceof Error ? fallbackError.message : String(fallbackError) })
+          }
+        }
       } catch (yahooError) {
         providerAttempts.push({ provider: 'yahoo_adjusted', status: 'failed', reason: yahooError instanceof Error ? yahooError.message : String(yahooError) })
         selected = await this.fetchPublicFallbackHistory(market, symbol, days, false)
@@ -881,7 +901,9 @@ class RelativeRotationUniverseService {
         })
       }
       const history = await this.loadCanonicalHistory({ market, symbol, adjustType: policy.assetAdjustType, dataVersion: policy.assetDataVersion, days })
-      providerAttempts.push({ provider: selected.provider, returnedDays: selected.history.length, status: selected.history.length ? 'success' : 'empty' })
+      if (!providerAttempts.some((attempt) => (attempt as { provider?: string }).provider === selected.provider)) {
+        providerAttempts.push({ provider: selected.provider, returnedDays: selected.history.length, lastDate: selected.history.at(-1)?.date || null, status: selected.history.length ? 'success' : 'empty' })
+      }
       return { history: history.length > 0 ? history : cached, name: selected.name, providerAttempts }
     } catch (error) {
       return {
@@ -929,6 +951,26 @@ class RelativeRotationUniverseService {
       const providerAttempts: unknown[] = []
       try {
         selected = await this.fetchYahooHistory(market, policy.benchmarkSymbol, days, false)
+        providerAttempts.push({
+          provider: selected.provider,
+          returnedDays: selected.history.length,
+          lastDate: selected.history.at(-1)?.date || null,
+          status: this.isCacheCurrent(selected.history) ? 'success' : 'stale',
+        })
+        if (!this.isCacheCurrent(selected.history)) {
+          try {
+            const fallback = await this.fetchPublicFallbackHistory(market, policy.benchmarkSymbol, days, true)
+            providerAttempts.push({
+              provider: fallback.provider,
+              returnedDays: fallback.history.length,
+              lastDate: fallback.history.at(-1)?.date || null,
+              status: fallback.history.length > 0 ? 'success' : 'empty',
+            })
+            if ((fallback.history.at(-1)?.date || '') > (selected.history.at(-1)?.date || '')) selected = fallback
+          } catch (fallbackError) {
+            providerAttempts.push({ provider: 'public_fallback', status: 'failed', reason: fallbackError instanceof Error ? fallbackError.message : String(fallbackError) })
+          }
+        }
       } catch (yahooError) {
         providerAttempts.push({ provider: 'yahoo_price_index', status: 'failed', reason: yahooError instanceof Error ? yahooError.message : String(yahooError) })
         selected = await this.fetchPublicFallbackHistory(market, policy.benchmarkSymbol, days, true)
@@ -948,7 +990,9 @@ class RelativeRotationUniverseService {
         })
       }
       const history = await this.loadCanonicalHistory({ market, symbol: policy.benchmarkSymbol, adjustType: 'none', dataVersion: PRICE_INDEX_CANONICAL_VERSION, days })
-      providerAttempts.push({ provider: selected.provider, returnedDays: selected.history.length, status: selected.history.length ? 'success' : 'empty' })
+      if (!providerAttempts.some((attempt) => (attempt as { provider?: string }).provider === selected.provider)) {
+        providerAttempts.push({ provider: selected.provider, returnedDays: selected.history.length, lastDate: selected.history.at(-1)?.date || null, status: selected.history.length ? 'success' : 'empty' })
+      }
       return { history: history.length > 0 ? history : cached, providerAttempts }
     } catch (error) {
       return {
@@ -1953,7 +1997,7 @@ class RelativeRotationUniverseService {
     benchmark?: RotationResearchBenchmarkInput
     window?: RotationResearchWindow
     rollingWeeks?: number
-  }) {
+  }, onProgress?: (progress: { completedTargets: number; totalTargets: number; targetName?: string; message: string }) => void | Promise<void>) {
     await ensureUser(prisma, userId)
     const market = String(input.market || '').trim().toUpperCase() as RotationMarket
     const targets = this.normalizeResearchTargets(market, input.targets)
@@ -1980,9 +2024,16 @@ class RelativeRotationUniverseService {
       if (left.kind === right.kind) return 0
       return left.kind === 'index' ? -1 : 1
     })
+    await onProgress?.({ completedTargets: 0, totalTargets: refreshOrder.length, message: '基准已检查，开始逐项补齐研究行情' })
     for (const target of refreshOrder) {
       const asset = await this.ensureResearchTargetHistory(target, days, true)
       refreshedTargets.push({ targetKey: target.targetKey, symbol: target.symbol, asset })
+      await onProgress?.({
+        completedTargets: refreshedTargets.length,
+        totalTargets: refreshOrder.length,
+        targetName: target.name,
+        message: `已刷新 ${target.name}（${refreshedTargets.length}/${refreshOrder.length}）`,
+      })
     }
     const compositeBenchmark = benchmarkInput.mode === 'equal_weight_targets'
       ? buildEqualWeightResearchBenchmark(benchmarkInput.targetKeys.map((targetKey) => {

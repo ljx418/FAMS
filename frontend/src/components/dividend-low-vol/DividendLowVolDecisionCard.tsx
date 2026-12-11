@@ -1,4 +1,4 @@
-import { Alert, Button, Card, Space, Tag } from 'antd'
+import { Button, Card, Space, Tag } from 'antd'
 import { EyeOutlined, FileSearchOutlined, ReloadOutlined } from '@ant-design/icons'
 
 type CandidateLike = {
@@ -57,7 +57,6 @@ export function DividendLowVolDecisionCard({
   candidates,
   totalCandidates,
   completeCount,
-  formalTradingUnlocked,
   onViewZones,
   onCreateDraft,
   onRefresh,
@@ -71,13 +70,6 @@ export function DividendLowVolDecisionCard({
       className="bg-[#1a1a2e] border-surface-border"
       styles={{ header: { color: '#fff', borderBottomColor: '#374151' }, body: { padding: 14 } }}
     >
-      <Alert
-        className="mb-4"
-        type={formalTradingUnlocked ? 'warning' : 'info'}
-        showIcon
-        message={formalTradingUnlocked ? '正式交易仍需人工最终确认' : '当前只能研究、观察和生成草案'}
-        description="这些结论用于帮你判断是否继续研究。系统不会创建订单，也不会输出正式买入、卖出或自动交易动作。"
-      />
       <div className="grid gap-3 xl:grid-cols-[1fr_2fr]">
         <div className="rounded-lg border border-white/10 bg-black/10 p-3">
           <div className="text-sm font-medium text-white">当前样本状态</div>

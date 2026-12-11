@@ -1,0 +1,5 @@
+date,entity,close,label,price_basis,unit
+2026-03-16,SYN.A,100.00,SYNTHETIC_FIXTURE,unadjusted_close,points
+2026-03-17,SYN.A,101.50,SYNTHETIC_FIXTURE,unadjusted_close,points
+2026-03-16,SYN.B,50.25,SYNTHETIC_FIXTURE,unadjusted_close,points
+2026-03-17,SYN.B,50.75,SYNTHETIC_FIXTURE,unadjusted_close,points

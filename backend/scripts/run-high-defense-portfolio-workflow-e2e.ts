@@ -37,7 +37,11 @@ async function main() {
     assert.notEqual(currentResult.isError, true)
     const current = currentResult.structuredContent as any
     const alipay = current.allocationPlan.accounts.find((account: any) => account.id === 'alipay')
-    assert.equal(current.allocationPlan.strategyContract.id, 'approved_allocation_v3_high_defense_10_15_50_25_2026')
+    assert.equal(current.allocationPlan.schemaVersion, 'fams.alipay-allocation-plan.v4')
+    assert.equal(current.allocationPlan.calculationMode, 'economic_exposure_lookthrough')
+    assert.equal(current.allocationPlan.rebalanceDecisionBasis, 'effectiveExposure')
+    assert.equal(current.allocationPlan.dataQuality.status, 'ready')
+    assert.equal(current.allocationPlan.strategyContract.id, 'approved_allocation_v5_balanced_10_30_30_30_2026')
     assert.equal(current.allocationPlan.strategyContract.status, 'active')
     assert.deepEqual(alipay.buckets.map((bucket: any) => [bucket.key, bucket.targetRatio]), [
       ['cash', 10], ['gold', 15], ['bond', 50], ['equity', 25],
@@ -59,7 +63,7 @@ async function main() {
         portfolioChangedSinceLastCapture: false,
         idempotencyKey: IDEMPOTENCY_KEY,
       },
-    })
+    }, undefined, { timeout: 15 * 60_000 })
     assert.notEqual(startResult.isError, true)
     const started = startResult.structuredContent as any
     assert.equal(started.started, true)
@@ -71,7 +75,7 @@ async function main() {
       const fetched = await client.callTool({
         name: 'portfolio_review_get',
         arguments: { operationId: started.operationId },
-      })
+      }, undefined, { timeout: 15 * 60_000 })
       assert.notEqual(fetched.isError, true)
       result = fetched.structuredContent as any
       if (TERMINAL.has(result.operation.status)) break

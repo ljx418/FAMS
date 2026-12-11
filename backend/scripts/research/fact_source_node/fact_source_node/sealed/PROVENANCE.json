@@ -1,0 +1,45 @@
+{
+  "changes": "none; the copied regions are byte identical to the original source",
+  "copiedConstants": [
+    "SEP",
+    "TERM"
+  ],
+  "copiedFunctions": [
+    "need",
+    "sha",
+    "pairs",
+    "parse",
+    "decode"
+  ],
+  "copiedModule": "fact_source_node/sealed/baostock_decode.py",
+  "copiedRegionByteIdenticalToOriginal": true,
+  "copiedRegionSha256": {
+    "decode": "9d42fcf15836cb232517f4398247f5cda8125a9b346803ca4bb51e00e37fe445",
+    "need+sha": "2b219f00d0daf7dc671bdf48a701a575e2e7443dd743271e5549121c1dbc59f8",
+    "pairs+parse": "46164273c5d3eab7008c88a3104343bc65ec2ef194ce7b2314e10168a67f9f67"
+  },
+  "copySha256": "cb1ebd2e58fd532a5641d0fc57023afcb110207acfb4ba6ef0e13bba25f28818",
+  "network": "the copy performs no network call; it only decodes a supplied frame",
+  "notCopied": [
+    "prepare",
+    "collect",
+    "settle",
+    "selftest",
+    "fixture_response",
+    "encode",
+    "gate_valid",
+    "mark_frame_failure",
+    "calendar_matches",
+    "asof_rows",
+    "public_addresses",
+    "identity",
+    "blob",
+    "put",
+    "size",
+    "units",
+    "validate_plan"
+  ],
+  "originalFileSha256": "9888aab92d1bda834563f4e2e07ff74e72b751411571bc4bdd83e89cc56b43f5",
+  "originalModule": "backend/scripts/research/policy-cycle-leader/feasibility/baostock_sample.py",
+  "schema": "fams.fact-source-node.sealed-provenance.v1"
+}

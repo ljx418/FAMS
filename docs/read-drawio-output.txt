@@ -3,19 +3,21 @@
 ## 1 当前基线与阶段目标
 Nodes: 7; Edges: 4
 
+投资工作流自动验收口径：PRD 19/20；剩余 1 项为集中人工体验验收，交易门禁保持关闭。
+
 Nodes
-- FAMS 当前状态：FTR 与投资工作流自动范围已闭环，PRD 全量仍未出门
+- FAMS 当前状态：旧工作流自动范围已闭环；基金经济暴露穿透待实现
 - 绿=已实现并自动验收　黄=已实现但业务证据不足　橙=本阶段待开发/外部输入　蓝=审计产物　红=禁止与打回
 - 已实现基线 / ChatBox + 普通工作台 + 专家多页 / 资产 Excel / Daily Review / RRG / 红利低波 / FTR Service 链 + ExecutionIsolationService / investmentWorkflow.ts + 三类策略 Service / InvestmentPolicy 版本/覆盖/真实评估 + 轮动容量门禁 / /backtest 统一复盘；旧组合对比路由兼容
-- 当前真实状态 / A0/FTR-1..6 自动验收通过（provisional） / 投资工作流 WF-0..8：19/20 自动范围通过 / 冻结网格逐时点模拟已用真实 OHLC、防前视和双视口验收 / 最后 1 项为策略归类/曲线语义/移动路径集中人工核查 / FTR 队列 8 pending / 0 approved；PX6-02=0/10 / 生产适配器=disabled；四项交易锁=false
-- 剩余出门路径 / 集中人工：A6 8 类 / 32 步 + 投资工作流截图纠错、归类与曲线语义确认 / V2-PX 4 步必须真实 Chrome 现场采证 / 人工通过后重跑投资工作流矩阵至 20/20 / 任一否决按 rollbackStage 打回并失效下游证据 / 全部人工通过后才允许 A7 按同一哈希重建 final review package / 任何工作台不得自签、补签授权或解锁交易
+- 当前真实状态 / A0/FTR-1..6 自动验收通过（provisional） / WF-0..8 旧自动范围通过；人工 1 项待核查 / 新增 Major：AllocationPolicyService 仍把整只基金归桶 / DPR-031..035 已设计，穿透实现=0/5 / 旧 v3/回测不能证明经济暴露穿透 / 生产适配器=disabled；四项交易锁=false
+- 剩余出门路径 / LT-0 同步合同/图/Schema 并关闭 Major / LT-1 不可变基金配置快照 + 纯穿透计算器 / LT-2 新工作流强制 v4，以 effectiveExposure 判断 3pp / LT-3 双口径 UI；历史穿透须先通过 as-of 覆盖审计 / 随后集中人工核查并重跑矩阵 / 任何缺证据运行不得回退标签或解锁交易
 - 目标体验 / 普通用户：基本信息确认 → 仓位策略 → 回测复盘 / 研究用户：真实 total-return + OOS/WF/敏感性 / 审核用户：冻结证据队列、策略归类与截图事实均可核验 / 审计用户：从 HTML 回到代码、API、artifact 和截图
 - 独立未来高风险阶段 / productionAdapterEnabled=false / formalTradingUnlocked=false / autoTradeUnlocked=false / canCreateOrder=false / orderCreateAllowed=false / ADD / REDUCE / ORDER_CREATE / AUTO_TRADE blocked
 
 Edges
-- 已实现基线 / ChatBox + 普通工作台 + 专家多页 / 资产 Excel / Daily Review / RRG / 红利低波 / FTR Service 链 + ExecutionIsolationService / investmentWorkflow.ts + 三类策略 Service / InvestmentPolicy 版本/覆盖/真实评估 + 轮动容量门禁 / /backtest 统一复盘；旧组合对比路由兼容 -> 当前真实状态 / A0/FTR-1..6 自动验收通过（provisional） / 投资工作流 WF-0..8：19/20 自动范围通过 / 冻结网格逐时点模拟已用真实 OHLC、防前视和双视口验收 / 最后 1 项为策略归类/曲线语义/移动路径集中人工核查 / FTR 队列 8 pending / 0 approved；PX6-02=0/10 / 生产适配器=disabled；四项交易锁=false (事实)
-- 当前真实状态 / A0/FTR-1..6 自动验收通过（provisional） / 投资工作流 WF-0..8：19/20 自动范围通过 / 冻结网格逐时点模拟已用真实 OHLC、防前视和双视口验收 / 最后 1 项为策略归类/曲线语义/移动路径集中人工核查 / FTR 队列 8 pending / 0 approved；PX6-02=0/10 / 生产适配器=disabled；四项交易锁=false -> 剩余出门路径 / 集中人工：A6 8 类 / 32 步 + 投资工作流截图纠错、归类与曲线语义确认 / V2-PX 4 步必须真实 Chrome 现场采证 / 人工通过后重跑投资工作流矩阵至 20/20 / 任一否决按 rollbackStage 打回并失效下游证据 / 全部人工通过后才允许 A7 按同一哈希重建 final review package / 任何工作台不得自签、补签授权或解锁交易 (按门禁推进)
-- 剩余出门路径 / 集中人工：A6 8 类 / 32 步 + 投资工作流截图纠错、归类与曲线语义确认 / V2-PX 4 步必须真实 Chrome 现场采证 / 人工通过后重跑投资工作流矩阵至 20/20 / 任一否决按 rollbackStage 打回并失效下游证据 / 全部人工通过后才允许 A7 按同一哈希重建 final review package / 任何工作台不得自签、补签授权或解锁交易 -> 目标体验 / 普通用户：基本信息确认 → 仓位策略 → 回测复盘 / 研究用户：真实 total-return + OOS/WF/敏感性 / 审核用户：冻结证据队列、策略归类与截图事实均可核验 / 审计用户：从 HTML 回到代码、API、artifact 和截图 (完成后)
+- 已实现基线 / ChatBox + 普通工作台 + 专家多页 / 资产 Excel / Daily Review / RRG / 红利低波 / FTR Service 链 + ExecutionIsolationService / investmentWorkflow.ts + 三类策略 Service / InvestmentPolicy 版本/覆盖/真实评估 + 轮动容量门禁 / /backtest 统一复盘；旧组合对比路由兼容 -> 当前真实状态 / A0/FTR-1..6 自动验收通过（provisional） / WF-0..8 旧自动范围通过；人工 1 项待核查 / 新增 Major：AllocationPolicyService 仍把整只基金归桶 / DPR-031..035 已设计，穿透实现=0/5 / 旧 v3/回测不能证明经济暴露穿透 / 生产适配器=disabled；四项交易锁=false (事实)
+- 当前真实状态 / A0/FTR-1..6 自动验收通过（provisional） / WF-0..8 旧自动范围通过；人工 1 项待核查 / 新增 Major：AllocationPolicyService 仍把整只基金归桶 / DPR-031..035 已设计，穿透实现=0/5 / 旧 v3/回测不能证明经济暴露穿透 / 生产适配器=disabled；四项交易锁=false -> 剩余出门路径 / LT-0 同步合同/图/Schema 并关闭 Major / LT-1 不可变基金配置快照 + 纯穿透计算器 / LT-2 新工作流强制 v4，以 effectiveExposure 判断 3pp / LT-3 双口径 UI；历史穿透须先通过 as-of 覆盖审计 / 随后集中人工核查并重跑矩阵 / 任何缺证据运行不得回退标签或解锁交易 (按门禁推进)
+- 剩余出门路径 / LT-0 同步合同/图/Schema 并关闭 Major / LT-1 不可变基金配置快照 + 纯穿透计算器 / LT-2 新工作流强制 v4，以 effectiveExposure 判断 3pp / LT-3 双口径 UI；历史穿透须先通过 as-of 覆盖审计 / 随后集中人工核查并重跑矩阵 / 任何缺证据运行不得回退标签或解锁交易 -> 目标体验 / 普通用户：基本信息确认 → 仓位策略 → 回测复盘 / 研究用户：真实 total-return + OOS/WF/敏感性 / 审核用户：冻结证据队列、策略归类与截图事实均可核验 / 审计用户：从 HTML 回到代码、API、artifact 和截图 (完成后)
 - 目标体验 / 普通用户：基本信息确认 → 仓位策略 → 回测复盘 / 研究用户：真实 total-return + OOS/WF/敏感性 / 审核用户：冻结证据队列、策略归类与截图事实均可核验 / 审计用户：从 HTML 回到代码、API、artifact 和截图 -> 独立未来高风险阶段 / productionAdapterEnabled=false / formalTradingUnlocked=false / autoTradeUnlocked=false / canCreateOrder=false / orderCreateAllowed=false / ADD / REDUCE / ORDER_CREATE / AUTO_TRADE blocked (仍不解锁)
 
 ## 2 存量到目标强关联映射
@@ -34,8 +36,8 @@ Nodes
 - 存量 manualSignoffService.ts + formalReviewerAuthService.ts　→　DeferredHumanReviewQueueService + HumanAcceptanceDraftService + formal-release-human-checklist.html　→　8 pending / 0 approved、32 步、草稿写私有目录　→　FTR-6 manifest → versioned draft → 授权 signoff / rollbackStage；自动化无签核权限
 - R5 隔离与发布 / 自动包已就绪
 - 存量 executionIsolationService.ts + releaseGateService.ts + formalReleasePackageService.ts　→　FTR-5 隔离通过；buildProvisional 汇总 A0/FTR-1..5 并校验 28 artifact　→　engineeringPackageStatus=ready_for_human_review、manualSignoffPassed=false　→　A6 核查后 A7 只消费已签核哈希；生产适配器和交易动作仍锁定
-- R6 投资工作流 / 自动范围通过
-- 存量 Assets/Positions/RelativeRotation/DividendLowVol/Backtest + ChatBox　→　InvestmentPolicyService/Version/Override/EvaluationSnapshot + ScenarioComparisonService + pointInTimeGridSimulation　→　独立备用现金、50/30/20 首次草案、警示带、单标的/行业上限、活动版本不可变　→　RotationVolatility 网格 + DividendLowVol 人工草案共用容量门禁；冻结 grid v2 使用真实 canonical OHLC 逐日决策　→　真实数据、防前视、三场景共轴、Chrome 1440/390 通过；无冻结版本继续 blocked
+- R6 仓位工作流 / 基线通过 / 穿透待新增
+- 存量 AllocationPolicyService 整只产品归桶（仅保留 directAllocation）　→　FundExposureSnapshotService + 不可变 FundExposureSnapshot　→　ExposurePreflightService 检查来源/发布日期≤asOf/135天/80%-130%/账户对账　→　PortfolioExposureCalculator 生成 effectiveExposure/区间/逐持仓贡献并固化 PortfolioExposureSnapshot　→　AllocationPolicyService 只按区间整体越过 ±3pp 生成向量化人工计划　→　allocation plan v4 供 Positions/DailyReviews/ChatBox/MCP 同源读取；缺证据 blocked，四锁 false
 
 Edges
 - R1 正式数据 / 自动验收通过 -> 存量 formalDataProviderService.ts + formalRelease.ts　→　A0 公开来源用途 + immutable ReleaseCandidateSet　→　A1 coverage/freshness/evidence + FormalDataSnapshot v2　→　source replay/live → authorizationAudit → persistCandidateSnapshot　→　15_data_governance_audit.json；用户查看来源、日期、覆盖率与恢复动作
@@ -43,7 +45,7 @@ Edges
 - R3 模型验证 / 自动验收通过 -> 存量 formalValidationService.ts + PortfolioBacktestInputBuilder　→　FormalValidationProfileService 冻结七对象 role/profile/component/benchmark/applicability　→　FTR 红利低波 v2 5/6、53 路径、分组 6/3/3，wf-04 失败保留　→　profile set + 17 audit + parameter/group/reconciliation；用户查看通过、失败和不适用原因
 - R4 人工签核 / 队列已实现 -> 存量 manualSignoffService.ts + formalReviewerAuthService.ts　→　DeferredHumanReviewQueueService + HumanAcceptanceDraftService + formal-release-human-checklist.html　→　8 pending / 0 approved、32 步、草稿写私有目录　→　FTR-6 manifest → versioned draft → 授权 signoff / rollbackStage；自动化无签核权限
 - R5 隔离与发布 / 自动包已就绪 -> 存量 executionIsolationService.ts + releaseGateService.ts + formalReleasePackageService.ts　→　FTR-5 隔离通过；buildProvisional 汇总 A0/FTR-1..5 并校验 28 artifact　→　engineeringPackageStatus=ready_for_human_review、manualSignoffPassed=false　→　A6 核查后 A7 只消费已签核哈希；生产适配器和交易动作仍锁定
-- R6 投资工作流 / 自动范围通过 -> 存量 Assets/Positions/RelativeRotation/DividendLowVol/Backtest + ChatBox　→　InvestmentPolicyService/Version/Override/EvaluationSnapshot + ScenarioComparisonService + pointInTimeGridSimulation　→　独立备用现金、50/30/20 首次草案、警示带、单标的/行业上限、活动版本不可变　→　RotationVolatility 网格 + DividendLowVol 人工草案共用容量门禁；冻结 grid v2 使用真实 canonical OHLC 逐日决策　→　真实数据、防前视、三场景共轴、Chrome 1440/390 通过；无冻结版本继续 blocked
+- R6 仓位工作流 / 基线通过 / 穿透待新增 -> 存量 AllocationPolicyService 整只产品归桶（仅保留 directAllocation）　→　FundExposureSnapshotService + 不可变 FundExposureSnapshot　→　ExposurePreflightService 检查来源/发布日期≤asOf/135天/80%-130%/账户对账　→　PortfolioExposureCalculator 生成 effectiveExposure/区间/逐持仓贡献并固化 PortfolioExposureSnapshot　→　AllocationPolicyService 只按区间整体越过 ±3pp 生成向量化人工计划　→　allocation plan v4 供 Positions/DailyReviews/ChatBox/MCP 同源读取；缺证据 blocked，四锁 false
 
 ## 3 正式数据治理
 Nodes: 8; Edges: 5
@@ -111,8 +113,8 @@ Nodes: 13; Edges: 8
 Nodes
 - 四条真实用户路径：每条都有操作、结果、门槛和证据
 - A 普通用户 / 真实资产到解释
-- 1 Assets 选择同花顺/支付宝并上传截图或 Excel　→　2 逐行纠错确认并查看 provider/as-of/MA　→　3 Positions 查看系统归类理由并人工确认　→　4 进入轮动/红利/组合策略　→　5 Backtest 三场景复盘　→　6 ChatBox / Operations 查看解释与证据 / 目标：六次主要操作内完成基本信息确认→仓位策略→回测复盘；未确认归类时诚实阻断。
-- 出门门槛 / 真实账户事实不变；未确认项可恢复 / 三视口无溢出；订单=0 / 证据：WF-7 18 截图 + 前后快照
+- 1 用户确认支付宝截图和账户总额　→　2 系统固定持仓并选择当时已公开的基金配置快照　→　3 预检来源/135天/覆盖/对账　→　4 Positions 默认显示经济暴露，可切换产品归类并下钻基金贡献　→　5 仅经济暴露区间整体越过 3pp 时显示人工计划　→　6 ChatBox/MCP/Operations 读取同一 v4/hash / 目标：用户能区分‘买了什么产品’和‘最终承担什么风险’；缺证据时只见恢复动作。
+- 穿透出门门槛 / v4 + effectiveExposure 权威 / 混合基金拆分；跨线才交易 / 三视口；受保护表零变化 / 证据：AC-LT-01..10 + hash
 - B 研究用户 / 策略正式验证
 - 1 选择真实 Advice/GridPlan 或冻结 grid v2　→　2 选择 saved replay 或逐日模拟　→　3 比较按建议/不执行/实际流水并查看每日决策、网格命中和数据口径　→　4 正式链另行查看 OOS/WF/参数/分组、failed/insufficient 与 15-17 audit / 目标：每条曲线来自同一冻结输入；无冻结版本时明确阻断。
 - 出门门槛 / 30 paths；3 industries / 6 windows；passed ratio ≥ 0.6 / 证据：candidate + replay + validation
@@ -124,8 +126,8 @@ Nodes
 - 出门门槛 / ADD / REDUCE / ORDER_CREATE / AUTO_TRADE 全 blocked / 证据：13 audit + runtime + wording
 
 Edges
-- A 普通用户 / 真实资产到解释 -> 1 Assets 选择同花顺/支付宝并上传截图或 Excel　→　2 逐行纠错确认并查看 provider/as-of/MA　→　3 Positions 查看系统归类理由并人工确认　→　4 进入轮动/红利/组合策略　→　5 Backtest 三场景复盘　→　6 ChatBox / Operations 查看解释与证据 / 目标：六次主要操作内完成基本信息确认→仓位策略→回测复盘；未确认归类时诚实阻断。
-- 1 Assets 选择同花顺/支付宝并上传截图或 Excel　→　2 逐行纠错确认并查看 provider/as-of/MA　→　3 Positions 查看系统归类理由并人工确认　→　4 进入轮动/红利/组合策略　→　5 Backtest 三场景复盘　→　6 ChatBox / Operations 查看解释与证据 / 目标：六次主要操作内完成基本信息确认→仓位策略→回测复盘；未确认归类时诚实阻断。 -> 出门门槛 / 真实账户事实不变；未确认项可恢复 / 三视口无溢出；订单=0 / 证据：WF-7 18 截图 + 前后快照
+- A 普通用户 / 真实资产到解释 -> 1 用户确认支付宝截图和账户总额　→　2 系统固定持仓并选择当时已公开的基金配置快照　→　3 预检来源/135天/覆盖/对账　→　4 Positions 默认显示经济暴露，可切换产品归类并下钻基金贡献　→　5 仅经济暴露区间整体越过 3pp 时显示人工计划　→　6 ChatBox/MCP/Operations 读取同一 v4/hash / 目标：用户能区分‘买了什么产品’和‘最终承担什么风险’；缺证据时只见恢复动作。
+- 1 用户确认支付宝截图和账户总额　→　2 系统固定持仓并选择当时已公开的基金配置快照　→　3 预检来源/135天/覆盖/对账　→　4 Positions 默认显示经济暴露，可切换产品归类并下钻基金贡献　→　5 仅经济暴露区间整体越过 3pp 时显示人工计划　→　6 ChatBox/MCP/Operations 读取同一 v4/hash / 目标：用户能区分‘买了什么产品’和‘最终承担什么风险’；缺证据时只见恢复动作。 -> 穿透出门门槛 / v4 + effectiveExposure 权威 / 混合基金拆分；跨线才交易 / 三视口；受保护表零变化 / 证据：AC-LT-01..10 + hash
 - B 研究用户 / 策略正式验证 -> 1 选择真实 Advice/GridPlan 或冻结 grid v2　→　2 选择 saved replay 或逐日模拟　→　3 比较按建议/不执行/实际流水并查看每日决策、网格命中和数据口径　→　4 正式链另行查看 OOS/WF/参数/分组、failed/insufficient 与 15-17 audit / 目标：每条曲线来自同一冻结输入；无冻结版本时明确阻断。
 - 1 选择真实 Advice/GridPlan 或冻结 grid v2　→　2 选择 saved replay 或逐日模拟　→　3 比较按建议/不执行/实际流水并查看每日决策、网格命中和数据口径　→　4 正式链另行查看 OOS/WF/参数/分组、failed/insufficient 与 15-17 audit / 目标：每条曲线来自同一冻结输入；无冻结版本时明确阻断。 -> 出门门槛 / 30 paths；3 industries / 6 windows；passed ratio ≥ 0.6 / 证据：candidate + replay + validation
 - C 审核用户 / 集中人工核查 -> 1 打开 A6 图文工作台并确认 FTR-6 package/hash　→　2 按 32 步配图完成产品 / 数据 / benchmark / 模型 / 风险 / 合规核查　→　3 回填实际结果、差异、复现、建议和私有证据路径　→　4 前七项通过后 final reviewer 审核 provisional 包并批准或打回 / 目标结果：草稿不冒充签核；谁审了什么、基于哪份证据、失败后打回哪里均可追踪。
@@ -137,7 +139,7 @@ Edges
 Nodes: 12; Edges: 7
 
 Nodes
-- A0-A7 两行主路径：顺序开发、自动验收、集中人工核查
+- A0-A7 与 LT-0..LT-3：顺序开发、真实数据验收、失败打回
 - A0 / M0　已通过 provisional / 七对象 role/profile/component/benchmark 已冻结 / 候选 v2 与公开来源用途证据已绑定 / 输入变化将失效 FTR-1..6 下游证据
 - A1 / M1　已通过 provisional / 15 audit 已绑定 profileSetHash / 5216/5216 标的；六冻结时点 6/6 ready / 数据人工复核仍 pending
 - A2 / M2　已通过 provisional / H00300 trusted total-return 已重放 / 16 audit 已绑定红利低波 benchmark map / 候选失败不得更换 benchmark 求绿
@@ -146,9 +148,9 @@ Nodes
 - A5 / M5　已自动验收 / FTR-6 provisional package 覆盖 A0/FTR-1..5 / 28 个来源 artifact 逐字节哈希通过 / batchHumanReviewReady=true；人工仍 pending
 - A6 / M6　工作台已实现，人工待执行 / 8 类 / 32 步 / 配图覆盖率 100% / 28 张证据图 + 4 张非证据操作示意 / V2-PX 仍须真实 Chrome 采证 / 私有草稿绑定 package hash 和 revision / 8/8 后仍需授权签核；否决回责任阶段
 - A7 / M7　未准入 / A6 全通过后重建 13/14 + HTML + SUMMARY / 目标 finalFormalReleaseReviewPackageReady=true / 当前 false；仍不解锁正式交易
-- 每阶段必须落盘 / DEVELOPMENT_PLAN + ACCEPTANCE_PLAN + ENTRY_AUDIT / PRD_SPEC_REVIEW + JSON artifacts + failure/replan history / 命令、输入版本、commit、artifact hash、失败责任人完整
-- 自动推进条件 / A0-A5 与 WF-0..8 documented scope 均 passed；无 fatal / major 规格偏差 / 只用真实数据，不以 mock、fallback 或 timeout 冒充通过 / 投资工作流=19 PASS / 1 HUMAN_PENDING / 0 CONTROLLED_BLOCK / A6 与 V2-PX 人工状态保持 pending，不得自动转绿
-- 打回责任矩阵 / 授权 / 凭据 / 输入 → A0　　数据字段 → A1　　Benchmark → A2 / Candidate / 统计 / 阈值 → A3　　权限漂移 / mutation → A4 并停止 / Queue / hash / report → A5 或 A7　　人工否决 → 对应责任阶段
+- LT-0 文档与合同冻结（当前） / PRD-031..035 + ADR + Schema + fixtures + 8页图同口径 / 确认现金语义、135天、80%-130%、3pp区间、v3/v4迁移 / DEVELOPMENT_PLAN + ENTRY_AUDIT；无 Fatal/Major 才进入 LT-1
+- LT-1 数据与计算 → LT-2 工作流强制接入 / LT-1：真实报告 + immutable FundExposureSnapshot + as-of/异常/幂等 / LT-1：PortfolioExposureCalculator 逐分贡献与资金守恒 / LT-2：真实账户只产 v4；effectiveExposure 区间判断 3pp / LT-2：交易向量/MCP/Operation 同 hash；受保护表零变化 / 阶段后落盘 ACCEPTANCE_AUDIT + PRD_SPEC_REVIEW
+- LT-3 双口径体验与历史边界 / 打回 / 默认经济暴露；切换产品归类；基金贡献/报告期/来源可下钻 / 390/768/1440 通过；旧 v3/回测标 product_bucket_legacy / 历史 as-of 覆盖不足保持 blocked，不以当前报告回填过去 / 来源/计算 → LT-1；v4/3pp/MCP → LT-2；页面/历史 → LT-3 / 权限漂移或真实 mutation → A4 并停止
 
 Edges
 - A0 / M0　已通过 provisional / 七对象 role/profile/component/benchmark 已冻结 / 候选 v2 与公开来源用途证据已绑定 / 输入变化将失效 FTR-1..6 下游证据 -> A1 / M1　已通过 provisional / 15 audit 已绑定 profileSetHash / 5216/5216 标的；六冻结时点 6/6 ready / 数据人工复核仍 pending
@@ -163,17 +165,17 @@ Edges
 Nodes: 7; Edges: 5
 
 Nodes
-- 出门条件：自动化绿、集中人工绿、交易锁仍红
-- 自动化出门（当前文档支撑范围通过） / FTR-1/2/3 自动门槛通过；wf-04 失败保留 / FTR-5 隔离与 FTR-6 28 artifact 哈希通过 / 投资工作流 WF-0..8 自动验收通过：19/20 / 统一投资政策 + 冻结 grid v2 逐日模拟 + Chrome 双视口通过 / 草案测试已清理；旧策略未切换；四项交易锁 false / evidence=provisional_until_human_pass
-- 集中人工与规格补齐出门（未完成） / A6：8 类 / 32 步；Daily UX + PX6-02 10/10 + data/benchmark/model/risk/compliance/final / 投资工作流：截图纠错、策略归类、人工计划/曲线语义/移动端体验 / 逐时点工程缺口已闭环；人工通过后重跑矩阵至 20/20 / A7 只按同一哈希重建 final package / 当前 humanAcceptanceStatus=pending_batch_review；四锁 false
+- 出门条件：穿透工作流真实通过、集中人工绿、交易锁仍红
+- 穿透自动化出门（当前未完成） / DPR-031..035=5/5；新运行仅产出 v4 / rebalanceDecisionBasis=effectiveExposure / 混合基金按真实报告拆分；135 天与 as-of 门禁通过 / 区间整体越过 3pp 才有非零草案 / 页面/ChatBox/MCP 同 hash；三视口通过 / Position/Transaction/订单零变化；四锁 false
+- 用户体验验收（自动阶段后） / 确认默认经济暴露、产品归类切换和单基金下钻可理解 / 确认报告期/来源/不确定性和阻断恢复动作可见 / 确认不可卖、费用未知和延期退出约束未被穿透绕过 / 旧 v3/旧回测明确显示产品桶口径 / 随后再完成 A6 与原投资工作流集中人工核查 / 当前 humanAcceptanceStatus=pending；四锁 false
 - 独立未来生产解锁阶段（本阶段不执行） / 重新评估生产身份/券商适配器/资金风险 / 独立计划 + 独立人工批准 + 独立 E2E / 此前 artifact 仅作输入，不能自动继承权限 / 未批准：productionAdapterEnabled=false
-- Hard Fail / 拒绝声明全量完成 / 无真实数据或用 mock 替代 / saved advice 冒充动态 point-in-time 重算 / 失败 candidate/insufficient/人工否决被隐藏 / artifact hash 不一致或旧证据冒充本轮 / 自动化写入人工 passed；用户路径无操作/阈值/证据 / 任何交易锁为 true 或出现真实订单/持仓变化
-- 当前可声明 / automatedAcceptanceStatus=passed_supported_scope / investmentWorkflow=19/20；batchHumanReviewReady=true / formalTradingReleaseReviewReady=true / prdFullyComplete=false / finalFormalReleaseReviewPackageReady=false / 仍固定 false：formalTradingReleaseReady / formalTradingUnlocked / autoTradeUnlocked / canCreateOrder / orderCreateAllowed
-- 人类审计入口 / current-stage-state.json + PRD_COMPLETION_TRACEABILITY_MATRIX.md / INVESTMENT_WORKFLOW_UX_PRD.md + INVESTMENT_POLICY_SETTINGS_PRD.md / investment-policy acceptance JSON + desktop/mobile PNG / DEFERRED_HUMAN_ACCEPTANCE_EXECUTION_PLAN.md + FTR 13-18 artifacts / read-drawio-output.txt + 综合 acceptance-report.html / 能回答：做什么、如何操作、阈值、证据、未完成项和失败打回
+- Hard Fail / 拒绝穿透出门 / 整只混合基金归桶参与调仓 / 基金内部现金冒充余额宝 / 缺失/过期/未来/不可信报告仍给金额 / 点估计越线但不确定区间跨线仍交易 / 当前配置回填历史，或 v4 失败静默回退 v3 / 任何交易锁为 true 或出现真实订单/持仓变化
+- 当前可声明 / 旧 WF-0..8 documented scope 已通过 / DPR-031..035 文档覆盖=5/5；实现=0/5 / lookthroughImplemented=false / prdFullyComplete=false / 历史回测仍为 product_bucket_legacy / 仍固定 false：formalTradingUnlocked / autoTradeUnlocked / canCreateOrder / orderCreateAllowed
+- 穿透审计入口 / FUND_EXPOSURE_LOOKTHROUGH_DESIGN.md / DAILY_PORTFOLIO_REVIEW_PRD.md + TRACEABILITY_MATRIX / ARCHITECTURE_CURRENT_TARGET.md + 新 ADR / LT-1..3 四件套 + AC-LT-01..10 artifacts / allocation plan v4 + input/policy hash / 能回答：事实从哪来、如何计算、何时阻断、谁生成草案
 
 Edges
-- 自动化出门（当前文档支撑范围通过） / FTR-1/2/3 自动门槛通过；wf-04 失败保留 / FTR-5 隔离与 FTR-6 28 artifact 哈希通过 / 投资工作流 WF-0..8 自动验收通过：19/20 / 统一投资政策 + 冻结 grid v2 逐日模拟 + Chrome 双视口通过 / 草案测试已清理；旧策略未切换；四项交易锁 false / evidence=provisional_until_human_pass -> 集中人工与规格补齐出门（未完成） / A6：8 类 / 32 步；Daily UX + PX6-02 10/10 + data/benchmark/model/risk/compliance/final / 投资工作流：截图纠错、策略归类、人工计划/曲线语义/移动端体验 / 逐时点工程缺口已闭环；人工通过后重跑矩阵至 20/20 / A7 只按同一哈希重建 final package / 当前 humanAcceptanceStatus=pending_batch_review；四锁 false (全绿后)
-- 集中人工与规格补齐出门（未完成） / A6：8 类 / 32 步；Daily UX + PX6-02 10/10 + data/benchmark/model/risk/compliance/final / 投资工作流：截图纠错、策略归类、人工计划/曲线语义/移动端体验 / 逐时点工程缺口已闭环；人工通过后重跑矩阵至 20/20 / A7 只按同一哈希重建 final package / 当前 humanAcceptanceStatus=pending_batch_review；四锁 false -> 独立未来生产解锁阶段（本阶段不执行） / 重新评估生产身份/券商适配器/资金风险 / 独立计划 + 独立人工批准 + 独立 E2E / 此前 artifact 仅作输入，不能自动继承权限 / 未批准：productionAdapterEnabled=false (另立项目并批准)
-- 集中人工与规格补齐出门（未完成） / A6：8 类 / 32 步；Daily UX + PX6-02 10/10 + data/benchmark/model/risk/compliance/final / 投资工作流：截图纠错、策略归类、人工计划/曲线语义/移动端体验 / 逐时点工程缺口已闭环；人工通过后重跑矩阵至 20/20 / A7 只按同一哈希重建 final package / 当前 humanAcceptanceStatus=pending_batch_review；四锁 false -> 当前可声明 / automatedAcceptanceStatus=passed_supported_scope / investmentWorkflow=19/20；batchHumanReviewReady=true / formalTradingReleaseReviewReady=true / prdFullyComplete=false / finalFormalReleaseReviewPackageReady=false / 仍固定 false：formalTradingReleaseReady / formalTradingUnlocked / autoTradeUnlocked / canCreateOrder / orderCreateAllowed (形成声明)
-- Hard Fail / 拒绝声明全量完成 / 无真实数据或用 mock 替代 / saved advice 冒充动态 point-in-time 重算 / 失败 candidate/insufficient/人工否决被隐藏 / artifact hash 不一致或旧证据冒充本轮 / 自动化写入人工 passed；用户路径无操作/阈值/证据 / 任何交易锁为 true 或出现真实订单/持仓变化 -> 当前可声明 / automatedAcceptanceStatus=passed_supported_scope / investmentWorkflow=19/20；batchHumanReviewReady=true / formalTradingReleaseReviewReady=true / prdFullyComplete=false / finalFormalReleaseReviewPackageReady=false / 仍固定 false：formalTradingReleaseReady / formalTradingUnlocked / autoTradeUnlocked / canCreateOrder / orderCreateAllowed (违规打回)
-- 当前可声明 / automatedAcceptanceStatus=passed_supported_scope / investmentWorkflow=19/20；batchHumanReviewReady=true / formalTradingReleaseReviewReady=true / prdFullyComplete=false / finalFormalReleaseReviewPackageReady=false / 仍固定 false：formalTradingReleaseReady / formalTradingUnlocked / autoTradeUnlocked / canCreateOrder / orderCreateAllowed -> 人类审计入口 / current-stage-state.json + PRD_COMPLETION_TRACEABILITY_MATRIX.md / INVESTMENT_WORKFLOW_UX_PRD.md + INVESTMENT_POLICY_SETTINGS_PRD.md / investment-policy acceptance JSON + desktop/mobile PNG / DEFERRED_HUMAN_ACCEPTANCE_EXECUTION_PLAN.md + FTR 13-18 artifacts / read-drawio-output.txt + 综合 acceptance-report.html / 能回答：做什么、如何操作、阈值、证据、未完成项和失败打回 (复核)
+- 穿透自动化出门（当前未完成） / DPR-031..035=5/5；新运行仅产出 v4 / rebalanceDecisionBasis=effectiveExposure / 混合基金按真实报告拆分；135 天与 as-of 门禁通过 / 区间整体越过 3pp 才有非零草案 / 页面/ChatBox/MCP 同 hash；三视口通过 / Position/Transaction/订单零变化；四锁 false -> 用户体验验收（自动阶段后） / 确认默认经济暴露、产品归类切换和单基金下钻可理解 / 确认报告期/来源/不确定性和阻断恢复动作可见 / 确认不可卖、费用未知和延期退出约束未被穿透绕过 / 旧 v3/旧回测明确显示产品桶口径 / 随后再完成 A6 与原投资工作流集中人工核查 / 当前 humanAcceptanceStatus=pending；四锁 false (全绿后)
+- 用户体验验收（自动阶段后） / 确认默认经济暴露、产品归类切换和单基金下钻可理解 / 确认报告期/来源/不确定性和阻断恢复动作可见 / 确认不可卖、费用未知和延期退出约束未被穿透绕过 / 旧 v3/旧回测明确显示产品桶口径 / 随后再完成 A6 与原投资工作流集中人工核查 / 当前 humanAcceptanceStatus=pending；四锁 false -> 独立未来生产解锁阶段（本阶段不执行） / 重新评估生产身份/券商适配器/资金风险 / 独立计划 + 独立人工批准 + 独立 E2E / 此前 artifact 仅作输入，不能自动继承权限 / 未批准：productionAdapterEnabled=false (另立项目并批准)
+- 用户体验验收（自动阶段后） / 确认默认经济暴露、产品归类切换和单基金下钻可理解 / 确认报告期/来源/不确定性和阻断恢复动作可见 / 确认不可卖、费用未知和延期退出约束未被穿透绕过 / 旧 v3/旧回测明确显示产品桶口径 / 随后再完成 A6 与原投资工作流集中人工核查 / 当前 humanAcceptanceStatus=pending；四锁 false -> 当前可声明 / 旧 WF-0..8 documented scope 已通过 / DPR-031..035 文档覆盖=5/5；实现=0/5 / lookthroughImplemented=false / prdFullyComplete=false / 历史回测仍为 product_bucket_legacy / 仍固定 false：formalTradingUnlocked / autoTradeUnlocked / canCreateOrder / orderCreateAllowed (形成声明)
+- Hard Fail / 拒绝穿透出门 / 整只混合基金归桶参与调仓 / 基金内部现金冒充余额宝 / 缺失/过期/未来/不可信报告仍给金额 / 点估计越线但不确定区间跨线仍交易 / 当前配置回填历史，或 v4 失败静默回退 v3 / 任何交易锁为 true 或出现真实订单/持仓变化 -> 当前可声明 / 旧 WF-0..8 documented scope 已通过 / DPR-031..035 文档覆盖=5/5；实现=0/5 / lookthroughImplemented=false / prdFullyComplete=false / 历史回测仍为 product_bucket_legacy / 仍固定 false：formalTradingUnlocked / autoTradeUnlocked / canCreateOrder / orderCreateAllowed (违规打回)
+- 当前可声明 / 旧 WF-0..8 documented scope 已通过 / DPR-031..035 文档覆盖=5/5；实现=0/5 / lookthroughImplemented=false / prdFullyComplete=false / 历史回测仍为 product_bucket_legacy / 仍固定 false：formalTradingUnlocked / autoTradeUnlocked / canCreateOrder / orderCreateAllowed -> 穿透审计入口 / FUND_EXPOSURE_LOOKTHROUGH_DESIGN.md / DAILY_PORTFOLIO_REVIEW_PRD.md + TRACEABILITY_MATRIX / ARCHITECTURE_CURRENT_TARGET.md + 新 ADR / LT-1..3 四件套 + AC-LT-01..10 artifacts / allocation plan v4 + input/policy hash / 能回答：事实从哪来、如何计算、何时阻断、谁生成草案 (复核)

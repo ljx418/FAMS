@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import Fastify from 'fastify'
 import { operationRoutes } from '../src/routes/operation.js'
 import { portfolioBacktestRoutes } from '../src/routes/portfolioBacktest.js'
+import { prisma } from '../src/db/prisma.js'
 
 async function main() {
   const app = Fastify({ logger: false })
@@ -172,6 +173,7 @@ async function main() {
     )
   }
 
+  const operationCountBeforeRetiredRun = await prisma.operation.count()
   const operationResponse = await app.inject({
     method: 'POST',
     url: '/api/v1/portfolio-backtest/run',
@@ -189,41 +191,13 @@ async function main() {
       executionMode: 'operation',
     },
   })
-  assert.equal(operationResponse.statusCode, 200)
+  assert.equal(operationResponse.statusCode, 410)
   const operationSubmission = operationResponse.json()
-  assert.equal(operationSubmission.schemaVersion, 'portfolio.strategy_backtest.operation_submission.v1')
-  assert.equal(operationSubmission.status, 'completed')
-  assert.ok(operationSubmission.operationId)
-  assert.ok(operationSubmission.result?.readinessSummary, 'operation result should expose readiness summary')
-  assert.ok(Array.isArray(operationSubmission.artifactRefs))
-  assert.ok(operationSubmission.artifactRefs.length >= 13)
-  assert.deepEqual(operationSubmission.prohibitedActions, ['ADD', 'REDUCE', 'ORDER_CREATE', 'AUTO_TRADE'])
-  const artifactRef = operationSubmission.artifactRefs.find((ref: string) => ref.includes('06_trade_gate_contract.json'))
-  assert.ok(artifactRef, 'operation should expose trade gate artifact')
-  for (const requiredArtifact of [
-    '08_data_grade_audit.json',
-    '09_model_effectiveness_audit.json',
-    '10_manual_plan_draft_audit.json',
-    '11_formal_trading_unlock_checklist.json',
-    '13_execution_isolation_audit.json',
-    '14_release_gate_audit.json',
-    '15_data_governance_audit.json',
-    '16_benchmark_qualification_audit.json',
-    '17_formal_validation_audit.json',
-    '18_manual_signoff_audit.json',
-  ]) {
-    assert.ok(operationSubmission.artifactRefs.some((ref: string) => ref.includes(requiredArtifact)), `operation should expose ${requiredArtifact}`)
-  }
-  const artifactResponse = await app.inject({
-    method: 'GET',
-    url: `/api/v1/operations/artifacts/${encodeURIComponent(artifactRef)}`,
-  })
-  assert.equal(artifactResponse.statusCode, 200)
-  const artifact = artifactResponse.json()
-  assert.equal(artifact.data?.schemaVersion, 'portfolio.backtest.trade_gate_contract.v1')
-  assert.equal(artifact.data?.formalTradingUnlocked, false)
-  assert.equal(artifact.data?.autoTradeUnlocked, false)
-  assert.equal(artifact.data?.readinessSummary?.formalTradingUnlocked, false)
+  assert.equal(operationSubmission.schemaVersion, 'portfolio.strategy_backtest.legacy_operation_retired.v1')
+  assert.equal(operationSubmission.status, 'retired')
+  assert.equal(operationSubmission.migrationTarget, '/api/v1/portfolio-backtest/lookthrough-long-horizon/run')
+  assert.equal(operationSubmission.notTradingAdvice, true)
+  assert.equal(await prisma.operation.count(), operationCountBeforeRetiredRun, 'retired operation endpoint must not persist an Operation')
 
   const initialReviewResponse = await app.inject({
     method: 'GET',

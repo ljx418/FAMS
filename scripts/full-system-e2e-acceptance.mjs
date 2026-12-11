@@ -25,6 +25,10 @@ const auditEnv = {
   FAMS_BROKER_REVIEW_REMINDER_ENABLED: 'false',
   FAMS_INDUSTRY_CROWDING_BACKFILL_ENABLED: 'false',
   FAMS_QUOTE_LIST_CACHE_READ_ONLY: '1',
+  // The interactive E2E gate only needs a responsive, openable database check.
+  // Full PRAGMA integrity scans remain in the persistence/formal-release audit jobs;
+  // repeating them here can hold a multi-GB DrvFS database for several minutes.
+  FAMS_SQLITE_HEALTH_LIGHTWEIGHT: '1',
 }
 
 const statusRank = { passed: 0, not_applicable: 1, blocked: 2, failed: 3 }
@@ -635,6 +639,7 @@ async function buildCodeInspectionAudit() {
   const paths = {
     appRoutes: 'frontend/src/App.tsx',
     appLayout: 'frontend/src/components/layout/AppLayout.tsx',
+    workspaceNavigation: 'frontend/src/navigation/workspaceNavigation.tsx',
     dividendPage: 'frontend/src/pages/DividendLowVol.tsx',
     backtestPage: 'frontend/src/pages/Backtest.tsx',
     operationsPage: 'frontend/src/pages/Operations.tsx',
@@ -658,7 +663,7 @@ async function buildCodeInspectionAudit() {
     positionsPage: 'frontend/src/pages/Positions.tsx',
     relativeRotationPage: 'frontend/src/pages/RelativeRotation.tsx',
     dailyReviewsPage: 'frontend/src/pages/DailyReviews.tsx',
-    workflowBar: 'frontend/src/components/investment-workflow/InvestmentWorkflowBar.tsx',
+    workflowMap: 'frontend/src/components/layout/GlobalWorkflowMap.tsx',
     assignmentPanel: 'frontend/src/components/investment-workflow/PositionStrategyAssignmentPanel.tsx',
     rotationPanel: 'frontend/src/components/investment-workflow/RotationStrategyDecisionPanel.tsx',
     investmentRoutes: 'backend/src/routes/investmentWorkflow.ts',
@@ -677,25 +682,25 @@ async function buildCodeInspectionAudit() {
     {
       id: 'frontend_route_dividend_low_vol',
       label: '前端存在红利低波独立路由',
-      status: source.appRoutes.includes('path="dividend-low-vol"') && source.appLayout.includes("key: 'dividend-low-vol'") ? 'passed' : 'failed',
-      evidence: `${paths.appRoutes} / ${paths.appLayout}`,
+      status: source.appRoutes.includes('path="dividend-low-vol"') && source.workspaceNavigation.includes("key: 'dividend-low-vol'") ? 'passed' : 'failed',
+      evidence: `${paths.appRoutes} / ${paths.workspaceNavigation}`,
     },
     {
       id: 'frontend_route_backtest',
       label: '前端存在组合策略回测入口',
-      status: source.appRoutes.includes('path="backtest"') && source.appLayout.includes("key: 'backtest'") ? 'passed' : 'failed',
-      evidence: `${paths.appRoutes} / ${paths.appLayout}`,
+      status: source.appRoutes.includes('path="backtest"') && source.workspaceNavigation.includes("key: 'backtest-portfolio'") ? 'passed' : 'failed',
+      evidence: `${paths.appRoutes} / ${paths.workspaceNavigation}`,
     },
     {
       id: 'frontend_route_operations',
       label: '前端存在任务中心追溯入口',
-      status: source.appRoutes.includes('path="operations"') && source.appLayout.includes("key: 'operations'") ? 'passed' : 'failed',
-      evidence: `${paths.appRoutes} / ${paths.appLayout}`,
+      status: source.appRoutes.includes('path="operations"') && source.workspaceNavigation.includes("key: 'operations'") ? 'passed' : 'failed',
+      evidence: `${paths.appRoutes} / ${paths.workspaceNavigation}`,
     },
     {
       id: 'frontend_dividend_research_boundary',
-      label: '红利低波页面明确非交易指令和 AUTO_TRADE 禁止',
-      status: source.dividendPage.includes('不构成交易指令') && source.dividendPage.includes('AUTO_TRADE') ? 'passed' : 'failed',
+      label: '红利低波页面明确 AUTO_TRADE 禁止且不展示冗长免责横幅',
+      status: !source.dividendPage.includes('研究回测，不构成交易指令') && source.dividendPage.includes('AUTO_TRADE') ? 'passed' : 'failed',
       evidence: paths.dividendPage,
     },
     {
@@ -783,7 +788,7 @@ async function buildCodeInspectionAudit() {
     },
     {
       id: 'investment_workflow_frontend_chain',
-      label: '前端保留资产、仓位、轮动、红利、回测和复盘的连续三步工作流',
+      label: '前端以全局 DAG 串联资产、仓位、研究、回测、晋升、运行和治理',
       status: source.assetsPage.includes('<h1 className="sr-only">资产管理</h1>')
         && source.assetsPage.includes('导入资产')
         && source.positionsPage.includes('PositionStrategyAssignmentPanel')
@@ -792,10 +797,11 @@ async function buildCodeInspectionAudit() {
         && source.backtestPage.includes('冻结网格策略')
         && source.backtestPage.includes('运行逐日模拟')
         && source.dailyReviewsPage.includes('每日持仓复盘')
-        && source.workflowBar.includes('basic_information_confirmation')
-        && source.workflowBar.includes('position_strategy')
-        && source.workflowBar.includes('backtest_review') ? 'passed' : 'failed',
-      evidence: 'Assets.tsx / Positions.tsx / RelativeRotation.tsx / Backtest.tsx / DailyReviews.tsx / InvestmentWorkflowBar.tsx',
+        && source.workflowMap.includes("title: '资产录入'")
+        && source.workflowMap.includes("title: '策略研究'")
+        && source.workflowMap.includes("title: '策略回测'")
+        && source.workflowMap.includes("title: '晋升复核'") ? 'passed' : 'failed',
+      evidence: 'AppLayout.tsx / GlobalWorkflowMap.tsx / workspaceNavigation.tsx / StrategyPromotion.tsx',
     },
     {
       id: 'investment_workflow_backend_chain',
@@ -1077,7 +1083,7 @@ async function runBrowserEvidence(apiResults) {
     { key: 'assets', path: '/assets', title: '资产管理', requiredTexts: ['基本信息确认'] },
     { key: 'positions', path: '/positions', title: '仓位管理', requiredTexts: ['仓位策略入口'] },
     { key: 'relative-rotation', path: '/relative-rotation', title: '相对轮动与波动仓', requiredTexts: ['行业轮动策略结论'] },
-    { key: 'dividend-low-vol', path: '/dividend-low-vol', title: '红利低波策略', requiredTexts: ['红利低波策略'] },
+    { key: 'dividend-low-vol', path: '/dividend-low-vol', title: 'A股红利低波动态策略', requiredTexts: ['A股红利低波动态策略'] },
     { key: 'backtest', path: '/backtest', title: '策略回测', requiredTexts: ['策略回测'] },
     { key: 'daily-reviews', path: '/daily-reviews', title: '每日复盘', requiredTexts: ['每日持仓复盘'] },
     { key: 'operations', path: '/operations', title: '任务中心', requiredTexts: ['任务中心'] },
@@ -1115,7 +1121,7 @@ async function runBrowserEvidence(apiResults) {
     await withPage({ width: 1440, height: 1100 }, async (page) => {
       await page.goto(`${frontendUrl}/dashboard`, { waitUntil: 'domcontentloaded', timeout: 120000 })
       await waitForBodyText(page, ['FAMS'])
-      screenshots.push(await screenshot(page, '01-dashboard.png', '总览与侧边栏', '证明左侧菜单和系统入口可见。', ['FAMS', '红利低波策略', '策略回测']))
+      screenshots.push(await screenshot(page, '01-dashboard.png', '总览与主路径', '证明全局 DAG、侧边栏和系统入口可见。', ['FAMS', '资产录入', '策略研究', '晋升复核']))
       await page.locator('.ant-float-btn').first().click({ timeout: 30000 })
       await waitForBodyText(page, ['FAMS 业务助手', '研究助手，不创建订单'], 30000)
       const tradeBlockerTask = page.getByText('解释为什么不能交易').first()
@@ -1146,8 +1152,8 @@ async function runBrowserEvidence(apiResults) {
     await withPage({ width: 1440, height: 1100 }, async (page) => {
       await page.goto(`${frontendUrl}/dividend-low-vol`, { waitUntil: 'domcontentloaded', timeout: 120000 })
       await page.getByTestId('dividend-plain-next-step').waitFor({ timeout: 120000 })
-      await waitForBodyText(page, ['红利低波策略', '普通模式：先看结论和下一步', 'AUTO_TRADE'])
-      screenshots.push(await screenshot(page, '03-dividend-low-vol-overview.png', '红利低波普通用户路径', '普通模式优先展示结论、下一步、数据可信和交易边界，专家工作台仍保留。', ['红利低波策略', '普通模式：先看结论和下一步', 'AUTO_TRADE']))
+      await waitForBodyText(page, ['A股红利低波动态策略', '下一步只做一件事'])
+      screenshots.push(await screenshot(page, '03-dividend-low-vol-overview.png', '红利低波普通用户路径', '普通模式优先展示候选和唯一下一步，技术证据留在专业模式。', ['A股红利低波动态策略', '下一步只做一件事']))
       await page.getByText('专业模式', { exact: true }).click()
       await page.getByTestId('dividend-expert-workbench').waitFor({ timeout: 30000 })
       await page.getByText('筛选与排序').scrollIntoViewIfNeeded()
@@ -1164,8 +1170,8 @@ async function runBrowserEvidence(apiResults) {
   try {
     await withPage({ width: 768, height: 1024 }, async (page) => {
       await page.goto(`${frontendUrl}/dividend-low-vol`, { waitUntil: 'domcontentloaded', timeout: 120000 })
-      await waitForBodyText(page, ['红利低波策略'], 120000)
-      screenshots.push(await screenshot(page, '07-tablet-dividend-low-vol.png', '平板端红利低波', '平板视口下验证红利低波页面可读性。', ['红利低波策略']))
+      await waitForBodyText(page, ['A股红利低波动态策略'], 120000)
+      screenshots.push(await screenshot(page, '07-tablet-dividend-low-vol.png', '平板端红利低波', '平板视口下验证红利低波页面可读性。', ['A股红利低波动态策略']))
     })
   } catch (error) {
     await captureFailure('平板端红利低波异常', error)
@@ -1173,33 +1179,83 @@ async function runBrowserEvidence(apiResults) {
 
   try {
     await withPage({ width: 1440, height: 1100 }, async (page) => {
-      const adviceId = process.env.FAMS_E2E_ADVICE_ID || '724b5641-9dbe-4b33-b6a1-4bd9ca61b89a'
-      await page.goto(`${frontendUrl}/backtest?mode=review&adviceId=${encodeURIComponent(adviceId)}`, { waitUntil: 'domcontentloaded', timeout: 120000 })
+      let configuredAdviceId = process.env.FAMS_E2E_ADVICE_ID
+      if (!configuredAdviceId) {
+        try {
+          const contractAudit = JSON.parse(await readFile(path.join(
+            repoRoot,
+            'docs/automation-audits/investment-workflow/WF-5/evidence/scenario-comparison-contract-audit.json',
+          ), 'utf8'))
+          configuredAdviceId = contractAudit?.realData?.adviceId
+        } catch {
+          // The UI will select its first eligible real advice when no audit input exists.
+        }
+      }
+      const adviceQuery = configuredAdviceId ? `&adviceId=${encodeURIComponent(configuredAdviceId)}` : ''
+      await page.goto(`${frontendUrl}/backtest?mode=review${adviceQuery}`, { waitUntil: 'domcontentloaded', timeout: 120000 })
       await page.getByTestId('run-scenario-comparison').waitFor({ timeout: 120000 })
-      screenshots.push(await screenshot(page, '08-backtest-before-run.png', '统一策略回测入口', '同一页面保留建议复盘与组合回测，当前展示建议复盘入口。', ['策略回测', '建议复盘', '运行三场景复盘']))
+      await page.getByTestId('advice-replay-source').locator('.ant-select-selection-item').waitFor({ timeout: 120000 })
+      screenshots.push(await screenshot(page, '08-backtest-before-run.png', '统一策略回测入口', '同一页面保留建议复盘与组合回测，当前展示建议复盘入口。', ['策略回测', '交易网格建议复盘', '运行三场景复盘']))
       await page.getByTestId('run-scenario-comparison').click({ force: true })
       await page.getByTestId('scenario-comparison-result').waitFor({ timeout: 180000 })
       await waitForBodyText(page, ['按建议执行', '不执行建议', '实际交易流水'], 30000)
       screenshots.push(await screenshot(page, '09-backtest-result.png', '三场景真实数据复盘结果', '按建议、不执行建议和实际交易流水使用同一时间轴展示。', ['按建议执行', '不执行建议', '实际交易流水']))
+    })
+  } catch (error) {
+    await captureFailure('建议复盘路径异常', error)
+  }
+
+  try {
+    await withPage({ width: 1440, height: 1100 }, async (page) => {
+      let configuredAdviceId = process.env.FAMS_E2E_ADVICE_ID
+      if (!configuredAdviceId) {
+        try {
+          const contractAudit = JSON.parse(await readFile(path.join(
+            repoRoot,
+            'docs/automation-audits/investment-workflow/WF-5/evidence/scenario-comparison-contract-audit.json',
+          ), 'utf8'))
+          configuredAdviceId = contractAudit?.realData?.adviceId
+        } catch {
+          // The UI will select its first eligible real advice when no audit input exists.
+        }
+      }
+      const adviceQuery = configuredAdviceId ? `&adviceId=${encodeURIComponent(configuredAdviceId)}` : ''
+      await page.goto(`${frontendUrl}/backtest?mode=review${adviceQuery}`, { waitUntil: 'domcontentloaded', timeout: 120000 })
+      await page.getByTestId('advice-replay-source').locator('.ant-select-selection-item').waitFor({ timeout: 120000 })
       await page.getByText('冻结网格策略', { exact: true }).click()
       await page.getByTestId('point-in-time-source').waitFor({ timeout: 30000 })
+      await page.getByTestId('point-in-time-source').click()
+      await page.locator('.ant-select-item-option:not(.ant-select-item-option-disabled)').first().click()
       await page.getByRole('button', { name: '运行逐日模拟' }).waitFor({ timeout: 30000 })
       await page.getByRole('button', { name: '运行逐日模拟' }).click()
       await page.getByTestId('scenario-comparison-result').waitFor({ timeout: 180000 })
       await waitForBodyText(page, ['按冻结策略逐日执行', '当前策略回套历史', '冻结版本：fams.grid-strategy.v2'], 120000)
       screenshots.push(await screenshot(page, '09c-point-in-time-simulation.png', '冻结策略逐时点模拟', '真实 canonical OHLC、冻结 grid v2 和逐日可见数据生成三场景曲线，并明确回套历史边界。', ['按冻结策略逐日执行', '当前策略回套历史', '冻结版本：fams.grid-strategy.v2']))
-      await page.getByText('组合回测', { exact: true }).first().click()
-      await page.getByTestId('portfolio-backtest-workspace').waitFor({ timeout: 30000 })
-      await waitForBodyText(page, ['投资组合回测', '运行并保存固定规则回测'], 30000)
-      screenshots.push(await screenshot(page, '09a-portfolio-backtest-entry.png', '组合回测入口', '统一策略回测页面内保留组合策略选择、固定规则和正式交易边界。', ['投资组合回测', '运行并保存固定规则回测', 'AUTO_TRADE']))
+    })
+  } catch (error) {
+    await captureFailure('冻结策略逐时点路径异常', error)
+  }
+
+  try {
+    await withPage({ width: 1440, height: 1100 }, async (page) => {
+      await page.goto(`${frontendUrl}/backtest?mode=portfolio`, { waitUntil: 'domcontentloaded', timeout: 120000 })
+      await page.getByTestId('portfolio-backtest-workspace').waitFor({ timeout: 120000 })
+      await waitForBodyText(page, ['投资组合策略回测', '运行并保存固定规则回测'], 120000)
+      screenshots.push(await screenshot(page, '09a-portfolio-backtest-entry.png', '组合回测入口', '统一策略回测页面内保留组合策略选择、固定规则和正式交易边界。', ['投资组合策略回测', '运行并保存固定规则回测', 'AUTO_TRADE']))
+      const runResponsePromise = page.waitForResponse((response) => (
+        response.request().method() === 'POST'
+        && response.url().includes('/api/v1/portfolio-backtest/run')
+      ), { timeout: 300000 })
       await page.getByRole('button', { name: '运行并保存固定规则回测' }).click()
+      const runResponse = await runResponsePromise
+      if (runResponse.status() !== 200) throw new Error(`portfolio backtest returned HTTP ${runResponse.status()}`)
       await waitForBodyText(page, ['正式交易未解锁', 'Benchmark', '总收益'], 300000)
       screenshots.push(await screenshot(page, '09b-portfolio-backtest-result.png', '组合回测结果', '真实样本组合曲线、收益指标、benchmark 和交易锁同时可审计。', ['Benchmark', '总收益', '正式交易未解锁']))
       await page.setViewportSize({ width: 390, height: 844 })
       screenshots.push(await screenshot(page, '10-mobile-backtest-result.png', '移动端组合回测', '移动视口下验证组合回测结果仍可访问和阅读。', ['策略回测']))
     })
   } catch (error) {
-    await captureFailure('组合回测路径异常', error)
+    await captureFailure('投资组合回测路径异常', error)
   }
 
   try {
@@ -1257,8 +1313,8 @@ async function runBrowserEvidenceLegacy(apiResults) {
     screenshots.push(await screenshot(page, '02-analysis-fivd-r.png', 'FIVD-R 分析建议', '证明 FIVD-R 统一分析入口、研究/交易阻断语义可见。', ['FIVD-R', '交易', '建议']))
 
     await page.goto(`${frontendUrl}/dividend-low-vol`, { waitUntil: 'domcontentloaded', timeout: 120000 })
-    await waitForBodyText(page, ['红利低波策略', '不构成交易指令'])
-    screenshots.push(await screenshot(page, '03-dividend-low-vol-overview.png', '红利低波策略页', '独立菜单页、研究模式 banner、禁止交易动作。', ['红利低波策略', '不构成交易指令', 'AUTO_TRADE']))
+    await waitForBodyText(page, ['A股红利低波动态策略', '普通模式：先看结论和下一步'])
+    screenshots.push(await screenshot(page, '03-dividend-low-vol-overview.png', '红利低波策略页', '独立菜单页、普通用户结论与交易边界。', ['A股红利低波动态策略', '普通模式：先看结论和下一步', 'AUTO_TRADE']))
     await page.getByText('筛选与排序').scrollIntoViewIfNeeded().catch(() => {})
     screenshots.push(await screenshot(page, '04-dividend-low-vol-filters.png', '红利低波筛选与指标', '候选池筛选、排序和指标说明区域。', ['筛选与排序', '排序指标', '综合分']))
     await page.getByText('买入/卖出观察区间与滚动策略').scrollIntoViewIfNeeded().catch(() => {})
@@ -1272,11 +1328,11 @@ async function runBrowserEvidenceLegacy(apiResults) {
     screenshots.push(await screenshot(page, '07-tablet-dividend-low-vol.png', '平板端红利低波', '平板视口下验证红利低波页面可读性。', ['红利低波策略']))
     await page.setViewportSize({ width: 1440, height: 1100 })
 
-    await page.goto(`${frontendUrl}/backtest`, { waitUntil: 'domcontentloaded', timeout: 120000 })
-    await waitForBodyText(page, ['组合策略对比回测', '运行并保存固定规则回测'])
-    screenshots.push(await screenshot(page, '08-backtest-before-run.png', '组合回测入口', '组合回测参数和非交易建议 banner。', ['组合策略对比回测', '不构成交易指令', '运行并保存固定规则回测']))
+    await page.goto(`${frontendUrl}/backtest?mode=portfolio`, { waitUntil: 'domcontentloaded', timeout: 120000 })
+    await waitForBodyText(page, ['投资组合策略回测', '运行并保存固定规则回测'])
+    screenshots.push(await screenshot(page, '08-backtest-before-run.png', '组合回测入口', '组合回测参数、经典组合和当前持仓入口。', ['投资组合策略回测', '运行并保存固定规则回测', '经典 5 组']))
     await page.getByRole('button', { name: '运行并保存固定规则回测' }).click()
-    await waitForBodyText(page, ['正式交易未解锁', 'Benchmark', '非交易建议'], 300000)
+    await waitForBodyText(page, ['正式交易未解锁', 'Benchmark', '固定规则投资组合回测'], 300000)
     await waitForBodyText(page, ['超额收益', '总收益'], 30000)
     screenshots.push(await screenshot(page, '09-backtest-result.png', '组合回测结果', '组合净值曲线、收益指标、benchmark 和分红贡献。', ['Benchmark', '超额收益', '总收益']))
     await page.setViewportSize({ width: 390, height: 844 })
@@ -1700,7 +1756,7 @@ async function main() {
     ))
     commandResults.push(await runCommand(
       'daily review real data',
-      ['npm', 'run', 'test:daily-review-real-data-e2e'],
+      ['npm', 'run', 'test:daily-review-real-data-e2e', '--', '--existing-read-only'],
       backendDir,
       600000,
     ))

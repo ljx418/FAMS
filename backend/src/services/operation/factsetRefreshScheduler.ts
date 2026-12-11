@@ -2,6 +2,12 @@ import cron, { type ScheduledTask } from 'node-cron'
 import { prisma } from '../../db/prisma.js'
 import { operationService } from './operationService.js'
 import { marketDataFreshnessService } from '../market-data/marketDataFreshnessService.js'
+import {
+  c4ForwardDailyCycleService,
+  cycleIdempotencyKey,
+  C4_DAILY_CYCLE_OPERATION_TYPE,
+  C4_DAILY_CYCLE_STAGES,
+} from '../investment-workflow/c4ForwardDailyCycleService.js'
 
 const SCHEDULER_NAME = 'factset_refresh'
 const SCHEDULER_LEASE_MS = 10 * 60 * 1000
@@ -27,6 +33,18 @@ interface FactsetRefreshSchedulerConfig {
   marketBarDailyRefreshForce: boolean
   volatilitySleeveDailyAnalysisEnabled: boolean
   volatilitySleeveDailyAnalysisAfterMinutes: number
+  c4ForwardDailyCycleEnabled: boolean
+  /**
+   * Whether the scheduled cycle may ask the formal tradeability providers for listing /
+   * suspend / limit facts. It is OFF by default and must be turned on explicitly: a
+   * scheduled run that starts hitting formal providers on its own is exactly the surprise
+   * this flag exists to prevent. With it off, the cycle still refreshes qfq / raw /
+   * benchmark and FSI-2 simply stays blocked on the order path.
+   */
+  c4ForwardDailyCycleRefreshTradeability: boolean
+  c4ForwardDailyCycleAfterMinutes: number
+  c4ForwardDailyCycleAccountKey: string
+  c4ForwardDailyCycleBasketId: string
 }
 
 const parseBooleanEnv = (value: string | undefined, fallback: boolean) => {
@@ -186,7 +204,10 @@ class FactsetRefreshScheduler {
 
   getConfig(): FactsetRefreshSchedulerConfig {
     return {
-      enabled: parseBooleanEnv(process.env.FAMS_FACTSET_SCHEDULER_ENABLED, true),
+      // The desktop app shares this Node process with interactive APIs. A scheduled
+      // refresh can perform minutes of SQLite/indicator work and starve every request,
+      // so local installations opt in after assigning a separate maintenance window.
+      enabled: parseBooleanEnv(process.env.FAMS_FACTSET_SCHEDULER_ENABLED, false),
       cronExpression: process.env.FAMS_FACTSET_SCHEDULER_CRON || '*/15 * * * *',
       timezone: process.env.FAMS_FACTSET_SCHEDULER_TIMEZONE || 'Asia/Shanghai',
       userId: process.env.FAMS_FACTSET_SCHEDULER_USER_ID || 'default',
@@ -205,6 +226,16 @@ class FactsetRefreshScheduler {
       marketBarDailyRefreshForce: parseBooleanEnv(process.env.FAMS_MARKET_BAR_DAILY_REFRESH_FORCE, true),
       volatilitySleeveDailyAnalysisEnabled: parseBooleanEnv(process.env.FAMS_VOLATILITY_SLEEVE_DAILY_ENABLED, true),
       volatilitySleeveDailyAnalysisAfterMinutes: Math.max(17 * 60, parseNumberEnv(process.env.FAMS_VOLATILITY_SLEEVE_DAILY_AFTER_MINUTES, 17 * 60 + 30)),
+      // FSI-3. Off by default: the daily cycle fetches 201 bounded units and writes shadow
+      // rows, so it is opt-in until an operator has the provider budget and the scope.
+      c4ForwardDailyCycleEnabled: parseBooleanEnv(process.env.FAMS_C4_FORWARD_DAILY_CYCLE_ENABLED, false),
+      // Conservative by default: formal tradeability is opt-in on both the scheduler and
+      // the UI, and a missing credential still fails closed.
+      c4ForwardDailyCycleRefreshTradeability: parseBooleanEnv(process.env.FAMS_C4_FORWARD_DAILY_CYCLE_REFRESH_TRADEABILITY, false),
+      // Never earlier than the close-finality boundary the cycle itself enforces at 17:00.
+      c4ForwardDailyCycleAfterMinutes: Math.max(17 * 60, parseNumberEnv(process.env.FAMS_C4_FORWARD_DAILY_CYCLE_AFTER_MINUTES, 17 * 60 + 30)),
+      c4ForwardDailyCycleAccountKey: process.env.FAMS_C4_FORWARD_DAILY_CYCLE_ACCOUNT_KEY || '',
+      c4ForwardDailyCycleBasketId: process.env.FAMS_C4_FORWARD_DAILY_CYCLE_BASKET_ID || '',
     }
   }
 
@@ -305,6 +336,10 @@ class FactsetRefreshScheduler {
       })
       const dividendLowVolDailyScan = await this.maybeScheduleDividendLowVolDailyScan(config, now, marketBarFreshness)
       const volatilitySleeveDailyAnalysis = await this.maybeScheduleVolatilitySleeveDailyAnalysis(config, now, marketBarFreshness)
+      // FSI-3 never runs inline. It only SUBMITS its Operation here; the long flow runs
+      // under the cycle operation's own lease and its own recovery, so it neither holds
+      // nor depends on this tick's short scheduler lease.
+      const c4ForwardDailyCycle = await this.maybeSubmitC4ForwardDailyCycle(config, now, logger)
       tickResult = {
         ...tickResult,
         marketBarDailyRefresh,
@@ -317,8 +352,9 @@ class FactsetRefreshScheduler {
         },
         dividendLowVolDailyScan,
         volatilitySleeveDailyAnalysis,
+        c4ForwardDailyCycle,
       }
-      return { ...result, marketBarDailyRefresh, marketBarFreshness, dividendLowVolDailyScan, volatilitySleeveDailyAnalysis, skipped: false, schedulerReason: reason, config }
+      return { ...result, marketBarDailyRefresh, marketBarFreshness, dividendLowVolDailyScan, volatilitySleeveDailyAnalysis, c4ForwardDailyCycle, skipped: false, schedulerReason: reason, config }
     } catch (error) {
       tickResult = { reason: 'failed', error: error instanceof Error ? error.message : String(error) }
       logger.error({
@@ -493,6 +529,121 @@ class FactsetRefreshScheduler {
       tradeDate,
       operationId: operation?.id || operation?.operationId || null,
       idempotencyKey,
+    }
+  }
+
+  /**
+   * Submit ONE C4 forward daily cycle for today, if the close window allows it.
+   *
+   * Three properties this method deliberately has:
+   *
+   *  - It SUBMITS. The Operation row is created `queued`, and the flow itself is started
+   *    detached. The scheduler's own 10-minute tick lease is never reused for the long run,
+   *    because the cycle holds the cycle Operation's own lease and does its own recovery.
+   *  - It is ISOLATED. Every step is inside its own try/catch, so an FSI-3 failure — including
+   *    a provider outage on one of the 201 units — can never abort this tick or prevent any
+   *    other scheduled job from being submitted.
+   *  - It is IDEMPOTENT through the same server-derived key the manual trigger uses. A second
+   *    tick, a manual trigger and the scheduler therefore all land on ONE operation instead
+   *    of three.
+   */
+  private async maybeSubmitC4ForwardDailyCycle(
+    config: FactsetRefreshSchedulerConfig,
+    now: Date,
+    logger: { info: (...args: any[]) => void; warn: (...args: any[]) => void; error: (...args: any[]) => void },
+  ) {
+    try {
+      if (!config.c4ForwardDailyCycleEnabled) return { submitted: false, skipped: true, reason: 'disabled' }
+      if (!config.c4ForwardDailyCycleAccountKey) {
+        return { submitted: false, skipped: true, reason: 'account_scope_not_configured' }
+      }
+      if (!isAshareWeekday(now, config.timezone)) {
+        return { submitted: false, skipped: true, reason: 'non_trading_day' }
+      }
+      if (localMinutes(now, config.timezone) < config.c4ForwardDailyCycleAfterMinutes) {
+        return { submitted: false, skipped: true, reason: 'before_after_close_window' }
+      }
+
+      const tradeDate = localDateKey(now, config.timezone)
+      const idempotencyKey = cycleIdempotencyKey({
+        userId: config.userId,
+        accountKey: config.c4ForwardDailyCycleAccountKey,
+        basketId: config.c4ForwardDailyCycleBasketId,
+      }, tradeDate)
+
+      // Create it queued. If a row already exists for this key the manual trigger or a
+      // previous tick got there first, and that is exactly the idempotency we want.
+      let operationId: string | null = null
+      try {
+        const created = await prisma.operation.create({
+          data: {
+            userId: config.userId,
+            type: C4_DAILY_CYCLE_OPERATION_TYPE,
+            status: 'queued',
+            createdBy: 'scheduler',
+            idempotencyKey,
+            inputJson: JSON.stringify({
+              userId: config.userId,
+              accountKey: config.c4ForwardDailyCycleAccountKey,
+              basketId: config.c4ForwardDailyCycleBasketId,
+              tradeDate,
+              stageContract: C4_DAILY_CYCLE_STAGES,
+              submittedBy: 'scheduler',
+              refreshTradeability: config.c4ForwardDailyCycleRefreshTradeability,
+            }),
+          },
+          select: { id: true },
+        })
+        operationId = created.id
+      } catch (error: any) {
+        if (error?.code !== 'P2002') throw error
+        const existing = await prisma.operation.findFirst({
+          where: { type: C4_DAILY_CYCLE_OPERATION_TYPE, idempotencyKey },
+          orderBy: { requestedAt: 'desc' },
+          select: { id: true },
+        })
+        operationId = existing?.id ?? null
+      }
+
+      // Detached on purpose: the tick returns immediately and releases its own lease. The
+      // cycle takes the operation lease below and is responsible for its own heartbeat,
+      // resume and recovery.
+      void c4ForwardDailyCycleService.run({
+        userId: config.userId,
+        accountKey: config.c4ForwardDailyCycleAccountKey,
+        basketId: config.c4ForwardDailyCycleBasketId,
+        tradeDate,
+        // The scheduler's own configuration decides this, never the caller's payload.
+        refreshTradeability: config.c4ForwardDailyCycleRefreshTradeability,
+      }, {
+        // Who started the run is the trusted adapter's statement, not a payload field. The
+        // public input schema is strict, so this could not be smuggled in even if asked.
+        createdBy: 'scheduler',
+      }).catch((error) => {
+        logger.error({
+          scheduler: 'factset_refresh',
+          job: 'c4_forward_daily_cycle',
+          tradeDate,
+          error: error instanceof Error ? error.message : String(error),
+        }, 'C4 forward daily cycle failed; other scheduled jobs are unaffected')
+      })
+
+      return {
+        submitted: true,
+        skipped: false,
+        reason: 'submitted_or_existing',
+        tradeDate,
+        operationId,
+        idempotencyKey,
+      }
+    } catch (error) {
+      // Isolation is the whole point: swallow, report, and let every other job proceed.
+      logger.error({
+        scheduler: 'factset_refresh',
+        job: 'c4_forward_daily_cycle',
+        error: error instanceof Error ? error.message : String(error),
+      }, 'C4 forward daily cycle submission failed; other scheduled jobs are unaffected')
+      return { submitted: false, skipped: true, reason: 'submission_failed' }
     }
   }
 }

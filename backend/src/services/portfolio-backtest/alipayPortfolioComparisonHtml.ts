@@ -1,4 +1,5 @@
 import type { AlipayPortfolioComparisonStudy, ComparisonStrategy } from './alipayPortfolioComparisonService.js'
+import type { CurrentAdviceReadiness } from '../review/alipayResearchWorkflowService.js'
 
 const escapeHtml = (value: unknown) => String(value ?? '')
   .replaceAll('&', '&amp;')
@@ -20,6 +21,37 @@ const proxyRiskLabel = (risk: 'none' | 'low' | 'medium' | 'high') => ({
   none: '无', low: '低', medium: '中', high: '高',
 })[risk]
 
+const adviceReadinessLabels: Record<string, string> = {
+  calendar_unverified: '估值日或交易日规则尚未核实',
+  stale: '缺少应有交易日的数据',
+  source_not_yet_published: '应有日期的净值或收盘尚未发布',
+  source_failed: '行情来源暂不可用',
+  future_observation: '观察日期晚于决策时点',
+  future_daily_bar_evidence: '日线完成证据的时点不一致',
+  intraday_daily_bar: '目前只有盘中日线',
+  daily_bar_completion_unverified: '尚无可核实的已完成日线',
+}
+
+export function renderAlipayCurrentAdviceNotice(readiness?: CurrentAdviceReadiness | null) {
+  if (readiness?.status !== 'blocked' || readiness.currentAdviceReady !== false) return ''
+  const day = (value: unknown) => {
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return '未记录'
+    const date = new Date(`${value}T00:00:00Z`)
+    return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value ? value : '未记录'
+  }
+  const observedAt = new Date(readiness.preheatObservedAt)
+  const observation = Number.isFinite(observedAt.getTime())
+    ? new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', dateStyle: 'medium', timeStyle: 'short', hour12: false }).format(observedAt)
+    : '未记录'
+  const blockers = Array.isArray(readiness.blockers) ? readiness.blockers : []
+  const rows = blockers.map((item) => `<li><strong>${escapeHtml(item.symbol || '标的')} ${escapeHtml(item.name || '')}</strong>：${adviceReadinessLabels[item.reason] || '行情就绪条件尚未满足'}；应有 ${day(item.requiredSessionDate)}，观察 ${day(item.observedSessionDate)}</li>`).join('')
+  return `<aside role="status" data-testid="comparison-history-only-notice" style="border-left:3px solid var(--warn);background:var(--subtle);padding:12px 16px;margin-bottom:16px">
+    <strong>历史比较已保存，本次未执行当前建议</strong>
+    <div>历史截止 ${day(readiness.historicalThrough)}；行情核对 ${escapeHtml(observation)}（北京时间）。本次没有新增配置计划或决策快照。</div>
+    ${rows ? `<details><summary>查看 ${blockers.length} 项数据限制</summary><ul>${rows}</ul></details>` : ''}
+  </aside>`
+}
+
 export type AlipayPortfolioComparisonSupplement = {
   rollingWindowTradingDays: number
   rollingWindowCount: number
@@ -34,6 +66,7 @@ export function renderAlipayPortfolioComparisonHtml(study: AlipayPortfolioCompar
   operationId?: string
   pageTitle?: string
   supplement?: AlipayPortfolioComparisonSupplement
+  currentAdviceReadiness?: CurrentAdviceReadiness | null
 } = {}) {
   const strategyById = new Map(study.strategies.map((item) => [item.strategyId, item]))
   const main = study.strategies.find((item) => item.group === 'target')!
@@ -146,6 +179,8 @@ export function renderAlipayPortfolioComparisonHtml(study: AlipayPortfolioCompar
       <div><div class="eyebrow">FAMS · REAL-DATA RESEARCH</div><h1>${escapeHtml(pageTitle)}</h1></div>
       <div class="toolbar"><button class="tool-button" id="densityButton" type="button">切换精简视图</button><button class="tool-button" id="themeButton" type="button">切换深色</button></div>
     </header>
+
+    ${renderAlipayCurrentAdviceNotice(options.currentAdviceReadiness)}
 
     <section class="hero">
       <article class="card hero-copy">

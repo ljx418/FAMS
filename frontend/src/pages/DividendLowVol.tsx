@@ -5,7 +5,8 @@ import { FilterOutlined, ReloadOutlined, RobotOutlined } from '@ant-design/icons
 import { ExperienceModeToggle, type ExperienceMode } from '../components/common/ExperienceModeToggle'
 import { PlainLanguageHelp } from '../components/common/PlainLanguageHelp'
 import { DividendLowVolDecisionCard } from '../components/dividend-low-vol/DividendLowVolDecisionCard'
-import { InvestmentWorkflowBar } from '../components/investment-workflow/InvestmentWorkflowBar'
+import { PageLoadNotice } from '../components/system/PageLoadNotice'
+import { readPageCache, writePageCache } from '../utils/pageCache'
 import {
   checkDividendLowVolAlerts,
   createDividendLowVolManualPretradeCheck,
@@ -58,6 +59,7 @@ import {
 
 const SYMBOLS = ['600000', '000001', '601398', '600519']
 const DEFAULT_ALL_A_LIMIT = 6000
+const DEFAULT_CANDIDATE_DISPLAY_LIMIT = 300
 
 const askChatBox = (messageText: string) => {
   window.dispatchEvent(new CustomEvent('fams-chat:ask', {
@@ -385,8 +387,16 @@ const DividendLowVol: React.FC = () => {
     window.localStorage.setItem('fams.experienceMode', mode)
   }
 
-  const loadCandidates = async () => {
-    setLoading(true)
+  const loadCandidates = async (force = false) => {
+    const cached = readPageCache<any[]>('dividend-low-vol.workspace.default', 3 * 60_000)
+    if (cached?.data) {
+      const values = cached.data
+      if (values[0]) setDataReadiness(values[0]); if (values[1]) setManualDraftReadiness(values[1]); if (values[2]) setManualTradeDraft(values[2])
+      if (values[3]) setManualWatchlist(values[3]); if (values[4]) setManualWorkflowAudit(values[4]); if (values[5]) setManualAcceptanceReview(values[5])
+      if (values[6]?.status !== 'missing') setManualAcceptanceDecision(values[6]); if (values[7]) setPool(values[7]); if (values[8]) setV2ResearchValidation(values[8]); if (values[9]) setMarketBarFreshness(values[9])
+    }
+    if (cached?.fresh && !force) return
+    setLoading(!cached)
     const issues: Record<string, string> = {}
     try {
       const results = await Promise.allSettled([
@@ -397,7 +407,9 @@ const DividendLowVol: React.FC = () => {
         getDividendLowVolManualWorkflowAudit(),
         getDividendLowVolManualAcceptanceReview(),
         getDividendLowVolManualAcceptanceDecision(),
-        getDividendLowVolCandidates('', scanLimit, { scope: 'all', persistedOnly: true }),
+        // Loading the page must not scan and deserialize the full A-share research
+        // history. Full-universe work remains an explicit queued operation.
+        getDividendLowVolCandidates('', Math.min(scanLimit, DEFAULT_CANDIDATE_DISPLAY_LIMIT), { scope: 'all', persistedOnly: true }),
         getDividendLowVolV2ResearchValidation(),
         getMarketBarFreshness('active_strategy', 300),
       ] as const)
@@ -415,6 +427,7 @@ const DividendLowVol: React.FC = () => {
       if (results[7].status === 'fulfilled') setPool(results[7].value)
       if (results[8].status === 'fulfilled') setV2ResearchValidation(results[8].value)
       if (results[9].status === 'fulfilled') setMarketBarFreshness(results[9].value)
+      writePageCache('dividend-low-vol.workspace.default', results.map(result => result.status === 'fulfilled' ? result.value : null))
       setLoadIssues(issues)
       if (issues['候选池']) {
         message.error('红利低波候选池加载失败')
@@ -1064,9 +1077,15 @@ const DividendLowVol: React.FC = () => {
 
   return (
     <div className="space-y-4">
+      <PageLoadNotice
+        active={loading || scanLoading || tradingZoneLoading || rollingBacktestLoading}
+        title="正在准备红利低波研究"
+        description="系统正在读取候选池、行情时点和研究证据。已有结果继续显示，完成后自动更新。"
+        onRetry={() => void loadCandidates(true)}
+      />
       <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
         <div>
-          <h1 className="text-2xl font-semibold text-white">红利低波行业龙头策略</h1>
+          <h1 className="text-2xl font-semibold text-white">A股红利低波动态策略</h1>
           <div className="mt-1 text-sm text-gray-400">全 A 预筛 · 股息率 &gt; 4% · 行业龙头 · 低波动 · 分红可持续 · 建仓/卖出提醒</div>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -1080,18 +1099,11 @@ const DividendLowVol: React.FC = () => {
           <Button icon={<RobotOutlined />} onClick={() => askChatBox('请用普通话解释当前红利低波策略页面，包括候选、买卖观察区间、数据可信和为什么不能正式交易')}>
             用 ChatBox 解释
           </Button>
-          <Button icon={<ReloadOutlined />} loading={loading} onClick={loadCandidates}>刷新</Button>
+          <ExperienceModeToggle value={experienceMode} onChange={handleExperienceModeChange} />
+          <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void loadCandidates(true)}>刷新</Button>
         </div>
       </div>
 
-      <InvestmentWorkflowBar currentStep="position_strategy" />
-
-      <Alert
-        type="warning"
-        showIcon
-        message="当前为研究/观察提醒，不构成交易指令"
-        description="正式 ADD / REDUCE 仍受 validation_evidence gate 限制，AUTO_TRADE 始终禁止。页面内的买入/卖出区间只用于观察和人工计划草案。"
-      />
 
       {marketBarFreshness && marketBarFreshness.status !== 'fresh' && (
         <Alert
@@ -1107,20 +1119,12 @@ const DividendLowVol: React.FC = () => {
         />
       )}
 
-      <Card className="bg-[#1a1a2e] border-surface-border" styles={{ body: { padding: 14 } }}>
-        <div className="flex flex-col gap-3 xl:flex-row xl:items-start xl:justify-between">
-          <div className="max-w-4xl">
-            <div className="text-base font-semibold text-white">本页能做什么</div>
-            <div className="mt-2 text-sm leading-6 text-gray-300">
-              先看 Top 候选是否值得继续研究，再看
-              {' '}<PlainLanguageHelp term="买卖观察区间" explanation="系统根据股息率、估值、均线、波动和回撤计算的研究区间，不是正式买入或卖出指令。" />、
-              {' '}<PlainLanguageHelp term="数据可信度" explanation="显示行情、分红、行业、财务等证据是否足够完整；不足时只能研究观察。" />、
-              {' '}<PlainLanguageHelp term="人工计划草案" explanation="草案只是给人复核的研究材料，正式目标仓位保持 0，不会创建订单。" />。
-            </div>
-          </div>
-          <ExperienceModeToggle value={experienceMode} onChange={handleExperienceModeChange} />
-        </div>
-      </Card>
+      <div className="flex flex-wrap items-center gap-2 text-sm text-slate-600">
+        <span>关键概念：</span>
+        <PlainLanguageHelp term="买卖观察区间" explanation="系统根据股息率、估值、均线、波动和回撤计算的研究区间。" />
+        <PlainLanguageHelp term="数据可信度" explanation="行情、分红、行业和财务证据的完整程度。" />
+        <PlainLanguageHelp term="人工计划草案" explanation="供人工复核的计划草稿。" />
+      </div>
 
       <DividendLowVolDecisionCard
         candidates={topVisibleCandidates}
@@ -1156,7 +1160,7 @@ const DividendLowVol: React.FC = () => {
             <Button
               type="primary"
               loading={topVisibleCandidates.length > 0 ? tradingZoneLoading : loading}
-              onClick={topVisibleCandidates.length > 0 ? loadTradingZones : loadCandidates}
+              onClick={topVisibleCandidates.length > 0 ? loadTradingZones : () => void loadCandidates(true)}
             >
               {topVisibleCandidates.length > 0 ? '查看观察区间' : '刷新候选数据'}
             </Button>
@@ -1241,7 +1245,7 @@ const DividendLowVol: React.FC = () => {
               ))}
             </div>
           }
-          action={<Button size="small" onClick={loadCandidates}>重试</Button>}
+          action={<Button size="small" onClick={() => void loadCandidates(true)}>重试</Button>}
         />
       )}
 
@@ -1252,7 +1256,7 @@ const DividendLowVol: React.FC = () => {
             <div className="mt-1 text-xs text-gray-400">{scopeSummary.candidateScope}</div>
             <div className="mt-3 flex flex-wrap gap-2">
               <Tag color={pool ? '#34d399' : '#64748b'}>{pool ? `候选 ${candidates.length}` : '未加载'}</Tag>
-              <Button size="small" loading={loading} onClick={loadCandidates}>刷新候选</Button>
+              <Button size="small" loading={loading} onClick={() => void loadCandidates(true)}>刷新候选</Button>
             </div>
             {lastScanOperation && (
               <div className="mt-2 text-xs text-sky-200">任务 {(lastScanOperation.operationId || lastScanOperation.id || '').slice(0, 8)}</div>

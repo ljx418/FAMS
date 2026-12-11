@@ -1,0 +1,119 @@
+{
+  "schemaVersion": "dividend-low-vol-v2-stage4-validation.v1",
+  "frozenAt": "2026-10-14T14:08:47Z",
+  "semanticCorrectionAt": "2026-10-15T02:22:04.329Z",
+  "purpose": "Pre-run Stage 4 validation grid. No parameter is selected from Stage 4 outcomes.",
+  "inputs": {
+    "etfQfq": {
+      "path": "src/research/dividend-low-vol-v2/data/normalized/512890_qfq_tencent.normalized.json",
+      "sha256": "534d52ec7700ad7b002d7abc9c8dad4e297134fceeb9bd8bf3d5999e78e999d7"
+    },
+    "h00300": {
+      "indexCode": "H00300",
+      "semanticMode": "officialIndexTotalReturn",
+      "path": "src/research/dividend-low-vol-v2/data/normalized/H00300_csindex_official.normalized.json",
+      "sha256": "c88372bf70509ff63e9d5f51e6eaada6913d43f26fe8d4c4852ca07a978c44df"
+    },
+    "h30269": {
+      "indexCode": "H30269",
+      "semanticMode": "officialPriceIndex",
+      "path": "src/research/dividend-low-vol-v2/data/normalized/H30269_csindex_official.normalized.json",
+      "sha256": "9637bd576649bbe5f0a67230d6484b97a4b6fbccb3821e0749aa219a794b2ad2"
+    },
+    "h20269": {
+      "indexCode": "H20269",
+      "semanticMode": "officialIndexTotalReturn",
+      "path": "src/research/dividend-low-vol-v2/data/normalized/H20269_csindex_official.normalized.json",
+      "sha256": "2ce22c76c149d0be17cb1085e4812a3071437911ca050b3de430a2b42732b441"
+    },
+    "protocol": {
+      "path": "src/research/dividend-low-vol-v2/protocol/protocol.v1.json",
+      "sha256": "a89a81579c8ffcca20157b857e724728e2620874b843a9c0b1f49d3c0f16a170"
+    }
+  },
+  "execution": {
+    "initialCapitalCny": 100000,
+    "lotSize": 100,
+    "liquidateAtEnd": false,
+    "executionTiming": "next_open_after_signal_close",
+    "calendar": "512890_qfq_observed_dates",
+    "price": "512890_qfq_open_for_execution_close_for_signal_and_mtm",
+    "riskFreeConvention": "zero_daily_target_due_to_no_frozen_risk_free_series"
+  },
+  "schemes": [
+    { "id": "H0", "coreRatio": 1.0 },
+    { "id": "H1", "coreRatio": 0.9 },
+    { "id": "H2", "coreRatio": 0.8 },
+    { "id": "H3", "coreRatio": 0.7 }
+  ],
+  "baseline": {
+    "feeRateBps": 5,
+    "minCommissionCny": 10,
+    "slippageBps": 0,
+    "bollinger": {
+      "id": "baseline_20_2",
+      "lookback": 20,
+      "standardDeviations": 2,
+      "buyThreshold": 0.05,
+      "sellThreshold": 0.55
+    }
+  },
+  "fixedWindows": [
+    { "id": "full_etf_history", "startDate": "2019-01-18", "endDate": "2026-10-14" },
+    { "id": "recent_five_year", "startDate": "2021-10-14", "endDate": "2026-10-14" }
+  ],
+  "benchmarkOnlyWindows": [
+    { "id": "official_full_history", "startDate": "2016-01-01", "endDate": "2026-10-14" },
+    { "id": "official_recent_five_year", "startDate": "2021-10-14", "endDate": "2026-10-14" }
+  ],
+  "walkForward": {
+    "selectionPolicy": "no_stage4_selection_all_pre_frozen_variants_disclosed",
+    "segments": [
+      { "id": "train", "role": "train", "startDate": "2019-01-18", "endDate": "2021-12-31" },
+      { "id": "validation", "role": "validation", "startDate": "2022-01-01", "endDate": "2023-12-31" },
+      { "id": "final_test", "role": "test", "startDate": "2024-01-01", "endDate": "2026-10-14" }
+    ],
+    "preFrozenNonOverlappingHoldoutWindows": [
+      { "id": "holdout_2022", "startDate": "2022-01-01", "endDate": "2022-12-31" },
+      { "id": "holdout_2023", "startDate": "2023-01-01", "endDate": "2023-12-31" },
+      { "id": "holdout_2024", "startDate": "2024-01-01", "endDate": "2024-12-31" },
+      { "id": "holdout_2025", "startDate": "2025-01-01", "endDate": "2025-12-31" },
+      { "id": "holdout_2026_partial", "startDate": "2026-01-01", "endDate": "2026-10-14" }
+    ]
+  },
+  "marketPhases": [
+    { "id": "phase_1", "startDate": "2019-01-18", "endDate": "2020-03-31", "labelPolicy": "calendar_partition_ex_post_return_label" },
+    { "id": "phase_2", "startDate": "2020-04-01", "endDate": "2021-12-31", "labelPolicy": "calendar_partition_ex_post_return_label" },
+    { "id": "phase_3", "startDate": "2022-01-01", "endDate": "2022-12-31", "labelPolicy": "calendar_partition_ex_post_return_label" },
+    { "id": "phase_4", "startDate": "2023-01-01", "endDate": "2024-09-30", "labelPolicy": "calendar_partition_ex_post_return_label" },
+    { "id": "phase_5", "startDate": "2024-10-01", "endDate": "2026-10-14", "labelPolicy": "calendar_partition_ex_post_return_label" }
+  ],
+  "sensitivity": {
+    "method": "one_factor_at_a_time_against_baseline",
+    "feeRateBps": [5, 10, 20],
+    "slippageBps": [0, 5, 10, 20],
+    "bollingerVariants": [
+      { "id": "baseline_20_2", "lookback": 20, "standardDeviations": 2, "buyThreshold": 0.05, "sellThreshold": 0.55 },
+      { "id": "wide_20_2_5", "lookback": 20, "standardDeviations": 2.5, "buyThreshold": 0.05, "sellThreshold": 0.55 },
+      { "id": "slow_60_2", "lookback": 60, "standardDeviations": 2, "buyThreshold": 0.05, "sellThreshold": 0.55 }
+    ],
+    "blocked": [
+      { "dimension": "cash_dividend_haircut", "requestedLevelsPct": [100, 75, 50, 0], "status": "blocked_not_observable_qfq" },
+      { "dimension": "cash_dividend_payment_delay", "requestedLevelsTradingDays": [0, 1, 3], "status": "blocked_not_observable_qfq" },
+      { "dimension": "qfq_data_source_difference", "requestedSources": ["tencent_qfq", "eastmoney_qfq"], "status": "blocked_secondary_qfq_source_unavailable" }
+    ]
+  },
+  "acceptance": {
+    "earningsEnhanced": {
+      "minimumHoldoutBeatRatePct": 60,
+      "minimumMedianExcessTotalReturnPctPoints": 0
+    },
+    "riskControlled": {
+      "aggregation": "median_across_pre_frozen_non_overlapping_holdout_windows",
+      "minimumMedianMaxDrawdownImprovementPctPoints": 2,
+      "maximumMedianCagrGiveUpPctPoints": 0.5,
+      "annualizedTurnoverLimitPct": null,
+      "turnoverLimitStatus": "missing_from_pre_registered_protocol_fail_closed"
+    }
+  }
+}

@@ -1,0 +1,44 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import crypto from 'node:crypto'
+import {spawnSync} from 'node:child_process'
+import {acceptedAppAdapter} from './accepted-app-adapter.mjs'
+import {build} from '/repo/frontend/node_modules/vite/dist/node/index.js'
+if(process.env.FAMS_RESEARCH_SANDBOX!=='offline-v1')throw Error('ISOLATED_ONLY')
+const input='/work/input-source',app='/work/app',sha=b=>crypto.createHash('sha256').update(b).digest('hex'),ids=JSON.parse(fs.readFileSync('/repo/docs/audits/qqq-research/517_FULL_APP_INPUT_IDENTITIES.json')),manifest=JSON.parse(fs.readFileSync(input+'/manifest.json'))
+if(sha(fs.readFileSync(input+'/manifest.json'))!==ids.sourceInputManifestSHA256)throw Error('INPUT_MANIFEST_DRIFT')
+for(const [name,meta] of Object.entries(manifest.files)){const b=fs.readFileSync(input+'/'+name);if(b.length!==meta.bytes||sha(b)!==meta.sha256)throw Error('INPUT_DRIFT:'+name)}
+fs.cpSync(input+'/frontend',app,{recursive:true});function writable(dir){fs.chmodSync(dir,0o700);for(const e of fs.readdirSync(dir,{withFileTypes:true})){const p=dir+'/'+e.name;if(e.isDirectory())writable(p);else fs.chmodSync(p,0o600)}}writable(app);fs.symlinkSync('/repo/frontend/node_modules',app+'/node_modules');process.chdir(app)
+const baseline=spawnSync('node',['node_modules/typescript/bin/tsc','--noEmit','--pretty','false'],{encoding:'utf8'});fs.writeFileSync('/work/baseline-types.log',(baseline.stdout||'')+(baseline.stderr||''));fs.writeFileSync('/work/baseline-types-status.json',JSON.stringify({exit:baseline.status,error:baseline.error?.message}))
+fs.mkdirSync('/work/patches');const patches=[]
+function patch(name,edits){const p=app+'/src/'+name,before=fs.readFileSync(p,'utf8');let after=before;for(const [old,value] of edits){if(after.split(old).length!==2)throw Error('PATCH_ANCHOR:'+name+':'+old);after=after.replace(old,value)}fs.writeFileSync(p,after);const diff=spawnSync('diff',['-u','--label','a/frontend/src/'+name,'--label','b/frontend/src/'+name,input+'/frontend/src/'+name,p],{encoding:'utf8'});if(diff.status!==1)throw Error('NO_DIFF');const filename=name.replaceAll('/','_')+'.patch';fs.writeFileSync('/work/patches/'+filename,diff.stdout);patches.push({path:'frontend/src/'+name,before:sha(Buffer.from(before)),after:sha(Buffer.from(after)),patch:filename});}
+patch('App.tsx',[
+ ["import { SystemReadinessModal } from './components/system/SystemReadinessModal'","import { SystemReadinessModal } from './components/system/SystemReadinessModal'\nimport UsIndexResearchPage from './qqq-app-integration/UsIndexResearchPage'\nimport { isQQQAppIsolation, ResearchScopeNotice } from './qqq-app-integration/isolation'"],
+ ['<SystemReadinessModal />','{!isQQQAppIsolation() && <SystemReadinessModal />}'],
+ ['<Route index element={<Navigate to="/dashboard" replace />} />','<Route index element={<Navigate to={isQQQAppIsolation() ? "/research-development" : "/dashboard"} replace />} />'],
+ ['<Route path="strategy-research/hk-us" element={<StrategyWorkspace />} />','<Route path="strategy-research/hk-us" element={<StrategyWorkspace />} />\n          <Route path="strategy-research/us-index" element={<UsIndexResearchPage />} />\n          <Route path="research-development" element={<ResearchScopeNotice />} />'],
+])
+patch('components/layout/AppLayout.tsx',[
+ ["import GlobalRequestProgress from '../common/GlobalRequestProgress'","import GlobalRequestProgress from '../common/GlobalRequestProgress'\nimport { isQQQAppIsolation, isQQQAppPath, ResearchScopeNotice } from '../../qqq-app-integration/isolation'"],
+ ['    let cancelled = false','    if (isQQQAppIsolation()) return\n    let cancelled = false'],
+ ['<ServiceControlMenu />','{!isQQQAppIsolation() && <ServiceControlMenu />}'],
+ ['<ServiceControlMenu compact />','{!isQQQAppIsolation() && <ServiceControlMenu compact />}'],
+ ['<GlobalWorkflowMap />','{!isQQQAppIsolation() && <GlobalWorkflowMap />}'],
+ ['<Outlet />','{isQQQAppIsolation() && !isQQQAppPath(location.pathname) ? <ResearchScopeNotice /> : <Outlet />}'],
+ ['<FamsChatBox />','{!isQQQAppIsolation() && <FamsChatBox />}'],
+])
+patch('navigation/workspaceNavigation.tsx',[
+ ["{ key: 'strategy-research-hk-us', icon: <StockOutlined />, label: '港美股组合' },","{ key: 'strategy-research-hk-us', icon: <StockOutlined />, label: '港美股组合' },\n          { key: 'strategy-research-us-index', icon: <LineChartOutlined />, label: '美股指数研究' },"],
+ ["  { key: 'analysis', label: '综合分析', path:","  { key: 'strategy-research-us-index', label: '美股指数研究', path: '/strategy-research/us-index', parentKeys: ['position-strategy', 'strategy-research'] },\n  { key: 'research-development', label: '研究开发验收', path: '/research-development', parentKeys: [] },\n  { key: 'analysis', label: '综合分析', path:"],
+])
+fs.cpSync('/repo/frontend/src/qqq-app-integration',app+'/src/qqq-app-integration',{recursive:true});fs.writeFileSync('/work/patches/patch-manifest.json',JSON.stringify(patches,null,2)+'\n')
+// Apply actual diff files against a second clean input and compare the generated source bytes.
+fs.cpSync(input+'/frontend/src','/work/patch-replay/frontend/src',{recursive:true});writable('/work/patch-replay');for(const item of patches){const r=spawnSync('patch',['--batch','--forward','-p1','-i','/work/patches/'+item.patch],{cwd:'/work/patch-replay',encoding:'utf8'});if(r.status!==0)throw Error('PATCH_REPLAY:'+r.stderr);if(sha(fs.readFileSync('/work/patch-replay/'+item.path))!==item.after)throw Error('PATCH_REPLAY_BYTES')}
+const {original,adapted,plugin}=acceptedAppAdapter(app);fs.writeFileSync('/work/accepted-adapter.tsx',adapted)
+const target=spawnSync('node',['node_modules/typescript/bin/tsc','--noEmit','--pretty','false','--jsx','react-jsx','--module','esnext','--moduleResolution','bundler','--target','es2022','--lib','es2022,dom,dom.iterable','--esModuleInterop','--skipLibCheck','src/vite-env.d.ts','src/qqq-app-integration/modules.d.ts','src/qqq-app-integration/UsIndexResearchPage.tsx','src/qqq-app-integration/isolation.tsx'],{encoding:'utf8'});fs.writeFileSync('/work/target-types.log',(target.stdout||'')+(target.stderr||''));if(target.status!==0)throw Error('TARGET_TYPES_FAILED')
+const full=spawnSync('node',['node_modules/typescript/bin/tsc','--noEmit','--pretty','false'],{encoding:'utf8'});fs.writeFileSync('/work/integrated-types.log',(full.stdout||'')+(full.stderr||''));const before=new Set((baseline.stdout||'').trim().split('\n')),added=(full.stdout||'').trim().split('\n').filter(l=>l&&!before.has(l));fs.writeFileSync('/work/new-types.log',added.join('\n'));if(added.length)throw Error('NEW_FULL_APP_TYPE_ERRORS')
+await build({configFile:app+'/vite.config.ts',root:app,cacheDir:'/work/vite-cache',define:{'import.meta.env.VITE_QQQ_APP_ISOLATED':JSON.stringify('1'),'import.meta.env.VITE_API_BASE':JSON.stringify('http://127.0.0.1:4193')},plugins:[plugin],build:{outDir:'/work/app-build',emptyOutDir:true,sourcemap:false},logLevel:'warn'})
+const output={};function walk(dir,prefix='',into=output){for(const e of fs.readdirSync(dir,{withFileTypes:true})){if(e.name==='node_modules')continue;const name=prefix+e.name,p=dir+'/'+e.name;if(e.isDirectory())walk(p,name+'/',into);else{const b=fs.readFileSync(p);into[name]={bytes:b.length,sha256:sha(b)}}}}walk('/work/app-build');fs.writeFileSync('/work/app-build/build-manifest.json',JSON.stringify({schema:'qqq.full-app.build.v1',files:output,inputManifestSHA256:ids.sourceInputManifestSHA256,acceptedAdapterInputSHA256:sha(Buffer.from(original)),acceptedAdapterSHA256:sha(Buffer.from(adapted)),isolated:true},null,2)+'\n');console.log('ISOLATED_FULL_APP_BUILD_PASSED',Object.keys(output).length)
+// Build only: this artifact is never served during research acceptance.
+process.env.FAMS_QQQ_FRONTEND_ROOT=app;process.env.FAMS_QQQ_DEPLOY_DIST='/work/deployment-build';const {default:productionConfig}=await import('./production-vite.config.mjs');await build({...productionConfig,configFile:false,root:app,cacheDir:'/work/vite-cache-deployment',build:{...productionConfig.build,outDir:'/work/deployment-build',emptyOutDir:true,sourcemap:false},logLevel:'warn'})
+const deployment={};walk('/work/deployment-build','',deployment);fs.writeFileSync('/work/deployment-build/build-manifest.json',JSON.stringify({schema:'qqq.full-app.build.v1',files:deployment,inputManifestSHA256:ids.sourceInputManifestSHA256,acceptedAdapterInputSHA256:sha(Buffer.from(original)),acceptedAdapterSHA256:sha(Buffer.from(adapted)),isolated:false,normalBusinessModePreserved:true,neverServed:true},null,2)+'\n');fs.writeFileSync('/work/build-receipt.json',JSON.stringify({state:'PASSED',targetTypes:true,baselineTypeExit:baseline.status,integratedTypeExit:full.status,newTypeErrors:added.length,actualFullAppBuild:true,patchesReplayed:3,assets:Object.keys(output).length,deploymentArtifacts:Object.keys(deployment).length,deploymentArtifactBuiltOnly:true},null,2)+'\n');console.log('FULL_APP_AND_DEPLOYMENT_BUILDS_PASSED')

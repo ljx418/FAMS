@@ -12,6 +12,7 @@ $ProjectRoot = Split-Path -Parent $PSScriptRoot
 $LogDirectory = Join-Path $ProjectRoot 'logs'
 $WindowsLog = Join-Path $LogDirectory 'fams-windows-launcher.log'
 $SystemUrl = 'http://localhost:3000/'
+$StartingPage = Join-Path $PSScriptRoot 'fams-starting.html'
 
 function Write-LauncherLog {
     param([string]$Message)
@@ -52,8 +53,14 @@ try {
     $pathWithinDrive = $Matches[2] -replace '\\', '/'
     $wslLauncher = "/mnt/$drive/$pathWithinDrive/start-fams.sh"
 
+    $startingPageOpened = $false
+    if (-not $NoBrowser -and (Test-Path -LiteralPath $StartingPage -PathType Leaf)) {
+        Start-Process $StartingPage
+        $startingPageOpened = $true
+    }
+
     Write-LauncherLog "Calling $DistroName launcher at $wslLauncher"
-    $launcherOutput = & $wsl.Source -d $DistroName -- bash $wslLauncher 2>&1 | Out-String
+    $launcherOutput = & $wsl.Source -d $DistroName -- env FAMS_CONTROLLER_PORT=4011 FAMS_C4_FORWARD_DAILY_CYCLE_ENABLED=false DLV3_GATE9B_SHADOW_SCHEDULER_ENABLED=false FAMS_MCP_HTTP_ENABLED=false bash $wslLauncher 2>&1 | Out-String
     $exitCode = $LASTEXITCODE
     $trimmedOutput = $launcherOutput.Trim()
     if ($trimmedOutput) {
@@ -64,7 +71,7 @@ try {
         throw "WSL 启动器返回错误代码 $exitCode。`n`n$trimmedOutput"
     }
 
-    if (-not $NoBrowser) {
+    if (-not $NoBrowser -and -not $startingPageOpened) {
         Start-Process $SystemUrl
     }
 

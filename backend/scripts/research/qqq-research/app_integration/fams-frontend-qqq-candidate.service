@@ -1,0 +1,20 @@
+[Unit]
+Description=FAMS frontend QQQ integration candidate (deployment authorization required)
+StartLimitIntervalSec=300
+StartLimitBurst=3
+
+[Service]
+Type=exec
+WorkingDirectory=/mnt/c/workspace/financial-asset-manager
+Environment=FAMS_QQQ_DEPLOY_DIST=/home/administrator/.local/share/fams-research/jobs/qqq-app-final-publication-20261117a/candidate/deployment-build
+ExecStart=/usr/bin/node /mnt/c/workspace/financial-asset-manager/backend/scripts/research/qqq-research/app_integration/deployment-preview.mjs
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=15
+KillMode=control-group
+MemoryMax=2G
+CPUQuota=100%
+TasksMax=64
+
+[Install]
+WantedBy=default.target

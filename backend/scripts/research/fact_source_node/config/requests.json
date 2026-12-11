@@ -1,0 +1,100 @@
+{
+  "daily-fixture": {
+    "asOf": "2026-11-21T00:00:00Z",
+    "factType": "daily",
+    "period": {
+      "end": "2026-03-20",
+      "start": "2026-03-16"
+    },
+    "requestedUse": "engineering_scoped",
+    "requiredFields": [
+      "date",
+      "entity",
+      "close",
+      "label"
+    ],
+    "schemaVersion": "fams.fact-request.v1",
+    "scope": "synthetic_daily_fixture_scope",
+    "subject": "FIXTURE.DAILY.SYNTHETIC",
+    "tableContract": {
+      "basis": "unadjusted_close",
+      "calendar": "FIXTURE",
+      "date": "2026-03-16",
+      "dateColumn": "date",
+      "entity": null,
+      "entityColumn": "entity",
+      "rowKeys": [
+        "entity",
+        "date"
+      ],
+      "units": "price_points"
+    }
+  },
+  "document-initial": {
+    "asOf": "2026-11-21T00:00:00Z",
+    "factType": "document",
+    "period": {
+      "end": "2024-11-20",
+      "start": "2024-11-20"
+    },
+    "requestedUse": "engineering_scoped",
+    "requiredFields": [
+      "effectiveDate",
+      "standardCode",
+      "title"
+    ],
+    "schemaVersion": "fams.fact-request.v1",
+    "scope": "standard_document_identity_only",
+    "subject": "CN.CSRC.JRT0020-2024",
+    "tableContract": null
+  },
+  "document-promoted": {
+    "asOf": "2026-11-21T00:00:00Z",
+    "factType": "document",
+    "period": {
+      "end": "2024-11-20",
+      "start": "2024-11-20"
+    },
+    "requestedUse": "current_verified",
+    "requiredFields": [
+      "effectiveDate",
+      "standardCode",
+      "title"
+    ],
+    "schemaVersion": "fams.fact-request.v1",
+    "scope": "standard_document_identity_only",
+    "subject": "CN.CSRC.JRT0020-2024",
+    "tableContract": null
+  },
+  "membership": {
+    "asOf": "2026-11-21T00:00:00Z",
+    "factType": "membership",
+    "period": {
+      "end": "2026-03-16",
+      "start": "2026-03-16"
+    },
+    "requestedUse": "engineering_scoped",
+    "requiredFields": [
+      "code",
+      "code_name",
+      "tradeStatus"
+    ],
+    "schemaVersion": "fams.fact-request.v1",
+    "scope": "provider_observed_listing_scope",
+    "subject": "CN.BAOSTOCK.PROVIDER.OBSERVED.LISTING",
+    "tableContract": {
+      "basis": "provider_observed_listing_frame",
+      "calendar": "provider_frame_argument_echo",
+      "date": "2026-03-16",
+      "dateColumn": null,
+      "entity": null,
+      "entityColumn": "code",
+      "rowKeys": [
+        "code"
+      ],
+      "units": "count_of_listed_codes"
+    }
+  },
+  "note": "the two document requests are the Root authority requests; the membership request uses the captured provider frame at the provider observed scope; the daily request uses an explicitly synthetic fixture and is not market data",
+  "schema": "fams.fact-source-node.requests.v1"
+}

@@ -1,5 +1,6 @@
-import React, { Suspense, lazy, useState, useEffect, useCallback, useRef } from 'react'
-import { Alert, App as AntApp, Card, Table, Button, Upload, Modal, Form, Input, InputNumber, Select, Tabs, Popconfirm, Row, Col, Statistic, Segmented, Tag, Spin } from 'antd'
+import React, { Suspense, lazy, useState, useEffect, useCallback } from 'react'
+import { SbAccountWorkspace } from '../components/investment-workflow/SbAccountWorkspace'
+import { App as AntApp, Card, Table, Button, Upload, Modal, Form, Input, InputNumber, Select, Tabs, Popconfirm, Row, Col, Statistic, Segmented, Tag, Spin } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import {
   UploadOutlined,
@@ -26,7 +27,7 @@ import ReliabilityWarnings from '../components/common/ReliabilityWarnings'
 import TagSelector from '../components/common/TagSelector'
 import { ScreenshotCapturePanel } from '../components/capture/ScreenshotCapturePanel'
 import { PositionStrategyAssignmentPanel } from '../components/investment-workflow/PositionStrategyAssignmentPanel'
-import { InvestmentWorkflowBar } from '../components/investment-workflow/InvestmentWorkflowBar'
+import CompactStatusTicker from '../components/common/CompactStatusTicker'
 
 const StockDetailModal = lazy(() => import('../components/stock/StockDetailModal'))
 const FundDetailModal = lazy(() => import('../components/fund/FundDetailModal'))
@@ -182,6 +183,8 @@ interface PriceFreshness {
 }
 
 const Assets: React.FC = () => {
+  const [sbAccount,setSbAccount]=useState<string|null>(null)
+  const [legacyView,setLegacyView]=useState(false)
   const { message } = AntApp.useApp()
   const navigate = useNavigate()
   const [loading, setLoading] = useState(false)
@@ -240,7 +243,6 @@ const Assets: React.FC = () => {
   const [refreshProviderSummary, setRefreshProviderSummary] = useState<ProviderHealthItem[]>([])
   const [priceFreshness, setPriceFreshness] = useState<PriceFreshness | null>(null)
   const [captureAccountSource, setCaptureAccountSource] = useState<'tonghuashun' | 'alipay'>('tonghuashun')
-  const autoRefreshAttempted = useRef(false)
 
   // 清空数据库确认
   const [clearModalVisible, setClearModalVisible] = useState(false)
@@ -280,7 +282,7 @@ const Assets: React.FC = () => {
     })),
   ]
 
-  const fetchPositions = useCallback(async (allowAutoRefresh = true) => {
+  const fetchPositions = useCallback(async () => {
     setLoading(true)
     try {
       const response = await axios.get(`/api/v1/positions?userId=${USER_ID}&limit=100`)
@@ -295,34 +297,10 @@ const Assets: React.FC = () => {
         totalPnl: summary?.totalPnl || 0,
         totalPnlPercent: summary?.totalPnlPercent || 0,
       })
-      if (allowAutoRefresh && freshness?.shouldAutoRefresh && !autoRefreshAttempted.current) {
-        autoRefreshAttempted.current = true
-        const reason = freshness.missingSymbols.length > 0 ? 'missing_price_on_entry' : 'stale_on_entry'
-        const bucketMs = Math.max(1, freshness.thresholdHours) * 60 * 60 * 1000
-        const idempotencyKey = `asset-entry-refresh:${USER_ID}:${Math.floor(Date.now() / bucketMs)}`
-        void (async () => {
-          try {
-            message.loading({ content: '检测到估值已过期，正在后台更新价格', key: 'asset-price-refresh' })
-            const operationResponse = await axios.post('/api/v1/operations/refresh-prices', {
-              userId: USER_ID,
-              reason,
-              idempotencyKey,
-            })
-            const operationId = getOperationId(operationResponse.data)
-            if (!operationId) throw new Error('未获取到 operation_id')
-            const operation = await pollRefreshOperation(operationId)
-            if (operation && SUCCESS_OPERATION_STATUSES.has(operation.status)) {
-              message.success({ content: '资产价格已按新鲜度规则更新', key: 'asset-price-refresh' })
-            } else if (operation?.status === 'failed') {
-              message.warning({ content: '自动刷新失败，当前继续显示旧估值并标注截止时间', key: 'asset-price-refresh' })
-            }
-            await fetchPositions(false)
-          } catch (error) {
-            console.error('Automatic price refresh failed:', error)
-            message.warning({ content: '自动刷新未完成，当前估值仍按页面标注的时间为准', key: 'asset-price-refresh' })
-          }
-        })()
-      }
+      // The page never starts a price refresh by itself. Opening the page, navigating to
+      // it and switching the scope must not collect market data; only the explicit
+      // refresh action starts a refresh operation. A stale valuation stays visible with
+      // its own timestamp.
     } catch (error) {
       console.error('Failed to fetch positions:', error)
       message.error('获取资产列表失败')
@@ -341,9 +319,10 @@ const Assets: React.FC = () => {
   }, [])
 
   useEffect(() => {
+    if(!legacyView||sbAccount)return
     fetchPositions()
     fetchTransactions()
-  }, [fetchPositions, fetchTransactions])
+  }, [fetchPositions, fetchTransactions,legacyView,sbAccount])
 
   const pollRefreshOperation = async (operationId: string) => {
     for (let attempt = 0; attempt < 12; attempt += 1) {
@@ -1034,6 +1013,8 @@ const Assets: React.FC = () => {
 
   return (
     <div className="fams-page space-y-6">
+      <SbAccountWorkspace mode="facts" onAccountScopeChange={setSbAccount} onLegacyViewChange={setLegacyView}/>
+      {legacyView&&!sbAccount&&<>
       <h1 className="sr-only">资产管理</h1>
       <div className="flex flex-wrap justify-end gap-2" aria-label="资产文件操作">
           <Button icon={<DownloadOutlined />} onClick={handleDownloadTemplate}>
@@ -1047,25 +1028,21 @@ const Assets: React.FC = () => {
           </Button>
       </div>
 
-      <InvestmentWorkflowBar currentStep="basic_information_confirmation" userId={USER_ID} />
 
       {priceFreshness ? (
-        <Alert
-          showIcon
-          type={priceFreshness.status === 'fresh' ? 'success' : priceFreshness.status === 'refreshing' ? 'info' : 'warning'}
-          message={priceFreshness.status === 'fresh'
+        <CompactStatusTicker
+          tone={priceFreshness.status === 'fresh' ? 'success' : priceFreshness.status === 'refreshing' ? 'info' : 'warning'}
+          label={priceFreshness.status === 'fresh'
             ? '当前估值处于 12 小时新鲜度范围内'
             : priceFreshness.status === 'refreshing'
               ? '正在后台更新陈旧估值'
               : '当前显示的是最近一次可用估值'}
-          description={(
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
-              <span>估值截止：{priceFreshness.valuationAsOf ? new Date(priceFreshness.valuationAsOf).toLocaleString() : '缺少行情时间'}</span>
-              {priceFreshness.staleSymbols.length > 0 ? <span>陈旧标的：{priceFreshness.staleSymbols.join('、')}</span> : null}
-              {priceFreshness.missingSymbols.length > 0 ? <span>缺价标的：{priceFreshness.missingSymbols.join('、')}</span> : null}
-              <span>系统仅在缺价或超过 {priceFreshness.thresholdHours} 小时时自动刷新。</span>
-            </div>
-          )}
+          details={[
+            <>估值截止：{priceFreshness.valuationAsOf ? new Date(priceFreshness.valuationAsOf).toLocaleString() : '缺少行情时间'}</>,
+            priceFreshness.staleSymbols.length > 0 ? <>陈旧：{priceFreshness.staleSymbols.join('、')}</> : null,
+            priceFreshness.missingSymbols.length > 0 ? <>缺价：{priceFreshness.missingSymbols.join('、')}</> : null,
+            <>超过 {priceFreshness.thresholdHours} 小时自动刷新</>,
+          ].filter(Boolean)}
         />
       ) : null}
 
@@ -1090,7 +1067,7 @@ const Assets: React.FC = () => {
             lockAccountSource
             tradePositionEffectPolicy="included_in_latest_snapshot"
             onConfirmed={() => {
-              void fetchPositions(false)
+              void fetchPositions()
               void fetchTransactions()
             }}
           />
@@ -1510,6 +1487,7 @@ const Assets: React.FC = () => {
         <ReliabilityWarnings warnings={refreshFailures.map((item) => item.error || '').filter(Boolean)} className="mb-4 flex flex-wrap gap-2" />
         <RefreshFailureTable items={refreshFailures} />
       </Modal>
+      </>}
     </div>
   )
 }

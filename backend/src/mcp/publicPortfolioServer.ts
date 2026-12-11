@@ -1,15 +1,19 @@
 import { McpServer, ResourceTemplate } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { z } from 'zod'
-import { portfolioWorkflowFacade } from '../services/mcp/portfolioWorkflowFacade.js'
-import {
-  portfolioMcpAuthService,
-  type PortfolioMcpPrincipal,
-  type PortfolioMcpScope,
-} from '../services/mcp/portfolioMcpAuthService.js'
+import { mutationSchema, executionBoundary, parseStrictJson } from '../platform/account-context/contracts.js'
+import { Transform, type Readable, type Writable } from 'node:stream'
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
+import type { PlatformPrincipal, TwoStrategyApplicationService } from '../services/investment-workflow/twoStrategyApplicationService.js'
+import type { PortfolioMcpPrincipal, PortfolioMcpScope } from '../services/mcp/portfolioMcpAuthService.js'
 
 const SERVER_VERSION = '1.0.0'
-const publicExecutionBoundary = portfolioWorkflowFacade.getExecutionBoundary()
+const publicExecutionBoundary = { planDraftOnly: true, ...executionBoundary } as const
+type LegacyFacade = typeof import('../services/mcp/portfolioWorkflowFacade.js')['portfolioWorkflowFacade']
+const withLegacyFacade = async <T>(action: (facade: LegacyFacade) => T | Promise<T>): Promise<T> => {
+  const { portfolioWorkflowFacade } = await import('../services/mcp/portfolioWorkflowFacade.js')
+  return action(portfolioWorkflowFacade)
+}
 
 const confirmationSchema = z.object({
   confirmed: z.literal(true).describe('必须由人类明确设为 true'),
@@ -98,7 +102,7 @@ const requireScope = <T>(
   scope: PortfolioMcpScope,
   action: () => Promise<T> | T,
 ) => {
-  portfolioMcpAuthService.assertScope(principal, scope)
+  if (!principal.scopes.has(scope)) throw new Error(`MCP_SCOPE_REQUIRED:${scope}`)
   return action()
 }
 
@@ -139,7 +143,8 @@ const registerTool = <T extends z.ZodRawShape>(
   }) as any)
 }
 
-export function createPublicPortfolioMcpServer(principal: PortfolioMcpPrincipal) {
+export function createPublicPortfolioMcpServer(principal: PortfolioMcpPrincipal, platform?: { principal: PlatformPrincipal; application: TwoStrategyApplicationService }) {
+  if (platform) return createTwoStrategyMcpServer(platform.principal, platform.application)
   const server = new McpServer({
     name: 'fams-portfolio-management',
     version: SERVER_VERSION,
@@ -155,7 +160,7 @@ export function createPublicPortfolioMcpServer(principal: PortfolioMcpPrincipal)
     scope: 'portfolio:read',
     readOnly: true,
     idempotent: true,
-  }, ({ accountScope }) => portfolioWorkflowFacade.getCurrentState(principal.userId, accountScope))
+  }, ({ accountScope }) => withLegacyFacade(facade => facade.getCurrentState(principal.userId, accountScope)))
 
   registerTool(server, principal, 'portfolio_review_preflight', {
     title: '检查仓位复盘条件',
@@ -166,7 +171,7 @@ export function createPublicPortfolioMcpServer(principal: PortfolioMcpPrincipal)
     scope: 'portfolio:read',
     readOnly: true,
     idempotent: true,
-  }, ({ portfolioChangedSinceLastCapture }) => portfolioWorkflowFacade.preflightReview(principal.userId, portfolioChangedSinceLastCapture))
+  }, ({ portfolioChangedSinceLastCapture }) => withLegacyFacade(facade => facade.preflightReview(principal.userId, portfolioChangedSinceLastCapture)))
 
   registerTool(server, principal, 'portfolio_review_start', {
     title: '启动仓位复盘',
@@ -179,7 +184,7 @@ export function createPublicPortfolioMcpServer(principal: PortfolioMcpPrincipal)
     scope: 'review:run',
     readOnly: false,
     idempotent: true,
-  }, (input) => portfolioWorkflowFacade.startReview({ userId: principal.userId, ...input }))
+  }, (input) => withLegacyFacade(facade => facade.startReview({ userId: principal.userId, ...input })))
 
   registerTool(server, principal, 'portfolio_review_get', {
     title: '查询仓位复盘',
@@ -190,7 +195,7 @@ export function createPublicPortfolioMcpServer(principal: PortfolioMcpPrincipal)
     scope: 'portfolio:read',
     readOnly: true,
     idempotent: true,
-  }, ({ operationId }) => portfolioWorkflowFacade.getReview(principal.userId, operationId))
+  }, ({ operationId }) => withLegacyFacade(facade => facade.getReview(principal.userId, operationId)))
 
   registerTool(server, principal, 'portfolio_plan_save_decision', {
     title: '保存人工计划决定',
@@ -206,11 +211,11 @@ export function createPublicPortfolioMcpServer(principal: PortfolioMcpPrincipal)
     scope: 'plan:write',
     readOnly: false,
     idempotent: true,
-  }, ({ confirmation, ...input }) => portfolioWorkflowFacade.savePlanDecision({
+  }, ({ confirmation, ...input }) => withLegacyFacade(facade => facade.savePlanDecision({
     userId: principal.userId,
     ...input,
     notes: input.notes ? `${input.notes}（确认人：${confirmation.confirmedBy}）` : `确认人：${confirmation.confirmedBy}`,
-  }))
+  })))
 
   registerTool(server, principal, 'portfolio_screenshot_upload', {
     title: '上传支付宝持仓截图',
@@ -223,7 +228,7 @@ export function createPublicPortfolioMcpServer(principal: PortfolioMcpPrincipal)
     scope: 'capture:write',
     readOnly: false,
     idempotent: true,
-  }, (input) => portfolioWorkflowFacade.uploadScreenshot({ userId: principal.userId, ...input }))
+  }, (input) => withLegacyFacade(facade => facade.uploadScreenshot({ userId: principal.userId, ...input })))
 
   registerTool(server, principal, 'portfolio_screenshot_save_extraction', {
     title: '保存持仓截图识别结果',
@@ -236,7 +241,7 @@ export function createPublicPortfolioMcpServer(principal: PortfolioMcpPrincipal)
     scope: 'capture:write',
     readOnly: false,
     idempotent: true,
-  }, (input) => portfolioWorkflowFacade.saveScreenshotExtraction({ userId: principal.userId, ...input }))
+  }, (input) => withLegacyFacade(facade => facade.saveScreenshotExtraction({ userId: principal.userId, ...input })))
 
   registerTool(server, principal, 'portfolio_screenshot_confirm', {
     title: '确认导入持仓截图',
@@ -250,12 +255,12 @@ export function createPublicPortfolioMcpServer(principal: PortfolioMcpPrincipal)
     readOnly: false,
     destructive: true,
     idempotent: true,
-  }, ({ captureId, rowIds, confirmation }) => portfolioWorkflowFacade.confirmScreenshot({
+  }, ({ captureId, rowIds, confirmation }) => withLegacyFacade(facade => facade.confirmScreenshot({
     userId: principal.userId,
     captureId,
     rowIds,
     confirmedBy: confirmation.confirmedBy,
-  }))
+  })))
 
   registerTool(server, principal, 'portfolio_snapshot_authorize_reuse', {
     title: '授权复用持仓截图',
@@ -264,7 +269,7 @@ export function createPublicPortfolioMcpServer(principal: PortfolioMcpPrincipal)
     scope: 'capture:write',
     readOnly: false,
     idempotent: true,
-  }, ({ captureId }) => portfolioWorkflowFacade.authorizeSnapshotReuse(principal.userId, captureId))
+  }, ({ captureId }) => withLegacyFacade(facade => facade.authorizeSnapshotReuse(principal.userId, captureId)))
 
   registerTool(server, principal, 'portfolio_snapshot_revoke_reuse', {
     title: '撤销持仓截图复用',
@@ -273,7 +278,7 @@ export function createPublicPortfolioMcpServer(principal: PortfolioMcpPrincipal)
     scope: 'capture:write',
     readOnly: false,
     idempotent: true,
-  }, ({ reason }) => portfolioWorkflowFacade.revokeSnapshotReuse(principal.userId, reason))
+  }, ({ reason }) => withLegacyFacade(facade => facade.revokeSnapshotReuse(principal.userId, reason)))
 
   const jsonResource = (uri: string, value: unknown) => ({
     contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(value, null, 2) }],
@@ -283,14 +288,14 @@ export function createPublicPortfolioMcpServer(principal: PortfolioMcpPrincipal)
     title: '当前仓位',
     description: '当前用户的完整持仓、比例及目标偏差',
     mimeType: 'application/json',
-  }, async () => jsonResource('fams://portfolio/current', await requireScope(principal, 'portfolio:read', () => portfolioWorkflowFacade.getCurrentState(principal.userId))))
+  }, async () => jsonResource('fams://portfolio/current', await requireScope(principal, 'portfolio:read', () => withLegacyFacade(facade => facade.getCurrentState(principal.userId)))))
 
   server.registerResource('current-allocation-contract', 'fams://portfolio/contracts/current', {
     title: '当前仓位策略合同',
     description: '已激活的目标比例、调仓门槛及执行边界',
     mimeType: 'application/json',
   }, async () => {
-    const state = await requireScope(principal, 'portfolio:read', () => portfolioWorkflowFacade.getCurrentState(principal.userId, 'alipay'))
+    const state = await requireScope(principal, 'portfolio:read', () => withLegacyFacade(facade => facade.getCurrentState(principal.userId, 'alipay')))
     return jsonResource('fams://portfolio/contracts/current', { allocationPlan: state.allocationPlan, executionBoundary: publicExecutionBoundary })
   })
 
@@ -298,14 +303,14 @@ export function createPublicPortfolioMcpServer(principal: PortfolioMcpPrincipal)
     title: '最新仓位复盘',
     description: '当前用户最近一次仓位复盘结果',
     mimeType: 'application/json',
-  }, async () => jsonResource('fams://portfolio/reviews/latest', await requireScope(principal, 'portfolio:read', () => portfolioWorkflowFacade.getLatestReview(principal.userId))))
+  }, async () => jsonResource('fams://portfolio/reviews/latest', await requireScope(principal, 'portfolio:read', () => withLegacyFacade(facade => facade.getLatestReview(principal.userId)))))
 
   server.registerResource('data-health', 'fams://data-health/current', {
     title: '仓位数据健康度',
     description: '当前价格、分类和截图数据是否足以支撑复盘',
     mimeType: 'application/json',
   }, async () => {
-    const state = await requireScope(principal, 'portfolio:read', () => portfolioWorkflowFacade.getCurrentState(principal.userId))
+    const state = await requireScope(principal, 'portfolio:read', () => withLegacyFacade(facade => facade.getCurrentState(principal.userId)))
     return jsonResource('fams://data-health/current', { generatedAt: state.generatedAt, dataHealth: state.dataHealth, latestCapture: state.latestConfirmedPortfolioCapture })
   })
 
@@ -313,7 +318,7 @@ export function createPublicPortfolioMcpServer(principal: PortfolioMcpPrincipal)
     title: '指定仓位复盘',
     description: '按仓位复盘根任务 ID 读取进度和结果',
     mimeType: 'application/json',
-  }, async (uri, variables) => jsonResource(uri.href, await requireScope(principal, 'portfolio:read', () => portfolioWorkflowFacade.getReview(principal.userId, String(variables.operationId)))))
+  }, async (uri, variables) => jsonResource(uri.href, await requireScope(principal, 'portfolio:read', () => withLegacyFacade(facade => facade.getReview(principal.userId, String(variables.operationId))))))
 
   server.registerPrompt('daily_portfolio_review', {
     title: '每日仓位复盘',
@@ -340,6 +345,71 @@ export function createPublicPortfolioMcpServer(principal: PortfolioMcpPrincipal)
     }],
   }))
 
+  return server
+}
+
+export const platformMcpActionTools = {
+  platform_preview_facts: 'previewFacts', portfolio_screenshot_confirm: 'confirmFacts',
+  platform_preview_assignment: 'previewAssignment', platform_confirm_assignment: 'confirmAssignment',
+  platform_preview_policy: 'previewPolicy', platform_activate_policy: 'activatePolicy',
+  portfolio_review_start: 'startRun', portfolio_review_cancel: 'cancelRun',
+  portfolio_plan_save_decision: 'decidePlan', platform_preview_execution: 'previewExecution',
+  portfolio_execution_confirm: 'confirmExecution',
+} as const
+
+export function createPlatformStdioTransport(input: Readable, output: Writable) {
+  let pending = Buffer.alloc(0)
+  const checked = new Transform({ transform(chunk, _encoding, callback) {
+    pending = Buffer.concat([pending, chunk])
+    if (pending.length > 1048576) return callback(new Error('JSON_BODY_LIMIT'))
+    for (let end = pending.indexOf(10); end >= 0; end = pending.indexOf(10)) {
+      const line = pending.subarray(0, end); pending = pending.subarray(end + 1)
+      if (!line.toString().trim()) continue
+      try {
+        parseStrictJson(new TextDecoder('utf-8', { fatal: true }).decode(line))
+        this.push(Buffer.concat([line, Buffer.from('\n')]))
+      } catch {
+        output.write(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'INVALID_OR_DUPLICATE_JSON' } }) + '\n')
+      }
+    }
+    callback()
+  } })
+  input.pipe(checked)
+  return new StdioServerTransport(checked, output)
+}
+
+export function createTwoStrategyMcpServer(principal: PlatformPrincipal, application: TwoStrategyApplicationService) {
+  const server = new McpServer({ name: 'fams-two-strategy-candidate', version: '1.0.0' })
+  const outcome = async (work: () => Promise<unknown>): Promise<CallToolResult> => {
+    try {
+      const value = await work() as Record<string, unknown>
+      return { content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value }
+    } catch (error) {
+      const code = error instanceof Error && /^[A-Z][A-Z0-9_]+$/.test(error.message) ? error.message : 'PLATFORM_REQUEST_INVALID'
+      return { isError: true, content: [{ type: 'text', text: code }], structuredContent: { code, executionBoundary: publicExecutionBoundary } }
+    }
+  }
+  for (const name of ['portfolio_get_current_state', 'portfolio_review_preflight'] as const) {
+    server.registerTool(name, { inputSchema: { accountId: z.string() }, annotations: { readOnlyHint: true } },
+      ({ accountId }) => outcome(() => name === 'portfolio_get_current_state' ? application.getContext(principal, accountId) : application.getReadiness(principal, accountId)))
+  }
+  server.registerTool('portfolio_review_get', { inputSchema: { accountId: z.string(), runId: z.string() }, annotations: { readOnlyHint: true } },
+    ({ accountId, runId }) => outcome(() => application.getRun(principal, accountId, runId)))
+  server.registerTool('platform_history', { inputSchema: { accountId: z.string(), limit: z.number().int().min(1).max(100).optional(), cursor: z.string().optional() }, annotations: { readOnlyHint: true } },
+    ({ accountId, limit, cursor }) => outcome(() => application.getHistory(principal, accountId, limit, cursor)))
+  for (const [name, action] of Object.entries(platformMcpActionTools)) {
+    server.registerTool(name, { inputSchema: { request: mutationSchema }, annotations: { readOnlyHint: false, destructiveHint: false } },
+      ({ request }) => outcome(async () => {
+        if (request.action !== action) throw Error('TOOL_ACTION_MISMATCH')
+        return application.mutate(principal, request)
+      }))
+  }
+  server.registerResource('platform-account', new ResourceTemplate('fams-account://{accountId}/context', { list: undefined }),
+    { mimeType: 'application/json' },
+    async (uri, variables) => {
+      const value = await application.getContext(principal, String(variables.accountId))
+      return { contents: [{ uri: uri.href, mimeType: 'application/json', text: JSON.stringify(value) }] }
+    })
   return server
 }
 

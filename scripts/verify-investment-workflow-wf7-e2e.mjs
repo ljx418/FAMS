@@ -132,7 +132,7 @@ try {
 
     await page.goto(`${baseUrl}/assets`, { waitUntil: 'domcontentloaded', timeout: 120_000 })
     await page.getByTestId('asset-screenshot-primary-entry').waitFor({ timeout: 120_000 })
-    await page.getByTestId('investment-workflow-bar').waitFor({ timeout: 30_000 })
+    await page.getByTestId('global-workflow-map').waitFor({ timeout: 30_000 })
     const firstRealAssetName = protectedBefore.positions.find((item) => item.assetName)?.assetName
     if (!firstRealAssetName) throw new Error('real account asset name missing from position snapshot')
     await page.getByText(firstRealAssetName, { exact: true }).first().waitFor({ timeout: 120_000 })

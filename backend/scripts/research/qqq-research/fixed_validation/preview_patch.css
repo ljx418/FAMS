@@ -1,0 +1,4 @@
+/* Keep long strategy names and SVG/tooltip bounds inside the local preview viewport. */
+section { overflow-wrap: anywhere; }
+.plot { overflow: hidden; }
+.row label { min-width: 0; max-width: 100%; }
