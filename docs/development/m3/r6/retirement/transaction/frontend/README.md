@@ -1,5 +1,13 @@
 # R6a · 前端预览入口及资产
 
+## 第 36 批：隔离安装树联验
+
+准备与下文相同。W 内沿用上级资源与独占锁，执行 `bash transaction34.sh node --import tsx tests/retire19/frontend/joint.mjs 1 drain`。每次后端就绪后短启独立 Vite，直接指向安装树 dist，端口 3000 前后验空。经代理读取合成 buy、vol 历史，C 另查两个只读合同及 403/404。排空和重复请求仍直连后端。未验证浏览器交互、前端持续接管、同卷联合三轮或生产。
+
+2026-12-17：首次 f1d3179081f44317be3f3de24f00cd03 模块顶层 version 未定义；移入 boot 后 b4671c4f92854b7b9733695acc5ce6d8 成功。C/R/C 分别 101/97/101 项，入口摘要同下。1919 项全部应用，切至 R 29.759 秒、恢复 C 44.138 秒；两次同键同回执、异参 409。峰值 851.7 MiB，交换 0。前端目录 `node --test *.test.mjs` 7/7。
+
+## 第 35 批：独立静态预览
+
 使用同一隔离 W、已准备的 transaction34.sh 和冻结的 rows.json / plans.json。先在仓库根执行 node docs/development/m3/r6/retirement/transaction/frontend/prepare.mjs "$W"（独占创建，须持 W 的 .serial）。再在 W 按上级 README 的资源限制串行执行 bash transaction34.sh node tests/retire19/frontend/preview.mjs C 和末参 R。仅隔离网络 lo、临时内存盘 128 MiB，WSL 新增输入与探针小于 1 MiB，临时 dist 每次低于 12 MiB，不分配 Windows 卷或数据库，总控负责退役。
 
 本地 frontend/src/qqq-six-chart/main.tsx 未跟踪；Vite 真实启动时 feedback_revision → deployment_v2 → acceptedAppAdapter 要求固定源摘要。准备时读取工程分支已提交 d8e122a2 的原文件，核对原摘要后仅在临时副本补 React 默认导入和 accounts.map 参数声明，核对适配器固定 SHA256，不改主树或策略。独立发布仍需将同一来源和变换纳入发布清单，不能假设现役文件必然存在。浅克隆缺该对象时拒绝。其余输入见 inputs.sha256。

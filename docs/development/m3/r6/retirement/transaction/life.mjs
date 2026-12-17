@@ -52,6 +52,14 @@ export async function lifecycle(overlap=false,prior=null) {
       active = await start(tree, port, check)
       await routes(active) // dual-route readback: history on both trees, workflow contracts on C
       check()
+      if(process.env.R6_JOINT==='1'){
+        const {preview}=await import('./frontend/runtime.mjs')
+        const free=async()=>{const slot=await reserve(3000);await slot.release()}
+        await free()
+        await preview(version,active.base,api=>routes({tree,api}))
+        await free()
+        check()
+      }
       if(receipt){
         await duplicate(active,receipt)
         const conflict=await changedPayload(active,receipt)
