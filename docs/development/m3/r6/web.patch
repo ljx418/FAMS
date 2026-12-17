@@ -1,0 +1,194 @@
+diff --git a/C/frontend/src/components/review/currentReview.ts b/C/frontend/src/components/review/currentReview.ts
+new file mode 100644
+index 0000000..5ff9112
+--- /dev/null
++++ b/C/frontend/src/components/review/currentReview.ts
+@@ -0,0 +1,57 @@
++import { z } from 'zod'
++
++const digest = z.string().regex(/^[a-f0-9]{64}$/)
++const id = z.string().trim().min(1)
++const instant = z.string().datetime({ offset: true })
++const evidence = z.object({
++  status: z.enum(['ready_for_review', 'no_action']),
++  type: z.enum(['saved_current_advice', 'existing_alipay_transition_v1']),
++  planId: id, planVersion: z.number().int().positive(), planHash: digest,
++  decisionHash: digest, adviceDigest: digest, captureId: id, exposureSnapshotId: id, exposureInputHash: digest,
++  asOf: instant, valuationAsOf: instant, materializedAt: instant, validUntil: instant,
++  manualReviewEligible: z.literal(true), executionEligible: z.literal(false),
++  accountId: z.literal('alipay').optional(), channel: z.literal('alipay').optional(),
++})
++const gate = z.object({
++  required: z.literal(true), passed: z.literal(true), source: z.literal('llm'), status: z.literal('available'),
++})
++type Review = {
++  id: string
++  status: string
++  operationId?: string | null
++  operation?: Record<string, unknown> | null
++  advice?: { schemaVersion?: string } | null
++  report: { reviewId?: string; status?: string; llmGate?: unknown; oneClickWorkflow?: Record<string, any> | null }
++}
++
++function inputOf(operation?: Review['operation']) {
++  try {
++    return typeof operation?.inputJson === 'string' ? JSON.parse(operation.inputJson) : null
++  } catch { return null }
++}
++
++// Only an unmarked legacy review may use the old editable amount workflow.
++export function currentReview(review: Review, now: number) {
++  const flow = review.report.oneClickWorkflow
++  const input = inputOf(review.operation)
++  if (!(flow && Object.prototype.hasOwnProperty.call(flow, 'currentAdvice')) &&
++      review.advice?.schemaVersion !== 'fams.alipay-current-advice-review.v1' &&
++      input?.currentAdviceIdentity === undefined && input?.oneClickContext?.currentAdvice === undefined) return null
++  const pending = { verified: false as const }
++  const parsed = evidence.safeParse(flow?.currentAdvice)
++  if (!parsed.success || !gate.safeParse(review.report.llmGate).success ||
++      review.status !== 'completed' || review.report.status !== 'completed' || review.operation?.status !== 'completed' ||
++      !review.operationId || review.operation.id !== review.operationId ||
++      (review.report.reviewId !== undefined && review.report.reviewId !== review.id) ||
++      flow?.readyForHumanReview !== true) return pending
++  const advice = parsed.data
++  const plan = flow.allocation?.plan
++  const original = input?.oneClickContext?.currentAdvice
++  if (!original || plan?.planHash !== advice.planHash || plan.portfolioExposureSnapshotId !== advice.exposureSnapshotId ||
++      flow.sourceSnapshot?.captureId !== advice.captureId ||
++      !['planHash', 'planVersion', 'decisionHash', 'exposureInputHash', 'captureId', 'validUntil'].every(key =>
++        original[key] === flow.currentAdvice[key]) ||
++      Date.parse(advice.materializedAt) > now || Date.parse(advice.asOf) > now || Date.parse(advice.valuationAsOf) > now ||
++      Date.parse(advice.validUntil) <= now) return pending
++  return { verified: true as const, advice }
++}
+diff --git a/R5/frontend/src/pages/DailyReviews.tsx b/C/frontend/src/pages/DailyReviews.tsx
+index 1bf2d66..3a43ba3 100755
+--- a/R5/frontend/src/pages/DailyReviews.tsx
++++ b/C/frontend/src/pages/DailyReviews.tsx
+@@ -34,6 +34,7 @@ import { ScreenshotCapturePanel } from '../components/capture/ScreenshotCaptureP
+ import { DailyReviewWorkflowDag, type ReviewWorkflowEdge, type ReviewWorkflowNode } from '../components/review/DailyReviewWorkflowDag'
+ import { DailyReviewAuditDrawer } from '../components/review/DailyReviewAuditDrawer'
+ import { SealedReviews } from '../components/review/SealedReviews'
++import { currentReview } from '../components/review/currentReview'
+ import { DailyReviewDecisionPanel } from '../components/review/DailyReviewDecisionPanel'
+ import { BrokerReconciliationPanel } from '../components/review/BrokerReconciliationPanel'
+ import { OpenInExternalBrainButton } from '../components/external-brain/OpenInExternalBrainButton'
+@@ -122,6 +123,8 @@ type OneClickPreflight = {
+ 
+ type ReviewDetail = ReviewListItem & {
+   report: {
++    status?: string
++    llmGate?: unknown
+     schemaVersion?: string
+     reviewId?: string
+     generatedAt?: string
+@@ -153,6 +156,7 @@ type ReviewDetail = ReviewListItem & {
+   }
+   operation?: Record<string, any> | null
+   advice?: {
++    schemaVersion?: string
+     id?: string
+     status?: string
+     actions?: Array<{
+@@ -237,8 +241,19 @@ export default function DailyReviews() {
+   const { reviewId } = useParams<{ reviewId?: string }>()
+   const navigate = useNavigate()
+   const [history, setHistory] = useState<ReviewHistory>({ schemaVersion: '', items: [], hasMore: false })
+-  const [detail, setDetail] = useState<ReviewDetail>()
+-  const [workflow, setWorkflow] = useState<Workflow>()
++  const [loadedDetail, setDetail] = useState<ReviewDetail>()
++  const [loadedWorkflow, setWorkflow] = useState<Workflow>()
++  const detail = !reviewId || loadedDetail?.id === reviewId ? loadedDetail : undefined
++  const workflow = loadedWorkflow?.reviewId === detail?.id ? loadedWorkflow : undefined
++  const [, refreshValidity] = useState(0)
++  const current = detail && currentReview(detail, Date.now())
++  const expiry = current?.verified ? current.advice.validUntil : null
++  useEffect(() => {
++    if (!expiry) return
++    const remaining = Date.parse(expiry) - Date.now()
++    const timer = window.setTimeout(() => refreshValidity(n => n + 1), Math.min(remaining + 1, 2147483647))
++    return () => window.clearTimeout(timer)
++  })
+   const [selectedNodeId, setSelectedNodeId] = useState('trigger')
+   const [selectedAssetId, setSelectedAssetId] = useState<string>()
+   const [session, setSession] = useState<ReviewSession>('manual')
+@@ -326,6 +341,9 @@ export default function DailyReviews() {
+       apiJson<ReviewDetail>(`/api/v1/daily-reviews/${encodeURIComponent(id)}?userId=${USER_ID}`),
+       apiJson<Workflow>(`/api/v1/daily-reviews/${encodeURIComponent(id)}/workflow?userId=${USER_ID}`),
+     ])
++    if (nextDetail.id !== id || nextWorkflow.reviewId !== id ||
++        (nextDetail.report?.reviewId !== undefined && nextDetail.report.reviewId !== id))
++      throw new Error('复盘和工作流身份不一致')
+     setDetail(nextDetail)
+     setWorkflow(nextWorkflow)
+     setSelectedNodeId((current) => nextWorkflow.nodes.some((node) => node.id === current) ? current : 'trigger')
+@@ -772,7 +790,7 @@ export default function DailyReviews() {
+         <ScreenshotCapturePanel userId={USER_ID} defaultAccountSource="tonghuashun" lockAccountSource tradePositionEffectPolicy="included_in_latest_snapshot" onConfirmed={() => void reconcileBroker()} />
+       </Card>
+ 
+-      <BrokerReconciliationPanel reconciliation={detail?.report?.reconciliation || brokerReconciliationPreview} />
++      <BrokerReconciliationPanel reconciliation={current ? brokerReconciliationPreview : detail?.report?.reconciliation || brokerReconciliationPreview} />
+ 
+       <Card className="fams-card" styles={{ body: { padding: 20 } }} data-testid="alipay-screenshot-entry">
+         <SectionHeading eyebrow="SOURCE SNAPSHOT" title="持仓或交易有变化时，在这里更新截图" description="持仓不变时可复用最近一次已确认快照；发生买卖、分红再投或转账后，请上传新截图并逐行确认。原图私有保存，缺失行不会自动清仓。" />
+@@ -797,6 +815,19 @@ export default function DailyReviews() {
+         </Card>
+       ) : !detail || !workflow ? (
+         <Card><Empty description="还没有每日持仓复盘"><Button type="primary" disabled={!preflight?.canRun} onClick={confirmRun}>生成第一轮一键复盘</Button></Empty></Card>
++      ) : current ? (
++        <section className="fams-card p-5" data-testid="alipay-current-advice-result">
++          <h2>支付宝当期建议复盘</h2>
++          {current.verified ? (
++            <Alert showIcon type="info" message="已核当期建议，仅供人工复核"
++              description={<>计划版本 {current.advice.planVersion} · {current.advice.status === 'no_action' ? '当期无调整建议' : '待人工复核'}
++                <br />经济时点 {formatDateTime(current.advice.asOf)} · 估值时点 {formatDateTime(current.advice.valuationAsOf)}
++                <br />有效至 {formatDateTime(current.advice.validUntil)} · 严格 LLM 汇总已通过</>}
++              action={<Button onClick={() => navigate('/strategy-run/portfolio')}>到策略工作台复核活动计划</Button>} />
++          ) : <Alert showIcon type="warning" message="复盘状态待核"
++            description={`记录状态：${detail.status}。证据、有效期或汇总门禁尚未通过核验。`} />}
++          <p className="mt-3">执行边界已锁定</p>
++        </section>
+       ) : (
+         <>
+           <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-6" aria-label="复盘摘要">
+diff --git a/R5/frontend/src/pages/ResearchHistoryWorkspace.tsx b/C/frontend/src/pages/ResearchHistoryWorkspace.tsx
+index 57ffbf1..262d84d 100755
+--- a/R5/frontend/src/pages/ResearchHistoryWorkspace.tsx
++++ b/C/frontend/src/pages/ResearchHistoryWorkspace.tsx
+@@ -13,7 +13,7 @@ import ReactECharts from 'echarts-for-react'
+ import type { EChartsOption } from 'echarts'
+ import dayjs, { type Dayjs } from 'dayjs'
+ import { colors, fonts } from '../styles/chartTheme'
+-import { readStrategyParam, strategyLabel, workspaceStrategyReference } from '../navigation/strategyContext'
++import { readStrategyParam, strategyAccountWorkbench, strategyLabel, workspaceStrategyReference } from '../navigation/strategyContext'
+ import {
+   readOnlyIdentity,
+   readOnlySessionExpired,
+@@ -124,7 +124,8 @@ function useResearchRead<T>(
+     }).catch((error: unknown) => {
+       if (controller.signal.aborted) return
+       const current = currentReaderIdentity()
+-      const denied = error instanceof ResearchHistoryApiFailure && [401, 403, 404].includes(error.status)
++      const denied = error instanceof ResearchHistoryApiFailure &&
++        (error.code === 'SCOPE_MISMATCH' || [401, 403, 404].includes(error.status))
+       if (denied && current) researchHistoryCache.invalidate(cacheKey(current))
+       const retained = !denied && prior?.sessionKey === current ? prior : null
+       setState({
+@@ -438,6 +439,7 @@ const StrategyHistory: React.FC<HistoryProps> = ({ initialStrategy }) => {
+     const payload = result.payload
+     const version = payload.versions.find((entry) => entry.versionId === payload.selectedVersionId)
+     requireExpectedResult(payload.strategyKey === strategyKey && version?.strategyKey === strategyKey
++      && payload.accountWorkbench === strategyAccountWorkbench(strategyKey)
+       && payload.executionEligible === false && version.executionEligible === false
+       && (!versionParam || payload.selectedVersionId === versionParam)
+       && (!scenarioParam || payload.selectedScenarioId === scenarioParam)
+@@ -539,7 +541,8 @@ const StrategyHistory: React.FC<HistoryProps> = ({ initialStrategy }) => {
+     })
+   }
+ 
+-  const catalogEntries = catalog?.strategies ?? []
++  const catalogEntries = (catalog?.strategies ?? []).filter(entry =>
++    entry.accountWorkbench === strategyAccountWorkbench(entry.strategyKey))
+   const busy = detailRead.loading
+   const primaryRead = detailKey ? detailRead : catalogRead
+ 
