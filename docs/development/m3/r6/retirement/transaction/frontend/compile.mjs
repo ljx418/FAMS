@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import {createHash} from 'node:crypto'
-import {healthFix} from './health-fix.mjs'
+import {leaseFix} from './lease-fix.mjs'
 
 const cwd=process.cwd()
 assert.equal(cwd,'/work/C/backend')
@@ -19,7 +19,7 @@ const sources=new Set()
 host.readFile=file=>{
   const raw=read(file)
   if(!raw||!file.startsWith(cwd+'/src/'))return raw
-  const updated=healthFix('src',path.relative(cwd+'/src',file),Buffer.from(raw)).toString()
+  const updated=leaseFix('src',path.relative(cwd+'/src',file),Buffer.from(raw)).toString()
   if(updated!==raw)sources.add(file)
   return updated
 }
@@ -58,7 +58,7 @@ const result=program.emit(undefined,(output,code)=>{
   assert.equal(sha(previous),pin.sha256,name)
   if(sha(code)===pin.sha256)return
   if(name.endsWith('.js')){
-    const probe=healthFix('C',name,previous)
+    const probe=leaseFix('C',name,previous)
     assert.notEqual(probe,previous,name)
     assert.equal(sha(normalize(code)),sha(normalize(probe.toString())),name)
   }

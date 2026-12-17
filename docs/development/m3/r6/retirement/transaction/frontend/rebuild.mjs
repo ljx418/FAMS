@@ -6,10 +6,10 @@ import {fileURLToPath} from 'node:url'
 import {compare} from './compare.mjs'
 import {steps} from './steps.mjs'
 import {checkDelta} from './check-delta.mjs'
-import {healthFix} from './health-fix.mjs'
+import {leaseFix} from './lease-fix.mjs'
 
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex')
-function routes(trees,rows){
+export function routes(trees,rows){
   const current=new Map(trees.N)
   const plans=[]
   for(const [from,to] of [['N','C'],['C','R'],['R','C']]){
@@ -34,7 +34,8 @@ function routes(trees,rows){
   return plans
 }
 
-export function rebuild(){
+// 正式重编 + C/R 安装校验 + 三段重算；不含最终摘要固定断言，供 report-only 探针取数。
+export function build(){
   assert.equal(process.cwd(),'/work/C/backend')
   assert.equal(process.env.FAMS_RESEARCH_SANDBOX,'platform-candidate-v1')
   const raw=readFileSync(new URL('../rows.json',import.meta.url))
@@ -59,7 +60,7 @@ export function rebuild(){
   for(const [name,encoded] of Object.entries(changes)){
     const path='backend/dist/'+name
     set('C',path,Buffer.from(encoded,'base64'))
-    if(name.endsWith('.js'))set('R',path,healthFix('R',name,readFileSync('/work/inputs/R/'+name)))
+    if(name.endsWith('.js'))set('R',path,leaseFix('R',name,readFileSync('/work/inputs/R/'+name)))
   }
   const rows=compare(trees),delta=checkDelta(original,rows)
   for(const version of ['C','R']){
@@ -72,12 +73,18 @@ export function rebuild(){
   }
   const plans=routes(trees,rows)
   const pins={rows:digest(rows),legs:plans.map(digest),counts:plans.map(p=>p.changes.length)}
+  return {rows,plans,files,pins,delta}
+}
+
+export function rebuild(){
+  const {rows,plans,files,pins,delta}=build()
+  // 租约修复正式接入后的三段摘要（由 pins-probe.mjs 取得，N 不变、R 仅兼容回退）
   assert.deepEqual(pins,{
-    "rows": "2da2c8d0da53f64993adeabd74a3f884829da9c8a8d9d1faff16a62a8b784429",
+    "rows": "8da8a3eb83fa30bbfedace1efc191a5a95134ef26191eb1806c424ce14f559d9",
     "legs": [
-      "75c6b30fce6f4d7717acc85637b85a6a0a29564720b234fb46e896fccbc329e8",
-      "4ce6780f06e5825e82780b2a9f96a5d65d51d9ec71acc5f70f80e243ab6c960d",
-      "ed279780c57196b1b28331e4a736578640e032be683434b207eb590dbcd63f3f"
+      "39702bc6992f25fd7fd7473402380374f9d2d3f1d1f04013a9ea820cdee7310f",
+      "d68a2bc575e1d8f922242f96c914166b529d3043c757f25aabaa995db705bee6",
+      "c213b3f653c385ce7e35c1270c5a1b8ab2f9a1295ffbf75121f329303eb6f37d"
     ],
     "counts": [
       1963,
