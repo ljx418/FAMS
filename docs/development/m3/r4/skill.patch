@@ -1,0 +1,46 @@
+diff --git a/R3/skills/fams-daily-portfolio-review/SKILL.md b/C/skills/fams-daily-portfolio-review/SKILL.md
+index e80758d..e489713 100755
+--- a/R3/skills/fams-daily-portfolio-review/SKILL.md
++++ b/C/skills/fams-daily-portfolio-review/SKILL.md
+@@ -1,18 +1,37 @@
+ ---
+ name: fams-daily-portfolio-review
+-description: Run or explain a FAMS open, pre-close, or manual portfolio review with current prices, 30 completed closes, MA5/MA10/MA30 charts, evidence changes, attention targets, and manual grid drafts.
++description: Read sealed FAMS position or volatility reviews, compare two historical review IDs, or explain an explicitly requested daily portfolio review and its manual drafts.
+ ---
+ 
+ # FAMS Daily Portfolio Review
+ 
+-Use the FAMS MCP tools as the source of record. Do not reproduce pricing, moving-average, evidence-change, or grid calculations outside FAMS when the tools are available.
++Use the FAMS workflow result as the source of record. Never reproduce pricing, moving-average, evidence-change, allocation or grid calculations outside FAMS.
++
++## 封存复盘与差异（只读，优先判断）
++
++询问历史、对比或核对已有结果时，不进入下方新运行流程。先确定流程和封存 ID；比较时明确左、右顺序，缺 ID 时请用户选择，不以最新一轮代替。不得预检、启动、重跑、确认、重锚、补录或调用交易工具。
++
++优先使用已授权的只读 MCP 工具：仓位 `workflow_position_get({reviewId})`、波动 `workflow_volatility_get({reviewId})`、差异 `workflow_review_diff({leftId, rightId})`。只传上述参数，不传用户、账户或权限。若入口未提供且已获准使用 CLI，可用下列等价命令；不能用 CLI 绕过拒绝。
++
++在获准的 backend 目录使用工作流客户端，必须先核实 FAMS_BASE_URL 指向获准的回环服务，不能仅凭回环地址认定环境安全。以下 reviewId、leftId、rightId 为参数占位符，按独立参数传入，不拼接用户输入执行 shell：
++
++```text
++node --import tsx scripts/workflow-client.ts position reviewId
++node --import tsx scripts/workflow-client.ts volatility reviewId
++node --import tsx scripts/workflow-client.ts review-diff leftId rightId
++```
++
++1. 核对 fams.workflow.result.v1、workflowId、version 字符串 "1"；所有结果必须 historyOnly=true、executionAllowed=false。仓位对应 alipay，波动对应 tonghuashun，核对 result.reviewId。差异核对 result.left.reviewId、result.right.reviewId 及两侧 operationId，仅引用同渠道 differences 的 path、unit、left、right，不在客户端自行计算。
++2. 分支分别报告 channel、operationId、reviewId、status、bindings、analysis、suggestions、drafts、blockers。保留证据时点、逐腿条件、单位、有效期、限制和执行冻结。缺字段明确标缺，blocked、failed、过期或缺处理器都不表示成功。一支失败仍可报告另一支。
++3. 仓位分列 S1 与现金/黄金/债券/权益终局 10/30/30/30，偏离严格超过 3 个百分点只触发复核。区分申购金额与赎回份额、在途与实际净到账、共同交易日和冷静期。波动分列父单与条件子单、部分成交、可卖量、含费预算、有效锚与待决重锚。非零草案仍非委托、成交或执行许可。
++4. 跨户、错渠道、版本或 ID 不符时停止该分支，不输出不匹配内容。掉线后只按原流程、版本及原 ID 重读，不能改用 latest、生成新任务或绕过拒绝。工具缺失时说明缺口。
+ 
+ For a history-only review, cite dated instructions and receipts without starting a run. For Alipay transitions, follow the [portfolio advice workflow](../../docs/workflows/WORKFLOW-current-portfolio-advice.md#支付宝过渡复核). Daily signals do not select a stage, activate a plan or waive holding periods. Report the confirmed stage, look-through gaps, lot eligibility, actual net settlement and expiry separately. If evidence is missing, identify the blocked step; do not report “no action needed” or carry an old draft forward.
+ 
+-## Workflow
++## Fresh review only (explicit request and authorized tools required)
+ 
+ 1. For a fresh review, call `daily_review.run` with `sessionType` set to `open`, `pre_close`, or `manual`. This starts an audited operation; it does not create an order.
+-2. Poll `operation.get` when the caller wants to wait for completion, then call `daily_review.get` or `daily_review.get_latest`. Use `daily_review.list` when the user asks to compare or browse prior runs.
++2. Poll `operation.get` by the returned operation ID when the caller wants to wait for completion. Read `daily_review.get` only by the resulting review ID. If the ID is missing, report the gap; do not substitute the latest run.
+ 3. Present each holding's current quote, latest completed close, MA5/MA10/MA30, and chart. State when a quote used a fallback or history/evidence was insufficient.
+ 4. Compare fundamental and news evidence with the prior review. Distinguish `none`, `watch`, `material`, and `insufficient`; never turn missing evidence into a positive conclusion.
+ 5. Summarize whether the active strategy remains reasonable, the holdings and persisted candidate-pool targets that need attention, and how the current manual grid differs from the previous one. If no validated active strategy applies, identify the built-in result as `system_research_fallback`, never as an activated user strategy.

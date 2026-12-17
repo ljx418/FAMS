@@ -1,0 +1,190 @@
+diff --git a/R3/backend/scripts/platform/verify-two-strategy-decisions.ts b/C/backend/scripts/platform/verify-two-strategy-decisions.ts
+index f40063c..13ff798 100755
+--- a/R3/backend/scripts/platform/verify-two-strategy-decisions.ts
++++ b/C/backend/scripts/platform/verify-two-strategy-decisions.ts
+@@ -6,7 +6,7 @@ import { PrismaClient } from '@prisma/client'
+ import { hash, parseStrictJson, type Mutation, type Snapshot, type Policy } from '../../src/platform/account-context/contracts.js'
+ import { AccountRepository, type TransactionClient } from '../../src/platform/account-context/repository.js'
+ import { TwoStrategyApplicationService, type PlatformPrincipal, type PlatformRun } from '../../src/services/investment-workflow/twoStrategyApplicationService.js'
+-import { evaluatePlanning, planningDeadline, type PlanningEvidence, type Qualification, type InstrumentMetadata } from '../../src/platform/account-context/industryEtfAdapter.js'
++import { evaluatePlanning, planningDeadline, registrySchema, type Registry, type PlanningEvidence, type Qualification, type InstrumentMetadata } from '../../src/platform/account-context/industryEtfAdapter.js'
+ 
+ export async function makeCandidateFixture(namespace: string = randomUUID(), holdingQuantity = '10') {
+   if (process.env.FAMS_RESEARCH_SANDBOX !== 'platform-candidate-v1') throw Error('ISOLATION_REQUIRED')
+@@ -20,9 +20,10 @@ export async function makeCandidateFixture(namespace: string = randomUUID(), hol
+     market: 'CN', currency: 'CNY', sourceSha256: hash('synthetic-instrument'), effectiveFrom: '2026-01-01T00:00:00Z', effectiveUntil: null }]])
+   const verifiedArtifacts = new Map<string, string>()
+   const calendars = new Map([['CN', { asOf: '2026-11-22T11:00:00Z', validUntil: '2026-11-22T11:10:00Z', latestCompleteSession: '2026-11-20',
+-    sourceRef: 'synthetic-calendar', sourceSha256: hash('synthetic-calendar-not-real-trading-day'), tradingIntervals: [{ opensAt: '2026-11-22T11:00:00Z', closesAt: '2026-11-22T11:10:00Z' }] }]])
++    sourceRef: 'synthetic-calendar', sourceSha256: hash('synthetic-calendar-not-real-trading-day'), tradingIntervals: [{ sessionId: '2026-11-22', opensAt: '2026-11-22T11:00:00Z', closesAt: '2026-11-22T11:10:00Z' }] }]])
+   verifiedArtifacts.set('synthetic-calendar', hash('synthetic-calendar-not-real-trading-day'))
+-  const sources = { qualifications, evidence, instruments, verifiedArtifacts, calendars }
++  const registries = new Map<string, Registry>()
++  const sources = { qualifications, evidence, instruments, verifiedArtifacts, calendars, registries }
+   const service = new TwoStrategyApplicationService(repository, () => now, sources, 'synthetic_control')
+   const request = async (accountId: string, action: Mutation['action'], payload: unknown, confirm = false) => {
+     const ctx = await repository.read(principal.principalId, accountId)
+@@ -81,6 +82,17 @@ export async function makeCandidateFixture(namespace: string = randomUUID(), hol
+       engineOutput: { inputHash: hash(context.snapshot), ruleSha256: policy.constraints.ruleSha256, registrySha256: policy.constraints.registrySha256,
+         evidenceRef: 'synthetic-engine-output', legs: [{ id: 'leg-1', instrumentId: 'asset-1', holdingId: 'holding-1', allocationSliceId: null, direction: 'buy', quantity: '10', price: '6', fee: '0', amount: '60', sourceRef: 'synthetic-engine-output' }],
+         portfolio: strategyKey === 'permanent_portfolio' ? { accountTotal: '160', currentWeights: { cash: 62.5, equity: 37.5, gold: 0, bond: 0 } } : null } }
++    if (input.registrySha256) {
++      const interval = { effectiveFrom: now.toISOString(), effectiveUntil: null }
++      const registry = registrySchema.parse({
++        registrySha256: input.registrySha256, releaseId: input.releaseId, ruleSha256: input.ruleSha256,
++        sourceRef: 'synthetic-registry-proof', ...interval,
++        members: input.instruments.map(({ instrumentId, symbol, market, currency }) =>
++          ({ instrumentId, symbol, market, currency, ...interval })),
++      })
++      registries.set(registry.registrySha256, registry)
++      verifiedArtifacts.set(registry.sourceRef, hash(registry))
++    }
+     evidence.set(`${principal.principalId}:${accountId}:${policy.releaseId}`, input)
+   }
+   const run = async (accountId = 'account-a') => {
+@@ -88,7 +100,13 @@ export async function makeCandidateFixture(namespace: string = randomUUID(), hol
+     const started = await act(accountId, 'startRun', { strategyKey: ctx.policy!.strategyKey })
+     for (let i = 0; i < 200; i++) {
+       const value = await service.getRun(principal, accountId, started.runId) as any
+-      if (!['queued', 'running'].includes(value.run.status)) return value.run as PlatformRun
++      if (!['queued', 'running'].includes(value.run.status)) {
++        const run = value.run as PlatformRun
++        assert.equal(run.status, 'succeeded', JSON.stringify({ accountId, status: run.status, blockers: run.blockers }))
++        assert.deepEqual(run.blockers, [])
++        assert.ok(run.advice)
++        return run
++      }
+       await new Promise(resolve => setTimeout(resolve, 25))
+     }
+     throw Error('CONTROL_RUN_TIMEOUT')
+@@ -217,7 +235,27 @@ export async function runDecisionControls(out: string) {
+       const after = await f.repository.read(f.principal.principalId, 'account-b')
+       assert.equal(after.snapshot!.holdings[0].sellableQuantity, '14')
+       const duplicate = { ...fill, eventType: 'settled', brokerExecutionId: 'settle-again', relatedFillId: 'fill-1' }
+-      await assert.rejects(f.previewConfirm('account-b', 'previewExecution', 'confirmExecution', duplicate), /RESERVATION_NOT_ACTIVE|SETTLEMENT_ALREADY_RECORDED/)
++      const economicState = async () => {
++        const owner = f.principal.principalId
++        return {
++          context: await f.repository.read(owner, 'account-b'),
++          facts: await f.repository.entities(owner, 'account-b', 'execution-fact'),
++          reservations: await f.repository.entities(owner, 'account-b', 'reservation'),
++          settlements: await f.repository.entities(owner, 'account-b', 'settled-fill'),
++        }
++      }
++      const settled = await economicState()
++      assert.equal(settled.facts.length, 4)
++      assert.equal(settled.reservations.length, 1)
++      assert.equal(settled.settlements.length, 1)
++      for (const [evidenceRef, message] of [
++        [duplicate.evidenceRef, 'ECONOMIC_FACT_ALREADY_RECORDED'],
++        ['synthetic-new-settlement-source', 'RESERVATION_NOT_ACTIVE'],
++      ]) {
++        await assert.rejects(f.previewConfirm('account-b', 'previewExecution', 'confirmExecution',
++          { ...duplicate, evidenceRef }), { message })
++        assert.deepEqual(await economicState(), settled)
++      }
+     })
+     await check('record_only facts cannot double apply holdings and duplicate row is idempotent', async () => {
+       const before = await f.repository.read(f.principal.principalId, 'account-b')
+@@ -239,7 +277,7 @@ export async function runDecisionControls(out: string) {
+         await x.previewConfirm('account-b', 'previewExecution', 'confirmExecution', fill)
+         const before = await x.repository.read(x.principal.principalId, 'account-b')
+         await assert.rejects(x.previewConfirm('account-b', 'previewExecution', 'confirmExecution', { ...fill, eventType: 'settled',
+-          brokerExecutionId: 'settlement-exploit', relatedFillId: fill.brokerExecutionId, positionEffectPolicy: 'apply', snapshotIncludesExecution: false }), /SETTLEMENT_FILL_MISMATCH/)
++          brokerExecutionId: 'settlement-exploit', relatedFillId: fill.brokerExecutionId, positionEffectPolicy: 'apply', snapshotIncludesExecution: false }), { message: 'SETTLEMENT_FILL_MISMATCH' })
+         assert.deepEqual(await x.repository.read(x.principal.principalId, 'account-b'), before)
+       } finally { await x.close() }
+     })
+@@ -310,7 +348,22 @@ export async function runDecisionControls(out: string) {
+         const ctx = await x.repository.read(x.principal.principalId, 'account-b')
+         const key = `${x.principal.principalId}:account-b:synthetic-release`, original = x.sources.evidence.get(key)!
+         const now = new Date('2026-11-22T11:00:00Z'), q = x.sources.qualifications.get(original.qualificationId)!
+-        assert.equal(evaluatePlanning(ctx, x.sources, now).blockers.length, 0)
++        assert.deepEqual(evaluatePlanning(ctx, x.sources, now).blockers, [])
++        const calendar = x.sources.calendars.get('CN')!
++        const noSession = new Map([['CN', { ...calendar,
++          tradingIntervals: calendar.tradingIntervals.map(({ opensAt, closesAt }) => ({ opensAt, closesAt })) }]])
++        const missingTable = 'ETF_REGISTRY_REQUIRED', missingSession = 'MARKET_CALENDAR_REQUIRED'
++        const missingMember = 'ETF_REGISTRY_MEMBERSHIP_REQUIRED'
++        assert.deepEqual(evaluatePlanning(ctx, { ...x.sources, registries: new Map(), calendars: noSession }, now).blockers,
++          [missingTable, missingSession, missingMember])
++        assert.deepEqual(evaluatePlanning(ctx, { ...x.sources, registries: new Map() }, now).blockers, [missingTable, missingMember])
++        assert.deepEqual(evaluatePlanning(ctx, { ...x.sources, calendars: noSession }, now).blockers, [missingSession])
++        // 表必须非空且摘要有效，才能单独验证目标标的不在成员中。
++        const registry = structuredClone(x.sources.registries.get(original.registrySha256!)!)
++        registry.members[0].instrumentId = 'other-instrument'
++        const verifiedArtifacts = new Map(x.sources.verifiedArtifacts).set(registry.sourceRef, hash(registry))
++        assert.deepEqual(evaluatePlanning(ctx, { ...x.sources, verifiedArtifacts,
++          registries: new Map([[registry.registrySha256, registry]]) }, now).blockers, [missingMember])
+         const old = structuredClone(ctx); old.snapshot!.cash.asOf = '2026-11-20T00:00:00Z'
+         assert.ok(evaluatePlanning(old, x.sources, now).blockers.includes('STALE_ACCOUNT_INPUT'))
+         const extra = structuredClone(original); extra.quotes.push({ ...extra.quotes[0], instrumentId: 'valuation-only', observedAt: '2026-11-20T00:00:00Z' })
+@@ -328,12 +381,22 @@ export async function runDecisionControls(out: string) {
+       const x = await makeCandidateFixture()
+       try {
+         const ctx = await x.repository.read(x.principal.principalId, 'account-b')
+-        for (const variant of ['currency', 'precision', 'source-conflict']) {
++        const foreign = { ...ctx.snapshot!.holdings[0], holdingId: 'holding-2', assetId: 'asset-2',
++          symbol: '510301', currency: 'USD' as const }
++        x.sources.instruments.set(foreign.assetId, { ...x.sources.instruments.get('asset-1')!,
++          instrumentId: foreign.assetId, symbol: foreign.symbol, currency: foreign.currency, sourceSha256: hash('synthetic-usd') })
++        for (const [variant, message] of [
++          ['identity', 'HOLDING_IDENTITY_CHANGED'],
++          ['currency', 'ACCOUNT_CURRENCY_MISMATCH'],
++          ['precision', 'DECIMAL_PRECISION_EXCEEDED'],
++          ['source-conflict', 'SOURCE_IDENTITY_CONFLICT'],
++        ]) {
+           const snap = structuredClone(ctx.snapshot!)
+-          if (variant === 'currency') snap.holdings[0].currency = 'USD'
++          if (variant === 'identity') snap.holdings[0].currency = 'USD'
++          if (variant === 'currency') snap.holdings.push(foreign)
+           if (variant === 'precision') snap.holdings[0].quantity = '10.1'
+           if (variant === 'source-conflict') snap.holdings[0].quantity = '11'
+-          await assert.rejects(x.previewConfirm('account-b', 'previewFacts', 'confirmFacts', snap), variant === 'currency' ? /ACCOUNT_CURRENCY_MISMATCH/ : variant === 'precision' ? /DECIMAL_PRECISION_EXCEEDED/ : /SOURCE_IDENTITY_CONFLICT/)
++          await assert.rejects(x.previewConfirm('account-b', 'previewFacts', 'confirmFacts', snap), { message })
+           assert.deepEqual(await x.repository.read(x.principal.principalId, 'account-b'), ctx)
+         }
+       } finally { await x.close() }
+@@ -345,7 +408,7 @@ export async function runDecisionControls(out: string) {
+     await check('expired plan cannot be accepted', async () => {
+       const run = await f.run()
+       f.setClock(new Date('2026-11-22T11:16:00Z'))
+-      await assert.rejects(f.act('account-a', 'decidePlan', { runId: run.id, decision: 'accepted' }, true), /PLAN_EXPIRED|PLAN_NOT_ELIGIBLE/)
++      await assert.rejects(f.act('account-a', 'decidePlan', { runId: run.id, decision: 'accepted' }, true), { message: 'PLAN_EXPIRED' })
+     })
+     mkdirSync(out, { recursive: true })
+     writeFileSync(`${out}/decision-controls.json`, JSON.stringify({ stageId: 'FIP-TWO-STRATEGY-DELIVERY', inputKind: 'synthetic_engineering_controls_only', controls,
+diff --git a/C/backend/scripts/workflow-client.ts b/C/backend/scripts/workflow-client.ts
+new file mode 100644
+index 0000000..63e5243
+--- /dev/null
++++ b/C/backend/scripts/workflow-client.ts
+@@ -0,0 +1,28 @@
++import { pathToFileURL } from 'node:url'
++
++import { checkedWorkflowResult, type WorkflowId } from '../src/mcp/r4Contract.js'
++
++export async function workflowClient(args:string[], base = process.env.FAMS_BASE_URL || 'http://127.0.0.1:4000') {
++  const url = new URL(base)
++  if (!['http:','https:'].includes(url.protocol) || !['127.0.0.1','[::1]','localhost'].includes(url.hostname)
++      || url.username || url.password || url.pathname!=='/' || url.search || url.hash) throw Error('LOCAL_ORIGIN_REQUIRED')
++  const [workflow,...ids] = args
++  const fields = workflow==='review-diff' ? ['leftId','rightId'] : ['reviewId']
++  if (!['position','volatility','review-diff'].includes(workflow) || ids.length!==fields.length
++      || ids.some(id=>!/^[-\w.:]{1,200}$/.test(id))) throw Error('WORKFLOW_INPUT_INVALID')
++  url.pathname='/api/v1/workflows/contracts/'+workflow+'/1'
++  fields.forEach((name,i)=>url.searchParams.set(name,ids[i]))
++  const response=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(10000)})
++  const data=await response.json()
++  if(!response.ok) throw Error(/^[A-Z_]+$/.test(data?.code) ? data.code : 'WORKFLOW_READ_FAILED')
++  const result=checkedWorkflowResult(workflow as WorkflowId,Object.fromEntries(url.searchParams),data)
++  if(!result) throw Error('WORKFLOW_RESPONSE_MISMATCH')
++  return result
++}
++
++if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
++  workflowClient(process.argv.slice(2)).then(data=>console.log(JSON.stringify(data))).catch(error=>{
++    console.error(error.message)
++    process.exitCode=1
++  })
++}

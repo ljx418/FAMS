@@ -1,0 +1,265 @@
+diff --git a/C/frontend/src/components/review/SealedEvidence.tsx b/C/frontend/src/components/review/SealedEvidence.tsx
+new file mode 100644
+index 0000000..72ef873
+--- /dev/null
++++ b/C/frontend/src/components/review/SealedEvidence.tsx
+@@ -0,0 +1,37 @@
++import React from 'react'
++import type { SealedResult } from './sealedWorkflow'
++
++const labels: Record<string, string> = {
++  left: '左侧', right: '右侧', differences: '差异', path: '字段', unit: '单位',
++  generatedAt: '生成时间', completedAt: '完成时间', operationStatus: '任务状态',
++  stage: '阶段', gate: '门禁', risk: '风险', reanchor: '重锚', existingOrders: '已有委托',
++  reviewId: '复盘 ID', operationId: '任务 ID', status: '封存状态', blockers: '阻断原因',
++  bindings: '事实绑定', analysis: '分析', suggestions: '建议', drafts: '条件草案',
++  leftId: '左侧复盘', rightId: '右侧复盘', validUntil: '有效期', expiresAt: '到期时间',
++}
++
++function Evidence({ value }: { value: unknown }) {
++  if (value == null || value === '') return <React.Fragment>未记录</React.Fragment>
++  if (Array.isArray(value)) return value.length ? (
++    <ol className="list-decimal pl-5">{value.map((item, index) =>
++      <li key={index}><Evidence value={item} /></li>)}</ol>
++  ) : <>无记录</>
++  if (typeof value !== 'object') return <>{String(value)}</>
++  const entries = Object.entries(value)
++  return entries.length ? <dl className="m-0">{entries.map(([key, item]) =>
++    <div key={key} className="grid grid-cols-[minmax(0,1fr)_minmax(0,3fr)] gap-2 border-b border-slate-100 py-1">
++      <dt className="text-slate-600">{labels[key] || key}</dt>
++      <dd className="m-0"><Evidence value={item} /></dd>
++    </div>)}</dl> : <>未记录</>
++}
++
++export function SealedEvidence({ result }: { result: SealedResult }) {
++  const { channel, ...fields } = result
++  const visible = Object.fromEntries(Object.entries(fields).filter(([key]) =>
++    key !== 'historyOnly' && key !== 'executionAllowed'))
++  return <div className="mt-3 text-sm [overflow-wrap:anywhere]">
++    <strong>{channel === 'alipay' ? '支付宝' : '同花顺'}</strong>
++    <span className="ml-2 text-amber-800">仅历史 · 禁止执行</span>
++    <Evidence value={visible} />
++  </div>
++}
+diff --git a/C/frontend/src/components/review/SealedReviews.tsx b/C/frontend/src/components/review/SealedReviews.tsx
+new file mode 100644
+index 0000000..48b0e26
+--- /dev/null
++++ b/C/frontend/src/components/review/SealedReviews.tsx
+@@ -0,0 +1,95 @@
++import React, { useEffect, useRef } from 'react'
++import { Alert, AutoComplete, Button, Drawer, Space } from 'antd'
++import { SealedEvidence } from './SealedEvidence'
++import { AuditOutlined, SearchOutlined } from '@ant-design/icons'
++import { readSealedWorkflow, type SealedResult, type WorkflowId } from './sealedWorkflow'
++
++type Props = {
++  base: string
++  reviewId?: string
++  history: { id: string; generatedAt: string; status: string }[]
++}
++
++const titles = { position: '仓位复盘', volatility: '波动复盘', 'review-diff': '历史复盘差异' }
++
++function Reader({ base, history, reviewId, id }: Props & { id: WorkflowId }) {
++  const [left, setLeft] = React.useState(reviewId || '')
++  const [right, setRight] = React.useState('')
++  const [result, setResult] = React.useState<SealedResult>()
++  const [error, setError] = React.useState('')
++  const request = useRef<AbortController | null>(null)
++  const [pending, setPending] = React.useState(false)
++  const diff = id === 'review-diff'
++  useEffect(() => () => request.current?.abort(), [])
++
++  function clear() {
++    request.current?.abort()
++    request.current = null
++    setPending(false)
++    setResult(undefined)
++    setError('')
++  }
++
++  async function read() {
++    clear()
++    const controller = new AbortController()
++    request.current = controller
++    setPending(true)
++    const timeout = window.setTimeout(() => {
++      if (request.current !== controller || controller.signal.aborted) return
++      controller.abort()
++      request.current = null
++      setPending(false)
++      setError('读取超时，请按原 ID 重试')
++    }, 10_000)
++    controller.signal.addEventListener('abort', () => window.clearTimeout(timeout), { once: true })
++    try {
++      const data = await readSealedWorkflow(base, id, left, right, controller.signal)
++      if (!controller.signal.aborted) setResult(data)
++    } catch (cause) {
++      if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : '读取失败')
++    } finally {
++      window.clearTimeout(timeout)
++      if (request.current === controller) {
++        request.current = null
++        setPending(false)
++      }
++    }
++  }
++
++  const input = (label: string, value: string, update: (next: string) => void) =>
++    <AutoComplete
++      aria-label={titles[id] + label} placeholder={label} value={value} allowClear
++      style={{ width: '100%' }} onChange={(next: string) => { clear(); update(next) }}
++      options={history.map(item => ({
++        value: item.id,
++        label: <div className="whitespace-normal break-all">{item.generatedAt} · {item.status}<br />{item.id}</div>,
++      }))}
++      filterOption={(text, option) => Boolean(option?.value?.includes(text.trim()))}
++    />
++
++  return <section className="border-b border-slate-200 py-4" data-testid={`sealed-${id}`}>
++    <h3 className="mb-2 font-semibold">{titles[id]}</h3>
++    <Space direction="vertical" className="w-full">
++      {input(diff ? '左侧复盘 ID' : '复盘 ID', left, setLeft)}
++      {diff && input('右侧复盘 ID', right, setRight)}
++      <Button icon={<SearchOutlined />} loading={pending} onClick={() => void read()}
++        disabled={!left.trim() || (diff && (!right.trim() || left.trim() === right.trim()))}>
++        {error ? '重试' : diff ? '比较两份复盘' : '读取' + titles[id]}
++      </Button>
++      {error && <Alert type="error" showIcon message={error} />}
++    </Space>
++    {result && <SealedEvidence result={result} />}
++  </section>
++}
++
++export function SealedReviews(props: Props) {
++  const [open, setOpen] = React.useState(false)
++  return <>
++    <Button icon={<AuditOutlined />} onClick={() => setOpen(true)}>封存复盘</Button>
++    <Drawer title="封存复盘 · 只读" open={open} width="min(680px, 100vw)" onClose={() => setOpen(false)}>
++      {open && (['position', 'volatility', 'review-diff'] as const).map(id =>
++        <Reader key={id} id={id} {...props} />)}
++    </Drawer>
++  </>
++}
+diff --git a/C/frontend/src/components/review/sealedWorkflow.ts b/C/frontend/src/components/review/sealedWorkflow.ts
+new file mode 100644
+index 0000000..cfcf6d8
+--- /dev/null
++++ b/C/frontend/src/components/review/sealedWorkflow.ts
+@@ -0,0 +1,57 @@
++import { z } from 'zod'
++
++export type WorkflowId = 'position' | 'volatility' | 'review-diff'
++export type SealedResult = Record<string, unknown> & { channel: 'alipay' | 'tonghuashun' }
++
++const id = z.string().regex(/^[\w.:-]{1,200}$/)
++const frozen = z.object({
++  channel: z.enum(['alipay', 'tonghuashun']), historyOnly: z.literal(true), executionAllowed: z.literal(false),
++}).passthrough()
++const side = z.object({ reviewId: id, operationId: z.string().min(1) }).passthrough()
++const report = frozen.extend({
++  ...side.shape, status: z.string().min(1), bindings: z.record(z.unknown()), analysis: z.record(z.unknown()),
++  suggestions: z.array(z.unknown()), drafts: z.array(z.unknown()), blockers: z.array(z.string()),
++})
++const value = z.union([z.string(), z.boolean(), z.number(), z.array(z.string())])
++const comparison = frozen.extend({
++  left: side, right: side,
++  differences: z.array(z.object({ path: z.string(), unit: z.string(), left: value, right: value })),
++})
++
++export async function readSealedWorkflow(
++  base: string, workflowId: WorkflowId, left: string, right: string, signal: AbortSignal,
++): Promise<SealedResult> {
++  const leftId = left.trim()
++  const rightId = right.trim()
++  const diff = workflowId === 'review-diff'
++  if (!['position', 'volatility', 'review-diff'].includes(workflowId) || !id.safeParse(leftId).success ||
++      (diff && (!id.safeParse(rightId).success || leftId === rightId))) throw new Error('请选择有效且不同的复盘 ID')
++  const query = diff ? new URLSearchParams({ leftId, rightId }) : new URLSearchParams({ reviewId: leftId })
++  const response = await fetch(`${base}/api/v1/workflows/contracts/${workflowId}/1?${query}`, {
++    method: 'GET', cache: 'no-store', redirect: 'error', signal,
++  })
++  if (!response.ok) {
++    const reasons: Record<number, string> = {
++      400: '复盘参数不符合要求', 401: '身份未验证', 403: '无权访问该复盘',
++      404: '复盘或工作流不存在', 409: '复盘状态或渠道不兼容', 503: '工作流暂不可用',
++    }
++    throw new Error(`${reasons[response.status] || '封存读取失败'}（HTTP ${response.status}）`)
++  }
++  const envelope = z.object({
++    schemaVersion: z.literal('fams.workflow.result.v1'), workflowId: z.literal(workflowId),
++    version: z.literal('1'), result: z.unknown(),
++  }).safeParse(await response.json())
++  if (!envelope.success) throw new Error('工作流版本或结果格式不匹配')
++  if (diff) {
++    const checked = comparison.safeParse(envelope.data.result)
++    if (!checked.success || checked.data.left.reviewId !== leftId || checked.data.right.reviewId !== rightId)
++      throw new Error('历史差异与请求不匹配')
++    return checked.data
++  }
++  const checked = report.safeParse(envelope.data.result)
++  if (!checked.success || checked.data.channel !== (workflowId === 'position' ? 'alipay' : 'tonghuashun') ||
++      checked.data.reviewId !== leftId) {
++    throw new Error('复盘身份、字段或只读边界不匹配')
++  }
++  return checked.data
++}
+diff --git a/R3/frontend/src/pages/DailyReviews.tsx b/C/frontend/src/pages/DailyReviews.tsx
+index dc52336..1bf2d66 100755
+--- a/R3/frontend/src/pages/DailyReviews.tsx
++++ b/C/frontend/src/pages/DailyReviews.tsx
+@@ -33,6 +33,7 @@ import { API_BASE } from '../config/api'
+ import { ScreenshotCapturePanel } from '../components/capture/ScreenshotCapturePanel'
+ import { DailyReviewWorkflowDag, type ReviewWorkflowEdge, type ReviewWorkflowNode } from '../components/review/DailyReviewWorkflowDag'
+ import { DailyReviewAuditDrawer } from '../components/review/DailyReviewAuditDrawer'
++import { SealedReviews } from '../components/review/SealedReviews'
+ import { DailyReviewDecisionPanel } from '../components/review/DailyReviewDecisionPanel'
+ import { BrokerReconciliationPanel } from '../components/review/BrokerReconciliationPanel'
+ import { OpenInExternalBrainButton } from '../components/external-brain/OpenInExternalBrainButton'
+@@ -401,7 +402,8 @@ export default function DailyReviews() {
+       if (result.preflight) setPreflight(result.preflight)
+       if (!result.review?.id) throw new Error('复盘已返回，但缺少 reviewId')
+       if (result.review.status === 'failed') message.error('严格 LLM 门禁未通过，本轮已失败且金额草案保持阻断。')
+-      else message.success(`${sessionLabel[session]}一键复盘已生成：${result.review.status || 'completed'}`)
++      else if (result.review.status === 'completed') message.success(`${sessionLabel[session]}一键复盘已生成`)
++      else message.warning(`复盘状态：${result.review.status || '未知'}，请核对限制。`)
+       await loadHistory()
+       navigate(`/daily-reviews/${result.review.id}`)
+     } catch (nextError) {
+@@ -446,7 +448,8 @@ export default function DailyReviews() {
+         }),
+       })
+       if (!result.review?.id) throw new Error('券商复盘已返回，但缺少 reviewId')
+-      message.success('券商持仓复盘已生成；所有订单仍是只读草案。')
++      if (result.review.status === 'completed') message.success('券商持仓复盘已生成；所有订单仍是只读草案。')
++      else message.warning(`券商复盘状态：${result.review.status || '未知'}，请核对限制。`)
+       await loadHistory()
+       navigate(`/daily-reviews/${result.review.id}`)
+     } catch (nextError) {
+@@ -699,6 +702,7 @@ export default function DailyReviews() {
+               disabledReason={!detail?.id ? '请先生成或打开一份复盘。' : undefined}
+             />
+             <Button icon={<HistoryOutlined />} onClick={() => setHistoryOpen(true)}>历史复盘</Button>
++            <SealedReviews base={API_BASE} reviewId={reviewId} history={history.items} />
+             <Button icon={<BellOutlined />} onClick={() => void requestBrowserNotifications()}>{browserNotificationPermission === 'granted' ? '浏览器提醒已开启' : '开启浏览器提醒'}</Button>
+             <Button icon={<CloudDownloadOutlined />} disabled={!workflow} onClick={() => workflow && downloadJson(`daily-review-${workflow.reviewId}.json`, { detail, workflow, localNodeReviews: nodeReviews, localNodeReviewsAreFormalSignoff: false })}>导出审计 JSON</Button>
+             <Button icon={<CloudDownloadOutlined />} disabled={!detail?.id} onClick={() => detail?.id && window.open(`${API_BASE}/api/v1/daily-reviews/${encodeURIComponent(detail.id)}/report.html?userId=${USER_ID}`, '_blank', 'noopener,noreferrer')}>打开 HTML 报告</Button>
+@@ -813,7 +817,7 @@ export default function DailyReviews() {
+ 
+           {oneClick ? (
+             <Card className="fams-card" styles={{ body: { padding: 20 } }} data-testid="alipay-one-click-result">
+-              <SectionHeading eyebrow="ONE-CLICK RESULT" title="本轮支付宝配置与金额草案" description="金额来自已确认的支付宝投资账户总额和10/30/30/30配置，账户外现金不纳入；仅当任一大类严格偏离超过3个百分点才生成草案。" />
++              <SectionHeading eyebrow="ONE-CLICK RESULT" title="本轮支付宝配置与金额草案" description="现金、黄金、债券、权益的终局目标为 10/30/30/30，与 S1 过渡阶段分开。偏离严格超过 3 个百分点仅触发复核，不代表可执行。" />
+               <Alert
+                 type={oneClick.readyForHumanReview ? 'success' : 'error'}
+                 showIcon
+@@ -824,7 +828,7 @@ export default function DailyReviews() {
+               <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                 {alipayBuckets.map((bucket: any) => (
+                   <div key={bucket.key} className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+-                    <div className="flex items-center justify-between gap-2"><strong>{bucket.label}</strong><Tag color={bucket.triggered ? 'warning' : 'success'}>{bucket.triggered ? '需调整' : '范围内'}</Tag></div>
++                    <div className="flex items-center justify-between gap-2"><strong>{bucket.label}</strong><Tag color={bucket.triggered ? 'warning' : 'success'}>{bucket.triggered ? '需复核' : '范围内'}</Tag></div>
+                     <div className="mt-3 text-2xl font-semibold text-slate-950">{Number(bucket.current_pct * 100).toFixed(1)}%</div>
+                     <div className="mt-1 text-sm text-slate-600">目标 {Number(bucket.target_pct * 100).toFixed(0)}% · 差额 {formatMoney(bucket.gap_value)}</div>
+                   </div>

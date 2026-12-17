@@ -1,0 +1,456 @@
+{
+  "baseline": "e41e545e72be0bf6caf7a05040b09e913db10bab",
+  "date": "2026-12-17",
+  "scope": "synthetic / candidate only",
+  "strict": "{ files: 69, before: 1, after: 0 }",
+  "decisions": [
+    "PASS both strategy adapters operate only with explicitly injected synthetic qualification",
+    "PASS stock contamination and expired quote are rejected",
+    "PASS unqualified sources cannot issue an executable plan",
+    "PASS two independent connections requesting 60 of 100 accept at most one",
+    "PASS missing confirmation cannot accept a valid plan",
+    "PASS each decision write boundary rolls back reservation plan confirmation and audit together",
+    "PASS cancelled queued run cannot later turn into success",
+    "PASS history and readiness queries produce no database writes",
+    "PASS startup recovery marks interrupted work failed and an identical retry never restarts it",
+    "PASS external submitted event is not a fill, partial fill and cancel preserve settlement",
+    "PASS record_only facts cannot double apply holdings and duplicate row is idempotent",
+    "PASS M01 record-only fill cannot be settled against an unrelated applied reservation",
+    "PASS M02 M03 summed sell shares are slice-bound and cancelled legs release only their own shares",
+    "PASS M04 M05 modified risk needs recalculation and changed engine bytes invalidate old plans",
+    "PASS modified plans use recomputed risk and reserve the accepted amended amount only",
+    "PASS M06 M07 every input freshness and complete qualification are required",
+    "PASS M08 M09 facts reject mixed currencies, invalid precision and reused source bytes with changed content",
+    "PASS M11 strict JSON preserves normal data but rejects nested and escaped duplicate keys",
+    "PASS expired plan cannot be accepted"
+  ],
+  "results": {
+    "fourr2": {
+      "passed": 71,
+      "failed": 0,
+      "checks": [
+        "R2a child: ok",
+        "R2a child: operations",
+        "R2a child: dailyReviews",
+        "R2a child: portfolioMcpReviews",
+        "R2a child: all",
+        "R2a child: init",
+        "R2a child: listen",
+        "R2a child: interrupt",
+        "R2a child: drain",
+        "R2a child: transaction",
+        "R2a child: occupied",
+        "R2a child: close",
+        "R2a child: disconnect",
+        "R2a child: drift",
+        "R2a child: missing",
+        "R2a child: init-swap",
+        "R2a child: database",
+        "silent release failure is not a clean outcome",
+        "one recovery attempt including sync failure and concurrent callers",
+        "unbound synthetic Prisma permits fixture writes, server refuses, drain blocks reconnect",
+        "unknown effects fence only their budget; ownership is checked at insertion",
+        "unknown scope, missing signals and invalid timestamps never enable actions",
+        "offline research and blocked budget stay local; no message leakage",
+        "timeout aborts only affected market; another channel remains ready",
+        "writer and admission gate close writes without disabling read-only history",
+        "platform snapshot must match the confirmed channel, as-of and input hash",
+        "scoped repository and provider adapters bind identity, version and last successful evidence",
+        "recheck expiry after other probes complete, including exact cutoff",
+        "real check caches only scoped diagnostics, never capabilities or per-request details",
+        "真实 SQLite 两个实例扫描同一 ID，只有一次认领、一次业务调用和一条子任务",
+        "扫描后取消赢得 CAS，后台不得启动业务或新增子任务",
+        "生成前取消胜出：不调用业务，不写建议",
+        "进入生成后拒绝取消，已写入时终态为完成",
+        "进入生成后拒绝取消，已写入时终态为失败",
+        "停机拒绝新派发，排空等到后台业务结束及终态提交",
+        "旧运行、未知类型、坏关联和未来时间不抢占启动恢复名额",
+        "并发取队只认领一次，已完成 ID 不重放",
+        "扫描至认领间的取消、换类型、换令牌及终态均不能穿透",
+        "过窗只终止未启动任务，边界可认领，过期运行不标失败",
+        "运行取消先请求，再由持有者确认；排队取消不执行",
+        "过期或换主后迟到任务回调不能写子任务、终态或续租",
+        "时钟倒退、无效时钟与非法恢复窗口拒绝；摘要缓存精确到期",
+        "长任务定期续约；换主、过期和终态后迟到心跳无效",
+        "取消扫描后租约变更不连带取消子任务；未知类型保持原样",
+        "日常：扫描后取消不能认领，暂停不执行",
+        "日常：双扫描只有一个认领；坏关联和未知效果不能饿死后续任务",
+        "MCP：扫描后取消不能认领，暂停不执行",
+        "MCP：双扫描只有一个认领；坏关联和未知效果不能饿死后续任务",
+        "日常：扫描后新增快照，双行认领必须回滚",
+        "日常：同键回读优先，异参冲突；单渠道预算互相独立，混合预算拒绝",
+        "MCP：父租约传递、同键回读和异参拒绝；丢失租约不得覆盖后继",
+        "MCP：子调用失联保留预算，不能再次认领",
+        "MCP：已核对的子收据按原 ID 收口，异户收据不发布",
+        "日常：中断当期建议仅封存失败，普通 running 保留原证据",
+        "停止：等待两路在途工作，迟到心跳和结果不写，扫描后停止及延迟派发均被拦截",
+        "旧 ID 保留原状态，列表与详情同义；未知/跨户/旧失败不派发",
+        "取消回执不替代独立读回，重复取消不重写；终态抢先完成保留真实结果",
+        "专属任务拒绝、CAS 未生效、取消后查证不可用均不得宣告取消成功",
+        "并发同键只派一次，异参冲突；succeeded 完成，普通业务 ID 不作子任务",
+        "等待中的取消先返回请求态，子任务确认前不报成功，重复请求只写一次",
+        "迟到的 MCP 子任务仍须取消查证，不误取消共享刷新，不派发后续步骤",
+        "子任务 partial 不继续派发",
+        "子任务 failed 不继续派发",
+        "子任务 cancelled 不继续派发",
+        "子任务 unrecognized 不继续派发",
+        "子任务类型错配只阻断本键；另一任务仍可完成",
+        "新注册实例从持久回执读旧 ID 和同键，终态不改写、不二次派发",
+        "未决父记录仅查证：不恢复调用，不接受取消或通用重试",
+        "损坏父回执封住原键，另一工作流仍可完成和列出",
+        "真实未派发取消后并发 retry 只生成一份队列任务；保留原终态，重复读回同 ID",
+        "历史取消、输入变更和新增关联均不能获得新派发"
+      ]
+    },
+    "fourserver": {
+      "passed": 2,
+      "failed": 0,
+      "checks": [
+        "failed recovery closes only the affected task lane",
+        "normal entry: exclusive writer, legacy readback, graceful shutdown and restart"
+      ]
+    },
+    "fourbase": {
+      "passed": 1,
+      "failed": 0,
+      "checks": [
+        "R2 synthetic platform surface C"
+      ]
+    },
+    "r3auth": {
+      "passed": 7,
+      "failed": 0,
+      "checks": [
+        "本机默认主体读取历史；伪造主体、渠道、远端及跨户 ID 拒绝，零写",
+        "同户跨渠道及无渠道证据的历史复盘不可变更",
+        "内部查证、取消、队列、父任务、复盘前序均在写入前拒绝跨户",
+        "正式组合的旧路由绑定固定主体，只读不能取消或写审计，窄授权不可读全户",
+        "REST 只读、跨账户、伪造参数、过期及无效凭证不进入写事务",
+        "MCP 主体及权限交集；固定观测拒绝错户、同渠道重复绑定",
+        "同户取消走真实 CAS，异户仍为 queued"
+      ]
+    },
+    "r3auth-mcp": {
+      "passed": 4,
+      "failed": 0,
+      "checks": [
+        "HTTP 旧同值头和无头均认可；拒绝伪造头、主体和批内参数，审计仅认绑定主体",
+        "只读和工具权限交集：批内写、别名、缺少步骤权限均在业务写前拒绝",
+        "SDK 内存连接：只读 profile 和实际工具权限取交集，参数不能换户",
+        "运行中及重启后按 ID 同户查证，跨户列表、取消、同键禁止，历史不重放"
+      ]
+    },
+    "r3dal": {
+      "passed": 10,
+      "failed": 0,
+      "checks": [
+        "缺表拒绝读取，不隐式建表；显式挂载后使用原合同",
+        "同主体全户预算同事务可见未提交预留，不读其他主体；回滚不污染后读",
+        "同一只读快照内复用查询结果且副本、账户、主体互不污染；提交后旧快照不可用",
+        "真实服务按旧 ID 和原账户读取历史与预算，权限拒绝和成功均零写零审计",
+        "真实提交前丢失 ACK：先查原键，不自动重试",
+        "真实提交后丢失 ACK：先查原键，不自动重试",
+        "并发相同预期版本只有一个提交，实际 CAS 失配回滚全部写入",
+        "应用层重取已提交的排队回执，不再次调度同一运行",
+        "同库跨户总览剩余 100，并发两笔 60 仅一笔获准且另一笔因策略上限回滚",
+        "资金关联按主体、账户和原始顺序过滤，缺写位不进入业务回调"
+      ]
+    },
+    "r3facts": {
+      "passed": 6,
+      "failed": 0,
+      "checks": [
+        "阶段重放：POS 两项反例、超量及分位舍入边界",
+        "写入服务：POS 两项反例、超量及分位舍入边界",
+        "历史无报价成交仅按原毛额、费用和到账证据核对，不补造报价",
+        "来源成交及父腿逐行核销，不跨渠道、不重扣、不透支",
+        "空库查询不建表不建户；旧批次缺依赖列及事件表仍可读",
+        "真实批次事务：来源去重、在途隔离、实际净到账及跨腿预约守恒"
+      ]
+    },
+    "r3intake": {
+      "passed": 8,
+      "failed": 0,
+      "checks": [
+        "REST pins default across JSON, query, vision and multipart including fields after the file",
+        "partial confirmation preserves the first row, reupload preserves capture identity",
+        "Alipay transfer and dividend are ledger only, not incremental cash",
+        "advice refuses an exposure from another preview",
+        "same upload, one correction, stale preview rejected and concurrent confirmation is idempotent",
+        "reject conflicting channel, malformed time and empty selection before writes",
+        "stale position and older snapshot never overwrite; cross-channel symbol blocked",
+        "snapshot-covered trades require record_only; duplicate broker reference across captures cannot debit again"
+      ]
+    },
+    "r3ops-continuity": {
+      "passed": 5,
+      "failed": 0,
+      "checks": [
+        "R2/C volatility: satellite capacity, core, fee, parent binding, retained orders and stale quotes",
+        "R2/C Alipay: terminal policy is not current authority; preserve analysis without actionable precision",
+        "R2 redemption -> C fill -> R2 settlement: fees, pending cash and cooling survive rollback",
+        "R2 -> C -> R2 plan storage: same head, superseded history, stale CAS, rollback continuation",
+        "Both readers preserve original review, failed operation and advice without refresh or writes"
+      ]
+    },
+    "r3ops-ledger": {
+      "passed": 6,
+      "failed": 0,
+      "checks": [
+        "REST rejects unknown decisions and foreign subjects before writing; rejection is immutable",
+        "transactional fill replay, event key collision and partial-fill ceiling",
+        "foreign source or foreign plan cannot be confirmed through a locally owned link",
+        "lifecycle replay after cancellation returns original receipt, never reopens",
+        "reconciliation binds owner, channel, state; receipt failure rolls back the batch claim",
+        "late failure and zero-attestation replay do not reopen a reconciled batch"
+      ]
+    },
+    "r3positionScope": {
+      "passed": 6,
+      "failed": 0,
+      "checks": [
+        "local principal is pinned before body stripping, lookup, cache or dispatch",
+        "foreign id is indistinguishable from absent on detail, analysis and every mutation",
+        "same asset: conflicting or missing channel cannot update a tagged open position",
+        "read-only projection rechecks plan expiry and external changes without waiting for a route write",
+        "editing a position cannot reclassify a shared asset or publish its channel tags",
+        "ambiguous legacy duplicates and conflicting stored markers stop updates; valid ID edits remain possible"
+      ]
+    },
+    "r3read": {
+      "passed": 1,
+      "failed": 0,
+      "checks": [
+        "plan queries: no user, DDL, fund refresh or derived writes; explicit materialization reused"
+      ]
+    },
+    "r3researchHistory": {
+      "passed": 8,
+      "failed": 0,
+      "checks": [
+        "N/C v3 and history-only v4 decode identical archived versions and frozen inputs",
+        "failed runs remain visible, wrong scope, wrong type and bad checksum fail closed",
+        "missing ID cannot silently become an unrestricted findFirst; blank owner is not a default",
+        "reject internally inconsistent archive: owner",
+        "reject internally inconsistent archive: channel",
+        "reject internally inconsistent archive: summary",
+        "reject internally inconsistent archive: dates",
+        "all read calls are SELECT only, no transaction, write, preheat or window replay"
+      ]
+    },
+    "r3researchSealed": {
+      "passed": 6,
+      "failed": 0,
+      "checks": [
+        "permanent_portfolio: N/C read the same sealed result and input digest without granting activation",
+        "industry_etf_rotation_cn: N/C read the same sealed result and input digest without granting activation",
+        "altered payload and linked handoff are not readable releases",
+        "five budget keys are not release eligibility; volatility does not inherit dividend scope",
+        "legacy ETF retains reported versions, null metrics and missing provenance without fabrication",
+        "FIVD-R research readiness does not grant formal or automatic actions"
+      ]
+    },
+    "r3scope": {
+      "passed": 2,
+      "failed": 0,
+      "checks": [
+        "asset matching uses supplied transaction for exact and candidate reads",
+        "preview refuses mismatched prior identities and duplicate aliases"
+      ]
+    },
+    "r3perf": {
+      "passed": 1,
+      "failed": 0,
+      "checks": [
+        "paired preview: same rows, alternating order and identical response"
+      ]
+    },
+    "r4entry": {
+      "passed": 2,
+      "failed": 0,
+      "checks": [
+        "registry rejects missing handlers; withdrawal does not interrupt an accepted read",
+        "same archive: loopback REST, Web, real CLI, stdio MCP and skill references"
+      ]
+    },
+    "m3r0-position-plan": {
+      "passed": 5,
+      "failed": 0,
+      "checks": [
+        "真实生成器：混合基金赎回与两只债基非零申购；风险腿无证据不放行",
+        "过渡分析分支：绑定变化拒绝生成，内部非零金额不得透出公开复盘",
+        "同一产品日程：模拟赎回后债券缺口回到带内，两只申购腿转为观察",
+        "真实活动计划读回：快照、目标版本、执行事实、时效分别使同一计划失效",
+        "写入服务导出状态机拒绝累计净值、价量不符与超提交份额"
+      ]
+    },
+    "m3r0-position": {
+      "passed": 7,
+      "failed": 0,
+      "checks": [
+        "阶段缺口给出非零增减额，回到正负 3pp 边界后原触发消失",
+        "赎回仅接受开放份额，毛额扣费后才有净到账",
+        "R3c：同一提交仅接受价量相符的单位净值，累计净值和金额矛盾均拒绝",
+        "申购按金额登记，成交含费不得超出提交额",
+        "有效期右端点、策略换版、估值变更和份额不符使旧阶段证据失效",
+        "非零黄金申购经容量校验，超净款、超批次或危险状态分别阻断",
+        "有效行情保留非零申购额，过期、未来观察和回撤冻结归零"
+      ]
+    },
+    "m3r0-volatility": {
+      "passed": 9,
+      "failed": 0,
+      "checks": [
+        "双向非零草案：方向、价量、金额、触发边界和收盘失效时间",
+        "收盘时拒绝生成；报价超过120秒即使标为新鲜也降级",
+        "已触价不可新挂；跌破暂停线及超过3 ATR分别阻断净买",
+        "在途同向同价互斥，不误伤反向档；已撤单不再占位",
+        "多卖档共用卫星容量，不穿核心；满仓不得净买",
+        "卫星父卖配对回补只等待、不占现钱；永久退出无回补",
+        "缺父单拒绝整组，超父单数量不得激活",
+        "本金与含费承诺分别卡边界，不借未成交卖款",
+        "真实人工计划投影：双向新增，保留单去重，过期报价不新增"
+      ]
+    },
+    "r4binding": {
+      "passed": 5,
+      "failed": 0,
+      "checks": [
+        "原历史入口只读；指定草案按最早到期绑定七维身份",
+        "七维漂移、伪摘要、非显式确认、跨户或跨复盘均拒绝",
+        "服务端重读：重锚、权限漂移、计划过期、内容变化、混合渠道均不写回执",
+        "并发确认和回执重取只追加一次，不改订单、持仓、复盘；同槽不同内容拒绝",
+        "真实 REST 预览和确认：只读、跨户、跨渠道、路径漂移拒绝；并发和重试只留一份回执"
+      ]
+    },
+    "r4d-web": {
+      "passed": 4,
+      "failed": 0,
+      "checks": [
+        "Web GET, MCP and Skill use the same sealed results; render units, drafts and restrictions",
+        "missing freeze, cross-channel, reversed IDs or wrong versions never render",
+        "independent branch survives refusal; transport recovery only rereads original IDs",
+        "strict noEmit: DailyReviews and sealed workflow modules"
+      ]
+    },
+    "r4historyDiff": {
+      "passed": 7,
+      "failed": 0,
+      "checks": [
+        "single sealed read preserves failed original IDs, raw report and nullable snapshot",
+        "single reader refuses missing, foreign and unsealed evidence",
+        "ordered archive references, original versions, failed gate and frozen drafts only",
+        "volatility preserves distinct stored and active strategies, no live plan status",
+        "frozen analysis retains historical plan and counts without releasing suggestions",
+        "pair scope and sealing are mandatory; no partial response or raw parser error",
+        "every query is an archive SELECT; no task, refresh or write"
+      ]
+    },
+    "r4mcp": {
+      "passed": 6,
+      "failed": 0,
+      "checks": [
+        "原 HTTP 合同仍为 10 项；显式 v1 只读，禁止伪造用户及越权",
+        "真实 stdio 与回环 HTTP：不存在的复盘不允许返回成功，断线不重放",
+        "双传输与原读器：冻结仓位、非零波动草案、失败复盘与原 ID 差异；不续期、不重放",
+        "另一主体不能凭原 ID 取得单支或两份封存复盘",
+        "HTTP 平台 grant 与 OAuth 取交集，授权单渠道、撤销及映射过期",
+        "移除注册表依赖时真实 HTTP 必须拒绝，恢复后只重读原 ID"
+      ]
+    },
+    "r4positionRead": {
+      "passed": 6,
+      "failed": 0,
+      "checks": [
+        "同ID篡改金额不可绑定",
+        "原ID读回申购金额",
+        "原ID读回赎回份额",
+        "封存差异沿用原ID，研究级即使有审批仍遮罩",
+        "实际写入前审批过期或决策不匹配，封存及公开读回均无精度",
+        "失败重试证据漂移、过期均无写入；未变重试沿用原ID"
+      ]
+    },
+    "r4positionStage": {
+      "passed": 18,
+      "failed": 0,
+      "checks": [
+        "净到账495及五个完整共同日后按新穿透重算，S1与终局分列",
+        "穿透缺失",
+        "仅提交",
+        "仅成交",
+        "毛额冒充净到账",
+        "未冷静",
+        "第五日一端休市",
+        "复用旧穿透",
+        "黄金危险",
+        "赎回缺费",
+        "锁定尾仓",
+        "拆腿超开放",
+        "历史在途未从可用扣除",
+        "过时开放份额",
+        "013785非本阶段赎回",
+        "赎回100份；逐腿和阶段截止均右开，不续期",
+        "批次预约及已有成交占用，未提交到期释放，已提交不得自动释放",
+        "同桶间隔、月度合计、同日总额和单产品限额独立生效"
+      ]
+    },
+    "r4vol-baseline": {
+      "passed": 8,
+      "failed": 0,
+      "checks": [
+        "R3: two-symbol fee reserve and deterministic marginal exclusion agree with the manual report",
+        "R3: Shanghai completed close, three consecutive sessions, gap and same-day guard",
+        "R4: pending anchor stays separate until the matching activation receipt",
+        "R4: different-price external sell reserves the only satellite lot until closure proof",
+        "cumulative conditional legs, expired session and missing fee cannot acquire active capacity",
+        "real grid -> safety -> budget -> report -> sealed history; no lease renewal or trade permission",
+        "service-owned evidence only: JSON, scope drift and reader failure keep the original report without precision",
+        "runtime ledger supplies sealed scope only, detaches without reviving request evidence"
+      ]
+    },
+    "r4vol-continuity": {
+      "passed": 8,
+      "failed": 0,
+      "checks": [
+        "point-in-time active anchor ignores proposals, rejects broken lineage and downward stock repricing",
+        "partial sell: duplicate evidence counted once, all child allocations consume the same balance",
+        "paired buy consumed before cancellation is not released; remaining reservation requires broker proof",
+        "buy then sell: verified sellable session, lot size, minimum and both fees plus explicit target",
+        "cross-price, cross-batch outstanding sell cannot invade core; pause, expiry and cancellation are not receipts",
+        "fee-inclusive portfolio: frozen funds deducted once, partial fills replace reservations; sales do not replenish week",
+        "freshness, expiry, top-level denial and named exceptions never become new authorization",
+        "successor batch waits for prior fill, reconciliation and interval"
+      ]
+    },
+    "recover": {
+      "passed": 3,
+      "failed": 0,
+      "checks": [
+        "提交前丢失回执：同键同参只生效一次，同键异参拒绝",
+        "提交后丢失回执：同键同参只生效一次，同键异参拒绝",
+        "到期瞬间拒绝接受，未新增计划、预留、命令或决策审计"
+      ]
+    },
+    "rechecked": {
+      "passed": 2,
+      "failed": 0,
+      "checks": [
+        "registry rejects missing handlers; withdrawal does not interrupt an accepted read",
+        "same archive: loopback REST, Web, real CLI, stdio MCP and skill references"
+      ]
+    }
+  },
+  "browser": {
+    "responses": "synthetic",
+    "viewports": [
+      "360x800",
+      "1440x900"
+    ],
+    "getsEach": 8,
+    "errors": 0
+  },
+  "reconstruction": {
+    "outputs": 45,
+    "treeDifferences": 0
+  }
+}
