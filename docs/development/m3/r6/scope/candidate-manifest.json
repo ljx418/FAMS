@@ -1,0 +1,57 @@
+{
+  "mode": "formal",
+  "artifacts": [
+    {
+      "path": "backend/dist/services/operation/legacyRemovalPhaseRead.js",
+      "sha256": "de9d5e759544fc4211da0a1aeb316ac4ce9940077a4b0276010375e28f980aca",
+      "bytes": 11697
+    },
+    {
+      "path": "backend/dist/services/operation/legacyPhaseAdjudication.js",
+      "sha256": "034f278bbff027e1161d8b777560fe98cca207f111461940994cb5a0670f6c34",
+      "bytes": 15138
+    },
+    {
+      "path": "backend/dist/services/operation/legacyPhaseStore.js",
+      "sha256": "93916b2d5960b08ecebfcd797f842a92beb7ea68fb6ed465439060187403cead",
+      "bytes": 3042
+    },
+    {
+      "path": "backend/dist/services/operation/legacyTaskRemoval.js",
+      "sha256": "60d78df08a591d575f132bb472e1ca89175a761ddfad69a4f524082169564dfd",
+      "bytes": 30250
+    },
+    {
+      "path": "backend/dist/routes/taskRecoveryLegacyRemovalNative.js",
+      "sha256": "d3ffede93389aef6fbdeb37cc6628f83800cb194df83a0b9730a6fc27f667043",
+      "bytes": 27284
+    },
+    {
+      "path": "backend/dist/db/sqliteWriterAdmission.js",
+      "sha256": "66b3c18108702f656fa4336fdc60ea9adb15019391fb0923cfb27f8b0b137125",
+      "bytes": 20149
+    },
+    {
+      "path": "backend/dist/db/sqliteWriterLock.js",
+      "sha256": "32ca0c6994cb79879d31671a720ce0816da467afe894be78a1aef188e94e4cc8",
+      "bytes": 5044
+    },
+    {
+      "path": "backend/dist/index.js",
+      "sha256": "c8eb98412b126a2449074d8a05f27d3736f2009721002b7e5b45f8d39a272d67",
+      "bytes": 22881
+    }
+  ],
+  "dependencies": [
+    {
+      "path": "backend/dist/routes/taskRecovery.js",
+      "sha256": "7dc87dde26b422096d112472c3a9d197643911b7c46639c0127bc16ab9b85772",
+      "bytes": 45408
+    },
+    {
+      "path": "backend/dist/routes/taskRecoveryFrozenRows.js",
+      "sha256": "db6b27730abeb1733cd567b968d23753c19be643c4c0b4bdd4ae0386119e082d",
+      "bytes": 2215
+    }
+  ]
+}

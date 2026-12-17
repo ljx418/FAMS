@@ -2,6 +2,16 @@
 
 2026-12-17，基于 c737b1f7。N 为隔离旧包，C 为 binding 候选，R 仅为 receipts 的兼容回退副本。MiniMax M4 提供比对和排序逻辑，L0 修正目录别名、资源新增及复用规则并验收。不增加发布器、不改生产许可。
 
+## 2026-12-17 · 离线阶段读取候选（最新）
+
+从 0a0aa2ea 的隔离候选和 writer.patch 成果接续。Orca 工程平台两个 MiniMax Code M4 可见终端分别交付 index 分派与原生处理器、三份类型声明。总控按 Prisma 纠正关联 ID 类型，改用 checkedPreimage 返回类型并消除首次 TS2345。未重建历史授权或变更交易、处置规则。
+
+- [源码与隔离测试](native-phase.patch)：在 W 应用后执行原 build.sh（先保留上批输出，不覆盖）。严格构建成功，compiled.sha256 摘要 9bf42828eaf94db77be53e7cfefe80cc67f418c5ae43b081c72e4e0f9661b897。原生处理器 27284 字节与 N 相同；8 个构件中 7 个相同，index 保留服务排空等新逻辑。两个外层依赖分别保留 HTTP 续办校验及映射注释，读取部分比对一致。
+- `flock .serial bash isolate6.sh node --import tsx --test tests/r6isolatedPhase.test.mjs`：修前原生调用 ENOENT，修后 1/1 通过。无授权 CLI 退出 1；直接 phase 处理器 N/C 拒绝回执一致、unknown 且未决计数为 null。合成库 query_only 正常、抛错、已开启三种情形恢复原值，账本观察未变。未执行真实授权 intent 正向读取，未接生产库。
+- [外层补丁](reader.patch) 仅用于 W/phase18/scripts，复制隔离 C/scripts 及原脚本（sha256 12d3d22857c94a47bd6f837924a9931a5d4663ef9b56d570da9d2c3ae8ae0f0e）至该目录后，在 W/phase18 应用。仅修改三个摘要与两个长度，不在原仓应用。旧源码锚点未复建；本机固定脚本不是仓内新增源文件，异机缺原件不可复建。
+- `node docs/development/m3/r6/scope/phase.mjs "$WORK" --candidate`：用[候选清单](candidate-manifest.json)与独立固定脚本验证，N/R/C 各 11 个变异均拒绝，新旧清单不可互换。此为打包前组合，未写入现场。下文旧构建用例与摘要按各自提交复现。
+- [新范围](summary.json)：3123 路径，动作 1961/1919/1919，两次扫描相同，三方向逐项核对，范围测试 7/7。把外层脚本作为显式单文件覆盖计划，N/R 使用原件，C 使用补丁；原始树中没有该脚本，不代表现场存在。安装仍有 110 个普通绑定外 JS、557 个其他后端文件及 1017 个无目标载荷项（含保留资源），实际发布前需处理精确范围、文件移除与中断续撤、排空及切换联验。
+
 ## 2026-12-17 · 写锁兼容增量
 
 在 071e1349 对应的隔离 C 上应用 [writer.patch](writer.patch)，不修改 N/R。Orca 工程平台开发标签「MiniMax Code M4｜R6a 写锁兼容」提供两个 TS 副本的实现；其自行调用 Codex 的尝试被中断，未采用嵌套验收。总控补两条断言并独立执行：

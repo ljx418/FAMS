@@ -1,0 +1,584 @@
+diff --git a/C/backend/src/index.ts b/C/backend/src/index.ts
+index c12b0e5..54dd624 100755
+--- a/C/backend/src/index.ts
++++ b/C/backend/src/index.ts
+@@ -91,3 +91,3 @@ async function start() {
+     if (legacyRemoval && (!legacyBoundary || !quarantineBinding || action.length !== 4 || !/^[a-f0-9]{64}$/.test(action[2])
+-      || !['plan', 'apply', 'reconcile', 'restore', 'exit-baseline', 'exit'].includes(legacyAction))) throw Error('TASK_RECOVERY_LEGACY_NATIVE_COMMAND_REFUSED')
++      || !['plan', 'apply', 'reconcile', 'restore', 'phase', 'exit-baseline', 'exit'].includes(legacyAction))) throw Error('TASK_RECOVERY_LEGACY_NATIVE_COMMAND_REFUSED')
+     if (legacyBoundary && !completedLegacyExit && (!quarantineBinding || (!legacyRemoval && !quarantineRequested)))
+@@ -221,3 +221,3 @@ async function start() {
+       } else {
+-        receipt = await runNativeLegacyRemoval(legacyAction as 'plan' | 'apply' | 'reconcile' | 'restore', action[1], action[2], verify)
++        receipt = await runNativeLegacyRemoval(legacyAction as 'plan' | 'apply' | 'reconcile' | 'restore' | 'phase', action[1], action[2], verify, lock.proveHeld)
+       }
+@@ -230,8 +230,16 @@ async function start() {
+       } else verify()
+-      const after = inspectionDatabase()
+-      if (!beforeInspection || beforeInspection.dev !== after.dev || beforeInspection.ino !== after.ino
+-        || ((legacyAction === 'exit' || legacyAction === 'exit-baseline')
+-          && (beforeInspection.size !== after.size || beforeInspection.mtimeNs !== after.mtimeNs
+-            || beforeInspection.ctimeNs !== after.ctimeNs)))
+-        throw Error('TASK_RECOVERY_LEGACY_NATIVE_TARGET_CHANGED')
++      try {
++        const after = inspectionDatabase()
++        if (!beforeInspection || beforeInspection.dev !== after.dev || beforeInspection.ino !== after.ino
++          || ((legacyAction === 'exit' || legacyAction === 'exit-baseline')
++            && (beforeInspection.size !== after.size || beforeInspection.mtimeNs !== after.mtimeNs
++              || beforeInspection.ctimeNs !== after.ctimeNs)))
++          throw Error('TASK_RECOVERY_LEGACY_NATIVE_TARGET_CHANGED')
++      } catch (error) {
++        // The phase read is a report. When the run fails after the read, the
++        // receipt is written first so that the consumer can read what was
++        // measured; the failure is still reported on stderr.
++        if (legacyAction === 'phase') console.log(JSON.stringify(receipt))
++        throw error
++      }
+       await lock.release()
+diff --git a/C/backend/src/routes/taskRecoveryLegacyRemovalNative.ts b/C/backend/src/routes/taskRecoveryLegacyRemovalNative.ts
+index 2517ac3..56b90b2 100755
+--- a/C/backend/src/routes/taskRecoveryLegacyRemovalNative.ts
++++ b/C/backend/src/routes/taskRecoveryLegacyRemovalNative.ts
+@@ -1,3 +1,3 @@
+ import { createHash } from 'node:crypto'
+-import { closeSync, constants, fstatSync, fsyncSync, lstatSync, openSync, readSync, statfsSync, writeFileSync, readdirSync } from 'node:fs'
++import { closeSync, constants, fstatSync, fsyncSync, lstatSync, openSync, readFileSync, readSync, statfsSync, writeFileSync, readdirSync } from 'node:fs'
+ import { dirname, join } from 'node:path'
+@@ -9,5 +9,9 @@ import { taskRecoveryMarkerSha, taskRecoveryPaused } from '../db/taskRecoveryMod
+ import { parseControlJson } from '../platform/strategy-release/validate.js'
+-import { assertLegacyRemovalCommitted, legacyRemovalApprovalSchema, planLegacyTaskRemoval, reconcileLegacyTaskRemoval,
++import { assertLegacyRemovalCommitted, checkedPreimage, legacyRemovalApprovalSchema, planLegacyTaskRemoval, reconcileLegacyTaskRemoval,
+   removeLegacyTasks, restoreLegacyTaskRemoval, resumeUncommittedLegacyRemoval } from '../services/operation/legacyTaskRemoval.js'
+ import { bindQuarantineReadProof, readQuarantineAuthorityFile } from './taskRecoveryQuarantine.js'
++import { legacyPhaseCompensation, legacyPhaseIdentities, isValidUncommittedAttemptRecord } from '../services/operation/legacyPhaseAdjudication.js'
++import { readLegacyPhaseFacts } from '../services/operation/legacyPhaseStore.js'
++import { legacyPhaseArtifactIdentities, legacyPhaseCodeForError, legacyPhaseRefusalReceipt, readLegacyRemovalPhase } from '../services/operation/legacyRemovalPhaseRead.js'
++import type { LegacyPhaseHost } from '../services/operation/legacyRemovalPhaseRead.js'
+
+@@ -16,2 +20,4 @@ const custodyPath = '/var/lib/fams-legacy-task-removal'
+ const intentPath = join(custodyPath, 'intent.json')
++const successorAttemptPath = join(custodyPath, 'successor-attempt.json')
++const successorResultPath = join(custodyPath, 'successor-result.json')
+ const maxIntentBytes = 4 * 1024 * 1024
+@@ -34,3 +40,3 @@ const schema = z.object({
+ }).strict()
+-type Action = 'plan' | 'apply' | 'reconcile' | 'restore'
++type Action = 'plan' | 'apply' | 'reconcile' | 'restore' | 'phase'
+ const hash = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
+@@ -65,3 +71,3 @@ export function openNativeRemoval(fence: () => void, expectedMarker: string, exp
+     const current = lstatSync(custodyPath, { bigint: true })
+-    if (!current.isDirectory() || current.uid !== BigInt(uid) || (current.mode & 0o7777n) !== 0o700n
++    if (!current.isDirectory() || current.uid !== BigInt(uid) || (current.mode & 4095n) !== 448n
+       || current.dev !== directory.dev || current.ino !== directory.ino || statfsSync(custodyPath).type !== 0xef53)
+@@ -77,3 +83,3 @@ export function openNativeRemoval(fence: () => void, expectedMarker: string, exp
+       if (!before.isFile() || before.nlink !== 1n || before.dev !== directory.dev || before.uid !== directory.uid
+-        || (before.mode & 0o7777n) !== 0o600n || before.size < 1n || before.size > BigInt(maxIntentBytes)) return refuse('CUSTODY_CHANGED')
++        || (before.mode & 4095n) !== 384n || before.size < 1n || before.size > BigInt(maxIntentBytes)) return refuse('CUSTODY_CHANGED')
+       const bytes = Buffer.alloc(Number(before.size))
+@@ -134,3 +140,216 @@ async function readState(session: ReturnType<typeof openNativeRemoval>) {
+
+-export async function runNativeLegacyRemoval(action: Action, marker: string, controlSha: string, fence: () => void) {
++// The four identities of one read-only phase read. The caller supplies no
++// path, no account and no query; the values are compared with the facts that
++// the pinned control, marker, preimage and database identity bind.
++function phaseRequest(): unknown {
++  const raw = process.env.FAMS_LEGACY_PHASE_REQUEST
++  if (!raw) return null
++  try {
++    return JSON.parse(raw)
++  } catch {
++    return null
++  }
++}
++// Read-only observations of the environment, taken before the database is
++// opened. A writer that this process does not own, or any SQLite sidecar,
++// makes the observed state unprovable and therefore `unknown`.
++// The members that the custody directory may hold for this intent.
++const custodyMembers = ['intent.json', 'successor-attempt.json', 'successor-result.json']
++// Read one custody member without following a link and without trusting the
++// path: a regular single link file with the owner and mode of the custody
++// directory, read once and verified to be the same object afterwards.
++function readCustodyMember(path: string) {
++  let fd: number | null = null
++  try {
++    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
++    const info = fstatSync(fd, { bigint: true })
++    if (!info.isFile() || info.nlink !== 1n || (info.mode & 4095n) !== 384n
++      || info.uid !== BigInt(process.getuid?.() ?? -1)) return null
++    const bytes = Buffer.alloc(Number(info.size))
++    let length = 0
++    while (length < bytes.length) {
++      const count = readSync(fd, bytes, length, bytes.length - length, null)
++      if (!count) break
++      length += count
++    }
++    const after = lstatSync(path, { bigint: true })
++    if (length !== bytes.length
++      || !(['dev', 'ino', 'size', 'mode', 'uid', 'mtimeNs', 'ctimeNs', 'nlink'] as const).every(key => info[key] === after[key]))
++      return null
++    return { bytes, sha256: hash(bytes) }
++  } catch {
++    return null
++  } finally {
++    if (fd !== null) closeSync(fd)
++  }
++}
++// The custody directory holds the sealed preimage and, at most, the consumed
++// attempt record and a completed result record. Any other member means the
++// directory is not the one this contract was written for.
++function assertCustodyMembers() {
++  const members = readdirSync(custodyPath).sort()
++  if (members.some(name => !custodyMembers.includes(name)) || !members.includes('intent.json')) return refuse('CUSTODY_CHANGED')
++  return members
++}
++// Read-only observations of the environment, taken before and after the
++// database is opened. A writer that this process does not own, an
++// unobservable admission gate, or any SQLite sidecar makes the observed
++// state unprovable and therefore `unknown`.
++function phaseHost(session: ReturnType<typeof openNativeRemoval>, proveHeld?: () => boolean): LegacyPhaseHost {
++  const { control, controlHash, approval, expectedPreimageSha256: pin } = session
++  const database = control.database
++  const lockPath = `${database}.writer.lock`
++  const sidecars = [`${database}-wal`, `${database}-shm`, `${database}-journal`]
++  const alive = (pid: number) => {
++    if (!Number.isInteger(pid) || pid <= 0) return false
++    try {
++      process.kill(pid, 0)
++      return true
++    } catch (error) {
++      return (error as NodeJS.ErrnoException | undefined)?.code === 'EPERM'
++    }
++  }
++  const lockPid = () => {
++    try {
++      const meta = JSON.parse(readFileSync(lockPath, 'utf8')) as { pid?: unknown }
++      return typeof meta.pid === 'number' ? meta.pid : null
++    } catch {
++      return null
++    }
++  }
++  // The compensation exclusion is the one fact that the store cannot supply.
++  // The production restore re-creates the sealed rows verbatim and writes no
++  // custody record, so a compensated removal looks exactly like a removal
++  // that never committed. The only independent trace would be a record in
++  // the custody directory, and the custody directory holds none. The
++  // predecessor control is pinned by digest only, so whether the earlier
++  // generation opened a restore window is not readable either. Nothing
++  // available today excludes a compensation, so the phase stays unknown
++  // instead of claiming not_committed from the preimage and the absent
++  // result record.
++  const compensation = () => legacyPhaseCompensation({
++    restoreWindowOpen: Boolean(control.restoreAuthorizedUntil && Date.parse(control.restoreAuthorizedUntil) > Date.now()),
++    predecessorContentKnown: false,
++    predecessorRestoreWindow: false,
++  })
++  // The consumed attempt record, with the digest that binds the receipt to
++  // one attempt and the checks that keep an older generation of the same
++  // preimage from passing as the marker.
++  const attemptRecord = () => {
++    const file = readCustodyMember(successorAttemptPath)
++    if (!file) return null
++    let record: unknown = null
++    try {
++      record = JSON.parse(file.bytes.toString('utf8'))
++    } catch {
++      record = null
++    }
++    const permit = session.control.uncommittedSuccessor
++    // The record names two control digests and both are bound to a
++    // different thing: the record must have been made against the trusted
++    // current control, and it must name the same predecessor as the
++    // successor permit. An interchange of the two digests cannot pass.
++    const valid = isValidUncommittedAttemptRecord(record, {
++      preimageSha256: pin ?? '',
++      controlSha256: controlHash,
++      previousControlSha256: permit?.previousControlSha256,
++      independentReconcileSha256: permit?.independentReconcileSha256,
++    })
++    return { sha256: file.sha256, valid }
++  }
++  const writerObservation = () => {
++    const sidecarPresent = sidecars.some(file => present(file))
++    const lockPresent = present(lockPath)
++    const pid = lockPresent ? lockPid() : null
++    const ownWriterLock = lockPresent && pid !== null && pid === process.pid
++    const foreignWriterPresent = lockPresent && pid !== null && pid !== process.pid && alive(pid)
++    let admissionGateKnown = false
++    let admissionGateBusy = false
++    let admissionGateHolder = 'unknown'
++    try {
++      // Positive proof from this acquisition's own handle; no scan of other processes.
++      // false means "not proven by this process", never "idle".
++      const held = proveHeld?.() === true
++      admissionGateKnown = held
++      admissionGateBusy = held
++      admissionGateHolder = held ? 'self' : 'unknown'
++    } catch {
++      admissionGateKnown = false
++      admissionGateBusy = false
++      admissionGateHolder = 'unknown'
++    }
++    return {
++      sidecarPresent,
++      foreignWriterPresent,
++      ownWriterLock,
++      admissionGateKnown,
++      admissionGateBusy,
++      admissionGateHolder,
++      foreignWriterPid: foreignWriterPresent ? pid : null,
++    }
++  }
++  return {
++    pin: pin ?? '',
++    image: () => checkedPreimage(session.readIntent(), pin ?? ''),
++    read: (tx, image) => readLegacyPhaseFacts(tx, image),
++    // The unresolved read is a counted scan; the phase read runs it once
++    // inside the production criteria and once for the evidence, so the
++    // transaction is given more room than the ordinary five seconds.
++    transaction: work => prisma.$transaction(work, { timeout: 15_000 }),
++    verify: () => session.verify(),
++    observe: () => writerObservation(),
++    artifacts: () => legacyPhaseArtifactIdentities(),
++    bind() {
++      session.verify()
++      assertCustodyMembers()
++      const attempt = attemptRecord()
++      const result = readCustodyMember(successorResultPath)
++      return {
++        identities: legacyPhaseIdentities({
++          controlSha256: controlHash,
++          attemptRecordSha256: attempt?.sha256 ?? '',
++          markerSha256: approval.markerSha256,
++          quarantineApprovalSha256: approval.quarantineApprovalSha256,
++          device: control.databaseIdentity.device,
++          inode: control.databaseIdentity.inode,
++        }),
++        preimagePresent: present(intentPath),
++        attemptRecordPresent: attempt !== null,
++        resultRecordPresent: result !== null,
++        explicitUncommittedMarker: attempt?.valid === true,
++        compensation: compensation(),
++        writer: writerObservation(),
++        pins: {
++          controlSha256: controlHash,
++          markerSha256: approval.markerSha256,
++          preimageSha256: pin ?? '',
++          attemptRecordSha256: attempt?.sha256 ?? '',
++          resultRecordSha256: result?.sha256 ?? '',
++          quarantineApprovalSha256: approval.quarantineApprovalSha256,
++          databaseDevice: control.databaseIdentity.device,
++          databaseInode: control.databaseIdentity.inode,
++          approvalRef: approval.approvalRef,
++        },
++      }
++    },
++  }
++}
++// One read-only phase read. Every refusal of the native session is turned
++// into a receipt, so that the consumer never has to read an exception to
++// learn that the phase is unknown.
++async function runPhaseRead(marker: string, controlSha: string, fence: () => void, proveHeld?: () => boolean) {
++  const artifact = legacyPhaseArtifactIdentities()
++  try {
++    const session = openNativeRemoval(fence, marker, controlSha)
++    const receipt = await readLegacyRemovalPhase(phaseHost(session, proveHeld), phaseRequest())
++    return { code: 'TASK_RECOVERY_LEGACY_PHASE_READ', ...receipt }
++  } catch (error) {
++    return { code: 'TASK_RECOVERY_LEGACY_PHASE_READ',
++      ...legacyPhaseRefusalReceipt(legacyPhaseCodeForError(error), artifact) }
++  }
++}
++export async function runNativeLegacyRemoval(action: Action, marker: string, controlSha: string, fence: () => void, proveHeld?: () => boolean) {
++  // The phase read opens its own session: a refusal of the session must
++  // become a receipt and not an exception.
++  if (action === 'phase') return runPhaseRead(marker, controlSha, fence, proveHeld)
+   const session = openNativeRemoval(fence, marker, controlSha)
+@@ -227,4 +446,4 @@ async function applyUncommittedSuccessor(session: ReturnType<typeof openNativeRe
+   const permit = session.control.uncommittedSuccessor!
+-  const attemptPath = join(custodyPath, 'successor-attempt.json')
+-  const resultPath = join(custodyPath, 'successor-result.json')
++  const attemptPath = successorAttemptPath
++  const resultPath = successorResultPath
+   const token = (value: ReturnType<typeof lstatSync>) =>
+diff --git a/C/backend/src/services/operation/legacyPhaseAdjudication.d.ts b/C/backend/src/services/operation/legacyPhaseAdjudication.d.ts
+new file mode 100644
+index 0000000..0898bde
+--- /dev/null
++++ b/C/backend/src/services/operation/legacyPhaseAdjudication.d.ts
+@@ -0,0 +1,73 @@
++/**
++ * Minimal type-check contract of `legacyPhaseAdjudication.js`.
++ *
++ * Only the members that `taskRecoveryLegacyRemovalNative.ts` consumes are
++ * declared. The implementation is pure and returns the same shapes that the
++ * module documents.
++ */
++
++export type LegacyPhase = 'committed' | 'not_committed' | 'unknown'
++
++/** The normalized identity of one intent, attempt, service and store. */
++export interface LegacyPhaseIdentities {
++  intent: string
++  attempt: string
++  service: string
++  store: string
++}
++
++export interface LegacyPhaseIdentitiesInput {
++  controlSha256: string
++  attemptRecordSha256: string
++  markerSha256: string
++  quarantineApprovalSha256: string
++  device: string
++  inode: string
++}
++
++/** The compensation exclusion, derived from the control chain alone. */
++export interface LegacyPhaseCompensation {
++  excluded: boolean
++  basis: string
++}
++
++export interface LegacyPhaseCompensationFacts {
++  restoreWindowOpen: boolean
++  predecessorContentKnown: boolean
++  predecessorRestoreWindow: boolean
++}
++
++/** The expectation that one consumed attempt record is checked against. */
++export interface LegacyPhaseAttemptExpectation {
++  preimageSha256: string
++  controlSha256: string
++  previousControlSha256?: string | undefined
++  independentReconcileSha256?: string | undefined
++}
++
++/** The evidence of the six item conjunction of the production criteria. */
++export interface LegacyPhaseEvidence {
++  parentsCount: number
++  childrenCount: number
++  parentsDeleted: boolean
++  childrenCascaded: boolean
++  reviewRetainedUnbound: boolean
++  reviewOperationId: string | null
++  reviewMatchesPreimage: boolean
++  preimageRowsMatch: boolean
++  preimageChildRowsMatch: boolean
++  unresolvedOperations: number | null
++  unresolvedDailyReviews: number | null
++  frozenCapturePresent: boolean
++  frozenPostimageVerified: boolean | null
++  frozenDigestMatches: boolean | null
++}
++
++export declare function legacyPhaseIdentities(input: LegacyPhaseIdentitiesInput): LegacyPhaseIdentities
++
++export declare function legacyPhaseCompensation(facts: LegacyPhaseCompensationFacts): LegacyPhaseCompensation
++
++export declare function isValidUncommittedAttemptRecord(
++  record: unknown,
++  expectation: LegacyPhaseAttemptExpectation,
++): boolean
+diff --git a/C/backend/src/services/operation/legacyPhaseStore.d.ts b/C/backend/src/services/operation/legacyPhaseStore.d.ts
+new file mode 100644
+index 0000000..1055dbd
+--- /dev/null
++++ b/C/backend/src/services/operation/legacyPhaseStore.d.ts
+@@ -0,0 +1,22 @@
++import type { checkedPreimage } from './legacyTaskRemoval.js'
++/**
++ * Minimal type-check contract of `legacyPhaseStore.js`.
++ *
++ * Only the read that `taskRecoveryLegacyRemovalNative.ts` calls is declared.
++ */
++
++import type { Prisma } from '@prisma/client'
++import type { LegacyPhaseEvidence } from './legacyPhaseAdjudication.js'
++
++export type LegacyPhaseHandoff = 'committed' | 'not_committed' | 'drift'
++
++/** One read-only read of the phase, taken in one snapshot. */
++export interface LegacyPhaseFacts {
++  handoff: LegacyPhaseHandoff
++  evidence: LegacyPhaseEvidence
++}
++
++export declare function readLegacyPhaseFacts(
++  tx: Prisma.TransactionClient,
++  image: ReturnType<typeof checkedPreimage>,
++): Promise<LegacyPhaseFacts>
+diff --git a/C/backend/src/services/operation/legacyRemovalPhaseRead.d.ts b/C/backend/src/services/operation/legacyRemovalPhaseRead.d.ts
+new file mode 100644
+index 0000000..91f7aaf
+--- /dev/null
++++ b/C/backend/src/services/operation/legacyRemovalPhaseRead.d.ts
+@@ -0,0 +1,98 @@
++import type { checkedPreimage } from './legacyTaskRemoval.js'
++/**
++ * Minimal type-check contract of `legacyRemovalPhaseRead.js`.
++ *
++ * Only the members that `taskRecoveryLegacyRemovalNative.ts` consumes are
++ * declared, plus the host shape that the module binds against.
++ */
++
++import type { Prisma } from '@prisma/client'
++import type {
++  LegacyPhase,
++  LegacyPhaseCompensation,
++  LegacyPhaseEvidence,
++  LegacyPhaseIdentities,
++} from './legacyPhaseAdjudication.js'
++import type { LegacyPhaseFacts } from './legacyPhaseStore.js'
++
++/** One artifact that decides the phase, with its path reduced to a name. */
++export interface LegacyPhaseArtifact {
++  path: string
++  sha256: string
++  bytes: number
++}
++
++export interface LegacyPhaseWriterObservation {
++  sidecarPresent: boolean
++  foreignWriterPresent: boolean
++  ownWriterLock: boolean
++  admissionGateKnown: boolean
++  admissionGateBusy: boolean
++  admissionGateHolder: string
++  foreignWriterPid: number | null
++}
++
++export interface LegacyPhasePins {
++  controlSha256: string
++  markerSha256: string
++  preimageSha256: string
++  attemptRecordSha256: string
++  resultRecordSha256: string
++  quarantineApprovalSha256: string
++  databaseDevice: string
++  databaseInode: string
++  approvalRef: string
++}
++
++export interface LegacyPhaseBinding {
++  identities: LegacyPhaseIdentities
++  preimagePresent: boolean
++  attemptRecordPresent: boolean
++  resultRecordPresent: boolean
++  explicitUncommittedMarker: boolean
++  compensation: LegacyPhaseCompensation
++  writer: LegacyPhaseWriterObservation
++  pins: LegacyPhasePins
++}
++
++/** The environment bound reader that the phase read drives. */
++export interface LegacyPhaseHost {
++  pin: string
++  image(): ReturnType<typeof checkedPreimage>
++  read(tx: Prisma.TransactionClient, image: ReturnType<typeof checkedPreimage>): Promise<LegacyPhaseFacts>
++  transaction(work: (tx: Prisma.TransactionClient) => Promise<unknown>): Promise<unknown>
++  verify(): void
++  observe(): LegacyPhaseWriterObservation
++  artifacts(): LegacyPhaseArtifact[]
++  bind(): LegacyPhaseBinding
++}
++
++export interface LegacyPhaseReceipt {
++  schema: string
++  readOnly: boolean
++  source: string
++  phase: LegacyPhase
++  reason: string | null
++  mismatched: string[]
++  request: LegacyPhaseIdentities
++  bound: LegacyPhaseIdentities
++  observations: Record<string, unknown>
++  evidence: LegacyPhaseEvidence
++  pins: LegacyPhasePins
++  guard: Record<string, unknown>
++  artifact: LegacyPhaseArtifact[]
++}
++
++export declare function legacyPhaseArtifactIdentities(): LegacyPhaseArtifact[]
++
++export declare function legacyPhaseCodeForError(error: unknown): string
++
++export declare function legacyPhaseRefusalReceipt(
++  reason: string,
++  artifact: LegacyPhaseArtifact[],
++): LegacyPhaseReceipt
++
++export declare function readLegacyRemovalPhase(
++  host: LegacyPhaseHost,
++  request: unknown,
++): Promise<LegacyPhaseReceipt>
+diff --git a/C/backend/tests/r6isolatedPhase.test.mjs b/C/backend/tests/r6isolatedPhase.test.mjs
+new file mode 100644
+index 0000000..52b3f15
+--- /dev/null
++++ b/C/backend/tests/r6isolatedPhase.test.mjs
+@@ -0,0 +1,65 @@
++import assert from 'node:assert/strict'
++import {existsSync} from 'node:fs'
++import {spawnSync} from 'node:child_process'
++import test from 'node:test'
++import {db, vacant} from './r6switchServer.ts'
++import {freshLedger} from './r6isolatedLedger.ts'
++
++test('compiled phase: missing custody never proves a verdict, SQLite read-only guard restores', async t=>{
++  const {checkpoint}=await freshLedger(t)
++  const unchanged=checkpoint()
++  assert.equal(existsSync('/etc/fams/paused-batch1-approved.d/legacy-task-removal.json'),false)
++  const cli=spawnSync(process.execPath,['dist/index.js','--task-recovery-legacy-removal',
++    'a'.repeat(64),'b'.repeat(64),'phase'],{encoding:'utf8',timeout:12000})
++  assert.equal(cli.status,1,cli.stderr)
++  assert.match(cli.stderr,/TASK_RECOVERY_LEGACY_NATIVE_COMMAND_REFUSED/)
++  assert.equal(cli.stdout.trim(),'')
++  vacant()
++  unchanged()
++  const {acquireSqliteWriterLock}=await import('../dist/db/sqliteWriterLock.js')
++  const {prisma}=await import('../dist/db/prisma.js')
++  const {runNativeLegacyRemoval}=await import('../dist/routes/taskRecoveryLegacyRemovalNative.js')
++  const {withQueryOnly}=await import('../dist/services/operation/legacyRemovalPhaseRead.js')
++  const owner=await acquireSqliteWriterLock(db,{allowStaleRecovery:false})
++  try {
++    const verify=()=>assert.equal(owner.proveHeld(),true)
++    verify()
++    const N=await import('/work/N/backend/dist/routes/taskRecoveryLegacyRemovalNative.js')
++    const previous=await N.runNativeLegacyRemoval('phase','a'.repeat(64),'b'.repeat(64),verify,owner.proveHeld)
++    assert.equal(previous.phase,'unknown')
++    const result=await runNativeLegacyRemoval('phase','a'.repeat(64),'b'.repeat(64),verify,owner.proveHeld)
++    assert.deepEqual(result,previous)
++    assert.equal(result.code,'TASK_RECOVERY_LEGACY_PHASE_READ')
++    assert.equal(result.readOnly,true)
++    assert.equal(result.phase,'unknown')
++    assert.equal(result.guard.queryOnly,false)
++    assert.equal(result.artifact.length,5)
++    assert.equal(new Set(result.artifact.map(a=>a.path)).size,5)
++    for(const item of result.artifact)assert.match(item.sha256,/^[0-9a-f]{64}$/)
++    assert.equal(result.reason,'TASK_RECOVERY_LEGACY_PHASE_READ_UNAVAILABLE')
++    assert.equal(result.evidence.unresolvedOperations,null)
++    assert.equal(result.evidence.unresolvedDailyReviews,null)
++    await prisma.$transaction(async tx=>{
++      const guard=async()=>Number((await tx.$queryRaw`PRAGMA query_only`)[0].query_only)
++      assert.equal(await guard(),0)
++      assert.equal(await withQueryOnly(tx,guard),1)
++      assert.equal(await guard(),0)
++      await assert.rejects(withQueryOnly(tx,async()=>{
++        assert.equal(await guard(),1)
++        throw Error('interrupted read')
++      }),/interrupted read/)
++      assert.equal(await guard(),0)
++      await tx.$executeRaw`PRAGMA query_only = ON`
++      try {
++        assert.equal(await withQueryOnly(tx,guard),1)
++        assert.equal(await guard(),1)
++      } finally { await tx.$executeRaw`PRAGMA query_only = OFF` }
++    })
++    verify()
++  } finally {
++    await prisma.$disconnect()
++    await owner.release()
++  }
++  vacant()
++  unchanged()
++})

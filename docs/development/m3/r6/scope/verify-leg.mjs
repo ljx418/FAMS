@@ -14,7 +14,7 @@ export function verifyLeg(plan, expected) {
     assert.ok(Number.isSafeInteger(v.bytes) && v.bytes >= 0, m);
   };
   const shaped = (p) => typeof p === 'string'
-    && /^(backend|frontend)\/dist\//.test(p)
+    && (p === 'scripts/fams-task-recovery-lifecycle.mjs' || /^(backend|frontend)\/dist\//.test(p))
     && p.split('/').every((s) => /^[\w@.-]+$/.test(s) && !s.endsWith('.') &&
       !/^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\.|$)/i.test(s));
   const isAsset = (p) => p.startsWith('frontend/dist/assets/');

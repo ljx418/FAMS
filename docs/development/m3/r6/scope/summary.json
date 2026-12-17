@@ -7,40 +7,39 @@
     "backend/package.json": "429cc5a88d39e8ce116ed8bf7bc25d1e4f7f6183e89bb113bd7c3364b543f521",
     "backend/package-lock.json": "09665fec38145cbe8f32b8f0303ac75562e2d17d220467e7dde6ddaae71b5444"
   },
-  "manifest": "84c29471b61e6cf58056595a750806fd513414b3292f8501eff3293f61f6e9cc",
-  "union": 3122,
+  "manifest": "2f17d527c92f0b7299e856349af491d127bb2f6eabbb885c8534c2ca72999401",
+  "union": 3123,
   "N": {
-    "count": 2758,
-    "bytes": 33060775
+    "count": 2759,
+    "bytes": 33106304
   },
   "C": {
-    "count": 2103,
-    "bytes": 30888847
+    "count": 2105,
+    "bytes": 30959225
   },
   "R": {
-    "count": 2760,
-    "bytes": 33103165
+    "count": 2761,
+    "bytes": 33148694
   },
   "forward": {
     "changes": {
-      "replace": 621,
+      "replace": 620,
       "create": 363,
-      "remove": 1018
+      "remove": 1017
     },
     "paths": {
-      "outsideBackendJs": 112,
-      "outsideBackendOther": 556,
-      "noTargetPayload": 1018,
-      "backend": 268,
-      "frontend": 48
+      "outsideBackendJs": 110,
+      "outsideBackendOther": 557,
+      "noTargetPayload": 1017,
+      "backend": 267,
+      "frontend": 48,
+      "lifecycleReader": 1
     },
     "exceptions": [
       "backend/dist/agents/router.js",
       "backend/dist/config/llmConfig.js",
       "backend/dist/db/databaseUrl.js",
       "backend/dist/db/prisma.js",
-      "backend/dist/db/sqliteWriterAdmission.js",
-      "backend/dist/db/sqliteWriterLock.js",
       "backend/dist/db/sqliteWriterRelease.js",
       "backend/dist/db/sqliteWriterShutdown.js",
       "backend/dist/db/taskRecoveryMode.js",
@@ -151,25 +150,24 @@
   },
   "rollback": {
     "changes": {
-      "replace": 622,
+      "replace": 621,
       "remove": 362,
-      "create": 1019
+      "create": 1018
     },
     "paths": {
-      "outsideBackendJs": 84,
+      "outsideBackendJs": 82,
       "outsideBackendOther": 1271,
       "noTargetPayload": 362,
       "needsSeparateRollbackBytes": 13,
-      "backend": 233,
-      "frontend": 40
+      "backend": 232,
+      "frontend": 40,
+      "lifecycleReader": 1
     },
     "exceptions": [
       "backend/dist/agents/router.js",
       "backend/dist/config/llmConfig.js",
       "backend/dist/db/databaseUrl.js",
       "backend/dist/db/prisma.js",
-      "backend/dist/db/sqliteWriterAdmission.js",
-      "backend/dist/db/sqliteWriterLock.js",
       "backend/dist/db/sqliteWriterRelease.js",
       "backend/dist/db/sqliteWriterShutdown.js",
       "backend/dist/db/taskRecoveryMode.js",
@@ -267,29 +265,29 @@
     {
       "from": "N",
       "to": "C",
-      "changes": 1963,
+      "changes": 1961,
       "reuse": 0,
       "retain": 39,
-      "digest": "502bf525c397a1126a2f0ee75fa15d8ddfc431dfd973a94e73341d3c0e7556c0",
-      "fullDigest": "7273a073db0220dd5b6169ba912d6f77ac47fb914a4e456cf8d1598de9a55a23"
+      "digest": "a47bbf1f76db0c56d82c93b84bf7b2b81330c311d29ae1f2670212f12c2a1ec6",
+      "fullDigest": "ae1af98e9e7d84aee00baf1b36088a8d57a057133fbf0da07a61fcc51ebcdf79"
     },
     {
       "from": "C",
       "to": "R",
-      "changes": 1921,
+      "changes": 1919,
       "reuse": 39,
       "retain": 43,
-      "digest": "c8cad3f701c38d5e68380c07f96a831b5e4f9bb0e6488ba9c9846d6f79ee3425",
-      "fullDigest": "c81fa518c457fd4a40ab95bfce62ac06bf1d577fa8eb49148094b51acb6bc9c2"
+      "digest": "a5a67452d09a49eefaec7acb311184048357af3d7ae166c8277c80648d5e8caf",
+      "fullDigest": "bc00cf47145d33f9857e3a7eec42817aef3bd038b1c4aa86d748e04c165dcab8"
     },
     {
       "from": "R",
       "to": "C",
-      "changes": 1921,
+      "changes": 1919,
       "reuse": 43,
       "retain": 39,
-      "digest": "97901f8d4fd92083eacb1ea110329ecb32881b554742158182b30cc49bab145b",
-      "fullDigest": "8033d8d4a87fc4ab04b2fd20810d2a7a4c015e3dd57cdd0c3e745d2644eb5fba"
+      "digest": "46be90974eaebb342e89c8db8731398049b1586943a26eb40a9896bdbb63fade",
+      "fullDigest": "3dc873406947c2914b400215d1a884f065e4a25435d0495ba6f9d1dcc64b48a9"
     }
   ],
   "phase": {
@@ -298,11 +296,9 @@
       "drift": []
     },
     "C": {
-      "hasManifest": false,
-      "drift": [
-        "backend/dist/routes/taskRecoveryLegacyRemovalNative.js",
-        "backend/dist/db/sqliteWriterAdmission.js",
-        "backend/dist/db/sqliteWriterLock.js",
+      "hasManifest": true,
+      "drift": [],
+      "driftFromOriginal": [
         "backend/dist/index.js",
         "backend/dist/routes/taskRecovery.js",
         "backend/dist/routes/taskRecoveryFrozenRows.js"

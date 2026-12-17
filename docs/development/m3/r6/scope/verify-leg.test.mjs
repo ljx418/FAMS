@@ -31,6 +31,7 @@ test('unsafe shapes are not admissible even with recomputed digests', () => {
     {retain:['backend/dist/assets/x.js']},
     {retain:['frontend/dist/assets/../x.js']},
     {retain:['frontend/dist/assets/NUL.js']},
+    {changes:[{...change,path:'scripts/other.mjs'},change]},
     {to:'R'},
     {changes:[]},
     {changes:[change, {...change, path:'backend/dist/b.js'}]},

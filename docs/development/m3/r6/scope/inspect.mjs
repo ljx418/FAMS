@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
-import {readdirSync,realpathSync,readFileSync,lstatSync} from 'node:fs'
+import {readdirSync,realpathSync,readFileSync,lstatSync,existsSync} from 'node:fs'
 import {homedir} from 'node:os'
 import {dirname} from 'node:path'
 import {compare} from './compare.mjs'
@@ -55,9 +55,23 @@ const oldUi=frontend('Nbaseline','da2cf5363ab5539406b4ec62cbb7fba3f5b2978d7a1969
 const newUi=frontend('Cguard','922964654c98fbef3ec20bab12479045d9764385b92effa8527239c5b58fc502')
 const trees={
   N:new Map([...backend(work+'/N/backend/dist','N/backend/dist/','21a02e41ca912571ab48834e250ccd0140be2790cc155132595997e08c16f364'),...oldUi]),
-  C:new Map([...backend(work+'/build.ready','./','989c6b83f1e57211b9d7bcc49b28f997872f1cb265886009df939c033eeeb03f'),...newUi]),
+  C:new Map([...backend(work+'/build.ready','./','9bf42828eaf94db77be53e7cfefe80cc67f418c5ae43b081c72e4e0f9661b897'),...newUi]),
   R:new Map([...backend(work+'/check13/rollback/N/backend/dist','N/backend/dist/','698d1a18056453829f52ea6492dda24c7551f909166a34f2c11e7e92b19c58a1'),...oldUi])
 }
+// Explicit overlays, not assertions about a deployed tree.
+const reader='scripts/fams-task-recovery-lifecycle.mjs'
+const oldReader=pin(new URL('../../../../../'+reader,import.meta.url).pathname)
+const newReader=pin(work+'/phase18/'+reader)
+assert.equal(oldReader.sha256,'12d3d22857c94a47bd6f837924a9931a5d4663ef9b56d570da9d2c3ae8ae0f0e')
+assert.equal(newReader.sha256,'aa0ab1e177129b6dd9381ee514606bf0b49c5e84a112855b756cf2a806d35070')
+for(const key of ['N','C','R']){
+  assert(!existsSync(work+'/'+(key==='R'?'check13/rollback/N':key)+'/'+reader))
+  trees[key].set(reader,key==='C'?newReader:oldReader)
+}
+const extra=pin(new URL('./candidate-manifest.json',import.meta.url).pathname)
+assert.equal(extra.sha256,'6aed268bbbcf82acd718ccb0849493c4b6363a69814617cb4ab7d9f2fc5a3403')
+assert(!trees.C.has('backend/dist/phase-read-manifest.json'))
+trees.C.set('backend/dist/phase-read-manifest.json',extra)
 const closure={}
 for(const key of ['scripts','backend/config','backend/prisma','backend/package.json','backend/package-lock.json']){
   const digest=tree=>{
@@ -72,6 +86,7 @@ const count=(items,fn)=>items.reduce((r,x)=>{const k=fn(x);r[k]=(r[k]??0)+1;retu
 // Exact path predicate of the pinned ordinary release binding, not a release approval.
 function reason(r,leg){
   const name=r.path
+  if(name===reader)return "lifecycleReader"
   if(leg==='rollback' && JSON.stringify(r.R)!==JSON.stringify(r.N)) return 'needsSeparateRollbackBytes'
   if(r[leg]==='remove') return 'noTargetPayload'
   if(name.length>512 || name.split('/').some(s=>!/^[A-Za-z0-9_@.-]+$/.test(s)||/^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\.|$)/i.test(s)))return 'unsafeSegment'
@@ -125,5 +140,11 @@ summary.phase=Object.fromEntries(Object.entries(trees).map(([name,tree])=>[name,
   hasManifest:tree.has(manifest),drift:refs.filter(x=>tree.get(x.path)?.sha256!==x.sha256||
     tree.get(x.path)?.bytes!==x.bytes).map(x=>x.path)}]))
 for(const name of ['N','R'])assert.deepEqual(summary.phase[name],{hasManifest:true,drift:[]})
+const formal=JSON.parse(readFileSync(new URL('./candidate-manifest.json',import.meta.url)))
+assert.deepEqual([...formal.artifacts,...formal.dependencies].map(x=>x.path),refs.map(x=>x.path))
+summary.phase.C.driftFromOriginal=summary.phase.C.drift
+summary.phase.C.drift=[...formal.artifacts,...formal.dependencies].filter(
+  x=>trees.C.get(x.path)?.sha256!==x.sha256 || trees.C.get(x.path)?.bytes!==x.bytes).map(x=>x.path)
+assert.deepEqual(summary.phase.C.drift,[])
 assert([undefined,'--rows','--plans'].includes(mode))
 console.log(JSON.stringify(mode==='--rows'?rows:mode==='--plans'?plans:summary,null,2))

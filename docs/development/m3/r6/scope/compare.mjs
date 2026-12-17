@@ -5,6 +5,7 @@ const VERS = ['N', 'C', 'R'];
 
 function pathProblem(p) {
   if (typeof p !== 'string' || p === '') return 'empty path';
+  if (p === 'scripts/fams-task-recovery-lifecycle.mjs') return null;
   if (!/^(backend|frontend)\/dist\/.+/.test(p)) return 'outside dist';
   if (p.includes('\\')) return 'backslash';
   if (p.startsWith('/') || /^[A-Za-z]:/.test(p)) return 'absolute path';
