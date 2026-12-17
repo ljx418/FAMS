@@ -1,0 +1,14 @@
+# R6a · 前端预览入口及资产
+
+使用同一隔离 W、已准备的 transaction34.sh 和冻结的 rows.json / plans.json。先在仓库根执行 node docs/development/m3/r6/retirement/transaction/frontend/prepare.mjs "$W"（独占创建，须持 W 的 .serial）。再在 W 按上级 README 的资源限制串行执行 bash transaction34.sh node tests/retire19/frontend/preview.mjs C 和末参 R。仅隔离网络 lo、临时内存盘 128 MiB，WSL 新增输入与探针小于 1 MiB，临时 dist 每次低于 12 MiB，不分配 Windows 卷或数据库，总控负责退役。
+
+本地 frontend/src/qqq-six-chart/main.tsx 未跟踪；Vite 真实启动时 feedback_revision → deployment_v2 → acceptedAppAdapter 要求固定源摘要。准备时读取工程分支已提交 d8e122a2 的原文件，核对原摘要后仅在临时副本补 React 默认导入和 accounts.map 参数声明，核对适配器固定 SHA256，不改主树或策略。独立发布仍需将同一来源和变换纳入发布清单，不能假设现役文件必然存在。浅克隆缺该对象时拒绝。其余输入见 inputs.sha256。
+
+预览使用真实 vite.config.ts、插件和 Vite preview 命令，分版本组装新旧入口与实际保留资产，核对每个路径的 MIME、状态及内容。仅检查静态资源服务，不代表浏览器执行、代理、研究服务及生产接管成功。
+
+2026-12-17，两次均退出 0，Vite 5.4.21。入口 SHA256、字节和数量如下。未运行真实研究接口或同时启动后端。独立运行 node --test served.test.mjs 可核对错误 MIME、SPA 错返、重定向、内容漂移和路径拒绝。
+
+|版本|调用 ID|已核文件|合计字节|index.html SHA256|
+|---|---|---:|---:|---|
+|C|4cb13020d18f4cd5b1452f012d905b60|101|9327663|9cf01fc9e6aae97cc929dd2697a7584a76490d8e7600028d8ca3088442c6e5a2|
+|R|d2477ef85f294ee8a4639ed71bdad3c2|97|8367820|95f53d55e753ef205ad6ecccdd39e43b9d92ea785394c33afdf59f1d78a21f1d|

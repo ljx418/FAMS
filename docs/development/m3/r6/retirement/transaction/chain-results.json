@@ -1,0 +1,511 @@
+{
+  "date": "2026-12-17",
+  "scope": "Synthetic private volume, real installed backend C/R only",
+  "units": [
+    {
+      "phase": "candidate",
+      "invocation": "d4e4774f8ef34b3099bde4b33af51fc0",
+      "exit": 0
+    },
+    {
+      "phase": "round1",
+      "invocation": "b336f22474b14353b3d14d949ec3b64b",
+      "exit": 0
+    },
+    {
+      "phase": "round2",
+      "invocation": "b18297e84ba442909260439ab820aace",
+      "prior": "710a74796859a689ea3983f56e116caa3f0be3bc434bf547512c2455756a4fc0",
+      "exit": 0
+    },
+    {
+      "phase": "round3",
+      "invocation": "90ad5aac80834772b46c15f67d90ba3d",
+      "prior": "83c2a88555587e6a775141465ad089986ce6b7ba88c886c26d6a9c2082822e2d",
+      "exit": 0
+    },
+    {
+      "phase": "readback",
+      "invocation": "59f612e00d5940ae833c035bf8f7a655",
+      "prior": "33ca5f5f63f717f36d6270a98b39e39a91ccc6c22f90df1f60241bde4ff04675",
+      "exit": 0
+    }
+  ],
+  "events": [
+    {
+      "kind": "candidate",
+      "from": "C",
+      "to": "R",
+      "changed": 1919,
+      "times": {
+        "candidate": 11783
+      }
+    },
+    {
+      "phase": "readback",
+      "paddingBytes": 6291456,
+      "responseBytes": 12592840,
+      "node": "v22.22.1"
+    },
+    {
+      "phase": "before-SIGTERM",
+      "ms": 346,
+      "listening": true,
+      "server": {
+        "state": "ESTABLISHED",
+        "tx": 2490368,
+        "rx": 0,
+        "inode": "11573700"
+      },
+      "client": {
+        "state": "ESTABLISHED",
+        "tx": 0,
+        "rx": 786432,
+        "inode": "11577919"
+      },
+      "sameOwner": true,
+      "read": 131072,
+      "buffered": 65536,
+      "ended": false,
+      "destroyed": false
+    },
+    {
+      "phase": "listener-closed",
+      "ms": 545,
+      "listening": false,
+      "server": {
+        "state": "ESTABLISHED",
+        "tx": 2490368,
+        "rx": 0,
+        "inode": "11573700"
+      },
+      "client": {
+        "state": "ESTABLISHED",
+        "tx": 0,
+        "rx": 786432,
+        "inode": "11577919"
+      },
+      "sameOwner": true,
+      "read": 131072,
+      "buffered": 65536,
+      "ended": false,
+      "destroyed": false
+    },
+    {
+      "pendingBytes": 2490368,
+      "drainedBytes": 12593271,
+      "review": "85e1148e-8b1b-4731-9002-46beae5d9577",
+      "ackConsumed": false,
+      "denied": 403
+    },
+    {
+      "name": "r1 正常:C→R",
+      "ms": 25812.775203999998
+    },
+    {
+      "name": "r1 失败:R→C拒绝→R",
+      "ms": 47507.640073999995,
+      "rejectMs": 17956.185148000004,
+      "reverseMs": 25292.306666999997
+    },
+    {
+      "name": "r1 正常:R→C",
+      "ms": 24504.619374
+    },
+    {
+      "digest": "87187b9432e1aa4878d77fdf9f66504079a067723fc66532b39072a7a512e274",
+      "results": [
+        {
+          "round": 1,
+          "roll": {
+            "name": "r1 正常:C→R",
+            "ms": 25812.775203999998,
+            "limit": 120000
+          },
+          "fail": {
+            "name": "r1 失败:R→C拒绝→R",
+            "ms": 47507.640073999995,
+            "limit": 300000,
+            "rejectMs": 17956.185148000004,
+            "reverseMs": 25292.306666999997
+          },
+          "back": {
+            "name": "r1 正常:R→C",
+            "ms": 24504.619374,
+            "limit": 120000
+          }
+        }
+      ],
+      "resumed": [
+        {
+          "version": "R",
+          "duplicate": "same receipt",
+          "changed": 409
+        },
+        {
+          "version": "R",
+          "duplicate": "same receipt",
+          "changed": 409
+        },
+        {
+          "version": "C",
+          "duplicate": "same receipt",
+          "changed": 409
+        }
+      ],
+      "handoff": "710a74796859a689ea3983f56e116caa3f0be3bc434bf547512c2455756a4fc0",
+      "cutoff": 120000
+    },
+    {
+      "kind": "round1",
+      "from": "C",
+      "to": "R",
+      "changed": 1919,
+      "times": {
+        "preflight": 27515,
+        "rounds": 118515
+      }
+    },
+    {
+      "phase": "readback",
+      "paddingBytes": 6291456,
+      "responseBytes": 12592840,
+      "node": "v22.22.1"
+    },
+    {
+      "phase": "before-SIGTERM",
+      "ms": 335,
+      "listening": true,
+      "server": {
+        "state": "ESTABLISHED",
+        "tx": 1703936,
+        "rx": 0,
+        "inode": "11587357"
+      },
+      "client": {
+        "state": "ESTABLISHED",
+        "tx": 0,
+        "rx": 786432,
+        "inode": "11578860"
+      },
+      "sameOwner": true,
+      "read": 131072,
+      "buffered": 65536,
+      "ended": false,
+      "destroyed": false
+    },
+    {
+      "phase": "listener-closed",
+      "ms": 528,
+      "listening": false,
+      "server": {
+        "state": "ESTABLISHED",
+        "tx": 1703936,
+        "rx": 0,
+        "inode": "11587357"
+      },
+      "client": {
+        "state": "ESTABLISHED",
+        "tx": 0,
+        "rx": 786432,
+        "inode": "11578860"
+      },
+      "sameOwner": true,
+      "read": 131072,
+      "buffered": 65536,
+      "ended": false,
+      "destroyed": false
+    },
+    {
+      "pendingBytes": 1703936,
+      "drainedBytes": 12593271,
+      "review": "85e1148e-8b1b-4731-9002-46beae5d9577",
+      "ackConsumed": false,
+      "denied": 403
+    },
+    {
+      "name": "r2 正常:C→R",
+      "ms": 25721.696090999998
+    },
+    {
+      "name": "r2 失败:R→C拒绝→R",
+      "ms": 47184.863784,
+      "rejectMs": 18242.719329999993,
+      "reverseMs": 24669.013523
+    },
+    {
+      "name": "r2 正常:R→C",
+      "ms": 23606.623288000017
+    },
+    {
+      "digest": "87187b9432e1aa4878d77fdf9f66504079a067723fc66532b39072a7a512e274",
+      "results": [
+        {
+          "round": 2,
+          "roll": {
+            "name": "r2 正常:C→R",
+            "ms": 25721.696090999998,
+            "limit": 120000
+          },
+          "fail": {
+            "name": "r2 失败:R→C拒绝→R",
+            "ms": 47184.863784,
+            "limit": 300000,
+            "rejectMs": 18242.719329999993,
+            "reverseMs": 24669.013523
+          },
+          "back": {
+            "name": "r2 正常:R→C",
+            "ms": 23606.623288000017,
+            "limit": 120000
+          }
+        }
+      ],
+      "resumed": [
+        {
+          "version": "C",
+          "duplicate": "same receipt",
+          "changed": 409
+        },
+        {
+          "version": "R",
+          "duplicate": "same receipt",
+          "changed": 409
+        },
+        {
+          "version": "R",
+          "duplicate": "same receipt",
+          "changed": 409
+        },
+        {
+          "version": "C",
+          "duplicate": "same receipt",
+          "changed": 409
+        }
+      ],
+      "handoff": "83c2a88555587e6a775141465ad089986ce6b7ba88c886c26d6a9c2082822e2d",
+      "cutoff": 120000
+    },
+    {
+      "kind": "round2",
+      "from": "C",
+      "to": "R",
+      "changed": 1919,
+      "times": {
+        "preflight": 14866,
+        "rounds": 118330
+      }
+    },
+    {
+      "phase": "readback",
+      "paddingBytes": 6291456,
+      "responseBytes": 12592840,
+      "node": "v22.22.1"
+    },
+    {
+      "phase": "before-SIGTERM",
+      "ms": 335,
+      "listening": true,
+      "server": {
+        "state": "ESTABLISHED",
+        "tx": 2470135,
+        "rx": 0,
+        "inode": "11589501"
+      },
+      "client": {
+        "state": "ESTABLISHED",
+        "tx": 0,
+        "rx": 360448,
+        "inode": "11599321"
+      },
+      "sameOwner": true,
+      "read": 131072,
+      "buffered": 65536,
+      "ended": false,
+      "destroyed": false
+    },
+    {
+      "phase": "listener-closed",
+      "ms": 529,
+      "listening": false,
+      "server": {
+        "state": "ESTABLISHED",
+        "tx": 2465015,
+        "rx": 0,
+        "inode": "11589501"
+      },
+      "client": {
+        "state": "ESTABLISHED",
+        "tx": 0,
+        "rx": 365568,
+        "inode": "11599321"
+      },
+      "sameOwner": true,
+      "read": 131072,
+      "buffered": 65536,
+      "ended": false,
+      "destroyed": false
+    },
+    {
+      "pendingBytes": 2465015,
+      "drainedBytes": 12593271,
+      "review": "85e1148e-8b1b-4731-9002-46beae5d9577",
+      "ackConsumed": false,
+      "denied": 403
+    },
+    {
+      "name": "r3 正常:C→R",
+      "ms": 25769.920815999998
+    },
+    {
+      "name": "r3 失败:R→C拒绝→R",
+      "ms": 48970.121468,
+      "rejectMs": 20155.892805000003,
+      "reverseMs": 24578.00041200001
+    },
+    {
+      "name": "r3 正常:R→C",
+      "ms": 23332.601355000006
+    },
+    {
+      "digest": "87187b9432e1aa4878d77fdf9f66504079a067723fc66532b39072a7a512e274",
+      "results": [
+        {
+          "round": 3,
+          "roll": {
+            "name": "r3 正常:C→R",
+            "ms": 25769.920815999998,
+            "limit": 120000
+          },
+          "fail": {
+            "name": "r3 失败:R→C拒绝→R",
+            "ms": 48970.121468,
+            "limit": 300000,
+            "rejectMs": 20155.892805000003,
+            "reverseMs": 24578.00041200001
+          },
+          "back": {
+            "name": "r3 正常:R→C",
+            "ms": 23332.601355000006,
+            "limit": 120000
+          }
+        }
+      ],
+      "resumed": [
+        {
+          "version": "C",
+          "duplicate": "same receipt",
+          "changed": 409
+        },
+        {
+          "version": "R",
+          "duplicate": "same receipt",
+          "changed": 409
+        },
+        {
+          "version": "R",
+          "duplicate": "same receipt",
+          "changed": 409
+        },
+        {
+          "version": "C",
+          "duplicate": "same receipt",
+          "changed": 409
+        }
+      ],
+      "handoff": "33ca5f5f63f717f36d6270a98b39e39a91ccc6c22f90df1f60241bde4ff04675",
+      "cutoff": 120000
+    },
+    {
+      "kind": "round3",
+      "from": "C",
+      "to": "R",
+      "changed": 1919,
+      "times": {
+        "preflight": 12568,
+        "rounds": 117939
+      }
+    },
+    {
+      "kind": "readback",
+      "from": "C",
+      "to": "R",
+      "changed": 1919,
+      "times": {
+        "finalCheck": 14097
+      }
+    }
+  ],
+  "host": {
+    "name": "fams-r6-chain34-1797512817",
+    "invocation": "b5600168814b42ab8d126935e06755c5",
+    "checks": [
+      {
+        "name": "fams-r6-455b8118",
+        "id": [
+          "73",
+          "6192449488755583"
+        ],
+        "counts": {
+          "files": 0,
+          "dirs": 1
+        }
+      },
+      {
+        "name": "fams-r6-455b8118",
+        "id": [
+          "73",
+          "6192449488755583"
+        ],
+        "counts": {
+          "files": 2144,
+          "dirs": 117
+        }
+      },
+      {
+        "name": "fams-r6-455b8118",
+        "id": [
+          "73",
+          "6192449488755583"
+        ],
+        "counts": {
+          "files": 4956,
+          "dirs": 241
+        }
+      },
+      {
+        "name": "fams-r6-455b8118",
+        "id": [
+          "73",
+          "6192449488755583"
+        ],
+        "counts": {
+          "files": 4957,
+          "dirs": 241
+        }
+      },
+      {
+        "name": "fams-r6-455b8118",
+        "id": [
+          "73",
+          "6192449488755583"
+        ],
+        "counts": {
+          "files": 4958,
+          "dirs": 241
+        }
+      },
+      {
+        "name": "fams-r6-455b8118",
+        "id": [
+          "73",
+          "6192449488755583"
+        ],
+        "counts": {
+          "files": 4958,
+          "dirs": 241
+        }
+      }
+    ]
+  }
+}
