@@ -1,0 +1,759 @@
+diff --git a/N/backend/dist/normalServer.js b/N/backend/dist/normalServer.js
+index 64328d6..27857f9 100755
+--- a/N/backend/dist/normalServer.js
++++ b/N/backend/dist/normalServer.js
+@@ -209,6 +209,12 @@ export async function startNormal(bindHost, lock) {
+     try {
+         assertNormalStartupAllowed(databaseConfig.sqlitePath);
+         await initializePrisma();
++        // Rollback only: do not let legacy startup replay work created by a newer writer.
++        const pending = { in: ['queued', 'running', 'cancelling', 'pending'] };
++        if (await prisma.operation.findFirst({ where: { OR: [{ status: pending }, { leaseToken: { not: null } }] }, select: { id: true } })
++            || await prisma.dailyReviewRun.findFirst({ where: { status: pending }, select: { id: true } })
++            || await prisma.operationTask.findFirst({ where: { status: pending }, select: { id: true } }))
++            throw Error('ROLLBACK_UNSETTLED_WORK');
+         await initPlugins();
+         await registerRoutes();
+         await registerSqliteBackupControl(app, sqliteWriterLock);
+diff --git a/N/backend/dist/routes/dailyReview.js b/N/backend/dist/routes/dailyReview.js
+index 20dd38d..7a0a30c 100755
+--- a/N/backend/dist/routes/dailyReview.js
++++ b/N/backend/dist/routes/dailyReview.js
+@@ -36,6 +36,15 @@ async function withOneClickSignal(request, reply, work) {
+     }
+ }
+ export async function dailyReviewRoutes(app) {
++    app.addHook('preValidation', async (request, reply) => {
++        reply.header('Cache-Control', 'no-store');
++        for (const fields of [request.query, request.body]) {
++            if (fields && ((fields.userId !== undefined && fields.userId !== 'default')
++                || fields.principalId !== undefined || fields.accountId !== undefined || fields.scopes !== undefined
++                || fields.accountIds !== undefined || fields.accountSource !== undefined))
++                return reply.code(403).send({ code: 'ACCOUNT_MISMATCH' });
++        }
++    });
+     app.post('/reconcile', async (request) => {
+         const body = request.body;
+         return volatilityWorkflowService.reconcile({
+@@ -242,4 +251,4 @@ export async function dailyReviewRoutes(app) {
+         return dailyReviewService.getReview(request.params.id, query.userId || 'default');
+     });
+ }
+-//# sourceMappingURL=dailyReview.js.map
+\ No newline at end of file
++//# sourceMappingURL=dailyReview.js.map
+diff --git a/N/backend/dist/routes/operation.js b/N/backend/dist/routes/operation.js
+index 2f9ac0e..335b0ad 100755
+--- a/N/backend/dist/routes/operation.js
++++ b/N/backend/dist/routes/operation.js
+@@ -1,4 +1,5 @@
+ import { operationService } from '../services/operation/operationService.js';
++import { localAccess, operationView, safeList } from './rollbackArchive.js';
+ import { factsetRefreshScheduler } from '../services/operation/factsetRefreshScheduler.js';
+ import { marketDataFreshnessService } from '../services/market-data/marketDataFreshnessService.js';
+ function isSqliteMalformed(error) {
+@@ -232,18 +233,14 @@ export async function operationRoutes(app) {
+         }
+         return report;
+     });
+-    app.get('/', async (request) => {
+-        const { userId, type, status, limit } = request.query;
+-        if (!userId) {
+-            throw new Error('userId is required');
+-        }
++    app.get('/', async (request, reply) => {
++        const access = localAccess(request, reply);
++        const { type, status, limit } = request.query;
+         try {
+-            return await operationService.listOperations({
+-                userId,
++            return await safeList(operationService, access, {
+                 type,
+                 status,
+                 limit: limit ? Number(limit) : undefined,
+-                summaryOnly: true,
+             });
+         }
+         catch (error) {
+@@ -254,20 +251,33 @@ export async function operationRoutes(app) {
+             throw error;
+         }
+     });
+-    app.get('/artifacts/:ref', async (request) => {
+-        const { ref } = request.params;
+-        return operationService.getArtifact(decodeURIComponent(ref));
++    app.get('/artifacts/:ref', async (request, reply) => {
++        let ref;
++        try { ref = decodeURIComponent(request.params.ref); }
++        catch { return reply.code(400).send({ error: 'INVALID_REF' }); }
++        if (ref.startsWith('operation:')) {
++            const access = localAccess(request, reply);
++            const id = ref.slice('operation:'.length);
++            const data = await operationView(access, id) ?? await operationService.getOperation(id, access.userId);
++            return { ref, type: 'operation', id, title: '任务 ' + id, data };
++        }
++        if (ref.startsWith('operation_artifact:'))
++            await operationView(localAccess(request, reply), ref.split(':')[1], 'file');
++        return operationService.getArtifact(ref);
+     });
+-    app.get('/:id', async (request) => {
++    app.get('/:id', async (request, reply) => {
+         const { id } = request.params;
+-        return operationService.getOperation(id);
++        const access = localAccess(request, reply);
++        return await operationView(access, id) ?? operationService.getOperation(id, access.userId);
+     });
+-    app.post('/:id/retry', async (request) => {
++    app.post('/:id/retry', async (request, reply) => {
+         const { id } = request.params;
++        await operationView(localAccess(request, reply), id, 'write');
+         return operationService.retryOperation(id);
+     });
+-    app.post('/:id/cancel', async (request) => {
++    app.post('/:id/cancel', async (request, reply) => {
+         const { id } = request.params;
++        await operationView(localAccess(request, reply), id, 'write');
+         return operationService.cancelOperation(id);
+     });
+     app.post('/refresh-prices', { schema: refreshPricesSchema }, async (request) => {
+@@ -425,4 +435,4 @@ export async function operationRoutes(app) {
+         });
+     });
+ }
+-//# sourceMappingURL=operation.js.map
+\ No newline at end of file
++//# sourceMappingURL=operation.js.map
+diff --git a/N/backend/dist/routes/portfolioBacktest.js b/N/backend/dist/routes/portfolioBacktest.js
+index 0223787..14a81fa 100755
+--- a/N/backend/dist/routes/portfolioBacktest.js
++++ b/N/backend/dist/routes/portfolioBacktest.js
+@@ -1,4 +1,5 @@
+ import { prisma } from '../db/prisma.js';
++import { archiveRoute, localAccess } from './rollbackArchive.js';
+ import { portfolioBacktestEngine } from '../services/portfolio-backtest/portfolioBacktestEngine.js';
+ import { portfolioBacktestInputBuilder } from '../services/portfolio-backtest/portfolioBacktestInputBuilder.js';
+ import { portfolioBacktestReviewService } from '../services/portfolio-backtest/portfolioBacktestReviewService.js';
+@@ -83,6 +84,7 @@ function extractPortfolioBacktestResult(parsed) {
+     return null;
+ }
+ export async function portfolioBacktestRoutes(app) {
++    app.get('/archive/:operationId', archiveRoute);
+     app.post('/lookthrough-long-horizon/run', async (request, reply) => {
+         const body = (request.body || {});
+         const userId = typeof body.userId === 'string' && body.userId.trim() ? body.userId.trim() : 'default';
+@@ -965,12 +967,12 @@ export async function portfolioBacktestRoutes(app) {
+     });
+     app.get('/runs/:operationId', async (request, reply) => {
+         const { operationId } = request.params;
+-        const query = request.query;
++        const { userId } = localAccess(request, reply);
+         const operation = await prisma.operation.findFirst({
+             where: {
+                 id: operationId,
+                 type: 'portfolio_backtest_run',
+-                ...(query.userId ? { userId: String(query.userId) } : {}),
++                userId,
+             },
+         });
+         if (!operation)
+diff --git a/N/backend/dist/routes/rollbackArchive.js b/N/backend/dist/routes/rollbackArchive.js
+new file mode 100644
+index 0000000..26c0420
+--- /dev/null
++++ b/N/backend/dist/routes/rollbackArchive.js
+@@ -0,0 +1,270 @@
++// Rollback-only read closure: StrategySpec, ExperimentSpec and portfolioArchive from R5.
++// No writer, executor, recomputation proof or external research connection.
++import { prisma } from '../db/prisma.js';
++import { readFixedControl } from '../platform/account-context/normalSources.js';
++import { createHash } from 'node:crypto';
++import { z } from 'zod';
++import { canonical, hash, hashSchema, idSchema, parseStrictJson } from '../platform/account-context/contracts.js';
++
++const ref = idSchema.refine(value => /^[a-zA-Z0-9_.-]+@[1-9][0-9]*$/.test(value), 'EXACT_VERSION_REQUIRED');
++const parameter = z.object({ name: idSchema, min: z.number().finite(), max: z.number().finite() })
++    .strict().refine(p => p.min <= p.max);
++// Static contract only: declaring a purpose never proves qualification.
++const strategySpecSchema = z.object({
++    spec: z.literal('StrategySpec'), id: idSchema, version: z.number().int().positive().safe(),
++    strategyKey: idSchema, ruleVersion: idSchema, ruleSha256: hashSchema,
++    inputSchema: ref, outputSchema: ref, market: idSchema,
++    purpose: z.enum(['researchOnly', 'assessmentOnly', 'manual_plan']),
++    requires: z.array(ref), effect: z.literal('compute'),
++    implementationKey: ref, implementationSha256: hashSchema,
++    model: ref, benchmark: ref, cost: ref, parameters: z.array(parameter),
++}).strict().superRefine((spec, ctx) => {
++    const refs = new Set(spec.requires);
++    if (refs.size !== spec.requires.length || [spec.model, spec.benchmark, spec.cost].some(key => !refs.has(key)))
++        ctx.addIssue({ code: 'custom', message: 'STRATEGY_DEPENDENCY_INVALID' });
++    if (new Set(spec.parameters.map(p => p.name)).size !== spec.parameters.length)
++        ctx.addIssue({ code: 'custom', message: 'STRATEGY_PARAMETER_CONFLICT' });
++    if (spec.market === 'synthetic' && spec.purpose !== 'researchOnly')
++        ctx.addIssue({ code: 'custom', message: 'PURPOSE_DENIED' });
++});
++function strategySpecDigest(spec) {
++    return hash(strategySpecSchema.parse(spec));
++}
++
++const gapResultSpec = Object.freeze({
++    spec: 'ResultSpec', id: 'gap', version: 2, kind: 'gap', schemaVersion: 2,
++    metric: 'netGap', unit: 'bp', nullable: true, chart: 'gapLine@1',
++});
++const day = z.string().date();
++const positive = z.number().int().positive().safe();
++const experimentSchema = z.object({
++    spec: z.literal('ExperimentSpec'), id: idSchema, version: positive,
++    strategy: strategySpecSchema, strategyDigest: hashSchema, backtest: z.literal('paired@1'),
++    taskId: idSchema, hypothesis: idSchema, exposure: z.literal('synthetic'),
++    arms: z.tuple([z.literal('off'), z.literal('on')]),
++    budget: positive, trial: positive, stopCondition: idSchema,
++    from: day, through: day, asOf: z.string().datetime(), availableAt: z.string().datetime(),
++    inputDigest: hashSchema, poolDigest: hashSchema, modelDigest: hashSchema,
++    environmentDigest: hashSchema, benchmark: idSchema, cost: idSchema,
++    currency: z.literal('CNY'), adjustment: idSchema, seed: z.number().int().safe(),
++    parameters: z.record(z.string(), z.number().finite()), parentRunId: idSchema.nullable(),
++}).strict().superRefine((e, ctx) => {
++    const s = e.strategy;
++    if (s.market !== 'synthetic' || s.purpose !== 'researchOnly' || s.outputSchema !== 'ranked@1'
++        || strategySpecDigest(s) !== e.strategyDigest || s.benchmark !== e.benchmark || s.cost !== e.cost
++        || e.trial > e.budget || e.from > e.through || e.through > e.asOf.slice(0, 10)
++        || Date.parse(e.availableAt) > Date.parse(e.asOf)
++        || Object.keys(e.parameters).length !== s.parameters.length
++        || s.parameters.some(p => !Object.hasOwn(e.parameters, p.name)
++            || e.parameters[p.name] < p.min || e.parameters[p.name] > p.max))
++        ctx.addIssue({ code: 'custom', message: 'EXPERIMENT_BINDING_INVALID' });
++});
++
++const archiveType = 'portfolio_backtest_archive';
++const retirementType = 'portfolio_candidate_retired';
++const retirementKey = (userId, strategyId, version) => hash([retirementType, userId, strategyId, version]);
++function fail(code, statusCode = 409) {
++    throw Object.assign(Error(code), { code, statusCode });
++}
++function requireAccess(access, scope) {
++    if (!idSchema.safeParse(access.userId).success || !access.scopes.has(scope))
++        fail('ARCHIVE_DENIED', 403);
++}
++const terminal = z.enum(['completed', 'failed', 'truncated', 'negative']);
++const manifest = z.object({
++    source: z.literal(archiveType), operationId: idSchema, userId: idSchema,
++    kind: idSchema, schemaVersion: z.number().int().positive().safe(),
++    strategyId: idSchema, strategyVersion: idSchema, status: terminal,
++    bytes: z.number().int().nonnegative(), detailDigest: hashSchema,
++    trial: z.number().int().positive(), budget: z.number().int().positive(), parentRunId: idSchema.nullable(),
++    failureCode: idSchema.nullable(), limitations: z.array(idSchema),
++}).strict();
++const maxBytes = 4 * 1024 * 1024;
++const detailSha256 = (raw) => createHash('sha256').update(raw, 'utf8').digest('hex');
++const point = z.object({ date: z.string().date(), value: z.number().finite().nullable(),
++    rowKey: idSchema, reason: z.literal('MISSING_ARM').nullable() }).strict();
++const detailSchema = z.object({
++    experiment: experimentSchema, resultSpec: z.unknown(),
++    points: z.array(point).max(10000), count: z.number().int().nonnegative(), pointsDigest: hashSchema,
++    pairs: z.array(z.object({ date: z.string().date(), off: z.number().finite().nullable(),
++        on: z.number().finite().nullable() }).strict()).max(10000),
++}).strict();
++function project(raw, meta, digest) {
++    const { operationId, kind, schemaVersion, strategyId, strategyVersion, status, trial, parentRunId, failureCode, limitations } = meta;
++    const base = { operationId, kind, schemaVersion, status, digest, strategyId, strategyVersion, trial, budget: meta.budget,
++        parentRunId, failureCode, limitations, recomputed: false, canPromote: false };
++    if (kind !== gapResultSpec.kind || schemaVersion !== gapResultSpec.schemaVersion)
++        return { ...base, readState: 'METADATA_ONLY', metrics: [], charts: [], canView: false,
++            canRecompute: false, reasons: ['UNKNOWN_RESULT_VERSION', 'PROMOTION_NOT_AUTHORIZED'] };
++    const detail = detailSchema.parse(parseStrictJson(raw));
++    const { experiment: e, points, pairs } = detail;
++    if (canonical(detail.resultSpec) !== canonical(gapResultSpec)
++        || strategyId !== e.strategy.strategyKey || strategyVersion !== e.strategy.ruleVersion
++        || trial !== e.trial || meta.budget !== e.budget || parentRunId !== e.parentRunId
++        || points.length !== detail.count || pairs.length !== detail.count || hash(points) !== detail.pointsDigest
++        || points.some((p, i) => p.date !== pairs[i].date || p.date < e.from || p.date > e.through
++            || p.rowKey !== 'paired-' + p.date || (i > 0 && p.date <= points[i - 1].date)
++            || (p.value === null) !== (pairs[i].off === null || pairs[i].on === null)
++            || (p.value === null) !== (p.reason !== null)))
++        fail('CORRUPT');
++    const canRecompute = false;
++    const reasons = ['PROMOTION_NOT_AUTHORIZED', 'REPLAY_EVIDENCE_OR_PERMISSION_MISSING'];
++    if (!points.length)
++        reasons.push('EMPTY_SERIES');
++    if (points.some(p => p.reason))
++        reasons.push('MISSING_ARM');
++    const { unit, metric, chart } = gapResultSpec;
++    return { ...base, readState: 'READABLE', canView: true, canRecompute, reasons,
++        scenario: e.id, benchmark: e.benchmark, asOf: e.asOf,
++        metrics: [{ key: metric, unit, value: points.at(-1)?.value ?? null }],
++        charts: [{ key: chart, unit, points }] };
++}
++async function readPortfolioArchive(db, access, operationId) {
++    requireAccess(access, 'platform:read');
++    requireAccess(access, 'archive.read');
++    if (!idSchema.safeParse(operationId).success)
++        fail('ARCHIVE_NOT_FOUND', 404);
++    const { userId } = access;
++    const row = await db.operation.findFirst({
++        where: { id: operationId, userId, type: archiveType },
++        select: { status: true, completedAt: true, inputJson: true, artifactRefsJson: true, resultJson: true },
++    }).catch(() => fail('ARCHIVE_UNAVAILABLE', 503));
++    requireAccess(access, 'archive.read');
++    if (userId !== access.userId)
++        fail('ARCHIVE_DENIED', 403);
++    if (!row)
++        fail('ARCHIVE_NOT_FOUND', 404);
++    try {
++        if (!row.completedAt || Buffer.byteLength(row.inputJson) > 65536 || Buffer.byteLength(row.artifactRefsJson) > 128
++            || Buffer.byteLength(row.resultJson) > maxBytes)
++            fail('CORRUPT');
++        const meta = manifest.parse(parseStrictJson(row.inputJson));
++        const digest = hash(meta);
++        if (meta.operationId !== operationId || meta.userId !== access.userId || meta.status !== row.status
++            || row.artifactRefsJson !== canonical(['sha256:' + digest]) || meta.bytes !== Buffer.byteLength(row.resultJson)
++            || meta.trial > meta.budget || meta.parentRunId === operationId
++            || detailSha256(row.resultJson) !== meta.detailDigest)
++            fail('CORRUPT');
++        return project(row.resultJson, meta, digest);
++    }
++    catch {
++        return fail('CORRUPT');
++    }
++}
++
++// Follow composePlatformWorkflow's pinned settings. Never synthesize archive.read
++// for an explicit grant, or fall back if the pinned file is lost.
++export function localAccess(request, reply) {
++    reply.header('Cache-Control', 'no-store');
++    const deny = () => fail('ARCHIVE_DENIED', 403);
++    const env = process.env;
++    let settings;
++    if (env.FAMS_PLATFORM_MODE && env.FAMS_PLATFORM_MODE !== 'disabled') {
++        try {
++            settings = readFixedControl(env.FAMS_PLATFORM_CONFIG_PATH ?? '',
++                Number(env.FAMS_PLATFORM_CONFIG_BYTES), env.FAMS_PLATFORM_CONFIG_SHA256 ?? '');
++            if (settings.mode !== env.FAMS_PLATFORM_MODE || settings.schemaVersion !== 'fams.sb-normal-startup.v1')
++                deny();
++        } catch { deny(); }
++    }
++    return policyAccess(request, settings);
++}
++
++export function policyAccess(request, settings) {
++    const deny = () => fail('ARCHIVE_DENIED', 403);
++    const grant = settings?.localSessionGrant;
++    if (grant !== undefined && (!grant || !Array.isArray(grant.scopes)
++        || !Array.isArray(grant.accountIds) || !grant.accountIds.length
++        || !idSchema.safeParse(grant.principalId).success)) deny();
++    const h = request.headers;
++    const cookie = settings?.entryPolicy?.sessionCookieName;
++    if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(request.raw.socket.remoteAddress)
++        || ['authorization','forwarded','x-forwarded-for','x-user-id','x-account-id','x-principal-id',
++            'x-fams-scopes','x-fams-role','x-fams-channel'].some(key => h[key] !== undefined)
++        || h['sec-fetch-site'] === 'cross-site'
++        || (cookie && h.cookie?.split(';').some(v => v.trim().startsWith(cookie + '=')))
++        || (h.origin !== undefined && !settings?.entryPolicy.trustedOrigins.includes(h.origin)
++            && !/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(h.origin)))
++        deny();
++    const userId = grant?.principalId ?? 'default';
++    if (h['x-fams-user-id'] !== undefined && h['x-fams-user-id'] !== userId)
++        deny();
++    for (const input of [request.query, request.body]) {
++        if (input == null) continue;
++        if (typeof input !== 'object' || Array.isArray(input)
++            || (input.userId !== undefined && input.userId !== userId)
++            || ['accountId','accountIds','accountSource','principalId','scopes','accountGroup','channel']
++                .some(key => input[key] !== undefined)) deny();
++    }
++    if (grant) {
++        const grants = [...settings.restGrants, ...settings.mcpGrants, ...(settings.browserUsers ?? [])];
++        const pins = [settings.observation, ...(settings.facts ?? []), ...(settings.planning ?? []).map(p => p.source)];
++        if (grants.some(({grant:g}) => g.principalId === userId && g.accountIds.some(id => !grant.accountIds.includes(id)))
++            || pins.some(p => p?.expectedPrincipalId === userId && p.expectedAccountIds.some(id => !grant.accountIds.includes(id))))
++            deny();
++    }
++    const access = { userId, scopes: new Set(grant ? grant.scopes : ['platform:read','platform:write','archive.read']) };
++    requireAccess(access, 'platform:read');
++    if (!['GET','HEAD'].includes(request.method)) requireAccess(access, 'platform:write');
++    return access;
++}
++
++export function archiveRoute(request, reply) {
++    return readPortfolioArchive(prisma, localAccess(request, reply), request.params.operationId);
++}
++
++const link = z.object({ operationId: idSchema, digest: hashSchema }).strict();
++const retirement = z.object({ strategyId: idSchema, strategyVersion: idSchema, reason: idSchema,
++    before: link, after: link }).strict();
++async function retired(access, id) {
++    const row = await prisma.operation.findFirst({ where: { id, userId: access.userId, type: retirementType },
++        select: { inputJson: true, idempotencyKey: true } }).catch(() => fail('ARCHIVE_UNAVAILABLE', 503));
++    try {
++        if (!row || Buffer.byteLength(row.inputJson) > 65536) fail('CORRUPT');
++        const meta = retirement.parse(parseStrictJson(row.inputJson));
++        const {strategyId, strategyVersion, before, after} = meta;
++        if (row.idempotencyKey !== retirementKey(access.userId, strategyId, strategyVersion)
++            || canonical(meta) !== row.inputJson || canonical(before) !== canonical(after)) fail('CORRUPT');
++        const source = await readPortfolioArchive(prisma, access, before.operationId);
++        if (source.digest !== before.digest || source.strategyId !== strategyId || source.strategyVersion !== strategyVersion)
++            fail('CORRUPT');
++        return meta;
++    } catch (error) {
++        if (error.statusCode === 503) throw error;
++        fail('CORRUPT');
++    }
++}
++const protectedType = type => type === archiveType || type === retirementType;
++export async function operationView(access, id, mode = 'detail') {
++    const row = await prisma.operation.findFirst({ where: { id, userId: access.userId },
++        select: { type: true, status: true, requestedAt: true, completedAt: true } })
++        .catch(() => fail('ARCHIVE_UNAVAILABLE', 503));
++    if (!row) fail('OPERATION_NOT_FOUND', 404);
++    if (!protectedType(row.type)) {
++        if (mode === 'summary') fail('CORRUPT');
++        return null;
++    }
++    requireAccess(access, 'archive.read');
++    if (mode === 'write') fail('ARCHIVE_READ_ONLY');
++    if (mode === 'file') fail('ARCHIVE_NOT_FOUND', 404);
++    const sealed = row.type === archiveType;
++    const view = sealed ? await readPortfolioArchive(prisma, access, id) : await retired(access, id);
++    if (!row.completedAt || row.status !== (sealed ? view.status : 'completed')) fail('CORRUPT');
++    const { charts, metrics, ...summary } = view;
++    return { id, operationId: id, operation_id: id, userId: access.userId, ...row,
++        lifecycleStatus: row.status, terminal: true, retryable: false, cancelRequested: false,
++        input: summary, artifactRefs: sealed ? ['sha256:' + view.digest] : [],
++        ...(mode === 'summary' ? {} : { result: sealed ? view : {}, tasks: [], error: {} }) };
++}
++
++export async function safeList(service, access, filters) {
++    if (protectedType(filters.type)) requireAccess(access, 'archive.read');
++    const rows = await service.listOperations({ ...filters, userId: access.userId, summaryOnly: true });
++    const result = [];
++    for (const row of rows) {
++        if (!protectedType(row.type)) result.push(row);
++        else if (access.scopes.has('archive.read'))
++            result.push(await operationView(access, row.id, 'summary'));
++    }
++    return result;
++}
+diff --git a/N/backend/dist/services/capture/screenshotCaptureService.js b/N/backend/dist/services/capture/screenshotCaptureService.js
+index 480be0d..1a2fff7 100755
+--- a/N/backend/dist/services/capture/screenshotCaptureService.js
++++ b/N/backend/dist/services/capture/screenshotCaptureService.js
+@@ -725,15 +725,50 @@ class ScreenshotCaptureService {
+         if (!capture)
+             throw new Error('Screenshot capture not found');
+         requireOrdinaryCapture(capture);
+-        if (input.userId && capture.userId !== input.userId)
+-            throw new Error('Screenshot capture does not belong to the requested user');
++        if (input.userId !== undefined && capture.userId !== input.userId)
++            throw Object.assign(new Error('Screenshot capture does not belong to the requested user'), { statusCode: 403 });
++        const conflict = () => Object.assign(new Error('Screenshot confirmation does not match the original batch'), { statusCode: 409 });
++        if ((input.rowIds !== undefined && !Array.isArray(input.rowIds))
++            || (input.tradePositionEffectPolicy !== undefined && !['apply', 'included_in_latest_snapshot'].includes(input.tradePositionEffectPolicy)))
++            throw conflict();
+         const selected = capture.rows.filter((row) => !input.rowIds || input.rowIds.includes(row.id));
++        if (input.rowIds && input.rowIds.length !== selected.length)
++            throw conflict();
+         if (selected.length === 0)
+             throw new Error('No screenshot rows selected');
+         const blocked = selected.filter((row) => row.status !== 'ready' && row.status !== 'confirmed');
+         if (blocked.length > 0)
+             throw new Error(`Blocked rows cannot be confirmed: ${blocked.map((row) => row.rowIndex).join(', ')}`);
+         const positionEffectPolicy = input.tradePositionEffectPolicy === 'included_in_latest_snapshot' ? 'record_only' : 'apply';
++        // A replay must never stage a new batch or reopen an existing reconciliation.
++        if (selected.some(row => row.status === 'confirmed')) {
++            const { sha256 } = await import('../trade-ledger/tradeLedgerService.js');
++            const key = sha256({ captureId: capture.id, rowIds: selected.map(row => row.id).sort(), positionEffectPolicy });
++            const prior = await prisma.tradeIngestionBatch.findUnique({
++                where: { userId_idempotencyKey: { userId: capture.userId, idempotencyKey: `capture-confirm:${capture.id}:${key}` } },
++                include: { rows: { orderBy: { rowIndex: 'asc' } } },
++            });
++            if (!prior || !['confirmed', 'reconciled'].includes(prior.status) || prior.captureId !== capture.id
++                || prior.sourceType !== 'screenshot' || prior.accountSource !== capture.accountSource
++                || prior.positionEffectPolicy !== positionEffectPolicy || prior.confirmedBy !== input.confirmedBy
++                || (input.previewHash !== undefined && input.previewHash !== parseJson(prior.countsJson, {}).previewHash)
++                || prior.rows.length !== selected.length || selected.some((row, i) => {
++                    const stored = prior.rows[i];
++                    return row.status !== 'confirmed' || stored.sourceRef !== row.id || stored.rowIndex !== row.rowIndex
++                        || stored.dedupeKey !== row.importKey || stored.rowHash !== sha256({
++                            rowType: row.rowType, normalized: parseJson(row.fieldsJson, {}), raw: { rawText: row.rawText },
++                        });
++                }))
++                throw conflict();
++            return {
++                schemaVersion: 'fams.screenshot-capture-confirmation.v1', captureId: capture.id,
++                ingestionBatchId: prior.id, positionEffectPolicy,
++                results: selected.map(row => ({ rowId: row.id, status: 'already_confirmed' })),
++                remainingRows: capture.rows.filter(row => !['confirmed', 'ignored'].includes(row.status)).length,
++                missingHoldingsClosed: 0, createsBrokerOrder: false,
++                planMatchSuggestions: { ingestionBatchId: prior.id, results: [] },
++            };
++        }
+         const [{ transactionService }, { tradeLedgerService }, { planExecutionService }] = await Promise.all([
+             import('../transaction/transactionService.js'),
+             import('../trade-ledger/tradeLedgerService.js'),
+@@ -747,18 +782,12 @@ class ScreenshotCaptureService {
+         });
+         if (batch.status === 'blocked')
+             throw new Error(`Trade ingestion batch is blocked: ${batch.id}`);
++        if (batch.status === 'confirmed' || batch.status === 'reconciled')
++            throw conflict();
+         try {
+             const confirmation = await prisma.$transaction(async (tx) => {
+                 const results = [];
+                 for (const row of selected) {
+-                    if (row.status === 'confirmed') {
+-                        results.push({ rowId: row.id, status: 'already_confirmed' });
+-                        await tx.tradeIngestionRow.update({
+-                            where: { batchId_rowIndex: { batchId: batch.id, rowIndex: row.rowIndex } },
+-                            data: { status: 'duplicate' },
+-                        });
+-                        continue;
+-                    }
+                     const fields = parseJson(row.fieldsJson, {});
+                     if (row.rowType === 'account_summary') {
+                         const availableCash = asPositive(fields.availableCash, true);
+diff --git a/N/backend/dist/services/investment-workflow/platformWorkflowComposition.js b/N/backend/dist/services/investment-workflow/platformWorkflowComposition.js
+index aec80e8..520c4ba 100755
+--- a/N/backend/dist/services/investment-workflow/platformWorkflowComposition.js
++++ b/N/backend/dist/services/investment-workflow/platformWorkflowComposition.js
+@@ -15,7 +15,9 @@ const settingsSchema = z.object({
+     restGrants: z.array(z.object({ tokenEnv: z.string().regex(/^FAMS_PLATFORM_GRANT_[A-Z0-9_]+$/), grant }).strict()).min(1).max(32),
+     mcpGrants: z.array(z.object({ subject: z.string().min(1).max(256), grant }).strict()).max(32),
+     browserUsers: z.array(z.object({ userId: idSchema, grant }).strict()).max(32).optional(),
+-    localSessionGrant: grant.optional(),
++    localSessionGrant: grant.extend({
++        scopes: z.array(z.enum(['platform:read', 'platform:write', 'archive.read'])).min(1).max(3),
++    }).optional(),
+     observation: observationPinSchema.optional(),
+     facts: z.array(sourcePinSchema).max(2).optional(),
+     planning: z.array(planningPinSchema).max(2).optional(),
+diff --git a/N/backend/dist/services/review/dailyReviewService.js b/N/backend/dist/services/review/dailyReviewService.js
+index 3721221..f65df14 100755
+--- a/N/backend/dist/services/review/dailyReviewService.js
++++ b/N/backend/dist/services/review/dailyReviewService.js
+@@ -1,4 +1,5 @@
+ import { createHash } from 'node:crypto';
++import { isDeepStrictEqual } from 'node:util';
+ import { Worker } from 'node:worker_threads';
+ import { prisma } from '../../db/prisma.js';
+ import { assertTaskExecutionAllowed, assertTaskRecoveryDispatch, taskRecoveryPaused, taskRecoveryRetiredReviewId } from '../../db/taskRecoveryMode.js';
+@@ -623,22 +624,40 @@ export function buildManualOrderDrafts(assetReviews, reconciliation, reanchorCan
+ class DailyReviewService {
+     async startReview(input) {
+         assertTaskExecutionAllowed();
+-        await ensureUser(prisma, input.userId);
++        if (!input.userId)
++            throw new Error('ACCOUNT_MISMATCH');
+         const sessionType = input.sessionType || 'manual';
+         const triggerSource = input.triggerSource || 'user';
+         const scheduledFor = input.scheduledFor || null;
+         const idempotencyKey = input.idempotencyKey || null;
+-        if (idempotencyKey) {
+-            const existing = await prisma.operation.findUnique({
+-                where: { type_idempotencyKey: { type: 'daily_portfolio_review', idempotencyKey } },
++        const inputJson = JSON.stringify({
++            sessionType, triggerSource, scheduledFor: scheduledFor?.toISOString() || null,
++            requireLlmSuccess: input.requireLlmSuccess === true, oneClickContext: input.oneClickContext || null,
++            previousRunId: input.previousRunId || null, brokerWorkflow: input.brokerWorkflow === true,
++            brokerReconciliationInput: input.brokerReconciliationInput || null,
++        });
++        const lookup = async (db) => {
++            if (!idempotencyKey)
++                return null;
++            const existing = await db.operation.findUnique({
++                where: { type_idempotencyKey: { type: dailyReviewType, idempotencyKey } },
+                 include: { dailyReviewRun: true },
+             });
+-            if (existing) {
+-                if (existing.userId !== input.userId)
+-                    throw new Error('daily_review_idempotency_key_user_conflict');
+-                return { operation: existing, review: existing.dailyReviewRun, reused: true };
+-            }
+-        }
++            if (!existing)
++                return null;
++            if (existing.userId !== input.userId)
++                throw Object.assign(new Error('daily_review_idempotency_key_user_conflict'), { statusCode: 409 });
++            const review = existing.dailyReviewRun;
++            if (!review || review.userId !== input.userId || review.operationId !== existing.id
++                || existing.createdBy !== triggerSource || review.triggerSource !== triggerSource
++                || review.sessionType !== sessionType || review.scheduledFor?.getTime() !== scheduledFor?.getTime()
++                || !isDeepStrictEqual(parseJson(existing.inputJson, null), JSON.parse(inputJson)))
++                throw Object.assign(new Error('daily_review_idempotency_key_conflict'), { statusCode: 409 });
++            return { operation: existing, review, reused: true };
++        };
++        const existing = await lookup(prisma);
++        if (existing)
++            return existing;
+         const retired = taskRecoveryRetiredReviewId();
+         if (retired && input.previousRunId === retired)
+             throw Error('daily_review_previous_run_not_found');
+@@ -656,8 +675,12 @@ class DailyReviewService {
+             && typeof input.oneClickContext === 'object'
+             ? String(input.oneClickContext?.allocation?.plan?.portfolioExposureSnapshotId || '') || null
+             : null;
+-        const { operation, review } = await prisma.$transaction(async (tx) => {
++        const receipt = await prisma.$transaction(async (tx) => {
+             assertTaskExecutionAllowed();
++            const prior = await lookup(tx);
++            if (prior)
++                return prior;
++            await ensureUser(tx, input.userId);
+             const createdOperation = await tx.operation.create({
+                 data: {
+                     userId: input.userId,
+@@ -665,16 +688,7 @@ class DailyReviewService {
+                     status: 'queued',
+                     createdBy: triggerSource,
+                     idempotencyKey,
+-                    inputJson: JSON.stringify({
+-                        sessionType,
+-                        triggerSource,
+-                        scheduledFor: scheduledFor?.toISOString() || null,
+-                        requireLlmSuccess: input.requireLlmSuccess === true,
+-                        oneClickContext: input.oneClickContext || null,
+-                        previousRunId: input.previousRunId || null,
+-                        brokerWorkflow: input.brokerWorkflow === true,
+-                        brokerReconciliationInput: input.brokerReconciliationInput || null,
+-                    }),
++                    inputJson,
+                     progressMessage: '等待生成每日持仓复盘',
+                 },
+             });
+@@ -690,16 +704,19 @@ class DailyReviewService {
+                     status: 'queued',
+                 },
+             });
+-            return { operation: createdOperation, review: createdReview };
++            return { operation: createdOperation, review: createdReview, reused: false };
+         });
++        if (receipt.reused)
++            return receipt;
++        const { operation, review } = receipt;
+         const execute = () => this.executeReview(review.id).catch(error => this.markReviewFailed(review.id, error));
+         if (input.executionMode === 'queued')
+             queueMicrotask(execute);
+         else
+             await execute();
+         return {
+-            operation: await prisma.operation.findUnique({ where: { id: operation.id } }),
+-            review: await prisma.dailyReviewRun.findUnique({ where: { id: review.id } }),
++            operation: await prisma.operation.findUnique({ where: { id: operation.id, userId: input.userId } }),
++            review: await prisma.dailyReviewRun.findUnique({ where: { id: review.id, userId: input.userId } }),
+             reused: false,
+         };
+     }
+@@ -1922,9 +1939,9 @@ class DailyReviewService {
+         ]);
+         return this.getReview(review.id, review.userId);
+     }
+-    async getReview(reviewId, expectedUserId) {
++    async getReview(reviewId, expectedUserId = 'default') {
+         const review = await prisma.dailyReviewRun.findUnique({
+-            where: { id: reviewId },
++            where: { id: reviewId, userId: expectedUserId },
+             include: {
+                 operation: true,
+                 advice: { include: { actions: { include: { asset: true, execution: true }, orderBy: { createdAt: 'asc' } } } },
+@@ -1936,10 +1953,11 @@ class DailyReviewService {
+                     } },
+             },
+         });
+-        if (!review)
+-            throw new Error('Daily review run not found');
+-        if (expectedUserId && review.userId !== expectedUserId)
+-            throw new Error('Daily review does not belong to the requested user');
++        if (!review || review.userId !== expectedUserId
++            || (review.operation && review.operation.userId !== expectedUserId)
++            || (review.advice && review.advice.userId !== expectedUserId)
++            || review.gridPlans.some(plan => plan.userId !== expectedUserId))
++            throw Object.assign(new Error('Daily review run not found'), { statusCode: 404 });
+         const report = parseJson(review.reportJson, {});
+         const transactionGrade = report?.allocation?.plan?.executionDecisionBindingValid === true
+             || report?.oneClickWorkflow?.allocation?.plan?.executionDecisionBindingValid === true;
+diff --git a/N/backend/dist/services/trade-ledger/tradeLedgerService.js b/N/backend/dist/services/trade-ledger/tradeLedgerService.js
+index 1629586..1392979 100755
+--- a/N/backend/dist/services/trade-ledger/tradeLedgerService.js
++++ b/N/backend/dist/services/trade-ledger/tradeLedgerService.js
+@@ -221,7 +221,6 @@ class TradeLedgerService {
+         return this.getBatch(input.userId, staged.batch.id);
+     }
+     async persistReconciliation(input) {
+-        await ensureUser(prisma, input.userId);
+         const holdingsHash = sha256(input.holdings);
+         const transactionsHash = sha256(input.transactions);
+         const ordersHash = sha256(input.orders);
+@@ -238,15 +237,42 @@ class TradeLedgerService {
+         });
+         const idempotencyKey = input.idempotencyKey?.trim() || `reconciliation:${inputHash}`;
+         const where = { userId_idempotencyKey: { userId: input.userId, idempotencyKey } };
+-        const existing = await prisma.tradeReconciliationRun.findUnique({ where });
+-        if (existing) {
+-            if (existing.inputHash !== inputHash) {
+-                throw conflictError('The reconciliation idempotency key was already used with different content', 'RECONCILIATION_IDEMPOTENCY_CONFLICT');
++        return prisma.$transaction(async (tx) => {
++            await ensureUser(tx, input.userId);
++            const existing = await tx.tradeReconciliationRun.findUnique({ where });
++            if (existing) {
++                if (existing.inputHash !== inputHash || existing.status !== input.status
++                    || existing.ingestionBatchId !== (input.ingestionBatchId ?? null)
++                    || existing.dailyReviewRunId !== (input.dailyReviewRunId ?? null)) {
++                    throw conflictError('The reconciliation key was used with different content', 'RECONCILIATION_IDEMPOTENCY_CONFLICT');
++                }
++                return { reconciliation: this.presentReconciliation(existing), reused: true };
+             }
+-            return { reconciliation: this.presentReconciliation(existing), reused: true };
+-        }
+-        try {
+-            const reconciliation = await prisma.tradeReconciliationRun.create({
++            if (input.dailyReviewRunId && !await tx.dailyReviewRun.findFirst({
++                where: { id: input.dailyReviewRunId, userId: input.userId }, select: { id: true },
++            }))
++                throw conflictError('Review does not belong to subject', 'RECONCILIATION_REVIEW_MISMATCH');
++            // The transition and its receipt commit together; only an exact replay may reuse a consumed batch.
++            if (input.ingestionBatchId) {
++                const batch = await tx.tradeIngestionBatch.findFirst({
++                    where: { id: input.ingestionBatchId, userId: input.userId, status: 'confirmed' },
++                    select: { accountSource: true, captureId: true, capture: { select: { userId: true, accountSource: true } } },
++                });
++                const captures = ['holdingsCaptureId', 'tradesCaptureId', 'ordinaryOrdersCaptureId', 'conditionalOrdersCaptureId']
++                    .map(key => input.inputRefs[key]);
++                if (!batch || !input.accountSource || batch.accountSource !== input.accountSource
++                    || (batch.captureId && (!captures.includes(batch.captureId) || batch.capture?.userId !== input.userId
++                        || batch.capture.accountSource !== input.accountSource))) {
++                    throw conflictError('Batch identity or status mismatch', 'RECONCILIATION_BATCH_MISMATCH');
++                }
++                const changed = await tx.tradeIngestionBatch.updateMany({
++                    where: { id: input.ingestionBatchId, userId: input.userId, accountSource: input.accountSource, status: 'confirmed' },
++                    data: { status: 'reconciled', reconciledAt: input.asOf },
++                });
++                if (changed.count !== 1)
++                    throw conflictError('Batch changed', 'RECONCILIATION_BATCH_MISMATCH');
++            }
++            const reconciliation = await tx.tradeReconciliationRun.create({
+                 data: {
+                     userId: input.userId,
+                     idempotencyKey,
+@@ -265,23 +291,8 @@ class TradeLedgerService {
+                     ordersHash,
+                 },
+             });
+-            if (input.ingestionBatchId) {
+-                await prisma.tradeIngestionBatch.updateMany({
+-                    where: { id: input.ingestionBatchId, userId: input.userId, status: 'confirmed' },
+-                    data: { status: 'reconciled', reconciledAt: input.asOf },
+-                });
+-            }
+             return { reconciliation: this.presentReconciliation(reconciliation), reused: false };
+-        }
+-        catch (error) {
+-            if (error.code !== 'P2002')
+-                throw error;
+-            const raced = await prisma.tradeReconciliationRun.findUnique({ where });
+-            if (!raced || raced.inputHash !== inputHash) {
+-                throw conflictError('Concurrent reconciliation used the same idempotency key with different content', 'RECONCILIATION_IDEMPOTENCY_CONFLICT');
+-            }
+-            return { reconciliation: this.presentReconciliation(raced), reused: true };
+-        }
++        });
+     }
+     async getReconciliation(userId, id) {
+         const reconciliation = await prisma.tradeReconciliationRun.findFirst({ where: { id, userId } });

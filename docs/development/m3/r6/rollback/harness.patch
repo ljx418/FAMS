@@ -1,0 +1,797 @@
+diff --git a/isolate6.sh b/isolate6.sh
+old mode 100755
+new mode 100644
+index 278e804..411b3c0
+--- a/isolate6.sh
++++ b/isolate6.sh
+@@ -29,7 +29,18 @@ mount_ro(){
+ for tree in C N; do
+   mount_ro "$base/$tree/scripts" "$tree/scripts"
+ done
+-for name in dist config prisma; do
++if [[ ${1:-} = --rollback ]]; then
++  shift
++  [[ ${1:-} = node ]]
++  export FAMS_TEST_ROLLBACK=1
++  install -m 400 tests/r6rollbackControl.json "$r/work/control.json"
++  mount --bind "$r/work/control.json" "$r/work/control.json"
++  mount -o remount,bind,ro "$r/work/control.json"
++  mount_ro "$base/rollback/N/backend/dist" N/backend/dist
++else
++  mount_ro "$base/N/backend/dist" N/backend/dist
++fi
++for name in config prisma; do
+   mount_ro "$base/N/backend/$name" "N/backend/$name"
+ done
+ if [[ ${1:-} = --build ]]; then
+diff --git a/C/backend/tests/r6switchServer.ts b/C/backend/tests/r6switchServer.ts
+index 65f7ea1..d9ac8ac 100644
+--- a/C/backend/tests/r6switchServer.ts
++++ b/C/backend/tests/r6switchServer.ts
+@@ -42,7 +42,9 @@ export function isolation(mode: Mode) {
+     const cwd = root(tree)
+     const mount = mounts.find(row => row[4] === cwd + '/dist')
+     assert(mount && mount[5].split(',').includes('ro'), tree + ': expected read-only dist')
+-    const origin = tree === 'N' ? '/N/backend/dist' : mode === 'source' ? '/R5/backend/dist' : '/build.ready'
++    const isRollback = process.env.FAMS_TEST_ROLLBACK === '1'
++    if (tree === 'N') assert.equal(mount[3].endsWith('/rollback/N/backend/dist'), isRollback)
++    const origin = tree === 'N' ? (isRollback ? '/rollback/N/backend/dist' : '/N/backend/dist') : mode === 'source' ? '/R5/backend/dist' : '/build.ready'
+     assert(mount[3].endsWith(origin), tree + ': wrong artifact for ' + mode)
+     const file = cwd + '/' + (mode === 'source' ? 'src/index.ts' : entry)
+     assert.equal(realpathSync(file),file)
+diff --git a/C/backend/tests/r6rollbackBoot.test.ts b/C/backend/tests/r6rollbackBoot.test.ts
+new file mode 100644
+index 0000000..921bd47
+--- /dev/null
++++ b/C/backend/tests/r6rollbackBoot.test.ts
+@@ -0,0 +1,19 @@
++import assert from 'node:assert/strict'
++import test from 'node:test'
++import { isolation, vacant, reserve, refused } from './r6switchServer.js'
++import { seed, freeze, effects, identity } from './r6switchEvidence.js'
++
++test('rollback process refuses unsettled work before automatic recovery', async () => {
++  assert.equal(process.env.FAMS_TEST_ROLLBACK, '1')
++  isolation('installed')
++  await seed()
++  const slot = await reserve()
++  await slot.release()
++  await freeze()
++  const before = effects()
++  const original = identity()
++  await refused('N',slot.port,/ROLLBACK_UNSETTLED_WORK/)
++  vacant()
++  assert.deepEqual(identity(), original)
++  assert.equal(effects(), before)
++})
+diff --git a/C/backend/tests/r6rollbackW.test.ts b/C/backend/tests/r6rollbackW.test.ts
+new file mode 100644
+index 0000000..4f68108
+--- /dev/null
++++ b/C/backend/tests/r6rollbackW.test.ts
+@@ -0,0 +1,119 @@
++import test from 'node:test'
++import assert from 'node:assert/strict'
++import { execFileSync } from 'node:child_process'
++import { existsSync, readFileSync, statfsSync } from 'node:fs'
++import { DatabaseSync } from 'node:sqlite'
++import Fastify from 'fastify'
++
++test('W: C receipt to installed rollback, strict replay without writes or dispatch', async t => {
++  const file = '/work/C/test.db'
++  assert.equal(process.cwd(),'/work/C/backend')
++  assert.equal(process.env.FAMS_TEST_ROLLBACK,'1')
++  assert.equal(process.env.FAMS_RESEARCH_SANDBOX,'platform-candidate-v1')
++  assert.equal(process.env.DATABASE_URL,'file:'+file)
++  assert.equal(process.env.FAMS_SQLITE_DATABASE_PATH,file)
++  assert.equal(statfsSync('/work/C').type,0x01021994)
++  assert(!existsSync(file))
++  const mounts = readFileSync('/proc/self/mountinfo','utf8').split('\n').map(s=>s.split(' '))
++  for (const [tree,suffix] of [['C','/build.ready'],['N','/rollback/N/backend/dist']]) {
++    assert(mounts.some(row=>row[4]==='/work/'+tree+'/backend/dist' && row[3].endsWith(suffix)
++      && row[5].split(',').includes('ro')))
++  }
++  process.env.FAMS_DAILY_REVIEW_LLM_ENABLED = 'false'
++  execFileSync(process.execPath,['node_modules/prisma/build/index.js','db','push','--skip-generate'],{timeout:20000})
++  const prefix = '/api/v1/daily-reviews'
++  const payload = {userId:'default',sessionType:'manual',brokerWorkflow:false,executionMode:'inline',
++    triggerSource:'user',idempotencyKey:'w-original'}
++  async function open(tree:'C'|'N') {
++    const base = '/work/'+tree+'/backend/dist/'
++    const {prisma} = await import(base+'db/prisma.js')
++    const {dailyReviewService} = await import(base+'services/review/dailyReviewService.js')
++    const {dailyReviewRoutes} = await import(base+'routes/dailyReview.js')
++    const {errorHandler} = await import(base+'middleware/errorHandler.js')
++    const app = Fastify()
++    app.setErrorHandler(errorHandler)
++    await app.register(dailyReviewRoutes,{prefix})
++    const run = (changes:Record<string,unknown>={}) => app.inject({method:'POST',url:prefix+'/run',
++      payload:{...payload,...changes}})
++    return {prisma,dailyReviewService,app,run,close:async()=>{await app.close();await prisma.$disconnect()}}
++  }
++  const c = await open('C')
++  const original = await (async () => {
++    try {
++      const res = await c.run()
++      assert.equal(res.statusCode,200,res.body.slice(0,160))
++      const receipt = res.json()
++      assert.equal(receipt.reused,false)
++      assert.equal(receipt.review.status,'completed')
++      assert.equal(receipt.review.operationId,receipt.operation.id)
++      return receipt
++    } finally { await c.close() }
++  })()
++  const n = await open('N')
++  t.after(n.close)
++  const observer = new DatabaseSync(file,{readOnly:true})
++  t.after(()=>observer.close())
++  const version = () => observer.prepare('PRAGMA data_version').get()!.data_version
++  const dispatch = t.mock.method(n.dailyReviewService,'executeReview')
++  const baseline = version()
++  const replay = await n.run()
++  assert.equal(replay.statusCode,200)
++  assert.equal(replay.json().reused,true)
++  assert.equal(replay.json().operation.id,original.operation.id)
++  assert.equal(replay.json().review.id,original.review.id)
++  const detail = prefix+'/'+original.review.id
++  assert.equal((await n.app.inject(detail)).json().operationId,original.operation.id)
++  const conflicts = [{requireLlmSuccess:true},{sessionType:'open'},{triggerSource:'scheduler'},
++    {holdingsCaptureId:'other'},{zeroNewTradesConfirmed:true}]
++  for (const change of conflicts) {
++    const res = await n.run(change)
++    assert.equal(res.statusCode,409)
++    assert.equal(res.json().code,'CONFLICT')
++    assert.equal(res.json().message,'daily_review_idempotency_key_conflict')
++    assert(!('review' in res.json() || 'operation' in res.json()))
++  }
++  assert.equal((await n.run({userId:'foreign'})).statusCode,403)
++  assert.equal((await n.app.inject(detail+'?userId=foreign')).statusCode,403)
++  await assert.rejects(n.dailyReviewService.startReview({...payload,userId:'unregistered'}),{statusCode:409})
++  assert.equal(version(),baseline,'duplicate or conflict committed a database change')
++  assert.equal(dispatch.mock.callCount(),0)
++  t.diagnostic('C -> rollback: identical IDs; 5 HTTP 409; spoofed account refused; no commits or dispatch')
++
++  const continued = await n.run({idempotencyKey:'w-next'})
++  assert.equal(continued.statusCode,200,continued.body.slice(0,160))
++  assert.equal(continued.json().review.previousRunId,original.review.id)
++  assert.equal(continued.json().review.status,'completed')
++  assert.notEqual(version(),baseline,'observer must detect the positive control')
++  assert.equal(dispatch.mock.callCount(),1)
++  const after = version()
++  assert.equal((await n.run({idempotencyKey:'w-next'})).json().reused,true)
++  assert.equal(version(),after)
++  assert.equal(dispatch.mock.callCount(),1)
++
++  await n.prisma.user.create({data:{id:'foreign',name:'fixture',email:'foreign@example.invalid',passwordHash:'disabled'}})
++  await n.prisma.operation.update({where:{id:original.operation.id},data:{userId:'foreign'}})
++  const mismatch = version()
++  assert.equal((await n.app.inject(detail)).statusCode,404)
++  assert.equal((await n.run()).statusCode,409)
++  assert.equal(version(),mismatch)
++  assert.equal(dispatch.mock.callCount(),1)
++  assert.equal(await n.prisma.operation.count(),2)
++  assert.equal(await n.prisma.dailyReviewRun.count(),2)
++  await n.prisma.operation.update({where:{id:original.operation.id},data:{userId:'default'}})
++  await n.prisma.dailyReviewRun.update({where:{id:original.review.id},data:{userId:'foreign'}})
++  const wrongReview = version()
++  assert.equal((await n.run()).statusCode,409)
++  assert.equal((await n.app.inject(detail)).statusCode,404)
++  assert.equal(version(),wrongReview)
++  assert.equal(dispatch.mock.callCount(),1)
++
++  const pair = await Promise.all([n.run({idempotencyKey:'w-race'}),n.run({idempotencyKey:'w-race'})])
++  for (const response of pair) assert.equal(response.statusCode,200,response.body.slice(0,160))
++  assert.deepEqual(pair.map(r=>r.json().reused).sort(),[false,true])
++  assert.equal(pair[0].json().review.id,pair[1].json().review.id)
++  assert.equal(pair[0].json().operation.id,pair[1].json().operation.id)
++  assert.equal(dispatch.mock.callCount(),2)
++  assert.equal(await n.prisma.operation.count(),3)
++  assert.equal(await n.prisma.dailyReviewRun.count(),3)
++  t.diagnostic('new key continued; mismatched operation/review rejected; concurrent pair dispatched once')
++})
+diff --git a/C/backend/tests/r6rollbackH.test.ts b/C/backend/tests/r6rollbackH.test.ts
+new file mode 100644
+index 0000000..2c6336e
+--- /dev/null
++++ b/C/backend/tests/r6rollbackH.test.ts
+@@ -0,0 +1,239 @@
++import assert from 'node:assert/strict'
++import { existsSync, realpathSync } from 'node:fs'
++import { gzipSync } from 'node:zlib'
++import test from 'node:test'
++import { Prisma, PrismaClient } from '@prisma/client'
++import Fastify from 'fastify'
++
++test('H: installed rollback HTTP routes read C seals without a research store', async t => {
++  assert.equal(process.env.FAMS_TEST_ROLLBACK, '1')
++  const mode = 'dist'
++  assert.equal(realpathSync('.'), '/work/C/backend')
++  assert.equal(process.env.FAMS_RESEARCH_SANDBOX, 'platform-candidate-v1')
++  assert.equal(process.env.FAMS_PLATFORM_CANDIDATE, '1')
++  assert.equal(process.env.DATABASE_URL, 'file:/work/C/test.db')
++  assert.equal(process.env.FAMS_SQLITE_DATABASE_PATH, '/work/C/test.db')
++  assert.equal(existsSync('/work/C/test.db'), false)
++
++  const load = (tree: 'N' | 'C', path: string) =>
++    import('file:///work/' + tree + '/backend/' + mode + '/' + path + '.js')
++  const { canonical, hash } = await load('C', 'platform/account-context/contracts')
++  const { syntheticSpec } = await load('C', 'platform/strategy-spec/research')
++  const { strategySpecDigest } = await load('C', 'platform/strategy-spec/index')
++  const { archiveType, detailSha256, retirementType } = await load('C', 'services/portfolio-backtest/portfolioArchive')
++  const { sealPortfolioArchive, retirePortfolioCandidate } = await load('C', 'services/portfolio-backtest/portfolioArchiveWriter')
++  const { prisma: oldDb }: { prisma: PrismaClient } = await load('N', 'db/prisma')
++  const { prisma: db }: { prisma: PrismaClient } = await load('C', 'db/prisma')
++  assert.notEqual(oldDb, db)
++  const oldApp = Fastify(), newApp = Fastify()
++  t.after(async () => {
++    await oldApp.close()
++    await newApp.close()
++    await oldDb.$disconnect()
++    await db.$disconnect()
++  })
++
++  oldApp.setErrorHandler((await load('N','middleware/errorHandler')).errorHandler)
++  const prefix = '/api/v1/portfolio-backtest'
++  await oldApp.register((await load('N','routes/portfolioBacktest')).portfolioBacktestRoutes, { prefix })
++  await oldApp.register((await load('N','routes/operation')).operationRoutes, { prefix: '/api/v1/operations' })
++  await newApp.register((await load('C','routes/portfolioBacktest')).portfolioBacktestRoutes, { prefix })
++  for (const client of [oldDb, db]) {
++    const [main] = await client.$queryRawUnsafe<Array<{file:string}>>('PRAGMA database_list')
++    assert.equal(main.file, '/work/C/test.db')
++  }
++  // No external research catalog, market tables, scheduler, or model service.
++  const types: Record<string,string> = { Boolean: 'BOOLEAN', Int: 'INTEGER', DateTime: 'DATETIME', Float: 'REAL' }
++  for (const name of ['Operation','OperationTask']) {
++    const columns = Prisma.dmmf.datamodel.models.find(m => m.name === name)!.fields
++      .filter(f => f.kind === 'scalar').map(f => '"' + f.name + '" ' + (types[f.type] || 'TEXT') + (f.isId ? ' PRIMARY KEY' : ''))
++    if (name === 'Operation') columns.push('UNIQUE(type,idempotencyKey)')
++    await db.$executeRawUnsafe('CREATE TABLE "' + name + '" (' + columns.join(',') + ')')
++  }
++  const access = { userId: 'default', scopes: new Set(['archive.seal','experiment.run','archive.read','strategy.retire']) }
++  function fixture(operationId: string) {
++    const strategy = syntheticSpec(1)
++    return {
++      operationId, status: 'completed', failureCode: null as string | null, limitations: ['SYNTHETIC_ONLY'],
++      experiment: {
++        spec: 'ExperimentSpec', id: 'pair', version: 1, strategy, strategyDigest: strategySpecDigest(strategy),
++        backtest: 'paired@1', taskId: 'task-' + operationId, hypothesis: 'fixture', exposure: 'synthetic', arms: ['off','on'],
++        budget: 1, trial: 1, stopCondition: 'fixed-window', from: '2026-01-01', through: '2026-01-03',
++        asOf: '2026-01-03T12:00:00Z', availableAt: '2026-01-03T11:00:00Z',
++        inputDigest: hash('input'), poolDigest: hash('pool'), modelDigest: hash('model'), environmentDigest: hash(mode),
++        benchmark: strategy.benchmark, cost: strategy.cost, currency: 'CNY', adjustment: 'none', seed: 7,
++        parameters: { threshold: 0 }, parentRunId: null as string | null,
++      },
++      pairs: [{ date: '2026-01-01', off: 0, on: 0 }, { date: '2026-01-02', off: null, on: 0 }],
++    }
++  }
++  const sourceHash = detailSha256(JSON.stringify({ positions: [], dates: [], series: {} }))
++  function comparison(version: number) {
++    const study = { userId: access.userId, accountId: 'alipay', schemaVersion: 'portfolio.alipay_comparison.v1',
++      status: 'insufficient', generatedAt: '2026-01-01T00:00:00Z', snapshot: { positions: [] },
++      strategies: [{ strategyId: 'retired', status: 'insufficient' }],
++      sourceSnapshot: { schemaVersion: 'portfolio.alipay_comparison.source_snapshot.v1', commonDates: [], series: {}, sourceHash } }
++    const raw = JSON.stringify(study), gzip = gzipSync(raw)
++    return JSON.stringify({ schemaVersion: 'portfolio.alipay_comparison.saved_run.v' + version,
++      summary: { sourceHash }, payload: { encoding:'gzip+base64', data:gzip.toString('base64'),
++        compressedBytes:gzip.length, uncompressedBytes:Buffer.byteLength(raw), sha256:detailSha256(raw) },
++      tradeAdvice: version === 3 ? { status:'archived' } : null,
++      currentAdviceReadiness: version === 4 ? { status:'blocked',currentAdviceReady:false } : null })
++  }
++  const legacy = [
++    { id:'classic', type:'portfolio_backtest_run', status:'completed', resultJson:JSON.stringify({result:{runId:'classic',strategies:[]}}) },
++    ...[3,4].map(v => ({ id:'v'+v, type:'alipay_portfolio_comparison_run', status:v === 3 ? 'completed':'partial', resultJson:comparison(v) })),
++  ]
++  for (const row of legacy) await oldDb.operation.create({ data: { ...row, userId:access.userId,
++    requestedAt:new Date('2026-01-01'), completedAt:new Date('2026-01-01') } })
++
++  const ops = '/api/v1/operations/'
++  const archive = prefix + '/archive/'
++  const alias = ops + 'artifacts/operation:'
++  const records = ['completed','failed','negative','truncated']
++  for (const [i,status] of records.entries()) {
++    const req = fixture(status)
++    req.status = status
++    Object.assign(req.experiment,{budget:records.length,trial:i+1,parentRunId:records[i-1] ?? null})
++    if (status === 'failed' || status === 'truncated') req.failureCode = 'STOP'
++    const receipt = await sealPortfolioArchive(db,access,req)
++    assert.deepEqual(await sealPortfolioArchive(db,access,req),receipt)
++  }
++  await sealPortfolioArchive(db,{...access,userId:'foreign'},fixture('other'))
++  await retirePortfolioCandidate(db,access,'completed','fixture')
++  const retired = await db.operation.findFirstOrThrow({where:{type:retirementType}})
++  await oldDb.$executeRawUnsafe('PRAGMA query_only = ON')
++  const count = () => oldDb.$queryRawUnsafe('SELECT total_changes() AS n')
++  const before = await count()
++  async function check(url:string, expected = 200, method:'GET'|'POST' = 'GET') {
++    const res = await oldApp.inject({url,method})
++    assert.equal(res.statusCode,expected,url+' '+res.body.slice(0,100))
++    assert.doesNotMatch(res.body,/"pairs"|"inputDigest"|"implementationSha256"|"secret"/)
++    return res.json()
++  }
++  await t.test('pinned local grant through deployed composition and archive route',async()=>{
++    const {createHash,randomUUID}=await import('node:crypto')
++    const config=(await import('node:fs')).readFileSync('/work/control.json')
++    const env={
++      FAMS_PLATFORM_MODE:'observe',FAMS_PLATFORM_CONFIG_PATH:'/work/control.json',
++      FAMS_PLATFORM_CONFIG_BYTES:String(config.length),FAMS_PLATFORM_GRANT_FIXTURE:randomUUID(),
++      FAMS_PLATFORM_CONFIG_SHA256:createHash('sha256').update(config).digest('hex')
++    }
++    for(const k of Object.keys(env)) assert.equal(process.env[k],undefined)
++    const app=Fastify()
++    try{
++      Object.assign(process.env,env)
++      const {composePlatformWorkflow}=await load('N','services/investment-workflow/platformWorkflowComposition')
++      const platform=await composePlatformWorkflow(app,undefined)
++      assert.ok(platform?.runtime)
++      await app.register((await load('N','routes/portfolioBacktest')).portfolioBacktestRoutes,{prefix})
++      assert.equal((await app.inject(archive+'completed')).statusCode,200)
++      process.env.FAMS_PLATFORM_CONFIG_SHA256='0'.repeat(64)
++      assert.equal((await app.inject(archive+'completed')).statusCode,403)
++    }finally{
++      for(const k of Object.keys(env)) delete process.env[k]
++      await app.close()
++    }
++  })
++  await t.test('old saved-run URLs retain N fields',async()=>{
++    for (const row of legacy) {
++      const path = prefix+(row.id==='classic'?'/runs/':'/alipay-comparison/runs/')+row.id
++      const data = await check(path)
++      assert.equal(data.operationId,row.id)
++      assert.equal(data.status,row.status)
++      assert.equal((await check(ops+row.id)).id,row.id)
++      assert.equal((await check(alias+row.id)).data.id,row.id)
++    }
++    await check(prefix+'/runs/completed',404)
++    await check(archive+'classic',404)
++  })
++  await t.test('C and N dedicated projections match; generic detail, alias and list are terminal and redacted',async()=>{
++    const list = await check(ops+'?userId=default&type='+archiveType)
++    assert.equal(list.length,4)
++    for (const id of records) {
++      const res = await newApp.inject({url:archive+id})
++      assert.equal(res.statusCode,200)
++      const saved = await check(archive+id)
++      assert.deepEqual(saved,res.json())
++      assert.equal(saved.canRecompute,false)
++      assert.equal(saved.canPromote,false)
++      assert.deepEqual(saved.charts[0].points.map((p:{value:number|null})=>p.value),[0,null])
++      const dto = await check(ops+id)
++      assert.deepEqual(dto.result,saved)
++      assert.deepEqual((await check(alias+id)).data,dto)
++      for (const item of [dto,list.find((r:{id:string})=>r.id===id)]) {
++        assert.equal(item.lifecycleStatus,id)
++        assert.equal(item.terminal,true)
++        assert.equal(item.status,id)
++      }
++      await check(ops+id+'/retry',409,'POST')
++      await check(ops+id+'/cancel',409,'POST')
++      await check(ops+'artifacts/operation_artifact:'+id+':raw',404)
++    }
++    assert.equal((await check(ops+retired.id)).input.before.digest,(await check(archive+'completed')).digest)
++    await check(ops+retired.id+'/cancel',409,'POST')
++  })
++  await t.test('foreign, spoofed, remote, explicit platform-only and unavailable authority fail closed',async()=>{
++    for (const path of [archive,ops,alias]) {
++      await check(path+'other',404)
++      await check(path+'absent',404)
++      await check(path+'negative?userId=foreign',403)
++      await check(path+'negative?scopes=archive.read',403)
++      for (const headers of [{'x-fams-scopes':'archive.read'},{authorization:'Bearer fake'},{origin:'https://invalid.example'}])
++        assert.equal((await oldApp.inject({url:path+'negative',headers})).statusCode,403)
++      assert.equal((await oldApp.inject({url:path+'negative',remoteAddress:'192.0.2.1'})).statusCode,403)
++    }
++    await check(ops+'?userId=foreign',403)
++    await check(ops+'artifacts/operation_artifact:other:raw',404)
++    await check(ops+'other/retry',404,'POST')
++    const {policyAccess,operationView,safeList} = await load('N','routes/rollbackArchive')
++    const grant = {principalId:'default',accountIds:['a'],scopes:['platform:read','platform:write']}
++    const policy = {localSessionGrant:grant,restGrants:[{grant}],mcpGrants:[],entryPolicy:{}}
++    const request = {raw:{socket:{remoteAddress:'127.0.0.1'}},method:'GET',headers:{}}
++    const principal = policyAccess(request,policy)
++    assert.equal(principal.scopes.has('archive.read'),false)
++    const {operationService} = await load('N','services/operation/operationService')
++    await assert.rejects(operationView(principal,'negative'),{statusCode:403})
++    await assert.rejects(operationView(principal,retired.id),{statusCode:403})
++    await assert.rejects(safeList(operationService,principal,{type:archiveType}),{statusCode:403})
++    assert.equal((await safeList(operationService,principal,{})).length,legacy.length)
++    const both = {...grant,scopes:['platform:read','archive.read']}
++    const explicit = {...policy,localSessionGrant:both}
++    assert.deepEqual((await operationView(policyAccess(request,explicit),'negative')).result,
++      await check(archive+'negative'))
++    assert.throws(()=>policyAccess(request,{...policy,localSessionGrant:{...grant,scopes:['archive.read']}}),
++      {statusCode:403})
++    assert.throws(()=>policyAccess(request,{...explicit,restGrants:[{grant:{...grant,accountIds:['a','b']}}]}),
++      {statusCode:403})
++    assert.throws(()=>policyAccess({...request,headers:{cookie:'session=other'}},
++      {...explicit,entryPolicy:{sessionCookieName:'session'}}),{statusCode:403})
++    assert.throws(()=>policyAccess({...request,method:'POST'},explicit),{statusCode:403})
++    const foreign = policyAccess(request,{...policy,localSessionGrant:{...both,principalId:'foreign'}})
++    await assert.rejects(operationView(foreign,'negative'),{statusCode:404})
++    assert.equal((await operationView(foreign,'other')).result.operationId,'other')
++    process.env.FAMS_PLATFORM_MODE='attached'
++    try {
++      for (const path of [archive,ops,alias]) await check(path+'negative',403)
++    } finally { delete process.env.FAMS_PLATFORM_MODE }
++  })
++  await t.test('unknown version is metadata only; corruption after cached list never falls back to raw DTO',async()=>{
++    const where = {id:'completed'}
++    const original = await db.operation.findUniqueOrThrow({where})
++    const meta = {...JSON.parse(original.inputJson!),schemaVersion:99}
++    await db.operation.update({where,data:{inputJson:canonical(meta),artifactRefsJson:canonical(['sha256:'+hash(meta)])}})
++    const unknown = await check(archive+'completed')
++    assert.equal(unknown.readState,'METADATA_ONLY')
++    assert.deepEqual(unknown.charts,[])
++    assert.deepEqual((await check(ops+'completed')).result,unknown)
++    await check(ops+retired.id,409)
++    await db.operation.update({where,data:{inputJson:original.inputJson,artifactRefsJson:original.artifactRefsJson,
++      resultJson:'{"secret":"bad"}'}})
++    for (const path of [archive,ops,alias]) await check(path+'completed',409)
++    await check(ops+'?userId=default&type='+archiveType,409)
++    await check(ops+retired.id,409)
++    await db.operation.update({where,data:{resultJson:original.resultJson}})
++    assert.equal((await check(archive+'completed')).readState,'READABLE')
++  })
++  assert.deepEqual(await count(),before)
++  assert.equal(await db.operationTask.count(),0)
++})
+diff --git a/C/backend/tests/r6rollbackControl.json b/C/backend/tests/r6rollbackControl.json
+new file mode 100644
+index 0000000..117f923
+--- /dev/null
++++ b/C/backend/tests/r6rollbackControl.json
+@@ -0,0 +1,33 @@
++{
++  "schemaVersion": "fams.sb-normal-startup.v1",
++  "mode": "observe",
++  "entryPolicy": {
++    "trustedOrigins": [],
++    "sessionCookieName": "synthetic"
++  },
++  "restGrants": [
++    {
++      "tokenEnv": "FAMS_PLATFORM_GRANT_FIXTURE",
++      "grant": {
++        "principalId": "default",
++        "accountIds": [
++          "alipay"
++        ],
++        "scopes": [
++          "platform:read"
++        ]
++      }
++    }
++  ],
++  "mcpGrants": [],
++  "localSessionGrant": {
++    "principalId": "default",
++    "accountIds": [
++      "alipay"
++    ],
++    "scopes": [
++      "platform:read",
++      "archive.read"
++    ]
++  }
++}
+diff --git a/C/backend/tests/r6rollbackAccount.test.ts b/C/backend/tests/r6rollbackAccount.test.ts
+new file mode 100644
+index 0000000..b9dcc4c
+--- /dev/null
++++ b/C/backend/tests/r6rollbackAccount.test.ts
+@@ -0,0 +1,96 @@
++import assert from 'node:assert/strict'
++import { existsSync, statfsSync } from 'node:fs'
++import test from 'node:test'
++import { PrismaClient } from '@prisma/client'
++
++const path = '/work/C/test.db'
++assert.equal(process.cwd(), '/work/C/backend')
++assert.equal(process.env.FAMS_TEST_ROLLBACK, '1')
++assert.equal(process.env.FAMS_RESEARCH_SANDBOX, 'platform-candidate-v1')
++assert.equal(process.env.DATABASE_URL, 'file:' + path)
++assert.equal(process.env.FAMS_SQLITE_DATABASE_PATH, path)
++assert.equal(statfsSync('/work/C').type, 0x01021994)
++assert.equal(existsSync(path), false)
++
++const clock = () => new Date('2026-11-22T11:00:00Z')
++const accountId = 'account-a'
++const principalId = 'synthetic-rollback'
++const principal = { principalId, accountIds:new Set([accountId]), scopes:new Set(['platform:read','platform:write']) }
++
++// Reopen the same tmpfs file with a fresh client and the selected installed modules at each boundary.
++async function usingBuild<T>(tree:'C'|'N', work:(app:any, repository:any, db:PrismaClient, hash:(value:unknown)=>string)=>Promise<T>) {
++  const root = '/work/' + tree + '/backend/dist/'
++  const { AccountRepository } = await import(root+'platform/account-context/repository.js')
++  const { TwoStrategyApplicationService } = await import(root+'services/investment-workflow/twoStrategyApplicationService.js')
++  const { hash } = await import(root+'platform/account-context/contracts.js')
++  const db = new PrismaClient({datasourceUrl:'file:'+path})
++  const repository = new AccountRepository(db,clock)
++  const instruments = new Map([['asset-1',{instrumentId:'asset-1',symbol:'510300',assetType:'ETF',quantityScale:0,
++    lotSize:'1',market:'CN',currency:'CNY',sourceSha256:hash('synthetic-instrument'),effectiveFrom:'2026-01-01T00:00:00Z',effectiveUntil:null}]])
++  const app = new TwoStrategyApplicationService(repository,clock,{instruments,qualifications:new Map(),evidence:new Map(),
++    verifiedArtifacts:new Map(),calendars:new Map(),registries:new Map()},'synthetic_control')
++  try { return await work(app,repository,db,hash) }
++  finally { try { await app.close() } finally { await db.$disconnect() } }
++}
++
++async function evidence(db:PrismaClient) {
++  const commands = await db.$queryRawUnsafe<Array<{commandKey:string;resultJson:string}>>(
++    'SELECT * FROM PlatformAccountCommand ORDER BY commandKey')
++  const audits = await db.$queryRawUnsafe<Array<{action:string}>>('SELECT * FROM PlatformAccountAudit ORDER BY id')
++  const entities = await db.$queryRawUnsafe<unknown[]>('SELECT * FROM PlatformAccountEntity ORDER BY kind,entityId')
++  const contexts = await db.$queryRawUnsafe<unknown[]>('SELECT * FROM PlatformAccountContext ORDER BY principalId,accountId')
++  return {commands,audits,entities,contexts}
++}
++
++test('C committed confirmFacts -> rollback original key replay/conflict -> C receipt and account readback',async t=>{
++  const {request,receipt,before} = await usingBuild('C',async(app,repo,db,hash)=>{
++    await repo.initialize()
++    const asOf=clock().toISOString()
++    // R0 makeCandidateFixture account-a; no strategy run or external inputs.
++    const snapshot={schemaVersion:'fams.account-snapshot.v1',snapshotId:'snapshot-account-a',principalId,
++      accountId,accountGroup:'alipay',currency:'CNY',asOf,recordedAt:asOf,sourceSetSha256:hash({synthetic:'rollback',accountId}),
++      holdings:[{holdingId:'holding-1',version:1,assetId:'asset-1',symbol:'510300',market:'CN',currency:'CNY',
++        quantity:'10',sellableQuantity:'10',frozenQuantity:'0',costAmount:null,sourceRef:'synthetic-control',asOf}],
++      cash:{availableAmount:'100',frozenAmount:'0',inTransitAmount:'0',sourceRef:'synthetic-control',asOf},
++      pendingOrders:[],confirmedInputReceiptRef:null}
++    const versions={accountId,expectedSnapshotVersion:0,expectedPolicyVersion:0,expectedSliceVersion:0}
++    const preview=await app.mutate(principal,{...versions,action:'previewFacts',idempotencyKey:'preview',
++      payload:snapshot,payloadSha256:hash(snapshot),confirmation:null})
++    assert.equal(preview.status,'confirmation_required')
++    const payload={draftId:preview.draft.id}
++    const request={...versions,action:'confirmFacts',idempotencyKey:'confirm',payload,payloadSha256:hash(payload),
++      confirmation:{confirmed:true,confirmationSource:'agent_reported',userEvidenceRef:null}}
++    // Discard the response as in R0 post-commit acknowledgement loss; only the stored receipt survives.
++    await app.mutate(principal,structuredClone(request))
++    const before=await evidence(db)
++    assert.equal(before.commands.length,2)
++    assert.equal(before.audits.filter(row=>row.action==='confirmFacts').length,1)
++    assert.equal(before.contexts.length,1)
++    const receipt=JSON.parse(before.commands.find(row=>row.commandKey==='confirm')!.resultJson)
++    assert.equal(receipt.status,'succeeded')
++    assert.equal(receipt.context.snapshotVersion,1)
++    assert.equal(receipt.context.snapshot.confirmedInputReceiptRef,'local-confirmation:confirm')
++    t.diagnostic('C committed: snapshotVersion=1, confirm audit=1, commands=2 including preview')
++    return {request,receipt,before}
++  })
++  await usingBuild('N',async(app,_repo,db,hash)=>{
++    assert.deepEqual(await app.mutate(principal,structuredClone(request)),receipt)
++    assert.deepEqual(await evidence(db),before)
++    t.diagnostic('rollback: original key and original expectedSnapshotVersion=0 returned exact C receipt')
++    const payload={draftId:'different-draft'}
++    await assert.rejects(app.mutate(principal,{...request,payload,payloadSha256:hash(payload)}),
++      {message:'IDEMPOTENCY_CONFLICT'})
++    assert.deepEqual(await evidence(db),before)
++    t.diagnostic('rollback: same key with valid changed payload hash rejected, all four tables unchanged')
++  })
++  await usingBuild('C',async(app,repo,db)=>{
++    assert.deepEqual(await repo.commandReceipt(principalId,request),{status:'committed',result:receipt})
++    const context=await repo.read(principalId,accountId)
++    assert.equal(context.revision,1)
++    assert.equal(context.snapshotVersion,1)
++    assert.deepEqual(context.snapshot,receipt.context.snapshot)
++    assert.deepEqual(await app.mutate(principal,structuredClone(request)),receipt)
++    assert.deepEqual(await evidence(db),before)
++    t.diagnostic('C reopened: committed receipt, snapshot and original command response identical; revision=1')
++  })
++})
+diff --git a/C/backend/tests/r6rollbackLedger.test.ts b/C/backend/tests/r6rollbackLedger.test.ts
+new file mode 100644
+index 0000000..f1d9d81
+--- /dev/null
++++ b/C/backend/tests/r6rollbackLedger.test.ts
+@@ -0,0 +1,98 @@
++import assert from 'node:assert/strict'
++import { existsSync, realpathSync } from 'node:fs'
++import test from 'node:test'
++import { Prisma, type PrismaClient } from '@prisma/client'
++
++test('回退台账：C 核对，N 接续；错批、错账户均不得产生回执', async t => {
++  assert.equal(process.env.FAMS_TEST_ROLLBACK, '1')
++  assert.equal(realpathSync('.'), '/work/C/backend')
++  assert.equal(process.env.FAMS_RESEARCH_SANDBOX, 'platform-candidate-v1')
++  assert.equal(process.env.FAMS_PLATFORM_CANDIDATE, '1')
++  assert.equal(process.env.DATABASE_URL, 'file:/work/C/test.db')
++  assert.equal(process.env.FAMS_SQLITE_DATABASE_PATH, '/work/C/test.db')
++  assert.equal(existsSync('/work/C/test.db'), false)
++  const load = (tree: 'C' | 'N', path: string) => import('file:///work/' + tree + '/backend/dist/' + path + '.js')
++  const db: PrismaClient = (await load('C', 'db/prisma')).prisma
++  const old: PrismaClient = (await load('N', 'db/prisma')).prisma
++  t.after(async () => { await old.$disconnect(); await db.$disconnect() })
++  assert.notEqual(old, db)
++  for (const client of [db, old]) {
++    const [main] = await client.$queryRawUnsafe<Array<{file:string}>>('PRAGMA database_list')
++    assert.equal(main.file, '/work/C/test.db')
++  }
++  const path = 'services/trade-ledger/tradeLedgerService'
++  const { tradeLedgerService: C, sha256 } = await load('C', path)
++  const { tradeLedgerService: N } = await load('N', path)
++  assert.notEqual(C, N)
++  const types: Record<string,string> = { Boolean:'BOOLEAN', Int:'INTEGER', Float:'REAL', DateTime:'DATETIME' }
++  for (const name of ['User','ScreenshotCapture','TradeIngestionBatch','TradeIngestionRow','TradeReconciliationRun']) {
++    const model = Prisma.dmmf.datamodel.models.find(m => m.name === name)!
++    const columns = model.fields.filter(f => f.kind === 'scalar').map(f =>
++      '"' + f.name + '" ' + (types[f.type] ?? 'TEXT') + (f.isId ? ' PRIMARY KEY' : ''))
++    for (const fields of model.uniqueFields) columns.push('UNIQUE (' + fields.join(',') + ')')
++    await db.$executeRawUnsafe('CREATE TABLE "' + name + '" (' + columns.join(',') + ')')
++  }
++  const userId = 'default', accountSource = 'tonghuashun'
++  const asOf = new Date('2030-06-12T02:00:00Z')
++  await db.user.create({data:{id:userId,email:'ledger@example.invalid',passwordHash:'synthetic',name:'synthetic'}})
++  async function confirmed(id: string, account = accountSource) {
++    const capture = await db.screenshotCapture.create({data:{
++      id:'capture-' + id,userId,accountSource:account,status:'confirmed',confirmedAt:asOf,capturedAt:asOf,
++      confirmedBy:userId,mimeType:'image/png',storagePath:'synthetic',sha256:sha256(id),sizeBytes:1,
++    }})
++    const {batch} = await C.stageScreenshotConfirmation({userId,capture,positionEffectPolicy:'record_only',
++      rows:[{id:'row-' + id,rowIndex:0,rowType:'holding',fieldsJson:JSON.stringify({symbol:'510000',quantity:100})}]})
++    assert.equal(batch.status,'preview_ready')
++    await db.tradeIngestionBatch.update({where:{id:batch.id},data:{
++      status:'confirmed',confirmedAt:asOf,confirmedBy:userId,rows:{updateMany:{where:{status:'new'},data:{status:'confirmed'}}},
++    }})
++    return {userId,accountSource:account,asOf,status:'ready',ingestionBatchId:batch.id,idempotencyKey:'check-' + id,
++      coverage:{holdings:true},inputRefs:{holdingsCaptureId:capture.id},differences:[],summary:{},
++      holdings:[{symbol:'510000',quantity:100}],transactions:[],orders:[]}
++  }
++  const first = await confirmed('first')
++  const created = await C.persistReconciliation(first)
++  assert.equal(created.reused,false)
++  const receipt = created.reconciliation
++  const before = await db.tradeReconciliationRun.findMany()
++  assert.equal(before.length,1)
++  await t.test('N 读回 C 原件，同键同参只复用', async () => {
++    assert.deepEqual(await N.getReconciliation(userId,receipt.id),receipt)
++    const replay = await N.persistReconciliation(first)
++    assert.equal(replay.reused,true)
++    assert.deepEqual(replay.reconciliation,receipt)
++    await assert.rejects(N.persistReconciliation({...first,status:'blocked'}), {statusCode:409})
++    assert.deepEqual(await db.tradeReconciliationRun.findMany(),before)
++    assert.equal((await N.getBatch(userId,first.ingestionBatchId)).status,'reconciled')
++  })
++  await t.test('N 可核对 C 已确认的下一批，C 可读回', async () => {
++    const next = await confirmed('next')
++    const result = await N.persistReconciliation(next)
++    assert.equal(result.reused,false)
++    assert.notEqual(result.reconciliation.id,receipt.id)
++    assert.equal((await C.getBatch(userId,next.ingestionBatchId)).status,'reconciled')
++    assert.deepEqual(await C.getReconciliation(userId,result.reconciliation.id),result.reconciliation)
++    assert.equal(await db.tradeReconciliationRun.count(),2)
++  })
++  for (const [tree,service] of [['C',C],['N',N]] as const) {
++    for (const kind of ['错批次','错账户','已核对批次换键']) {
++      await t.test(tree + ' ' + kind + '：拒绝且不写', async () => {
++        const key = tree + '-' + kind
++        const input = kind === '已核对批次换键' ? first : await confirmed(key,kind === '错账户' ? 'alipay' : accountSource)
++        const request = {...input,accountSource,idempotencyKey:key,
++          inputRefs:kind === '错批次' ? first.inputRefs : input.inputRefs}
++        const where = {id:input.ingestionBatchId}
++        const batch = await db.tradeIngestionBatch.findUniqueOrThrow({where})
++        const count = await db.tradeReconciliationRun.count()
++        let rejection: unknown
++        try { await service.persistReconciliation(request) } catch (error) { rejection = error }
++        const after = await db.tradeIngestionBatch.findUniqueOrThrow({where})
++        const delta = await db.tradeReconciliationRun.count() - count
++        assert.deepEqual({delta,from:batch.status,to:after.status,rejected:rejection instanceof Error},
++          {delta:0,from:batch.status,to:batch.status,rejected:true})
++        assert.deepEqual(after,batch)
++        assert.equal((rejection as {statusCode:number}).statusCode,409)
++      })
++    }
++  }
++})
+diff --git a/C/backend/tests/r6rollbackCapture.test.ts b/C/backend/tests/r6rollbackCapture.test.ts
+new file mode 100644
+index 0000000..ffea7ce
+--- /dev/null
++++ b/C/backend/tests/r6rollbackCapture.test.ts
+@@ -0,0 +1,110 @@
++import assert from 'node:assert/strict'
++import { execFileSync } from 'node:child_process'
++import { existsSync, readFileSync, statfsSync } from 'node:fs'
++import test from 'node:test'
++import type { PrismaClient } from '@prisma/client'
++import Fastify from 'fastify'
++
++test('C 已核对截图回退后重复确认：原批次仍为 reconciled，确认与核对证据不变', async t => {
++  const file = '/work/C/test.db'
++  assert.equal(process.env.FAMS_TEST_ROLLBACK, '1')
++  assert.equal(process.env.FAMS_PLATFORM_CANDIDATE, '1')
++  assert.equal(process.env.FAMS_RESEARCH_SANDBOX, 'platform-candidate-v1')
++  assert.equal(process.cwd(), '/work/C/backend')
++  assert.equal(process.env.DATABASE_URL, 'file:' + file)
++  assert.equal(process.env.FAMS_SQLITE_DATABASE_PATH, file)
++  assert.equal(statfsSync('/work/C').type, 0x01021994)
++  assert.equal(existsSync(file), false)
++  const mounts = readFileSync('/proc/self/mountinfo', 'utf8').split('\n').map(line => line.split(' '))
++  for (const [tree, origin] of [['C', '/build.ready'], ['N', '/rollback/N/backend/dist']]) {
++    const mount = mounts.find(row => row[4] === '/work/' + tree + '/backend/dist')
++    assert.ok(mount && mount[3].endsWith(origin) && mount[5].split(',').includes('ro'))
++  }
++  process.env.FAMS_CAPTURE_STORAGE_DIR = '/tmp/synthetic-capture'
++  execFileSync(process.execPath, ['node_modules/prisma/build/index.js', 'db', 'push', '--skip-generate'], { timeout: 15000 })
++  const load = (tree: 'C' | 'N', name: string) => import('/work/' + tree + '/backend/dist/' + name + '.js')
++  const { prisma: db }: { prisma: PrismaClient } = await load('C', 'db/prisma')
++  const { prisma: rollback }: { prisma: PrismaClient } = await load('N', 'db/prisma')
++  assert.notEqual(db, rollback)
++  const app = Fastify()
++  t.after(async () => { await app.close(); await rollback.$disconnect(); await db.$disconnect() })
++  const { screenshotCaptureService: capture } = await load('C', 'services/capture/screenshotCaptureService')
++  const { tradeLedgerService: ledger } = await load('C', 'services/trade-ledger/tradeLedgerService')
++  const userId = 'default'
++  const accountSource = 'tonghuashun'
++  const capturedAt = new Date('2026-01-05T08:00:00Z')
++  const asOf = new Date('2026-01-05T08:05:00Z')
++  await db.user.create({ data: { id: userId, email: 'fixture@example.invalid', name: 'fixture', passwordHash: 'disabled' } })
++  await db.asset.create({ data: { symbol: 'CNY', type: 'cash', name: 'fixture' } })
++  const uploaded = await capture.upload({ userId, accountSource, capturedAt,
++    buffer: Buffer.from([255, 216, 255, 44, 1, 2, 255, 217]) })
++  const captureId = uploaded.capture.id
++  const preview = await capture.applyExtraction({ userId, captureId, documentType: 'holding',
++    rows: [{ rowType: 'account_summary', confidence: 1, fields: { availableCash: 50, totalAssets: 50 } }] })
++  const payload = { userId, confirmed: true, confirmedBy: 'fixture', previewHash: preview.previewHash,
++    rowIds: [preview.rows[0].id] }
++  const confirmation = await capture.confirm({ captureId, ...payload })
++  const ingestionBatchId = confirmation.ingestionBatchId
++  assert.equal(confirmation.createsBrokerOrder, false)
++  assert.equal(confirmation.results[0].status, 'confirmed')
++  const saved = await ledger.persistReconciliation({
++    userId, accountSource, ingestionBatchId, asOf, status: 'ready', idempotencyKey: 'synthetic-reconciliation',
++    coverage: {}, summary: {}, differences: [], inputRefs: { holdingsCaptureId: captureId },
++    holdings: [{ symbol: 'CNY', quantity: 50 }], transactions: [], orders: [],
++  })
++  assert.equal(saved.reused, false)
++  const state = async (client: PrismaClient) => ({
++    batch: await client.tradeIngestionBatch.findUniqueOrThrow({ where: { id: ingestionBatchId } }),
++    rows: await client.tradeIngestionRow.findMany({ where: { batchId: ingestionBatchId } }),
++    capture: await client.screenshotCapture.findUniqueOrThrow({ where: { id: captureId }, include: { rows: true } }),
++    receipts: await client.tradeReconciliationRun.findMany({ where: { ingestionBatchId } }),
++    snapshots: await client.positionSnapshot.findMany({ where: { sourceCaptureId: captureId } }),
++    batches: await client.tradeIngestionBatch.count({ where: { captureId } }),
++    transactions: await client.transaction.count({ where: { userId } }),
++  })
++  const before = await state(db)
++  assert.equal(before.batch.status, 'reconciled')
++  assert.deepEqual(before.batch.reconciledAt, asOf)
++  assert.equal(before.batch.captureId, captureId)
++  assert.equal(before.rows.length, 1)
++  assert.equal(before.rows[0].status, 'confirmed')
++  assert.equal(before.receipts.length, 1)
++  assert.equal(before.snapshots.length, 1)
++  await db.$disconnect()
++  assert.deepEqual(await state(rollback), before)
++  await app.register((await load('N', 'routes/capture')).captureRoutes, { prefix: '/api/v1/captures' })
++  const writes: string[] = []
++  rollback.$use(async (params, next) => {
++    if (!params.action.startsWith('find') && params.action !== 'count') writes.push(params.action)
++    return next(params)
++  })
++  const response = await app.inject({ method: 'POST', url: '/api/v1/captures/screenshots/' + captureId + '/confirm', payload })
++  const after = await state(rollback)
++  const reply = response.json()
++  t.diagnostic(JSON.stringify({ status: response.statusCode, sameBatch: reply.ingestionBatchId === ingestionBatchId,
++    result: reply.results?.[0]?.status, batch: [before.batch.status, after.batch.status],
++    row: [before.rows[0].status, after.rows[0]?.status], confirmedAtChanged: +before.batch.confirmedAt! !== +after.batch.confirmedAt!,
++    batches: after.batches, receipts: after.receipts.length, snapshots: after.snapshots.length, transactions: after.transactions }))
++  assert.equal(after.batch.status, 'reconciled', '重复确认不得回退已核对批次')
++  assert.equal(response.statusCode, 200)
++  assert.equal(reply.ingestionBatchId, ingestionBatchId)
++  assert.equal(reply.results[0].status, 'already_confirmed')
++  assert.equal(reply.createsBrokerOrder, false)
++  assert.deepEqual(after, before)
++  for (const [patch, expected] of [
++    [{ userId: 'foreign' }, 403],
++    [{ confirmedBy: 'changed' }, 409],
++    [{ tradePositionEffectPolicy: 'included_in_latest_snapshot' }, 409],
++    [{ tradePositionEffectPolicy: 'invalid' }, 409],
++    [{ rowIds: [...payload.rowIds, 'other'] }, 409],
++    [{ rowIds: [...payload.rowIds, ...payload.rowIds] }, 409],
++  ] as const) {
++    const rejected = await app.inject({ method: 'POST', url: '/api/v1/captures/screenshots/' + captureId + '/confirm',
++      payload: { ...payload, ...patch } })
++    assert.equal(rejected.statusCode, expected)
++  }
++  const old = (await load('N', 'services/capture/screenshotCaptureService')).screenshotCaptureService
++  await assert.rejects(old.confirm({ ...payload, captureId, previewHash: '0'.repeat(64) }), { statusCode: 409 })
++  assert.deepEqual(await state(rollback), before)
++  assert.deepEqual(writes, [])
++})

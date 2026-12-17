@@ -1,0 +1,439 @@
+{
+  "date": "2026-12-17",
+  "use": "rollback_only",
+  "release": false,
+  "fixture": "synthetic",
+  "unchangedCandidate": "201605e98f5cb8347803e0a2104ab3a02c32f30e",
+  "original": "21a02e41ca912571ab48834e250ccd0140be2790cc155132595997e08c16f364",
+  "initial": {
+    "tree": "40422ec58b1ab031d47fdc8e83153caf1b795d2a7edd898e980ffabc882ecbff",
+    "receipts": [
+      {
+        "mode": "installed",
+        "artifacts": [
+          {
+            "tree": "N",
+            "origin": "/rollback/N/backend/dist",
+            "entrySha256": "533b440e8cb66d42236757e2dd26ab214ef6506fb42a972690f09642b9d720b4",
+            "wrapperSha256": "6ee1fb858a884e2a7842eb6304b3a1a0dcad8a650f5e09123ed3a069d8944dc6",
+            "dailyReviewSha256": "611b9ce28bbee7f636d720ecd55112b63d6603976cfc7b20b5120b3fc87cfdb4"
+          },
+          {
+            "tree": "C",
+            "origin": "/build.ready",
+            "entrySha256": "09f6ff24bf0670302a7496aafaa9689986f1e6d5017a976010495047479dfc80",
+            "wrapperSha256": "6ee1fb858a884e2a7842eb6304b3a1a0dcad8a650f5e09123ed3a069d8944dc6",
+            "dailyReviewSha256": "d3488e24cd55cbd911506d6d7e2e351122aa4079b8bfa71b4d3c8d873d3a518e"
+          }
+        ]
+      },
+      {
+        "backup": "6ec1be97ebe4829c16ddbcd5ee22923d044906f4d103f40ffe66b116e2675a45"
+      },
+      {
+        "initialN": {
+          "startupMs": 15889,
+          "withRoutesMs": 15904
+        }
+      },
+      {
+        "httpHistoryP95Ms": {
+          "order": [
+            "buy",
+            "vol"
+          ],
+          "baseline": [
+            3.3004889999974694,
+            3.9912309999999707
+          ],
+          "candidate": [
+            3.262101000000257,
+            3.988137000000279
+          ]
+        }
+      },
+      {
+        "normal": 1,
+        "drainMs": 34,
+        "cold": {
+          "startupMs": 15865,
+          "withRoutesMs": 15911
+        },
+        "normalMs": 15960,
+        "lostAndReconcileMs": 41,
+        "conflictC": {
+          "tree": "C",
+          "status": 409,
+          "code": "CONFLICT",
+          "reused": false,
+          "blocked": true
+        },
+        "drainCMs": 37,
+        "returned": {
+          "startupMs": 16224,
+          "withRoutesMs": 16238
+        },
+        "reverseMs": 16289,
+        "conflictN": {
+          "tree": "N",
+          "status": 409,
+          "code": "CONFLICT",
+          "reused": false,
+          "blocked": true
+        },
+        "sameKeyNoChange": "bb3275d3-0908-414b-a638-0a04cd1244fa",
+        "continued": "7c341b2a-9eb5-4168-b7d5-646e15b77a88"
+      },
+      {
+        "normal": 2,
+        "drainMs": 35,
+        "cold": {
+          "startupMs": 15857,
+          "withRoutesMs": 15906
+        },
+        "normalMs": 15956,
+        "lostAndReconcileMs": 40,
+        "conflictC": {
+          "tree": "C",
+          "status": 409,
+          "code": "CONFLICT",
+          "reused": false,
+          "blocked": true
+        },
+        "drainCMs": 34,
+        "returned": {
+          "startupMs": 17199,
+          "withRoutesMs": 17212
+        },
+        "reverseMs": 17259,
+        "conflictN": {
+          "tree": "N",
+          "status": 409,
+          "code": "CONFLICT",
+          "reused": false,
+          "blocked": true
+        },
+        "sameKeyNoChange": "31e34c4b-663b-44e0-8454-08b9a2babce0",
+        "continued": "10be149e-bdb8-4b9f-b5c5-92c25b72fc63"
+      },
+      {
+        "normal": 3,
+        "drainMs": 33,
+        "cold": {
+          "startupMs": 16320,
+          "withRoutesMs": 16370
+        },
+        "normalMs": 16418,
+        "lostAndReconcileMs": 41,
+        "conflictC": {
+          "tree": "C",
+          "status": 409,
+          "code": "CONFLICT",
+          "reused": false,
+          "blocked": true
+        },
+        "drainCMs": 36,
+        "returned": {
+          "startupMs": 20771,
+          "withRoutesMs": 20786
+        },
+        "reverseMs": 20838,
+        "conflictN": {
+          "tree": "N",
+          "status": 409,
+          "code": "CONFLICT",
+          "reused": false,
+          "blocked": true
+        },
+        "sameKeyNoChange": "2ff013ef-0bca-4c54-8849-7c7f5de5d88e",
+        "continued": "b7eb6eac-1dd3-4313-a8ce-03d39c7f4860"
+      },
+      {
+        "failure": 1,
+        "drainMs": 35,
+        "abortMs": 18868,
+        "interruptedMs": 20163,
+        "returned": {
+          "startupMs": 19932,
+          "withRoutesMs": 19946
+        },
+        "reverseMs": 40129,
+        "failedMs": 58996
+      },
+      {
+        "failure": 2,
+        "drainMs": 35,
+        "abortMs": 20287,
+        "interruptedMs": 19261,
+        "returned": {
+          "startupMs": 18683,
+          "withRoutesMs": 18697
+        },
+        "reverseMs": 37978,
+        "failedMs": 58265
+      },
+      {
+        "failure": 3,
+        "drainMs": 33,
+        "abortMs": 17270,
+        "interruptedMs": 16888,
+        "returned": {
+          "startupMs": 16640,
+          "withRoutesMs": 16654
+        },
+        "reverseMs": 33560,
+        "failedMs": 50830
+      },
+      {
+        "rollbackMs": [
+          16289,
+          17259,
+          20838,
+          40129,
+          37978,
+          33560
+        ],
+        "cutoffMs": 120000,
+        "oldTask": "C frozen; supervisor refused N",
+        "blocks": [],
+        "production": false
+      }
+    ],
+    "failures": [
+      "capture replay: reconciled -> confirmed; confirmed row -> duplicate",
+      "ledger: extra receipt on mismatched batch, account or already reconciled batch under new key"
+    ]
+  },
+  "final": {
+    "tree": "0d16d81300f8c50f5dab7b72ee8ac7c321a544e97989c9346d4ff9971bff489f",
+    "controls": [
+      [
+        "check9Ledger",
+        9,
+        0
+      ],
+      [
+        "check9Capture",
+        1,
+        0
+      ],
+      [
+        "check9Account",
+        1,
+        0
+      ],
+      [
+        "check9W",
+        1,
+        0
+      ],
+      [
+        "check9H",
+        6,
+        0
+      ],
+      [
+        "check9Boot",
+        1,
+        0
+      ],
+      [
+        "check9switch",
+        1,
+        0
+      ]
+    ],
+    "receipts": [
+      {
+        "mode": "installed",
+        "artifacts": [
+          {
+            "tree": "N",
+            "origin": "/rollback/N/backend/dist",
+            "entrySha256": "533b440e8cb66d42236757e2dd26ab214ef6506fb42a972690f09642b9d720b4",
+            "wrapperSha256": "6ee1fb858a884e2a7842eb6304b3a1a0dcad8a650f5e09123ed3a069d8944dc6",
+            "dailyReviewSha256": "611b9ce28bbee7f636d720ecd55112b63d6603976cfc7b20b5120b3fc87cfdb4"
+          },
+          {
+            "tree": "C",
+            "origin": "/build.ready",
+            "entrySha256": "09f6ff24bf0670302a7496aafaa9689986f1e6d5017a976010495047479dfc80",
+            "wrapperSha256": "6ee1fb858a884e2a7842eb6304b3a1a0dcad8a650f5e09123ed3a069d8944dc6",
+            "dailyReviewSha256": "d3488e24cd55cbd911506d6d7e2e351122aa4079b8bfa71b4d3c8d873d3a518e"
+          }
+        ]
+      },
+      {
+        "backup": "a9bc82d9080b0740f2729473cc4ae801e3d961d8fd84027d530be2ef78c2a98d"
+      },
+      {
+        "initialN": {
+          "startupMs": 17105,
+          "withRoutesMs": 17119
+        }
+      },
+      {
+        "httpHistoryP95Ms": {
+          "order": [
+            "buy",
+            "vol"
+          ],
+          "baseline": [
+            2.857694000002084,
+            3.4326809999984107
+          ],
+          "candidate": [
+            2.813679000006232,
+            3.6020540000026813
+          ]
+        }
+      },
+      {
+        "normal": 1,
+        "drainMs": 31,
+        "cold": {
+          "startupMs": 16941,
+          "withRoutesMs": 16990
+        },
+        "normalMs": 17035,
+        "lostAndReconcileMs": 39,
+        "conflictC": {
+          "tree": "C",
+          "status": 409,
+          "code": "CONFLICT",
+          "reused": false,
+          "blocked": true
+        },
+        "drainCMs": 36,
+        "returned": {
+          "startupMs": 16692,
+          "withRoutesMs": 16706
+        },
+        "reverseMs": 16755,
+        "conflictN": {
+          "tree": "N",
+          "status": 409,
+          "code": "CONFLICT",
+          "reused": false,
+          "blocked": true
+        },
+        "sameKeyNoChange": "8ea55232-c604-4f19-a937-068ccdcfefb8",
+        "continued": "00248995-35c1-48c6-bc94-16a641800a9a"
+      },
+      {
+        "normal": 2,
+        "drainMs": 34,
+        "cold": {
+          "startupMs": 18059,
+          "withRoutesMs": 18114
+        },
+        "normalMs": 18164,
+        "lostAndReconcileMs": 39,
+        "conflictC": {
+          "tree": "C",
+          "status": 409,
+          "code": "CONFLICT",
+          "reused": false,
+          "blocked": true
+        },
+        "drainCMs": 36,
+        "returned": {
+          "startupMs": 19065,
+          "withRoutesMs": 19079
+        },
+        "reverseMs": 19131,
+        "conflictN": {
+          "tree": "N",
+          "status": 409,
+          "code": "CONFLICT",
+          "reused": false,
+          "blocked": true
+        },
+        "sameKeyNoChange": "ae40b8ea-2769-4daa-b8c4-9d7e9a6e7b01",
+        "continued": "d59f2e8b-6364-4aa2-a30b-fe8d28ce4c80"
+      },
+      {
+        "normal": 3,
+        "drainMs": 36,
+        "cold": {
+          "startupMs": 19005,
+          "withRoutesMs": 19052
+        },
+        "normalMs": 19103,
+        "lostAndReconcileMs": 41,
+        "conflictC": {
+          "tree": "C",
+          "status": 409,
+          "code": "CONFLICT",
+          "reused": false,
+          "blocked": true
+        },
+        "drainCMs": 35,
+        "returned": {
+          "startupMs": 19500,
+          "withRoutesMs": 19516
+        },
+        "reverseMs": 19565,
+        "conflictN": {
+          "tree": "N",
+          "status": 409,
+          "code": "CONFLICT",
+          "reused": false,
+          "blocked": true
+        },
+        "sameKeyNoChange": "683fd9de-69db-4e6c-a92d-ed21b0922bd9",
+        "continued": "e0015fd0-b444-448a-90cf-0cbfc16f933e"
+      },
+      {
+        "failure": 1,
+        "drainMs": 34,
+        "abortMs": 18891,
+        "interruptedMs": 19087,
+        "returned": {
+          "startupMs": 19009,
+          "withRoutesMs": 19022
+        },
+        "reverseMs": 38129,
+        "failedMs": 57020
+      },
+      {
+        "failure": 2,
+        "drainMs": 36,
+        "abortMs": 18475,
+        "interruptedMs": 16868,
+        "returned": {
+          "startupMs": 17179,
+          "withRoutesMs": 17192
+        },
+        "reverseMs": 34080,
+        "failedMs": 52554
+      },
+      {
+        "failure": 3,
+        "drainMs": 35,
+        "abortMs": 16766,
+        "interruptedMs": 17045,
+        "returned": {
+          "startupMs": 17404,
+          "withRoutesMs": 17417
+        },
+        "reverseMs": 34482,
+        "failedMs": 51247
+      },
+      {
+        "rollbackMs": [
+          16755,
+          19131,
+          19565,
+          38129,
+          34080,
+          34482
+        ],
+        "cutoffMs": 120000,
+        "oldTask": "C frozen; supervisor refused N",
+        "blocks": [],
+        "production": false
+      }
+    ]
+  }
+}
