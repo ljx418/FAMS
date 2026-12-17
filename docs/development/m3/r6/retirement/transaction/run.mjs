@@ -21,7 +21,7 @@ assert.equal(file('scripts/witnessed.mjs').toString(),original.replace('    befo
 const tools={...await import('./lib.mjs'),...await import('./scripts/witnessed.mjs')}
 const {transactionFixture}=await import('./scripts/mainline-native-publication.mjs')
 const {install,restoreMixed,privateJournal,json,read,location}=transactionFixture()
-const rows=JSON.parse(file('rows.json'))
+let rows=JSON.parse(file('rows.json'))
 const i=Number(process.argv[2])
 const leg=JSON.parse(file('plans.json'))[i]
 const scope=sha(JSON.stringify(leg))
@@ -30,6 +30,23 @@ assert.equal(scope,[
   'bc00cf47145d33f9857e3a7eec42817aef3bd038b1c4aa86d748e04c165dcab8',
   '3dc873406947c2914b400215d1a884f065e4a25435d0495ba6f9d1dcc64b48a9'
 ][i])
+const volume=process.argv[3]==='volume'
+if(volume){
+  assert.equal(i,1)
+  const name=process.env.R6_PRIVATE_ROOT
+  assert.match(name,/^fams-r6-[a-f0-9]{8}$/)
+  const mounts=fs.readFileSync('/proc/self/mountinfo','utf8').split('\n').map(line=>line.split(' ')).filter(fields=>fields[4]==='/tmp')
+  assert.equal(mounts.length,1)
+  assert.equal(mounts[0][3],'/Users/Administrator/AppData/Local/Temp/'+name)
+  assert.equal(fs.statfsSync('/tmp').type,0x01021997)
+  assert.deepEqual(fs.readdirSync('/tmp'),[])
+  // Exercise actual mutation types before incurring a full 9p transaction.
+  const selected=new Set([leg.changes[0],leg.changes.find(x=>!x.after),
+    leg.changes.find(x=>!x.before),...leg.changes.slice(-2)].map(x=>x.path))
+  assert.equal(selected.size,5)
+  rows=rows.filter(x=>selected.has(x.path))
+  for(const key of ['changes','reuse','retain'])leg[key]=leg[key].filter(x=>selected.has(x.path??x))
+}else assert.equal(process.env.R6_PRIVATE_ROOT,undefined)
 const {from,to,changes,reuse,retain}=leg
 const target='/tmp/target',recoveryRoot='/tmp/recovery'
 function source(v,p){
@@ -55,7 +72,7 @@ for(const row of rows){
 const before=check(target,rows,from,reuse)
 const life=service?await (await import('./life.mjs')).lifecycle(kind==='drain'):null
 const mark=step=>{
-  if(life)console.error(JSON.stringify({step,ms:Math.ceil(performance.now()),rss:process.memoryUsage().rss}))
+  if(life||volume)console.error(JSON.stringify({step,ms:Math.ceil(performance.now()),rss:process.memoryUsage().rss}))
 }
 let cut,back,cutMs,backMs
 if(life){
@@ -70,7 +87,7 @@ const next=new Map()
 const plan={target,scope,rows:changes.map(({path:p,before:previous,after})=>{
   if(after)next.set(p,fs.readFileSync(source(to,p)))
   return {path:p,side:p.startsWith('scripts/')?'lifecycle':p.split('/')[0],previous,next:after,
-    mode:0o644,...(!after&&{original:read(location(target,p)).identity})}
+    mode:volume?0o777:0o644,...(!after&&{original:read(location(target,p)).identity})}
 })}
 const context={target,recoveryRoot,planSha:sha(json(plan)),synthetic:true}
 const lock='/tmp/writer'

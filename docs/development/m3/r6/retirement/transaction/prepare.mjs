@@ -80,7 +80,17 @@ assert(setup>0 && wire>setup && endWire>wire)
 write('drain.fixture',drain.slice(0,drain.indexOf("test('drain:"))+
   'export {lost}\nexport async function pad(){\n'+drain.slice(setup,drain.indexOf('  })\n  const live'))+
   '}\nexport async function drain(r:any,live:any,receipt:Receipt){\n'+drain.slice(wire,endWire)+'}\n')
-fs.writeFileSync(work+'/transaction24.sh',shell.replace(anchor,anchor+`
+fs.writeFileSync(work+'/transaction26.sh',shell.replace(anchor,anchor+`
+if [[ $1 = --private ]]; then
+  [[ $# = 8 && $2 =~ ^fams-r6-[0-9a-f]{8}$ && $3 =~ ^[0-9]+$ && $4 =~ ^[0-9]+$ ]]
+  [[ $5 = node && $6 = tests/retire19/run.mjs && $7 = 1 && $8 = volume ]]
+  private=/mnt/c/Users/Administrator/AppData/Local/Temp/$2
+  [[ "$(realpath "$private")" = "$private" ]]
+  mount --bind "$private" "$r/tmp"
+  [[ "$(stat -c %d:%i "$r/tmp")" = "$3:$4" && "$(stat -f -c %t "$r/tmp")" = 1021997 ]]
+  export R6_PRIVATE_ROOT=$2
+  shift 4
+fi
 if [[ "$*" = *" service" || "$*" = *" drain" ]]; then
   cp "$r/work/C/backend/tests/retire19/drain.fixture" "$r/work/C/backend/tests/r6transactionDrain.ts"
   mkdir -p "$r/tmp/target/backend/dist"
