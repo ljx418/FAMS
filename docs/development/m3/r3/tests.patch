@@ -1,0 +1,2405 @@
+diff --git a/R2/backend/tests/r2baseline.test.ts b/C/backend/tests/r2baseline.test.ts
+index 94e369f..84b0cd1 100644
+--- a/R2/backend/tests/r2baseline.test.ts
++++ b/C/backend/tests/r2baseline.test.ts
+@@ -84,6 +84,9 @@ test('R2 synthetic platform surface ' + tree, async t => {
+   }
+   // No SQL client, write methods, configuration, scheduler or socket listener.
+   const repository = {
++    async readSnapshot<T>(work: (reader: AccountRepository) => Promise<T>) {
++      return work(this as unknown as AccountRepository)
++    },
+     async read(user: string, id: string) {
+       assert.equal(user, owner)
+       assert.ok(contexts.has(id))
+diff --git a/C/backend/tests/r3auth-mcp.test.ts b/C/backend/tests/r3auth-mcp.test.ts
+new file mode 100644
+index 0000000..d4c9b68
+--- /dev/null
++++ b/C/backend/tests/r3auth-mcp.test.ts
+@@ -0,0 +1,196 @@
++import assert from 'node:assert/strict'
++import { createRequire } from 'node:module'
++import { setTimeout as delay } from 'node:timers/promises'
++import test from 'node:test'
++import Fastify from 'fastify'
++import { Prisma, PrismaClient } from '@prisma/client'
++import { z } from 'zod'
++import { Client } from '@modelcontextprotocol/sdk/client/index.js'
++import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
++import { bindLocalIdentity } from '../src/platform/account-context/localIdentity.js'
++
++assert.equal(process.cwd(),'/work/C/backend')
++assert.equal(process.env.FAMS_PLATFORM_CANDIDATE,'1')
++assert.equal(process.env.FAMS_RESEARCH_SANDBOX,'platform-candidate-v1')
++assert.equal(process.env.DATABASE_URL,'file:/work/C/test.db')
++const db = new PrismaClient({datasourceUrl:'file:/work/C/test.db?connection_limit=1',log:[{emit:'event',level:'query'}]})
++test.after(()=>db.$disconnect())
++const writes:string[] = []
++db.$on('query',e=>{ if (/^\s*(INSERT|UPDATE|DELETE|REPLACE)/i.test(e.query)) writes.push(e.query) })
++const types:Record<string,string> = {DateTime:'DATETIME',Boolean:'BOOLEAN',Int:'INTEGER'}
++const columns = Prisma.dmmf.datamodel.models.find(m=>m.name==='Operation')!.fields.filter(f=>f.kind==='scalar')
++  .map(f=>'"'+f.name+'" '+(types[f.type] ?? 'TEXT')+(f.isId?' PRIMARY KEY':''))
++await db.$executeRawUnsafe('CREATE TABLE Operation ('+columns.join(',')+', UNIQUE(type,idempotencyKey))')
++const reads:string[] = [], dispatch:string[] = []
++let release: (()=>void) | undefined
++const fixture = {
++  prisma: db,
++  gridReplayOperationSchema:z.object({}),gridReplayResultQuerySchema:z.object({}),
++  volatilityWorkflowService:{getExecutionBoundary:()=>({canCreateOrder:false})},
++  operationService:{
++    getArtifact(ref:string,userId:string){reads.push(userId);return {ref,userId}},
++    async getOperation(id:string,userId:string){
++      reads.push(userId)
++      if (id!==userId) throw Error('Operation not found')
++      return {id,userId,status:'completed',type:'refresh_prices'}
++    },
++    async startRefreshPricesOperation(input:{userId:string}){
++      dispatch.push(input.userId)
++      await new Promise<void>(resolve=>{release=resolve})
++      return {id:input.userId,status:'completed'}
++    },
++  },
++  positionService:{getPositions(){throw Error('STOP_AFTER_FIRST_STEP')}},
++}
++Object.assign(globalThis,{mcpFixture:fixture})
++// 仅替换业务服务；真实注册表、HTTP、SDK、工作流、任务路由及 Prisma。
++const {registerHooks} = createRequire(import.meta.url)('node:module')
++const hooks = registerHooks({
++  resolve(id:string,ctx:{parentURL?:string},next:(id:string)=>unknown){
++    if (!/\/(mcp\/(registry|server)|workflow\/router|routes\/operation)\.ts$/.test(ctx.parentURL ?? '')
++      || !/^\.\.\/(services|db)\//.test(id)) return next(id)
++    const file = id.split('/').at(-1)!.replace(/\.js$/,'')
++    const exports: Record<string,string> = {
++      gridReplayService:'gridReplayService,gridReplayOperationSchema,gridReplayResultQuerySchema',
++      visionCaptureService:'getVisionCaptureStatus',c4ForwardShadowRunService:'c4ForwardShadowRunService,permissionState',
++      strategyAssignmentResolver:'resolveEffectiveStrategy',assetStrategyCatalog:'listAssetStrategies',
++      formalProviderPreflight:'formalProviderPreflightService',
++    }
++    const code = 'export const {'+(exports[file] ?? file)+'}=globalThis.mcpFixture;'
++      +'export const C4_DAILY_CYCLE_STAGES=[], DIVIDEND_LOW_VOL_V2_PROFILE="fixture";export class DividendLowVolV2ResearchError extends Error {}'
++    return {shortCircuit:true,url:'data:text/javascript,'+encodeURIComponent(code)}
++  },
++})
++const {mcpRouter} = await import('../src/mcp/index.js')
++const {createFamsMcpServer} = await import('../src/mcp/server.js')
++const {callMcpTool} = await import('../src/mcp/registry.js')
++const {workflowRouter} = await import('../src/workflow/router.js')
++const {operationRoutes} = await import('../src/routes/operation.js')
++hooks.deregister()
++Reflect.deleteProperty(globalThis,'mcpFixture')
++
++const api='/api/v1/mcp', wf='/api/v1/workflows'
++const headers={'x-fams-user-id':'default'}
++const read = new Set(['platform:read']), write = new Set([...read,'platform:write'])
++const policy = (principalId:string,scopes=write,toolScopes?:Set<string>)=>({
++  grant:{principalId,scopes,accountIds:new Set(['fixed'])},toolScopes,
++})
++async function open(binding=policy('default')){
++  const app = Fastify()
++  await app.register(mcpRouter,{prefix:api})
++  await app.register(workflowRouter,{prefix:wf})
++  await app.register(operationRoutes,{prefix:'/api/v1/operations'})
++  bindLocalIdentity(app,binding)
++  return app
++}
++const get = {name:'operation.get',parameters:{operation_id:'default'}}
++const change = {name:'market_data.refresh_prices',parameters:{}}
++const run = {templateId:'daily_analysis',idempotencyKey:'same',parameters:{}}
++
++test('HTTP 旧同值头和无头均认可；拒绝伪造头、主体和批内参数，审计仅认绑定主体',async t=>{
++  const app=await open()
++  t.after(()=>app.close())
++  const call=(payload:object,h:Record<string,string>={})=>app.inject({method:'POST',url:api+'/call',headers:h,payload})
++  const url='/api/v1/operations/default'
++  assert.equal((await app.inject({url,headers})).statusCode,200)
++  assert.equal((await app.inject({url,headers:{'x-fams-user-id':'other'}})).statusCode,403)
++  for(const h of [headers,{}]){
++    const receipt=await call(get,h)
++    assert.equal(receipt.statusCode,200,receipt.body)
++    assert.equal(receipt.json().audit.userId,'default')
++    assert.equal(receipt.json().audit.userContextSource,'local_binding')
++  }
++  for(const h of [{'x-fams-user-id':'other'},{...headers,'x-user-id':'other'},{authorization:'Bearer false'},{'x-fams-scopes':'platform:write'}])
++    assert.equal((await call(change,h as Record<string,string>)).statusCode,403)
++  for(const parameters of [{userId:'other'},{userId:['default']},{principal:{userId:'other'}},{scopes:['platform:write']}])
++    assert.equal((await call({...change,parameters})).statusCode,403)
++  const direct=await callMcpTool(change.name,{userId:'other'},{userId:'other',userContextSource:'http_header'})
++  assert.equal(direct.error?.code,'USER_CONTEXT_REQUIRED')
++  assert.equal(direct.audit.userId,undefined)
++  const batch=await app.inject({method:'POST',url:api+'/batch',headers,payload:{calls:[
++    {name:'operation.get_artifact',parameters:{ref:'operation:default'}},
++    {...change,parameters:{userId:'other'}},
++  ]}})
++  assert.equal(batch.json().results[0].result.userId,'default')
++  assert.equal(batch.json().results[1].error.code,'USER_CONTEXT_MISMATCH')
++  assert.deepEqual(dispatch,[])
++})
++
++test('只读和工具权限交集：批内写、别名、缺少步骤权限均在业务写前拒绝',async t=>{
++  const app=await open(policy('default',read))
++  t.after(()=>app.close())
++  const batch=await app.inject({method:'POST',url:api+'/batch',payload:{calls:[get,change,{name:'position.list'}]}})
++  assert.deepEqual(batch.json().results.map((x:any)=>x.error?.code ?? 'ok'),['ok','MCP_SCOPE_REQUIRED','MCP_SCOPE_REQUIRED'])
++  const execute=()=>app.inject({method:'POST',url:wf+'/execute',payload:run})
++  assert.equal((await execute()).statusCode,403)
++  bindLocalIdentity(app,policy('default',write,new Set(['operation:read','operation:write'])))
++  assert.equal((await execute()).statusCode,403)
++  const denied=await app.inject({method:'POST',url:api+'/call',payload:{name:'operation.get_artifact',parameters:{ref:'x'}}})
++  assert.equal(denied.statusCode,403)
++  bindLocalIdentity(app,{...policy('default'),channels:new Map([['alipay','fixed']])})
++  for(const name of ['daily_review.run','daily_review.reconcile','volatility_workflow.run']){
++    const response=await app.inject({method:'POST',url:api+'/call',payload:{name,parameters:{}}})
++    assert.equal(response.statusCode,403,response.body)
++  }
++  assert.deepEqual(dispatch,[])
++  assert.deepEqual(writes,[])
++})
++
++test('SDK 内存连接：只读 profile 和实际工具权限取交集，参数不能换户',async t=>{
++  const server=createFamsMcpServer({profile:'volatility',transport:'stdio',principal:{userId:'default',scopes:read}})
++  const client=new Client({name:'fixture',version:'1'})
++  const [a,b]=InMemoryTransport.createLinkedPair()
++  t.after(async()=>{await client.close();await server.close()})
++  await server.connect(a)
++  await client.connect(b)
++  const names=(await client.listTools()).tools.map(tool=>tool.name)
++  assert.ok(names.includes('operation.get'))
++  assert.ok(!names.includes('volatility_workflow.run'))
++  const result=await client.callTool({name:get.name,arguments:get.parameters})
++  assert.equal((result.structuredContent as any)?.audit.userId,'default')
++  const wrong=await client.callTool({name:get.name,arguments:{...get.parameters,userId:'other'}})
++  assert.equal(wrong.isError,true)
++  assert.deepEqual(dispatch,[])
++})
++
++test('运行中及重启后按 ID 同户查证，跨户列表、取消、同键禁止，历史不重放',async t=>{
++  const app=await open()
++  t.after(()=>{release?.();return app.close()})
++  const start=(payload:object)=>app.inject({method:'POST',url:wf+'/execute',headers,payload})
++  assert.equal((await start({...run,parameters:{userId:'other'}})).statusCode,403)
++  const created=await start(run)
++  assert.equal(created.statusCode,200,created.body)
++  const id=created.json().id
++  const path=wf+'/executions/'+id
++  for(let i=0;i<100 && !release;i++)await delay(5)
++  assert.deepEqual(dispatch,['default'])
++  assert.equal((await app.inject(path)).json().status,'running')
++  const hidden=async(target:typeof app)=>{
++    const count=writes.length
++    assert.equal((await target.inject(path)).statusCode,404)
++    assert.deepEqual((await target.inject(wf+'/executions')).json().executions,[])
++    assert.equal((await target.inject({method:'POST',url:path+'/cancel'})).statusCode,404)
++    assert.equal((await target.inject({method:'POST',url:wf+'/execute',payload:run})).statusCode,409)
++    assert.equal(writes.length,count)
++  }
++  bindLocalIdentity(app,policy('other'))
++  await hidden(app)
++  release!()
++  const restarted=await open()
++  t.after(()=>restarted.close())
++  for(let i=0;i<100 && !(await restarted.inject(path)).json().terminal;i++)await delay(5)
++  const receipt=(await restarted.inject(path)).json()
++  assert.equal(receipt.historyOnly,true)
++  assert.equal(receipt.status,'failed')
++  assert.deepEqual(receipt.childOperationIds,['default'])
++  assert.ok(writes.length>0)
++  const count=writes.length
++  const same=await restarted.inject({method:'POST',url:wf+'/execute',payload:{...run,executionId:id}})
++  assert.equal(same.json().id,id)
++  assert.equal(same.json().replayed,false)
++  assert.equal((await restarted.inject({method:'POST',url:path+'/cancel'})).json().code,'WORKFLOW_HISTORY_READ_ONLY')
++  assert.equal(writes.length,count)
++  bindLocalIdentity(restarted,policy('other'))
++  await hidden(restarted)
++  assert.deepEqual(dispatch,['default'])
++})
+diff --git a/C/backend/tests/r3auth.test.ts b/C/backend/tests/r3auth.test.ts
+new file mode 100644
+index 0000000..c226a3c
+--- /dev/null
++++ b/C/backend/tests/r3auth.test.ts
+@@ -0,0 +1,183 @@
++import assert from 'node:assert/strict'
++import test from 'node:test'
++import { createRequire } from 'node:module'
++import Fastify from 'fastify'
++import { Prisma, PrismaClient } from '@prisma/client'
++import { registerPlatformWorkflow } from '../src/routes/platformWorkflow.js'
++import { createPlatformBrowserSessions } from '../src/platform/account-context/entryGuard.js'
++import { getObservations } from '../src/platform/account-context/accountObservations.js'
++import { bindLocalIdentity } from '../src/platform/account-context/localIdentity.js'
++import { bindNormalMcpGrant, composePlatformWorkflow, fixedLocalChannels } from '../src/services/investment-workflow/platformWorkflowComposition.js'
++import { TwoStrategyApplicationService } from '../src/services/investment-workflow/twoStrategyApplicationService.js'
++
++assert.equal(process.cwd(), '/work/C/backend')
++assert.equal(process.env.FAMS_RESEARCH_SANDBOX, 'platform-candidate-v1')
++assert.equal(process.env.FAMS_PLATFORM_CANDIDATE, '1')
++assert.equal(process.env.DATABASE_URL, 'file:/work/C/test.db')
++const db = new PrismaClient({ datasourceUrl: 'file:/work/C/test.db?connection_limit=1', log: [{ emit: 'event', level: 'query' }] })
++const writes: string[] = []
++db.$on('query', event => {
++  if (/^\s*(UPDATE|INSERT|DELETE|REPLACE)/i.test(event.query)) writes.push(event.query)
++})
++test.after(() => db.$disconnect())
++for (const name of ['Operation','OperationTask','DailyReviewRun','GridPlan','Advice','AlertEvent','TradeReconciliationRun','PositionSnapshot','MarketSnapshot']) {
++  const model = Prisma.dmmf.datamodel.models.find(m => m.name === name)!
++  const types: Record<string,string> = { DateTime:'DATETIME', Boolean:'BOOLEAN', Int:'INTEGER', Float:'REAL' }
++  const fields = model.fields.filter(f => f.kind === 'scalar').map(f =>
++    '"' + f.name + '" ' + (types[f.type] ?? 'TEXT') + (f.isId ? ' PRIMARY KEY' : ''))
++  await db.$executeRawUnsafe('CREATE TABLE "' + name + '" (' + fields.join(',') + ')')
++}
++for (const userId of ['default','other']) {
++  await db.operation.create({data:{id:userId,userId,type:'refresh_prices',createdBy:'user',status:'queued',inputJson:JSON.stringify({userId})}})
++  await db.dailyReviewRun.create({data:{id:'r-'+userId,userId,sessionType:'manual',triggerSource:'user'}})
++}
++await db.operation.create({data:{id:'broker',userId:'default',type:'daily_portfolio_review',createdBy:'user',
++  inputJson:JSON.stringify({brokerWorkflow:true})}})
++await db.dailyReviewRun.create({data:{id:'r-broker',operationId:'broker',userId:'default',sessionType:'manual',triggerSource:'user'}})
++assert.ok(writes.length >= 6)
++writes.length = 0
++
++// 真实路由、服务、租约谓词及 Prisma；不加载外部业务依赖或调度器。
++const { registerHooks } = createRequire(import.meta.url)('node:module')
++let ensureCalls = 0
++Object.assign(globalThis, { authFixture: {
++  prisma: db, ensureUser: () => { ensureCalls++ }, taskRecoveryRetiredReviewId: () => null,
++  taskRecoveryPaused: () => false, assertTaskExecutionAllowed: () => {},
++} })
++const hooks = registerHooks({
++  resolve(id: string, ctx: { parentURL?: string }, next: (id:string)=>unknown) {
++    if (!/\/(routes\/(operation|dailyReview)|services\/(operation\/operationService|review\/dailyReviewService))\.ts$/.test(ctx.parentURL ?? '')
++      || !id.startsWith('.') || /\/(startupRecovery|operationLease|reviewBudgetFence|portfolioPublicProjection|operationService|dailyReviewService)\.js$/.test(id)) return next(id)
++    const names: Record<string,string> = {
++      user:'ensureUser', taskRecoveryMode:'assertTaskExecutionAllowed,assertTaskRecoveryDispatch,taskRecoveryPaused,taskRecoveryRetiredReviewId',
++      automaticReanchorPolicy:'automaticReanchorDecision,AUTOMATIC_REANCHOR_POLICY',
++      volatilityDraftSafetyService:'compileVolatilityPortfolioBudget,finalizeVolatilityDraftSafety',
++      httpJson:'withHttpAbortSignal', allocationPolicyService:'isAlipayPosition',
++    }
++    const file = id.split('/').at(-1)!.replace(/\.js$/, '')
++    const code = 'export const {' + (names[file] ?? file) + '} = globalThis.authFixture'
++    return { shortCircuit:true, url:'data:text/javascript,' + encodeURIComponent(code) }
++  },
++})
++const { operationRoutes } = await import('../src/routes/operation.js')
++const { dailyReviewRoutes } = await import('../src/routes/dailyReview.js')
++const { operationService } = await import('../src/services/operation/operationService.js')
++const { dailyReviewService } = await import('../src/services/review/dailyReviewService.js')
++hooks.deregister()
++Reflect.deleteProperty(globalThis, 'authFixture')
++const app = Fastify()
++const ops = '/api/v1/operations', daily = '/api/v1/daily-reviews'
++await app.register(operationRoutes, { prefix: ops })
++await app.register(dailyReviewRoutes, { prefix: daily })
++await composePlatformWorkflow(app, undefined, { FAMS_PLATFORM_MODE:'disabled' })
++test.after(() => app.close())
++
++test('本机默认主体读取历史；伪造主体、渠道、远端及跨户 ID 拒绝，零写', async () => {
++  const own = await app.inject(ops+'/default')
++  assert.equal(own.statusCode,200,own.body)
++  assert.equal(own.json().userId,'default')
++  const history = await app.inject(daily+'/r-default')
++  assert.equal(history.statusCode,200,history.body)
++  assert.equal(history.json().userId,'default')
++  for (const path of [ops+'/other',daily+'/r-other']) assert.equal((await app.inject(path)).statusCode,404)
++  assert.equal((await app.inject(ops+'/other?userId=other')).statusCode,403)
++  assert.equal((await app.inject({url:ops+'/default',remoteAddress:'192.0.2.1'})).statusCode,403)
++  for (const [url,payload] of [
++    [ops+'/default/cancel',{userId:'other'}], [daily+'/run',{userId:'other'}],
++    [daily+'/alipay-one-click/run',{accountGroup:'tonghuashun'}], [daily+'/run',{accountId:'other'}],
++  ] as const) assert.equal((await app.inject({url,method:'POST',payload})).statusCode,403)
++  for (const action of ['cancel','retry'])
++    assert.equal((await app.inject({method:'POST',url:ops+'/other/'+action})).statusCode,404)
++  assert.deepEqual(writes,[])
++})
++
++test('同户跨渠道及无渠道证据的历史复盘不可变更', async () => {
++  await dailyReviewService.assertReviewChannel('r-broker','default','tonghuashun')
++  for (const id of ['r-broker','r-default']) {
++    const response = await app.inject({url:daily+'/alipay-one-click/'+id+'/retry-llm',method:'POST',payload:{}})
++    assert.equal(response.statusCode,id === 'r-broker' ? 403 : 404,response.body)
++  }
++  assert.deepEqual(writes,[])
++})
++
++test('内部查证、取消、队列、父任务、复盘前序均在写入前拒绝跨户', async () => {
++  await assert.rejects(operationService.getArtifact('operation:other','default'),/not found/)
++  await assert.rejects(operationService.cancelOperation('other','default'),/not found/)
++  await assert.rejects(operationService.executeQueuedOperation('other',{},'default'),/not found/)
++  await assert.rejects(operationService.retryOperation('other','default'),/not found/)
++  await assert.rejects(operationService.startRefreshPricesOperation({userId:'default',parentOperationId:'other'}),/not found/)
++  await assert.rejects(dailyReviewService.startReview({userId:'default',previousRunId:'r-other'}),/previous_run_not_found/)
++  assert.equal(ensureCalls,0)
++  assert.deepEqual(writes,[])
++})
++
++const grant = {principalId:'local',accountIds:new Set(['a']),scopes:new Set(['platform:read','platform:write'] as const)}
++const readonly = {...grant, scopes:new Set(['platform:read'] as const)}
++const mutation = {accountId:'a',action:'previewFacts',payload:{},payloadSha256:'a'.repeat(64),
++  idempotencyKey:'cmd',expectedSnapshotVersion:null,expectedPolicyVersion:null,expectedSliceVersion:null,confirmation:null}
++let commands = 0
++test('正式组合的旧路由绑定固定主体，只读不能取消或写审计，窄授权不可读全户', async t => {
++  const alias = Fastify()
++  t.after(() => alias.close())
++  await alias.register(operationRoutes,{prefix:'/tasks'})
++  bindLocalIdentity(alias,{grant:{...readonly,principalId:'other'}})
++  assert.equal((await alias.inject('/tasks/other')).json().userId,'other')
++  assert.equal((await alias.inject('/tasks/default')).statusCode,404)
++  assert.equal((await alias.inject({method:'POST',url:'/tasks/other/cancel'})).statusCode,403)
++  assert.equal((await alias.inject('/tasks/market-bar-freshness?writeAudit=true')).statusCode,403)
++  bindLocalIdentity(alias,{grant:readonly,wholeUser:false})
++  assert.equal((await alias.inject('/tasks/other')).statusCode,403)
++  assert.deepEqual(writes,[])
++})
++const application = new TwoStrategyApplicationService({command(){commands++;throw Error('UNEXPECTED_COMMAND')}} as never)
++
++test('REST 只读、跨账户、伪造参数、过期及无效凭证不进入写事务', async t => {
++  const api = Fastify()
++  t.after(() => api.close())
++  let now = 1000
++  const origin = 'http://localhost:5173'
++  const sessions = createPlatformBrowserSessions({cookieName:'local',trustedOrigins:[origin],users:new Map(),
++    localGrant:readonly,clock:()=>new Date(now)})
++  await registerPlatformWorkflow(api,application,new Map([['read',readonly]]),{
++    trustedOrigins:[origin],sessionCookieName:'local',...sessions})
++  const prefix = '/api/v1/platform-workflow/v2/'
++  const start = await api.inject({method:'POST',url:prefix+'session/local',headers:{origin,'x-fams-local-session':'1'},payload:{}})
++  assert.equal(start.statusCode,200,start.body)
++  const cookie = String(start.headers['set-cookie']).split(';')[0]
++  const headers = {origin,cookie}
++  const url = prefix+'capabilities'
++  assert.equal((await api.inject({url,headers})).json().writeEnabled,false)
++  assert.equal((await api.inject({url,headers:{...headers,authorization:'invalid'}})).statusCode,401)
++  assert.equal((await api.inject({url:prefix+'context?accountId=b',headers})).statusCode,403)
++  assert.equal((await api.inject({url:url+'?userId=other',headers})).statusCode,403)
++  assert.equal((await api.inject({method:'POST',url:prefix+'actions',payload:mutation,headers})).statusCode,403)
++  now += 1800000
++  assert.equal((await api.inject({url,headers})).statusCode,401)
++  assert.equal(commands,0)
++})
++
++test('MCP 主体及权限交集；固定观测拒绝错户、同渠道重复绑定', async () => {
++  const principal = {subject:'s',userId:'local',transport:'stdio' as const,authType:'stdio' as const,scopes:readonly.scopes}
++  const grants = new Map([['s',grant]])
++  assert.equal(bindNormalMcpGrant({application},grants,{...principal,userId:'other'}),undefined)
++  const port = bindNormalMcpGrant({application},grants,principal)!
++  assert.equal((await port.capabilities()).writeEnabled,false)
++  await assert.rejects(port.mutate(mutation),/MCP_SCOPE_REQUIRED/)
++  await assert.rejects(port.getObservations('b'),/ACCOUNT_MISMATCH/)
++  assert.equal(commands,0)
++  const row = {principalId:'local',accountId:'a',accountGroup:'alipay'}
++  const sources = {planning:{accountBindings:[row]},observations:new Map([['["local","a"]',{value:{...row,accountId:'b'},validUntil:100}]])}
++  assert.throws(()=>getObservations(sources as never,()=>new Date(1),grant,'a'),/ACCOUNT_MISMATCH/)
++  const runtime = {application,sources:sources as never}
++  assert.equal(fixedLocalChannels(runtime,grant).get('alipay'),'a')
++  sources.planning.accountBindings.push({...row,accountId:'b'})
++  assert.throws(()=>fixedLocalChannels(runtime,{...grant,accountIds:new Set(['a','b'])}),/ACCOUNT_MISMATCH/)
++})
++
++test('同户取消走真实 CAS，异户仍为 queued', async () => {
++  const response = await app.inject({method:'POST',url:ops+'/default/cancel'})
++  assert.equal(response.statusCode,200,response.body)
++  assert.equal(response.json().status,'cancelled')
++  assert.equal((await db.operation.findUniqueOrThrow({where:{id:'other'}})).status,'queued')
++  assert.ok(writes.length>0)
++})
+diff --git a/C/backend/tests/r3dal.test.ts b/C/backend/tests/r3dal.test.ts
+new file mode 100644
+index 0000000..05587fb
+--- /dev/null
++++ b/C/backend/tests/r3dal.test.ts
+@@ -0,0 +1,276 @@
++import assert from 'node:assert/strict'
++import { existsSync, statfsSync } from 'node:fs'
++import { test, after } from 'node:test'
++import { PrismaClient } from '@prisma/client'
++import { AccountRepository, emptyContext, type TransactionClient } from '../src/platform/account-context/repository.js'
++import { hash, snapshotSchema, units, type Mutation, type Policy } from '../src/platform/account-context/contracts.js'
++import { strategyCeilings } from '../src/platform/account-context/transition.js'
++import { TwoStrategyApplicationService } from '../src/services/investment-workflow/twoStrategyApplicationService.js'
++
++const file = '/work/C/test.db'
++assert.equal(process.cwd(), '/work/C/backend')
++assert.equal(process.env.DATABASE_URL, 'file:' + file)
++assert.equal(process.env.FAMS_SQLITE_DATABASE_PATH, file)
++assert.equal(statfsSync('/work/C').type, 0x01021994)
++assert.equal(existsSync(file), false)
++const db = new PrismaClient({ datasourceUrl: 'file:' + file + '?connection_limit=1', log: [{ level: 'query', emit: 'event' }] })
++const sql: string[] = []
++db.$on('query', event => sql.push(event.query))
++const clock = () => new Date('2026-12-17T02:00:00Z')
++const client = db as unknown as TransactionClient
++const repo = new AccountRepository(client, clock)
++const app = new TwoStrategyApplicationService(repo, clock)
++after(async () => { await app.close(); await db.$disconnect() })
++const [main] = await db.$queryRaw<Array<{file: string}>>`PRAGMA database_list`
++assert.equal(main.file, file)
++const principal = { principalId: 'alice', accountIds: new Set(['a']), scopes: new Set(['platform:read']) }
++const request = (accountId: string, key: string, version = 0): Mutation => ({
++  accountId, idempotencyKey: key, action: 'decidePlan', payload: { runId: 'demo' },
++  payloadSha256: hash({ runId: 'demo' }), confirmation: null,
++  expectedSnapshotVersion: version, expectedSliceVersion: 0, expectedPolicyVersion: 0,
++})
++async function effects(owner: string) {
++  const [row] = await db.$queryRaw<Array<{audit: bigint; commands: bigint; plans: bigint; reservations: bigint}>>`
++    SELECT (SELECT count(*) FROM PlatformAccountAudit WHERE principalId=${owner}) audit,
++      (SELECT count(*) FROM PlatformAccountCommand WHERE principalId=${owner}) commands,
++      (SELECT count(*) FROM PlatformAccountEntity WHERE principalId=${owner} AND kind='plan') plans,
++      (SELECT count(*) FROM PlatformAccountEntity WHERE principalId=${owner} AND kind='reservation') reservations`
++  return [row.audit, row.commands, row.plans, row.reservations].map(Number)
++}
++function readOnly() {
++  assert.ok(sql.some(q => /^SELECT/i.test(q)))
++  assert.deepEqual(sql.filter(q => !/^(?:SELECT|BEGIN|COMMIT|ROLLBACK)/i.test(q)), [])
++}
++
++test('缺表拒绝读取，不隐式建表；显式挂载后使用原合同', async () => {
++  sql.length = 0
++  await assert.rejects(app.getHistory(principal, 'a'), /no such table/)
++  readOnly()
++  await repo.initialize()
++})
++
++test('同主体全户预算同事务可见未提交预留，不读其他主体；回滚不污染后读', async () => {
++  for (const [owner, account, amount] of [['alice','a','10'], ['alice','b','20'], ['bob','a','90']]) {
++    await repo.command(owner, request(account, 'init-' + account), async (tx, ctx) => {
++      ctx.snapshotVersion++
++      await repo.put(tx, owner, account, 'reservation', 'same', {
++        symbol: 'SYN', remainingCash: amount, status: 'settled', legs: [],
++      })
++      await repo.put(tx, owner, account, 'run', 'legacy', {
++        id: 'legacy', symbol: 'SYN', marker: owner + account, operationId: 'old',
++        status: 'succeeded', contextHash: hash(emptyContext()), blockers: [],
++      })
++      return { account }
++    })
++  }
++  const before = await effects('alice')
++  await assert.rejects(repo.command('alice', request('a', 'abort', 1), async (tx, ctx) => {
++    await repo.put(tx, 'alice', 'b', 'reservation', 'same', { remainingCash: '35' })
++    const rows = await repo.budgetAccounts('alice', tx)
++    assert.deepEqual(rows.map(r => [r.accountId, r.reservations[0].remainingCash]), [['a','10'],['b','35']])
++    const overlay = await repo.budgetAccounts('alice', tx, { accountId: 'a', context: ctx, reservations: [] })
++    assert.deepEqual(overlay.map(r => r.reservations.length), [0,1])
++    throw Error('ROLLBACK')
++  }), /ROLLBACK/)
++  assert.deepEqual(await effects('alice'), before)
++  const rows = await repo.transaction(tx => repo.budgetAccounts('alice', tx))
++  assert.equal(rows[1].reservations[0].remainingCash, '20')
++})
++
++test('同一只读快照内复用查询结果且副本、账户、主体互不污染；提交后旧快照不可用', async () => {
++  let retired: AccountRepository | undefined
++  sql.length = 0
++  await repo.readSnapshot(async reader => {
++    retired = reader
++    const read = (owner: string, account: string) => reader.entity<{marker:string}>(owner, account, 'run', 'legacy')
++    const first = await read('alice','a')
++    first!.marker = 'changed'
++    assert.equal((await read('alice','a'))?.marker, 'alicea')
++    assert.equal((await read('alice','b'))?.marker, 'aliceb')
++    assert.equal((await read('bob','a'))?.marker, 'boba')
++    await assert.rejects(reader.put(reader.db, 'alice','a','run','legacy', {}), /ACCOUNT_READ_ONLY/)
++  })
++  assert.equal(sql.filter(q => q.includes('FROM PlatformAccountEntity')).length, 3)
++  readOnly()
++  await assert.rejects(retired!.read('alice', 'a'), /ACCOUNT_SNAPSHOT_CLOSED/)
++  await repo.command('alice', request('a','advance',1), async (tx, ctx) => {
++    ctx.snapshotVersion++
++    await repo.put(tx,'alice','a','run','legacy',{ id:'legacy', marker:'new', status:'succeeded', blockers:[] })
++    return 'ok'
++  })
++  await repo.readSnapshot(async reader => {
++    assert.equal((await reader.read('alice','a')).snapshotVersion, 2)
++    assert.equal((await reader.entity<{marker:string}>('alice','a','run','legacy'))?.marker, 'new')
++  })
++})
++
++test('真实服务按旧 ID 和原账户读取历史与预算，权限拒绝和成功均零写零审计', async () => {
++  const before = await effects('alice')
++  sql.length = 0
++  const history = await app.getHistory(principal, 'a')
++  assert.ok(Array.isArray(history.runs))
++  assert.deepEqual(history.runs.map(r => r.id), ['legacy'])
++  const run = await app.getRun(principal, 'a', 'legacy')
++  assert.equal(run.runId, 'legacy')
++  await assert.rejects(app.getHistory(principal, 'b'), /ACCOUNT_MISMATCH/)
++  await assert.rejects(app.getRun(principal, 'a', 'absent'), /RUN_NOT_FOUND/)
++  const result = await app.getContextV2(principal, 'a')
++  const transition = result.transition as { budgets: unknown[] }
++  assert.ok(transition.budgets.length > 0)
++  assert.ok(!JSON.stringify(result).includes('aliceb'))
++  assert.ok(sql.some(q => q.includes("kind='reservation'")))
++  readOnly()
++  assert.deepEqual(await effects('alice'), before)
++})
++
++for (const phase of ['before', 'after']) {
++  test('真实提交' + (phase === 'before' ? '前' : '后') + '丢失 ACK：先查原键，不自动重试', async () => {
++    const owner = 'lost-' + phase
++    const input = request('a','same-key')
++    const fault: TransactionClient = {
++      $queryRawUnsafe: client.$queryRawUnsafe.bind(client),
++      $executeRawUnsafe: client.$executeRawUnsafe.bind(client),
++      async $transaction(work, options) {
++        await client.$transaction(async tx => {
++          await work(tx)
++          if (phase === 'before') throw Error('ACK_LOST')
++        }, options)
++        throw Error('ACK_LOST')
++      },
++    }
++    let calls = 0
++    const send = (r: AccountRepository, req = input) => r.command(owner, req, async (tx, ctx) => {
++      calls++
++      ctx.snapshotVersion++
++      await r.put(tx, owner, 'a', 'plan', 'p', { id: 'p' })
++      await r.put(tx, owner, 'a', 'reservation', 'r', { id: 'r' })
++      return { ref: 'p' }
++    })
++    await assert.rejects(send(new AccountRepository(fault, clock)), /ACK_LOST/)
++    assert.equal(calls, 1)
++    sql.length = 0
++    const receipt = await repo.commandReceipt(owner, input)
++    readOnly()
++    if (phase === 'before') {
++      assert.equal(receipt.status, 'unknown')
++      assert.deepEqual(await effects(owner), [0,0,0,0])
++      assert.equal((await repo.read(owner,'a')).revision, 0)
++      await send(repo) // 注入点在事务内且无外部效果，已验证回滚。
++    } else assert.deepEqual(receipt, { status: 'committed', result: { ref: 'p' } })
++    assert.deepEqual(await send(repo), { ref: 'p' })
++    const payload = { runId: 'different' }
++    await assert.rejects(send(repo, { ...input, payload, payloadSha256: hash(payload) }), /IDEMPOTENCY_CONFLICT/)
++    await assert.rejects(send(repo, { ...input, accountId: 'b' }), /IDEMPOTENCY_CONFLICT/)
++    assert.equal(calls, phase === 'before' ? 2 : 1)
++    assert.deepEqual(await effects(owner), [1,1,1,1])
++  })
++}
++
++test('并发相同预期版本只有一个提交，实际 CAS 失配回滚全部写入', async () => {
++  const run = (key: string) => repo.command('race',request('a',key),async (_, ctx) => ++ctx.snapshotVersion)
++  const results = await Promise.allSettled([run('first'),run('second')])
++  assert.equal(results.filter(r => r.status === 'fulfilled').length, 1)
++  assert.ok(results.some(r => r.status === 'rejected' && r.reason.message === 'VERSION_CONFLICT'))
++  await assert.rejects(repo.command('race', request('a','stale',1), async (tx, ctx) => {
++    await tx.$executeRawUnsafe('UPDATE PlatformAccountContext SET revision=revision+1 WHERE principalId=? AND accountId=?', 'race','a')
++    ctx.snapshotVersion++
++    return true
++  }), /VERSION_CONFLICT/)
++  assert.equal((await repo.read('race','a')).revision, 1)
++  assert.deepEqual(await effects('race'), [1,1,0,0])
++})
++
++test('应用层重取已提交的排队回执，不再次调度同一运行', async () => {
++  const owner = 'replay'
++  const input: Mutation = { ...request('a','old-key'), action: 'startRun' }
++  const run = { id: 'old-run', status: 'queued', operationId: 'old-op', blockers: [] }
++  await repo.command(owner, input, async tx => {
++    await repo.put(tx, owner, 'a', 'run', run.id, run)
++    return { runId: run.id, operationId: run.operationId, status: 'running' }
++  })
++  const before = await effects(owner)
++  await assert.rejects(app.mutate({ ...principal, principalId: owner }, input), /MCP_SCOPE_REQUIRED/)
++  const result = await app.mutate({ ...principal, principalId: owner, scopes: new Set(['platform:read','platform:write']) }, input)
++  assert.equal(result.runId, run.id)
++  await new Promise(resolve => setTimeout(resolve, 75))
++  assert.deepEqual(await repo.entity(owner, 'a', 'run', run.id), run)
++  assert.deepEqual(await effects(owner), before)
++})
++
++test('同库跨户总览剩余 100，并发两笔 60 仅一笔获准且另一笔因策略上限回滚', async () => {
++  const owner = 'budget-race'
++  const actor = { ...principal, principalId: owner, accountIds: new Set(['base','a','b']) }
++  const strategyKey = 'permanent_portfolio'
++  const prior = Number(strategyCeilings[strategyKey]) - 100
++  const asOf = clock().toISOString()
++  const reservation = (id: string, remainingCash: string) => ({
++    id, remainingCash, status: 'active', boundPolicy: { strategyKey }, legs: [],
++  })
++  for (const accountId of actor.accountIds) {
++    await repo.command(owner, request(accountId, 'init-' + accountId), async (tx, ctx) => {
++      ctx.snapshot = snapshotSchema.parse({
++        schemaVersion: 'fams.account-snapshot.v1', snapshotId: 'snapshot-' + accountId,
++        principalId: owner, accountId, accountGroup: accountId === 'b' ? 'tonghuashun' : 'alipay',
++        currency: 'CNY', asOf, recordedAt: asOf, sourceSetSha256: hash(accountId),
++        holdings: [], pendingOrders: [], confirmedInputReceiptRef: 'synthetic',
++        cash: { availableAmount: '100', frozenAmount: accountId === 'base' ? String(prior) : '0',
++          inTransitAmount: '0', asOf, sourceRef: 'synthetic' },
++      })
++      ctx.snapshotVersion++
++      if (accountId === 'base') await repo.put(tx, owner, accountId, 'reservation', 'prior', reservation('prior', String(prior)))
++      return true
++    })
++  }
++  async function overview(accountId: string, pending: number, remaining: number) {
++    const result = await app.getContextV2(actor, accountId)
++    const { budgets } = result.transition as { budgets: Array<{
++      strategyKey: string; globalPendingBuyCny: string; globalHeadroomCny: string; globalBlockers: string[]
++    }> }
++    const budget = budgets.find(row => row.strategyKey === strategyKey)!
++    assert.deepEqual(budget.globalBlockers, [])
++    assert.equal(budget.globalPendingBuyCny, String(pending))
++    assert.equal(budget.globalHeadroomCny, String(remaining))
++  }
++  await overview('a', prior, 100)
++  assert.deepEqual(await effects(owner), [3,3,0,1])
++  const reserve = (id: string) => repo.command(owner, request(id, 'buy-' + id, 1), async (tx, ctx) => {
++    const view = { ...ctx, policy: { strategyKey } as Policy }
++    await app['assertStrategyHeadroom'](actor, view, units('60', 2), tx)
++    await repo.put(tx, owner, id, 'reservation', 'buy', reservation('buy', '60'))
++    return id
++  })
++  const results = await Promise.allSettled([reserve('a'), reserve('b')])
++  assert.equal(results.filter(row => row.status === 'fulfilled').length, 1)
++  assert.ok(results.some(row => row.status === 'rejected' && row.reason.message === 'STRATEGY_TARGET_CAP_EXCEEDED'))
++  await overview('b', prior + 60, 40)
++  assert.deepEqual(await effects(owner), [4,4,0,2])
++})
++
++test('资金关联按主体、账户和原始顺序过滤，缺写位不进入业务回调', async () => {
++  await repo.transaction(async tx => {
++    for (const account of ['a', 'b']) {
++      for (const kind of ['plan','transition-funding-binding','transition-funding-batch',
++        'transition-reconciliation','transition-transfer-link','reservation']) {
++        await repo.put(tx,'funding',account,kind,'shared',{account})
++      }
++      await repo.put(tx,'funding',account,'plan','later',{account})
++    }
++  })
++  sql.length = 0
++  await repo.readSnapshot(async reader => {
++    const tx = reader.db
++    const plans = await reader.plansBeforeFunding(tx,'funding','a','shared','shared','shared')
++    assert.deepEqual(plans.map(r => JSON.parse(r.dataJson)), [{account:'a'}])
++    assert.deepEqual(await reader.plansBeforeFunding(tx,'funding','a','later','shared','shared'), [])
++    assert.deepEqual((await reader.reservationRows(tx,'funding','a','own')).map(r=>r.accountId), ['a'])
++    assert.deepEqual((await reader.reservationRows(tx,'funding','a','others')).map(r=>r.accountId), ['b'])
++    assert.deepEqual((await reader.reconciliationAccounts(tx,'funding')).map(r=>r.accountId).sort(), ['a','b'])
++    assert.equal((await reader.transferRows(tx,'funding')).length, 2)
++    assert.equal((await reader.accountReceipts(tx,'alice','b')).length, 1)
++  })
++  readOnly()
++  await db.$executeRaw`DELETE FROM PlatformCandidateMutex WHERE id=1`
++  await assert.rejects(repo.command('funding',request('a','lock'), async () => assert.fail('错误进入业务回调')),
++    /ACCOUNT_MUTEX_MISSING/)
++  assert.deepEqual(await effects('funding'), [0,0,4,2])
++})
+diff --git a/C/backend/tests/r3facts.test.ts b/C/backend/tests/r3facts.test.ts
+new file mode 100644
+index 0000000..3318c0f
+--- /dev/null
++++ b/C/backend/tests/r3facts.test.ts
+@@ -0,0 +1,276 @@
++import assert from 'node:assert/strict'
++import test from 'node:test'
++import { createRequire } from 'node:module'
++import { PrismaClient, type Prisma } from '@prisma/client'
++import { applyPortfolioExecutionEvent as replay, type PortfolioExecutionEventType } from '../src/services/allocation/portfolioExecutionState.js'
++import { remainingParentShares } from '../src/services/allocation/portfolioExecutionValidation.js'
++
++assert.equal(process.cwd(), '/work/C/backend')
++assert.equal(process.env.FAMS_RESEARCH_SANDBOX, 'platform-candidate-v1')
++assert.equal(process.env.DATABASE_URL, 'file:/work/C/test.db')
++const sql: string[] = []
++const db = new PrismaClient({ datasourceUrl: 'file:/work/C/test.db', log: [{ emit: 'event', level: 'query' }] })
++db.$on('query', event => sql.push(event.query))
++test.after(() => db.$disconnect())
++const [main] = await db.$queryRaw<Array<{file: string}>>`PRAGMA database_list`
++assert.equal(main.file, '/work/C/test.db')
++
++const planHash = 'a'.repeat(64)
++const userId = 'synthetic'
++const plan = {
++  id: 'plan', userId, planHash, version: 1, persistedStatus: 'active', status: 'active', executionEligible: true,
++  dynamicValidity: { status: 'ready_for_manual_review' },
++  manualReviewApproval: { id: 'approval', planHash, decision: 'approve_for_manual_review',
++    createdAt: '2020-01-01T00:00:00Z', expired: false, expiresAt: '2099-01-01T00:00:00Z' },
++  decisionSnapshotBinding: { id: 'decision', integrityStatus: 'verified', decisionKernelBindingValid: true,
++    readinessStatus: 'transaction_grade_candidate', freshness: { status: 'fresh' } },
++  plan: {
++    researchEvidence: { adviceSnapshotId: 'snapshot', adviceSnapshotInputHash: 'digest' },
++    tradeAdvice: [
++      { id: 'red', symbol: 'SYN', scheduledDate: '2020-01-02', action: 'redeem', executionStatus: 'due', quantity: 250 },
++      { id: 'other', symbol: 'SYN', scheduledDate: '2020-02-02', action: 'redeem', executionStatus: 'due', quantity: 250 },
++      ...['buy1','buy2','buy3'].map(id => ({ id, symbol: 'SYN', scheduledDate: '2020-01-15',
++        action: 'buy', executionStatus: 'due', implementationApprovedAmount: 500 })),
++    ],
++  },
++}
++let users = 0, plans = 0, transactionReads = 0
++// Replace only the host client, user bootstrap and external plan getter.
++Object.assign(globalThis, { factsIO: { prisma: db, ensureUser: async () => { users++ },
++  portfolioAllocationPlanService: { getActive: async (owner: string, options?: { db: Prisma.TransactionClient; now: Date }) => {
++    plans++
++    assert.equal(owner, userId)
++    if (options) {
++      assert.ok(options.now instanceof Date)
++      assert.ok(options.db && options.db !== db && !('$transaction' in options.db))
++      await options.db.$queryRaw`SELECT 1`
++      transactionReads++
++    }
++    return plan
++  } } } })
++const hooks = createRequire(import.meta.url)('node:module').registerHooks({
++  resolve(id: string, ctx: { parentURL?: string }, next: (id:string) => unknown) {
++    if (/(portfolioExecutionFactService|tradeLedgerService)\.ts$/.test(ctx.parentURL ?? '')
++      && ['../../db/prisma.js','../../utils/user.js','./portfolioAllocationPlanService.js'].includes(id))
++      return { url: 'data:text/javascript,export const {prisma,ensureUser,portfolioAllocationPlanService}=globalThis.factsIO', shortCircuit: true }
++    return next(id)
++  },
++})
++const { portfolioExecutionFactService: service, applyPortfolioExecutionEvent: write } =
++  await import('../src/services/allocation/portfolioExecutionFactService.js')
++hooks.deregister()
++Reflect.deleteProperty(globalThis, 'factsIO')
++
++const at = '2020-01-02T01:00:00.000Z'
++const submitted = { status: 'awaiting_settlement' as const, submission: { quantity: 250, amount: null,
++  externalReference: 'order', evidenceRef: 'submission', submittedAt: at } }
++const fill = { evidenceRef: 'source', quantity: 250, price: 2, grossAmount: 500, feeAmount: 5 }
++for (const [name, apply] of [['阶段重放', replay], ['写入服务', write]] as const) {
++  test(name + '：POS 两项反例、超量及分位舍入边界', () => {
++    const run = (extra: Record<string, unknown>) => apply({ current: submitted, action: 'redeem',
++      eventType: 'actual_fill_confirmed', occurredAt: at, payload: { ...fill, ...extra } })
++    assert.throws(() => run({ priceBasis: 'cumulative_nav' }), { code: 'EXECUTION_FACT_PRICE_BASIS_INVALID' })
++    assert.throws(() => run({ price: 3 }), { code: 'EXECUTION_FACT_PRICE_MISMATCH' })
++    assert.throws(() => run({ quantity: 251, priceBasis: 'cumulative_nav' }), { code: 'EXECUTION_FACT_FILL_EXCEEDED' })
++    assert.throws(() => run({ quantityUnit: 'amount' }), { code: 'EXECUTION_FACT_PRICE_BASIS_INVALID' })
++    assert.throws(() => run({ price: null }), { code: 'EXECUTION_FACT_INVALID' })
++    const tie = { priceBasis: 'unit_nav', quantity: 10, price: 1.0005, grossAmount: 10.01 }
++    assert.equal(run(tie).actualFill?.remainingQuantity, 240)
++    assert.equal(run({ ...tie, price: 1.00049, grossAmount: 10 }).actualFill?.grossAmount, 10)
++    assert.throws(() => run({ ...tie, grossAmount: 10 }), { code: 'EXECUTION_FACT_PRICE_MISMATCH' })
++    assert.throws(() => run({ ...tie, grossAmount: 10.005 }), { code: 'EXECUTION_FACT_INVALID' })
++    assert.throws(() => run({ externalReference: 'foreign' }), { code: 'EXECUTION_FACT_PARENT_MISMATCH' })
++  })
++}
++
++test('历史无报价成交仅按原毛额、费用和到账证据核对，不补造报价', () => {
++  const current = { ...submitted, actualFill: { ...fill, price: null, filledAt: at } }
++  const settle = (netAmount: number) => replay({ action: 'redeem', current,
++    eventType: 'settlement_confirmed', occurredAt: at,
++    payload: { evidenceRef: 'receipt', grossAmount: 500, feeAmount: 5, netAmount } })
++  assert.equal(settle(495).actualFill?.price, null)
++  assert.throws(() => settle(495.01), { code: 'EXECUTION_FACT_SETTLEMENT_MISMATCH' })
++})
++
++test('来源成交及父腿逐行核销，不跨渠道、不重扣、不透支', () => {
++  const parent = { channel: 'broker', sourceFillId: 'a', parentLegId: 'leg', quantity: 1 }
++  const a = { ...parent, sourceRowId: 'r1', externalFillId: 'c1', quantity: 0.7 }
++  const b = { ...parent, sourceRowId: 'r2', externalFillId: 'c2', quantity: 0.3 }
++  assert.equal(remainingParentShares(parent, [a]), 0.3)
++  assert.equal(remainingParentShares(parent, [a,b]), 0)
++  for (const key of ['sourceFillId','parentLegId','channel'])
++    assert.throws(() => remainingParentShares(parent, [{ ...a, [key]: 'wrong' }]), { code: 'EXECUTION_FACT_PARENT_MISMATCH' })
++  for (const key of ['sourceRowId','externalFillId'] as const)
++    assert.throws(() => remainingParentShares(parent, [a,{ ...b, [key]: a[key] }]), { code: 'EXECUTION_FACT_SOURCE_CONFLICT' })
++  assert.throws(() => remainingParentShares(parent, [a,{ ...b, quantity: 0.30000001 }]), { code: 'EXECUTION_FACT_FILL_EXCEEDED' })
++})
++
++const changes = () => db.$queryRaw`SELECT total_changes() AS n`
++async function readOnly(work: () => Promise<void>) {
++  const before = await changes(), calls = [users, plans]
++  sql.length = 0
++  await work()
++  assert.deepEqual(await changes(), before)
++  assert.deepEqual([users, plans], calls)
++  assert.ok(sql.every(q => /^\s*SELECT/i.test(q)), sql.join('\n'))
++}
++
++test('空库查询不建表不建户；旧批次缺依赖列及事件表仍可读', async () => {
++  await readOnly(async () => {
++    assert.deepEqual((await service.listBatches(userId)).batches, [])
++    await assert.rejects(service.getBatch(userId, 'none'), { code: 'EXECUTION_BATCH_NOT_FOUND' })
++  })
++  await db.$executeRawUnsafe('CREATE TABLE PortfolioExecutionBatch (id TEXT,userId TEXT,status TEXT,version INT,stateJson TEXT,updatedAt TEXT)')
++  await db.$executeRaw`INSERT INTO PortfolioExecutionBatch VALUES ('legacy','synthetic','settled',2,'{"status":"settled"}','2020-01-01')`
++  await readOnly(async () => {
++    assert.equal((await service.listBatches(userId)).batches[0].id, 'legacy')
++    assert.equal((await service.getBatch(userId, 'legacy')).state.status, 'settled')
++    await assert.rejects(service.getBatch('foreign','legacy'), { code: 'EXECUTION_BATCH_NOT_FOUND' })
++  })
++  await db.$executeRawUnsafe('DROP TABLE PortfolioExecutionBatch')
++})
++
++async function seedPlan() {
++  for (const sql of [
++    'CREATE TABLE PortfolioAllocationPlanVersion (id TEXT,version INTEGER,userId TEXT,planHash TEXT,status TEXT)',
++    'CREATE TABLE PortfolioAllocationPlanApprovalEvent (id TEXT,decision TEXT,userId TEXT,planHash TEXT,createdAt TEXT)',
++    'CREATE TABLE PortfolioDecisionSnapshot (id TEXT,readinessStatus TEXT,userId TEXT,activePlanHash TEXT,createdAt TEXT)',
++    'CREATE TABLE PortfolioExposureSnapshot (id TEXT,inputHash TEXT,userId TEXT,calculationMode TEXT,asOf TEXT,createdAt TEXT)',
++  ]) await db.$executeRawUnsafe(sql)
++  await db.$executeRaw`INSERT INTO PortfolioAllocationPlanVersion VALUES ('plan',1,${userId},${planHash},'active')`
++  await db.$executeRaw`INSERT INTO PortfolioAllocationPlanApprovalEvent VALUES ('approval','approve_for_manual_review',${userId},${planHash},${at})`
++  await db.$executeRaw`INSERT INTO PortfolioDecisionSnapshot VALUES ('decision','transaction_grade_candidate',${userId},${planHash},${at})`
++  await db.$executeRaw`INSERT INTO PortfolioExposureSnapshot VALUES ('snapshot','digest',${userId},'economic_exposure_lookthrough',${at},${at})`
++}
++const batch = (legId: string, intendedAmount?: number) => service.createBatch({
++  userId, planHash, legId, idempotencyKey: legId, createdBy: 'fixture',
++  ...(intendedAmount == null ? { action: 'redeem', symbol: 'SYN', intendedQuantity: 250 }
++    : { action: 'buy', symbol: 'SYN', intendedAmount }),
++})
++function append(batchId: string, expectedVersion: number, eventType: PortfolioExecutionEventType,
++  payload: Record<string, unknown>, occurredAt = at, idempotencyKey = eventType as string) {
++  return service.appendEvent({ userId, batchId, expectedVersion, eventType, occurredAt, confirmedBy: 'fixture',
++    idempotencyKey, payload: { evidenceRef: eventType, ...payload } })
++}
++async function submissionGuards(submit: () => Promise<unknown>) {
++  const initial = transactionReads
++  const deny = async (code = 'EXECUTION_PLAN_NOT_ELIGIBLE') => {
++    const before = await changes()
++    await assert.rejects(submit(), { code })
++    assert.deepEqual(await changes(), before)
++  }
++  plan.userId = 'another'
++  await deny('EXECUTION_PLAN_STALE')
++  plan.userId = userId
++  plan.version = 2
++  await deny('EXECUTION_PLAN_STALE')
++  plan.version = 1
++  await db.$executeRaw`UPDATE PortfolioAllocationPlanVersion SET version=3`
++  await deny('EXECUTION_PLAN_STALE')
++  await db.$executeRaw`UPDATE PortfolioAllocationPlanVersion SET version=1`
++  const approval = plan.manualReviewApproval
++  const expiry = approval.expiresAt
++  for (const at of ['invalid', new Date().toISOString()]) {
++    approval.expiresAt = at
++    await deny()
++  }
++  approval.expiresAt = expiry
++  await db.$executeRaw`UPDATE PortfolioAllocationPlanApprovalEvent SET decision='revoked'`
++  await deny()
++  await db.$executeRaw`UPDATE PortfolioAllocationPlanApprovalEvent SET decision='approve_for_manual_review'`
++  await db.$executeRaw`UPDATE PortfolioDecisionSnapshot SET readinessStatus='blocked'`
++  await deny()
++  await db.$executeRaw`UPDATE PortfolioDecisionSnapshot SET readinessStatus='transaction_grade_candidate'`
++  plan.decisionSnapshotBinding.decisionKernelBindingValid = false
++  await deny()
++  plan.decisionSnapshotBinding.decisionKernelBindingValid = true
++  await db.$executeRaw`UPDATE PortfolioExposureSnapshot SET inputHash='drift'`
++  await deny()
++  await db.$executeRaw`UPDATE PortfolioExposureSnapshot SET inputHash='digest'`
++  assert.equal(transactionReads - initial, 9)
++}
++
++async function redeem(legId: string) {
++  const { id } = await batch(legId)
++  await append(id, 0, 'share_opening_observed', { totalShares: 300, openShares: 300, feeRate: 0.01 })
++  await assert.rejects(append(id, 1, 'redemption_submitted', { quantity: 251, externalReference: legId }), { code: 'EXECUTION_FACT_FILL_EXCEEDED' })
++  const submit = () => append(id, 1, 'redemption_submitted', { quantity: 250, externalReference: legId })
++  if (legId === 'red') {
++    await submissionGuards(submit)
++    Object.assign(plan.plan.tradeAdvice[0], { quantity: 249 })
++    await assert.rejects(submit(), { code: 'EXECUTION_FACT_FILL_EXCEEDED' })
++    Object.assign(plan.plan.tradeAdvice[0], { quantity: 250 })
++  }
++  await submit()
++  plan.executionEligible = false
++  const prior = plans
++  assert.equal((await submit()).reused, true)
++  assert.equal(plans, prior)
++  plan.executionEligible = true
++  return id
++}
++
++test('真实批次事务：来源去重、在途隔离、实际净到账及跨腿预约守恒', async () => {
++  await seedPlan()
++  const id = await redeem('red')
++  const actual = { ...fill, externalFillId: 'fill-a', sourceRowId: 'row-a', parentLegId: 'red' }
++  const confirm = (extra = {}) => append(id, 2, 'actual_fill_confirmed', { ...actual, ...extra })
++  const before = await changes()
++  for (const bad of [{ priceBasis: 'cumulative_nav' },{ price: 3 },{ parentLegId: 'other' },{ channel: 'broker' }])
++    await assert.rejects(confirm(bad), /NAV|batch/)
++  assert.deepEqual(await changes(), before)
++  await db.$executeRaw`UPDATE PortfolioAllocationPlanVersion SET status='retired'`
++  const priorReads = plans
++  assert.equal((await confirm()).reused, false)
++  assert.equal((await confirm()).reused, true)
++  assert.equal(plans, priorReads)
++  await db.$executeRaw`UPDATE PortfolioAllocationPlanVersion SET status='active'`
++  await assert.rejects(confirm({ price: 7 }), { code: 'EXECUTION_EVENT_IDEMPOTENCY_CONFLICT' })
++  const other = await redeem('other')
++  for (const extra of [{ externalFillId: 'fill-b' },{ sourceRowId: 'row-b' }])
++    await assert.rejects(append(other, 2, 'actual_fill_confirmed', { ...actual, ...extra, parentLegId: 'other' }),
++      { code: 'EXECUTION_FACT_SOURCE_CONFLICT' })
++  await append(id, 3, 'settlement_in_transit', {})
++  await assert.rejects(batch('buy1', 200), { code: 'EXECUTION_BUY_FUNDING_NOT_READY' })
++  const net = { sourceFillId: 'fill-a', grossAmount: 500, feeAmount: 5, netAmount: 495 }
++  for (const bad of [{ netAmount: 495.01 },{ feeAmount: 4.99, netAmount: 495.01 },{ sourceFillId: 'wrong' }])
++    await assert.rejects(append(id, 4, 'settlement_confirmed', { ...net, ...bad }))
++  await db.$executeRaw`UPDATE PortfolioAllocationPlanApprovalEvent SET decision='revoked'`
++  await append(id, 4, 'settlement_confirmed', net)
++  await db.$executeRaw`UPDATE PortfolioAllocationPlanApprovalEvent SET decision='approve_for_manual_review'`
++  await assert.rejects(batch('buy1', 200), { code: 'EXECUTION_BUY_FUNDING_NOT_READY' })
++  await append(id, 5, 'cooling_started', { eligibleReviewDate: '2020-01-10' })
++  await append(id, 6, 'cooling_completed', { commonTradingDaysElapsed: 5 }, '2020-01-10T02:00:00.000Z')
++  const first = await batch('buy1', 200)
++  const second = await batch('buy2', 295)
++  assert.equal((await batch('buy1', 200)).reused, true)
++  await assert.rejects(batch('buy3', 0.01), { code: 'EXECUTION_BUY_FUNDING_EXCEEDED' })
++  const purchase = () => append(first.id, 0, 'purchase_submitted', { externalReference: 'subscription', amount: 200 }, '2020-01-15T01:00:00.000Z')
++  await submissionGuards(purchase)
++  Object.assign(plan.plan.tradeAdvice[2], { implementationApprovedAmount: 199.99 })
++  await assert.rejects(purchase(), { code: 'EXECUTION_PURCHASE_AMOUNT_EXCEEDED' })
++  Object.assign(plan.plan.tradeAdvice[2], { implementationApprovedAmount: 500 })
++  await purchase()
++  plan.executionEligible = false
++  assert.equal((await purchase()).reused, true)
++  plan.executionEligible = true
++  await append(second.id, 0, 'purchase_submitted', { externalReference: 'next', amount: 295 }, '2020-01-15T01:00:00.000Z')
++  const link = (child: string, quantity: number, extra = {}) => append(child, 1, 'actual_fill_confirmed', {
++    price: 1, grossAmount: quantity, quantity, feeAmount: 0, sourceRowId: 'row-' + child, externalFillId: 'fill-' + child,
++    sourceFillId: 'fill-a', parentLegId: 'red', ...extra,
++  }, '2020-01-15T02:00:00.000Z')
++  await assert.rejects(link(first.id, 100, { parentLegId: 'other' }), { code: 'EXECUTION_FACT_PARENT_MISMATCH' })
++  await assert.rejects(link(first.id, 100, { sourceFillId: 'missing' }), { code: 'EXECUTION_FACT_PARENT_MISMATCH' })
++  await assert.rejects(link(first.id, 200, { feeAmount: 0.01 }), { code: 'EXECUTION_FACT_FILL_EXCEEDED' })
++  await link(first.id, 100)
++  assert.equal((await link(first.id, 100)).reused, true)
++  await assert.rejects(link(second.id, 150.01), { code: 'EXECUTION_FACT_FILL_EXCEEDED' })
++  assert.equal((await link(second.id, 150)).state.actualFill?.sourceFillId, 'fill-a')
++  await assert.rejects(append(id, 7, 'batch_voided', { reason: 'after fill' }), { code: 'EXECUTION_FACT_TERMINAL_STATE' })
++  await readOnly(async () => {
++    const result = await service.getBatch(userId, id)
++    assert.equal(result.events.length, 7)
++    assert.equal(result.state.settlement?.netAmount, 495)
++    assert.equal((await service.getBatch(userId, other)).version, 2)
++  })
++})
+diff --git a/C/backend/tests/r3intake.test.ts b/C/backend/tests/r3intake.test.ts
+new file mode 100644
+index 0000000..2fb2cc9
+--- /dev/null
++++ b/C/backend/tests/r3intake.test.ts
+@@ -0,0 +1,206 @@
++import assert from 'node:assert/strict'
++import { before, after, test } from 'node:test'
++import { execFileSync } from 'node:child_process'
++import Fastify from 'fastify'
++import multipart from '@fastify/multipart'
++
++assert.equal(process.cwd(), '/work/C/backend')
++assert.equal(process.env.DATABASE_URL, 'file:/work/C/test.db')
++assert.equal(process.env.FAMS_SQLITE_DATABASE_PATH, '/work/C/test.db')
++process.env.FAMS_CAPTURE_STORAGE_DIR = '/tmp/intake'
++const { prisma } = await import('../src/db/prisma.js')
++const { screenshotCaptureService: service } = await import('../src/services/capture/screenshotCaptureService.js')
++const { accountSourceFromMarkers, listAccountsAndBaskets } = await import('../src/services/investment-workflow/accountScopeResolver.js')
++const confirmed = { confirmed: true, confirmedBy: 'fixture' }
++const at = new Date('2025-02-04T08:00:00.000Z')
++function image(n: number) { return Buffer.from([255,216,255,n,1,2,255,217]) }
++async function capture(n: number, accountSource: 'tonghuashun' | 'alipay' = 'tonghuashun', capturedAt = at) {
++  const userId = 'u' + Math.floor(n / 10)
++  const { capture } = await service.upload({ userId, accountSource, buffer: image(n), capturedAt })
++  return { userId, captureId: capture.id }
++}
++function holding(quantity = 100) {
++  return { rowType: 'holding', confidence: 1, fields: { symbol: '600000', quantity, availableQuantity: quantity, currentPrice: 4, avgCost: 3 } }
++}
++const cash = { rowType: 'account_summary', confidence: 1, fields: { availableCash: 50, inTransitCash: 80 } }
++before(async () => {
++  execFileSync(process.execPath, ['node_modules/prisma/build/index.js', 'db', 'push', '--skip-generate'], { timeout: 15000 })
++  for (let i = 1; i <= 8; i++) {
++    await prisma.user.create({ data: { id: 'u' + i, name: 'synthetic', email: i + '@example.invalid', passwordHash: 'disabled' } })
++  }
++  for (const [symbol, type] of [['600000','stock'], ['CNY','cash'], ['ALIPAY-YUEBAO','cash']]) {
++    await prisma.asset.create({ data: { symbol, type, name: symbol } })
++  }
++})
++after(async () => { await prisma.$disconnect() })
++
++test('REST pins default across JSON, query, vision and multipart including fields after the file', async t => {
++  const { captureRoutes } = await import('../src/routes/capture.js')
++  const app = Fastify()
++  t.after(() => app.close())
++  await app.register(multipart)
++  await app.register(captureRoutes)
++  for (const [method, url] of [
++    ['POST','/screenshots/base64'], ['POST','/screenshots/x/extractions'],
++    ['POST','/screenshots/x/vision-extract'], ['POST','/screenshots/x/confirm'],
++    ['PATCH','/screenshots/x/rows/y'],
++  ] as const) {
++    const response = await app.inject({ method, url, payload: {userId:'u1'} })
++    assert.equal(response.statusCode,403,url)
++  }
++  assert.equal((await app.inject('/screenshots/x/preview?userId=u1')).statusCode,403)
++  assert.equal((await app.inject('/vision/status?userId=u1')).statusCode,403)
++  const upload = (id: string) => app.inject({
++    method:'POST',url:'/screenshots',headers:{'content-type':'multipart/form-data; boundary=bound'},
++    payload:Buffer.concat([
++      Buffer.from('--bound\r\nContent-Disposition: form-data; name="file"; filename="capture.jpg"\r\nContent-Type: image/jpeg\r\n\r\n'),
++      image(80),
++      ...[['accountSource','tonghuashun'], ['capturedAt',at.toISOString()], ['userId',id]].map(([key,value]) =>
++        Buffer.from('\r\n--bound\r\nContent-Disposition: form-data; name="'+key+'"\r\n\r\n'+value)),
++      Buffer.from('\r\n--bound--\r\n'),
++    ]),
++  })
++  assert.equal((await upload('u1')).statusCode,403)
++  assert.equal(await prisma.screenshotCapture.count(),0)
++  const foreign = await capture(71)
++  const other = '/screenshots/' + foreign.captureId
++  assert.equal((await app.inject(other + '/preview')).statusCode,404)
++  assert.equal((await app.inject({method:'POST',url:other + '/vision-extract',payload:{consentGranted:true}})).statusCode,404)
++  const uploaded = await upload('default')
++  assert.equal(uploaded.statusCode,201,uploaded.body)
++  const url = '/screenshots/'+uploaded.json().capture.id
++  const first = await app.inject({method:'POST',url:url+'/extractions',payload:{documentType:'holding',rows:[holding()]}})
++  assert.equal(first.statusCode,200,first.body)
++  const prior = first.json()
++  const edit = await app.inject({method:'PATCH',url:url+'/rows/'+prior.rows[0].id,
++    payload:{correctedBy:'fixture',fields:holding(200).fields,previewHash:prior.previewHash}})
++  assert.equal(edit.statusCode,200,edit.body)
++  const submit = (payload:Record<string,unknown>) => app.inject({method:'POST',url:url+'/confirm',payload:{...confirmed,...payload}})
++  assert.equal((await submit({previewHash:prior.previewHash})).statusCode,409)
++  assert.equal((await submit({rowIds:[prior.rows[0].id]})).statusCode,409)
++  assert.equal((await submit({})).statusCode,400)
++  assert.equal((await submit({previewHash:edit.json().previewHash})).statusCode,200)
++  assert.equal((await submit({previewHash:prior.previewHash})).statusCode,409)
++  assert.equal((await submit({previewHash:edit.json().previewHash})).statusCode,200)
++  assert.equal(await prisma.positionSnapshot.count({where:{userId:'default'}}),1)
++})
++
++test('partial confirmation preserves the first row, reupload preserves capture identity', async () => {
++  const [s, again] = await Promise.all([capture(51), capture(51)])
++  assert.deepEqual(s,again)
++  const p = await service.applyExtraction({...s,documentType:'holding',rows:[cash,holding()]})
++  await service.confirm({...s,...confirmed,rowIds:[p.rows[0].id]})
++  const revised = await service.updateRow({...s,rowId:p.rows[1].id,update:{correctedBy:'fixture',fields:holding(200).fields}})
++  assert.equal(revised.capture.status,'partially_confirmed')
++  assert.equal(revised.rows[0].status,'confirmed')
++  await assert.rejects(service.applyExtraction({...s,documentType:'holding',rows:[cash]}),/cannot be re-extracted/)
++  await service.confirm({...s,...confirmed,rowIds:[revised.rows[1].id]})
++  assert.equal(await prisma.positionSnapshot.count({where:{sourceCaptureId:s.captureId}}),2)
++})
++
++test('Alipay transfer and dividend are ledger only, not incremental cash', async () => {
++  const s = await capture(61,'alipay')
++  await service.applyExtraction({...s,documentType:'fund_portfolio',rows:[cash]})
++  await service.confirm({...s,...confirmed})
++  const rows = ['transfer','dividend_reinvest'].map(entryType=>({rowType:'trade',confidence:1,
++    fields:{symbol:'600000',entryType,amount:12,shares:1,confirmationNo:'fund-'+entryType,executedAt:at.toISOString()}}))
++  for (const n of [62,63]) {
++    const subject = await capture(n,'alipay')
++    await service.applyExtraction({...subject,documentType:'fund_transaction',rows})
++    await service.confirm({...subject,...confirmed})
++  }
++  const where = {userId:s.userId}
++  assert.equal(await prisma.externalFundLedgerEntry.count({where}),2)
++  assert.equal((await prisma.position.findFirstOrThrow({where})).quantity,50)
++  assert.equal(await prisma.transaction.count({where}),0)
++})
++
++test('advice refuses an exposure from another preview', async () => {
++  const {attachCurrentAdviceReader,readCurrentAdviceForReview} = await import('../src/platform/account-context/currentAdviceConsumer.js')
++  const expected = {captureId:'capture',exposureSnapshotId:'exposure',exposureInputHash:'hash',
++    asOf:at.toISOString(),valuationAsOf:at.toISOString()}
++  const detach = attachCurrentAdviceReader(async () => expected as import('../src/platform/account-context/currentAdviceConsumer.js').CurrentAdviceReview)
++  try {
++    assert.equal(await readCurrentAdviceForReview('default',undefined,undefined,expected),expected)
++    await assert.rejects(readCurrentAdviceForReview('default',undefined,undefined,{...expected,exposureSnapshotId:'other'}),/SNAPSHOT_CHANGED/)
++  } finally { detach() }
++})
++
++test('same upload, one correction, stale preview rejected and concurrent confirmation is idempotent', async () => {
++  const subject = await capture(11)
++  assert.deepEqual(await capture(11), subject)
++  await assert.rejects(capture(11, 'alipay'), /different account source/)
++  assert.equal((await listAccountsAndBaskets(subject.userId)).accounts.length, 0)
++  const first = await service.applyExtraction({ ...subject, documentType: 'holding', rows: [cash, holding()] })
++  assert.equal(first.accountReconciliation?.inTransitCash, 80)
++  assert.equal(first.accountReconciliation?.calculatedTotalAssets, 450)
++  const next = await service.updateRow({ ...subject, rowId: first.rows[1].id, update: { correctedBy: 'fixture', fields: holding(200).fields } })
++  assert.equal(next.rows[0].id, first.rows[0].id)
++  assert.equal(next.rows[0].diffJson, first.rows[0].diffJson)
++  assert.notEqual(next.previewHash, first.previewHash)
++  await assert.rejects(service.confirm({ ...subject, ...confirmed, previewHash: first.previewHash }), /PREVIEW_STALE/)
++  await assert.rejects(service.confirm({ ...subject, ...confirmed, rowIds: [next.rows[0].id, 'absent'] }), /SELECTION_INVALID/)
++  assert.equal(await prisma.position.count({where:{userId:subject.userId}}), 0)
++  const submit = () => service.confirm({ ...subject, ...confirmed, previewHash: next.previewHash })
++  const [one, two] = await Promise.all([submit(), submit()])
++  assert.equal(one.ingestionBatchId, two.ingestionBatchId)
++  const batch = await prisma.tradeIngestionBatch.findUniqueOrThrow({ where: { id: one.ingestionBatchId } })
++  assert.equal(batch.status, 'confirmed')
++  await submit()
++  assert.deepEqual(await prisma.tradeIngestionBatch.findUnique({ where: { id: batch.id } }), batch)
++  assert.equal(await prisma.positionSnapshot.count({where:{sourceCaptureId:subject.captureId}}), 2)
++  const positions = await prisma.position.findMany({where:{userId:subject.userId},orderBy:{quantity:'asc'}})
++  assert.deepEqual(positions.map(p => p.quantity), [50,200])
++  assert.equal(JSON.parse(positions[0].sourcePayloadJson).inTransitCash, 80)
++  assert.equal((await listAccountsAndBaskets(subject.userId)).accounts.length, 1)
++})
++
++test('reject conflicting channel, malformed time and empty selection before writes', async () => {
++  const subject = await capture(21)
++  const rows = [ { ...cash, fields: { ...cash.fields, accountId:'alipay' } },
++    { ...holding(), fields: { ...holding().fields, asOfDate: 'invalid' } } ]
++  await assert.rejects(service.applyExtraction({ ...subject, documentType:'holding', rows:[] }))
++  const p = await service.applyExtraction({ ...subject, documentType:'holding', rows })
++  assert.deepEqual(p.rows.map(r=>r.status), ['blocked','blocked'])
++  await assert.rejects(service.confirm({ ...subject, ...confirmed }), /Blocked/)
++  assert.equal(accountSourceFromMarkers(['账户:支付宝','账户:同花顺']), null)
++  assert.equal(await prisma.position.count({where:{userId:subject.userId}}),0)
++})
++
++test('stale position and older snapshot never overwrite; cross-channel symbol blocked', async () => {
++  const input = await capture(31)
++  await service.applyExtraction({ ...input, documentType:'holding', rows:[holding()] })
++  await service.confirm({ ...input, ...confirmed })
++  const second = await capture(32)
++  await service.applyExtraction({ ...second, documentType:'holding', rows:[holding(200)] })
++  await prisma.position.updateMany({where:{userId:input.userId},data:{quantity:120}})
++  await assert.rejects(service.confirm({ ...second, ...confirmed }), /PREVIEW_STALE/)
++  const stale = await capture(33,'tonghuashun',new Date(at.getTime()-1000))
++  await service.applyExtraction({ ...stale, documentType:'holding', rows:[holding()] })
++  await assert.rejects(service.confirm({ ...stale, ...confirmed }), /SNAPSHOT_OUTDATED/)
++  const other = await capture(34,'alipay')
++  await assert.rejects(service.applyExtraction({ ...other, documentType:'fund_portfolio', rows:[holding()] }), /SCOPE_CONFLICT/)
++  assert.equal((await prisma.position.findFirstOrThrow({where:{userId:input.userId}})).quantity,120)
++})
++
++test('snapshot-covered trades require record_only; duplicate broker reference across captures cannot debit again', async () => {
++  const input = await capture(41)
++  await service.applyExtraction({ ...input, documentType:'holding', rows:[cash,holding(200)] })
++  await service.confirm({ ...input, ...confirmed })
++  const trade = async (n:number, price=3) => {
++    const s = await capture(n)
++    await service.applyExtraction({ ...s, documentType:'trade', rows:[{rowType:'trade',confidence:1,
++      fields:{symbol:'600000',type:'buy',quantity:100,price,fee:1,confirmationNo:'synthetic-id',executedAt:at.toISOString()}}] })
++    return s
++  }
++  const first = await trade(42)
++  await assert.rejects(service.confirm({...first,...confirmed}), /REQUIRES_RECORD_ONLY/)
++  const policy = { ...confirmed, tradePositionEffectPolicy:'included_in_latest_snapshot' as const }
++  await service.confirm({...first,...policy})
++  await service.confirm({...await trade(43),...policy})
++  await assert.rejects(service.confirm({...await trade(44,4),...policy}), /TRADE_CONFLICT/)
++  const where={userId:input.userId}
++  assert.equal(await prisma.transaction.count({where}),1)
++  assert.equal((await prisma.transaction.findFirstOrThrow({where})).positionEffect,'record_only')
++  assert.deepEqual((await prisma.position.findMany({where,orderBy:{quantity:'asc'}})).map(p=>p.quantity),[50,200])
++})
+diff --git a/C/backend/tests/r3ops-continuity.test.ts b/C/backend/tests/r3ops-continuity.test.ts
+new file mode 100644
+index 0000000..4cadffd
+--- /dev/null
++++ b/C/backend/tests/r3ops-continuity.test.ts
+@@ -0,0 +1,376 @@
++import assert from 'node:assert/strict'
++import { registerHooks } from 'node:module'
++import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
++import type { PortfolioExecutionState, PortfolioExecutionEventType } from '../src/services/allocation/portfolioExecutionState.js'
++import test from 'node:test'
++import type { DowntrendDefensiveBuildInput as Input } from '../src/services/strategy/gridStrategyService.ts'
++
++assert.equal(process.cwd(), '/work/C/backend')
++assert.equal(process.env.FAMS_RESEARCH_SANDBOX, 'platform-candidate-v1')
++assert.equal(process.env.DATABASE_URL, 'file:/work/C/test.db')
++const user = 'synthetic'
++const clock = new Date('2026-11-06T05:00:00Z')
++
++// Only the IO boundary is synthetic. Each tree loads its own generators and readers.
++async function loadTree(tree: 'R2' | 'C') {
++  const root = new URL('file:///work/' + tree + '/backend/src/services/')
++  const url = (name: string) => new URL(name + '.ts', root).href
++  const review = url('review/dailyReviewService')
++  const dependencies = 'data:text/javascript,' + encodeURIComponent(`
++    export const prisma = {}, lookthroughLongHorizonService = {}, managedStrategyConfigService = {}
++    const fail = () => { throw Error('unexpected external dependency') }
++    const blocked = new Proxy(fail, { get: fail, apply: fail })
++    export { blocked as ensureUser, blocked as Worker, blocked as assertReviewBudgetAvailable,
++      blocked as getStartupReadiness, blocked as trackRecoveryWork,
++    blocked as assertTaskExecutionAllowed, blocked as assertTaskRecoveryDispatch,
++    blocked as taskRecoveryPaused, blocked as taskRecoveryRetiredReviewId,
++    blocked as assetTrendService, blocked as holdingsHistoryPreheatService,
++    blocked as positionAdviceService, blocked as downtrendReanchorService,
++    blocked as automaticReanchorDecision, blocked as AUTOMATIC_REANCHOR_POLICY,
++    blocked as valueAssessmentService, blocked as dailyReviewSynthesisService,
++    blocked as brokerReviewReconciliationService, blocked as portfolioRelativeRotationService,
++      blocked as withHttpAbortSignal, blocked as isAlipayPosition, blocked as stableJson, blocked as sha256,
++      blocked as runWorkflowStressSuite, blocked as simulateWorkflowStress,
++      blocked as buildConservativeWorkflowStressSet, blocked as buildDeterministicWorkflowStressScenarios }
++    export const DEFAULT_WORKFLOW_EXECUTION_CONTROLS = {}
++  `) + '#' + tree
++  const io = await import(dependencies)
++  const external = new Set(['../../db/prisma.js', '../../utils/user.js', '../trade-ledger/tradeLedgerService.js',
++    '../strategy/managedStrategyConfigService.js', '../portfolio-backtest/lookthroughLongHorizonService.js',
++    '../portfolio-backtest/portfolioWorkflowStressEngine.js'])
++  const real = new Set([
++    'allocation/portfolioDecisionKernel', 'allocation/portfolioDecisionSnapshotService',
++    'allocation/portfolioAllocationPlanService', 'allocation/portfolioPriceAwareExecutionPolicy',
++    'allocation/portfolioDisasterRiskPolicy', 'allocation/alipayAllocationStrategy', 'formal-release/formalReleaseHash',
++    'allocation/portfolioPublicProjection', 'allocation/portfolioExecutionState',
++    'allocation/legacyRead', 'allocation/portfolioExecutionValidation',
++    'strategy/gridStrategyService', 'review/volatilityDraftSafetyService',
++  ].map(url))
++  const hooks = registerHooks({
++    resolve(id, context, next) {
++      const parent = context.parentURL
++      if (!parent?.startsWith(root.href) || ['node:crypto', 'node:util', 'zod'].includes(id)) return next(id, context)
++      const target = new URL(id.replace(/\.js$/, '.ts'), parent).href
++      if (real.has(target)) return { shortCircuit: true, url: target }
++      if (external.has(id) || parent === review) return { shortCircuit: true, url: dependencies }
++      throw Error('Unexpected service import: ' + id)
++    },
++  })
++  try {
++    const { ALIPAY_CONSERVATIVE_TRANSITION_POLICY: policy, ALIPAY_TARGET_TRANSITION_SCHEDULE: schedule,
++      ALIPAY_ALLOCATION_STRATEGY: strategy }: typeof import('../src/services/allocation/alipayAllocationStrategy.js') =
++      await import(url('allocation/alipayAllocationStrategy'))
++    const { sha256Canonical } = await import(url('formal-release/formalReleaseHash'))
++    const { portfolioStrategyAdviceService: advice } = await import(url('allocation/portfolioStrategyAdviceService'))
++    const { portfolioAllocationPlanService: plans, portfolioAllocationPlanHash: hash } =
++      await import(url('allocation/portfolioAllocationPlanService'))
++    const { gridStrategyService: grid } = await import(url('strategy/gridStrategyService'))
++    const { applyPortfolioExecutionEvent: apply } = await import(url('allocation/portfolioExecutionState'))
++    const safety = await import(url('review/volatilityDraftSafetyService'))
++    const { buildManualOrderDrafts, dailyReviewService } = await import(review)
++    const { projectTradePrecisionForPublic } = await import(url('allocation/portfolioPublicProjection'))
++    const now = clock
++    // R0 position-plan fixture: real dates and instruments, synthetic amounts.
++    const weights = { cash: 40, gold: 10, bond: 30, equity: 20 }
++    const target = policy.stages.at(-1)!.weights
++    const exposure = {
++      id: 'exposure', inputHash: sha256Canonical(weights), accountTotal: 10000, asOf: now, createdAt: now,
++      dataQualityJson: '{"status":"ready"}', blockerCodesJson: '[]',
++      effectiveExposureJson: JSON.stringify(Object.fromEntries(
++        Object.entries(weights).map(([key, ratioPct]) => [key, { ratioPct }]))),
++    }
++    // 仅取真实日程的产品、方向和阶段；数量、预算、快照与研究引用均为合成输入。
++    const transitionSchedule = schedule.filter(phase =>
++      ['2026-11-06', '2026-11-13'].includes(phase.scheduledDate)).map(phase => ({
++      scheduledDate: phase.scheduledDate, stageId: phase.stageId, eventType: phase.eventType,
++      legs: phase.legs.map(({ action, symbol, name }) => ({
++        action, symbol, name, quantity: action === 'redeem' ? 250 : null, estimatedAmount: 500, status: 'planned',
++      })),
++    }))
++    const currentVersion = { id: 'current', configHash: sha256Canonical(exposure), status: 'active', version: 1 }
++    const targetVersion = { id: 'target', configHash: sha256Canonical(transitionSchedule), status: 'active', version: 1 }
++    io.prisma.portfolioExposureSnapshot = { findFirst: async () => exposure }
++    io.prisma.$queryRawUnsafe = async (sql: string) => {
++      assert.match(sql, /^SELECT COUNT\(\*\) AS present FROM sqlite_master .*PortfolioExecutionBatch/)
++      return [{ present: 0 }]
++    }
++    io.lookthroughLongHorizonService.getDefault = async () => null
++    io.lookthroughLongHorizonService.getLatest = async () => ({
++      operation: { id: 'fixture-operation' },
++      study: {
++        strategies: [{ strategy: { role: 'current', weights } }, { strategy: { role: 'target', weights: target }, metrics: {} }],
++        currentExposureSnapshot: { id: exposure.id }, frozenRules: { driftThresholdPercentagePoints: 3 },
++        dataAudit: { status: 'missing', items: [] }, proxyContract: [],
++      },
++    })
++    io.lookthroughLongHorizonService.loadAnalysisRows = async () => []
++    const targetConfig = { ...targetVersion, config: { weights: target, transitionSchedule, transitionPolicy: policy,
++      rebalance: { driftThresholdPercentagePoints: 3 } } }
++    io.prisma.managedStrategyConfigVersion = { findFirstOrThrow: async () => ({ status: 'active', version: 1 }) }
++    io.managedStrategyConfigService.getCurrentAdviceTargetUsing = async () => targetConfig
++    io.managedStrategyConfigService.syncPortfolioStudyVersions = async (input: { currentWeights: typeof weights }) => ({
++      current: { ...currentVersion, config: { weights: input.currentWeights, accountTotal: exposure.accountTotal } },
++      target: targetConfig,
++    })
++    return { io, strategy, target, advice, plans, hash, apply, grid, safety, buildManualOrderDrafts, dailyReviewService,
++      projectTradePrecisionForPublic, pins: { exposureId: exposure.id, targetHash: targetVersion.configHash } }
++  } finally { hooks.deregister() }
++}
++
++const r2 = await loadTree('R2')
++const candidate = await loadTree('C')
++type Tree = typeof r2
++
++// R0 volatility fixture, intentionally exercising non-zero orders.
++const now = new Date('2030-06-12T02:00:00Z')
++const close = '2030-06-12T07:00:00.000Z'
++const input: Input = {
++  now, assetType: 'stock', currentQuantity: 500, sellableQuantity: 500,
++  currentClose: 20, livePrice: 20, atr14: 1, quoteFresh: true, quoteAgeSeconds: 120,
++  quoteAsOf: '2030-06-12T01:58:00Z',
++  portfolioValue: 50000, cashBudget: 12000, availablePortfolioBuyBudget: 4000,
++  config: {
++    schemaVersion: 'fams.grid-strategy.v2', templateId: 'synthetic', name: '合成防御网格',
++    mode: 'downtrend_defensive',
++    fixedAnchor: { price: 20, asOf: '2030-06-11', reanchorOnlyAfter: ['completed_fill_cycle'] },
++    allocation: { core: 400, satellite: 300, reboundExit: 100, hardCap: 800 },
++    riskPolicy: {
++      cashFloorPercent: 15, feeReserve: 8, unfilledSellProceedsCountAsCash: false,
++      pauseRule: { metric: 'daily_close', operator: 'below', threshold: 18,
++        action: 'pause_pending_net_buys', appliesTo: 'capacity_build' },
++    },
++    levels: [
++      { orderRef: 'B', side: 'buy', price: 19, quantity: 200, orderRole: 'capacity_build',
++        activationStatus: 'active', rationale: '建仓' },
++      { orderRef: 'S', side: 'sell', price: 21, quantity: 100, orderRole: 'satellite_cycle',
++        activationStatus: 'active', rationale: '卫星卖出' },
++    ],
++  },
++}
++
++function volatility(tree: Tree) {
++  const { grid, buildManualOrderDrafts } = tree
++  const { finalizeVolatilityDraftSafety, compileVolatilityPortfolioBudget } = tree.safety
++  function draft(change: Partial<Input> = {}) {
++    return finalizeVolatilityDraftSafety(grid.buildDowntrendDefensiveDraft({ ...input, ...change }),
++      { singleConfirmationMode: true })
++  }
++  const compile = (change: Partial<Input> = {}, cashSpendLimit = 3808) =>
++    compileVolatilityPortfolioBudget([{ symbol: 'SYN', grid: draft(change) }], { principalLimit: 3800, cashSpendLimit })
++  const compiled = compile()
++  const manual = (assets: unknown[], retained: unknown[] = []) =>
++    buildManualOrderDrafts(assets, { proposedOrders: { retained } }, [])
++  const active = manual(compiled.assets)
++  assert.deepEqual(active.actionableOrders.map((o: Record<string, unknown>) => [o.side, o.quantity, o.amount, o.validUntil]),
++    [['buy', 200, 3800, close], ['sell', 100, 2100, close]])
++  assert.equal(compiled.summary.immediateCashCommitment, 3808)
++  const short = compile({}, 3807)
++  assert.equal(short.summary.immediateCashCommitment, 0)
++  const core = draft({ currentQuantity: 400, sellableQuantity: 400 })
++  assert.equal(core.orders[1].status, 'awaiting_sellability')
++  const hardCap = draft({ currentQuantity: 800, sellableQuantity: 800 })
++  assert.equal(hardCap.orders[0].triggerCondition.blocker, 'satellite_stage_or_hard_cap_exhausted')
++  const dedup = manual(compiled.assets, [{ symbol: 'SYN', side: 'buy', price: 19, quantity: 200, existingOrderId: 'held' }])
++  assert.deepEqual(dedup.actionableOrders, [active.actionableOrders[1]])
++  const stale = manual(compile({ quoteAgeSeconds: 121, quoteAsOf: '2030-06-12T01:57:59Z' }).assets)
++  assert.deepEqual(stale.actionableOrders, [])
++  const sell = draft().orders[1]
++  const parent = { id: 'parent', level: sell.level, price: sell.price, quantity: sell.quantity,
++    orderRef: sell.triggerCondition.orderRef, orderRole: sell.orderRole }
++  const args = { parentGridPlanId: 'plan', spacingAbsolute: 1.25, assetType: 'stock', now }
++  const result = grid.buildConditionalBuybackDraft({ ...args, parentSellOrders: [parent] })
++  assert.equal(result.orders.length, 1)
++  const [child] = result.orders
++  assert.deepEqual([child.side, child.price, child.quantity, child.amount, child.status],
++    ['buy', 19.75, 100, 1975, 'awaiting_parent_fill'])
++  const trigger = child.triggerCondition
++  assert.deepEqual([child.parentOrderRef, trigger.parentOrderDraftId, trigger.requiredFilledQuantity,
++    trigger.activationPolicy, trigger.consumesImmediateCashBeforeFill], ['S', 'parent', 100, 'after_parent_sell_fill', false])
++  const exit = grid.buildConditionalBuybackDraft({ ...args, parentSellOrders: [{ ...parent, orderRole: 'rebound_exit' }] })
++  assert.deepEqual(exit.orders, [])
++  assert.ok(exit.blockers.includes('rebound_exit_has_no_buyback'))
++  return { active, short, core, hardCap, dedup, stale, result, exit }
++}
++
++test('R2/C volatility: satellite capacity, core, fee, parent binding, retained orders and stale quotes', () => {
++  assert.deepEqual(volatility(candidate), volatility(r2))
++})
++
++async function analysis(tree: Tree) {
++  assert.deepEqual(tree.strategy.weights, { cash: 10, gold: 30, bond: 30, equity: 30 })
++  assert.deepEqual(tree.target, tree.strategy.weights)
++  const plan = await tree.advice.build(user, tree.pins)
++  assert.equal(plan.priceAwareExecutionPolicy.portfolioDrawdownGate.state, 'frozen')
++  assert.equal(plan.transactionReadiness.isTransactionGrade, false)
++  assert.equal(plan.executionBoundary.createsExternalOrder, false)
++  assert.deepEqual(plan.tradeAdvice.map((leg: Record<string, unknown>) => [leg.symbol, leg.implementationApprovedAmount]),
++    [['009725', 500], ['020045', 300], ['014086', 100], ['002611', 0], ['022430', 0]])
++  const projected = tree.projectTradePrecisionForPublic(plan, false)
++  for (const leg of [...projected.tradeAdvice, ...projected.phases.flatMap((p: { legs: unknown[] }) => p.legs)]) {
++    assert.equal(leg.implementationApprovedAmount, null)
++    assert.equal(leg.quantity, null)
++  }
++  await assert.rejects(tree.advice.build(user, { ...tree.pins, exposureId: 'other' }), /ALIPAY_ANALYSIS_INPUT_CHANGED/)
++  return { plan, projected }
++}
++
++test('R2/C Alipay: terminal policy is not current authority; preserve analysis without actionable precision', async t => {
++  t.mock.timers.enable({ apis: ['Date'], now: clock })
++  assert.deepEqual(await analysis(candidate), await analysis(r2))
++})
++
++test('R2 redemption -> C fill -> R2 settlement: fees, pending cash and cooling survive rollback', () => {
++  function step(tree: Tree, current: PortfolioExecutionState, eventType: PortfolioExecutionEventType,
++    payload: Record<string, unknown>): PortfolioExecutionState {
++    return tree.apply({ current: JSON.parse(JSON.stringify(current)), action: 'redeem', eventType,
++      occurredAt: clock.toISOString(), payload: { evidenceRef: 'fixture', externalReference: 'synthetic', ...payload } })
++  }
++  const opened = step(r2, { status: 'draft' }, 'share_opening_observed',
++    { totalShares: 400, openShares: 250, lockedShares: 150, feeRate: 0.01 })
++  assert.throws(() => step(candidate, opened, 'redemption_submitted', { quantity: 251 }),
++    { code: 'EXECUTION_FACT_OPEN_SHARES_EXCEEDED' })
++  const submitted = step(r2, opened, 'redemption_submitted', { quantity: 250 })
++  const fill = { quantity: 250, price: 2, priceBasis: 'unit_nav', grossAmount: 500, feeAmount: 5 }
++  const pending = step(candidate, submitted, 'actual_fill_confirmed', fill)
++  assert.equal(pending.status, 'awaiting_settlement')
++  assert.equal(pending.settlement, undefined)
++  const settlement = { grossAmount: 500, feeAmount: 5, netAmount: 495 }
++  const rolledBack = step(r2, pending, 'settlement_confirmed', settlement)
++  assert.equal(rolledBack.settlement?.netAmount, 495)
++  assert.deepEqual(rolledBack, step(candidate, pending, 'settlement_confirmed', settlement))
++  for (const tree of [r2, candidate]) {
++    assert.throws(() => step(tree, pending, 'settlement_confirmed', { ...settlement, netAmount: 500 }),
++      { code: 'EXECUTION_FACT_SETTLEMENT_MISMATCH' })
++    assert.throws(() => step(tree, rolledBack, 'cooling_started',
++      { eligibleReviewDate: '2026-11-16', minimumCommonTradingDays: 4 }), { code: 'EXECUTION_FACT_COOLING_TOO_SHORT' })
++  }
++})
++
++test('R2 -> C -> R2 plan storage: same head, superseded history, stale CAS, rollback continuation', async t => {
++  t.mock.timers.enable({ apis: ['Date'], now: clock })
++  const old = await r2.advice.build(user)
++  t.mock.timers.setTime(clock.getTime() + 86400000)
++  const next = await candidate.advice.build(user)
++  assert.equal(next.tradeAdvice[0].executionStatus, 'overdue_requires_reconciliation')
++  assert.notEqual(candidate.hash(next), r2.hash(old))
++  const db = new DatabaseSync('/work/C/test.db')
++  t.after(() => db.close())
++  const attempts = { ddl: 0, dml: 0 }
++  const changes = () => db.prepare('SELECT total_changes() AS n').get()!.n
++  function record(sql: string) {
++    if (/^\s*(CREATE|ALTER|DROP)\b/i.test(sql)) attempts.ddl++
++    else if (!/^\s*(SELECT\b|PRAGMA table_info\b)/i.test(sql)) attempts.dml++
++  }
++  const client = {
++    async $queryRaw(parts: TemplateStringsArray, ...args: SQLInputValue[]) {
++      return client.$queryRawUnsafe(parts.join('?'), ...args)
++    },
++    async $queryRawUnsafe(sql: string, ...args: SQLInputValue[]) {
++      record(sql)
++      assert.match(sql, /^(SELECT |PRAGMA table_info)/)
++      return db.prepare(sql).all(...args)
++    },
++    async $executeRawUnsafe(sql: string, ...args: SQLInputValue[]) {
++      record(sql)
++      return db.prepare(sql).run(...args).changes
++    },
++  }
++  for (const tree of [r2, candidate]) {
++    t.mock.method(tree.io.prisma, '$queryRawUnsafe', client.$queryRawUnsafe)
++    tree.io.prisma.$queryRaw = client.$queryRaw
++    t.after(() => { delete tree.io.prisma.$queryRaw })
++    tree.io.prisma.$executeRawUnsafe = client.$executeRawUnsafe
++    t.after(() => { delete tree.io.prisma.$executeRawUnsafe })
++  }
++  async function historyRead(tree: Tree, empty = false) {
++    const initial = { ...attempts }
++    const schema = db.prepare('PRAGMA schema_version').get()
++    const rowsChanged = changes()
++    const history = await tree.plans.list(user)
++    if (empty) {
++      assert.equal(await tree.plans.getActivePlanHash(user), null)
++      assert.equal(await tree.plans.getActive(user), null)
++    }
++    const delta = { ddl: attempts.ddl - initial.ddl, dml: attempts.dml - initial.dml }
++    t.diagnostic((tree === r2 ? 'R2' : 'C') + (empty ? ' missing tables ' : ' history.list ') + JSON.stringify(delta))
++    assert.deepEqual(delta, { ddl: tree === r2 ? 11 : 0, dml: 0 })
++    assert.equal(changes(), rowsChanged)
++    assert.deepEqual(db.prepare('PRAGMA schema_version').get(), schema)
++    return history
++  }
++  db.exec('PRAGMA query_only=ON')
++  assert.deepEqual(await historyRead(candidate, true), [])
++  db.exec('PRAGMA query_only=OFF')
++  await r2.plans.ensureStorage()
++  const save = async (tree: Tree, plan: unknown, expectedActivePlanHash: string | null) => {
++    db.exec('BEGIN IMMEDIATE')
++    try {
++      const row = await tree.plans.saveActiveUsing(client, { userId: user, plan, expectedActivePlanHash, sourceOperationId: 'fixture-operation' })
++      db.exec('COMMIT')
++      return row
++    } catch (error) {
++      db.exec('ROLLBACK')
++      throw error
++    }
++  }
++  const first = await save(r2, old, null)
++  assert.equal(first.version, 1)
++  assert.deepEqual(await candidate.plans.getActiveRowUsing(client, user), await r2.plans.getActiveRowUsing(client, user))
++  const second = await save(candidate, next, first.planHash)
++  assert.equal(second.version, 2)
++  const before = changes()
++  await assert.rejects(save(r2, old, first.planHash), /compare_and_swap_conflict/)
++  db.exec('PRAGMA query_only=ON')
++  for (const tree of [candidate, r2]) {
++    const head = await tree.plans.getActiveRowUsing(client, user)
++    assert.equal(head.id, second.id)
++    assert.equal(head.planHash, tree.hash(next))
++    assert.equal(head.status, 'active')
++    assert.deepEqual(head.plan, second.plan)
++    assert.equal(await tree.plans.getActiveRowUsing(client, 'other'), null)
++    const history = await historyRead(tree)
++    assert.deepEqual(history.map((row: { id: string; status: string }) => [row.id, row.status]),
++      [[second.id, 'active'], [first.id, 'superseded']])
++    assert.deepEqual(history[1].plan, first.plan)
++  }
++  assert.equal(changes(), before)
++  db.exec('PRAGMA query_only=OFF')
++  const resumed = await save(r2, next, second.planHash)
++  assert.equal(resumed.id, second.id)
++  assert.equal(resumed.reused, true)
++  assert.equal(changes(), before)
++})
++
++test('Both readers preserve original review, failed operation and advice without refresh or writes', async () => {
++  for (const producer of [r2, candidate]) {
++    const manualOrderDrafts = volatility(producer).active
++    const stored = JSON.stringify({
++      id: 'review', userId: user, status: 'partial', operationId: 'failed-op',
++      operation: { id: 'failed-op', userId: user, status: 'failed', errorSummary: 'synthetic-failure' },
++      advice: { id: 'advice', userId: user, summaryText: 'original', actions: [] }, gridPlans: [],
++      reportJson: JSON.stringify({ manualOrderDrafts, allocation: { plan: {
++        executionDecisionBindingValid: false, tradeAdvice: [{ quantity: 10, amount: 200 }],
++      } } }), dataQualityJson: '{}', strategyVersionIdsJson: '["grid-v1"]',
++    })
++    async function read(tree: Tree) {
++      let reads = 0
++      tree.io.prisma.dailyReviewRun = {
++        async findUnique({ where }: { where: { id: string } }) {
++          assert.equal(where.id, 'review')
++          reads++
++          return JSON.parse(stored)
++        },
++      }
++      const row = await tree.dailyReviewService.getReview('review', user)
++      assert.equal(reads, 1)
++      assert.equal(row.operation.status, 'failed')
++      assert.equal(row.operation.errorSummary, 'synthetic-failure')
++      assert.equal(row.advice.summaryText, 'original')
++      assert.equal(row.report.allocation.plan.tradeAdvice[0].quantity, null)
++      assert.deepEqual(row.strategyVersionIds, ['grid-v1'])
++      await assert.rejects(tree.dailyReviewService.getReview('review', 'other'))
++      return row
++    }
++    assert.deepEqual(await read(candidate), await read(r2))
++  }
++})
+diff --git a/C/backend/tests/r3ops-ledger.test.ts b/C/backend/tests/r3ops-ledger.test.ts
+new file mode 100644
+index 0000000..fd1092f
+--- /dev/null
++++ b/C/backend/tests/r3ops-ledger.test.ts
+@@ -0,0 +1,140 @@
++import assert from 'node:assert/strict'
++import { after, before, test } from 'node:test'
++import { execFileSync } from 'node:child_process'
++import Fastify from 'fastify'
++
++assert.equal(process.cwd(), '/work/C/backend')
++assert.equal(process.env.DATABASE_URL, 'file:/work/C/test.db')
++assert.equal(process.env.FAMS_SQLITE_DATABASE_PATH, '/work/C/test.db')
++assert.equal(process.env.FAMS_RESEARCH_SANDBOX, 'platform-candidate-v1')
++const { prisma } = await import('../src/db/prisma.js')
++const { tradeLedgerRoutes } = await import('../src/routes/tradeLedger.js')
++const { tradeLedgerService: ledger } = await import('../src/services/trade-ledger/tradeLedgerService.js')
++const { planExecutionService: plan } = await import('../src/services/trade-ledger/planExecutionService.js')
++const app = Fastify()
++const userId = 'default'
++const at = new Date('2030-01-01T00:00:00Z')
++const actor = { userId, confirmedBy: 'operator', idempotencyKey: 'synthetic-key' }
++
++before(async () => {
++  execFileSync(process.execPath, ['node_modules/prisma/build/index.js', 'db', 'push', '--skip-generate'], { timeout: 15000 })
++  await app.register(tradeLedgerRoutes, { prefix: '/api/v1/trade-ledger' })
++  for (const id of [userId, 'other']) {
++    await prisma.user.create({ data: { id, email: id + '@example.invalid', name: id, passwordHash: 'disabled' } })
++  }
++  await prisma.asset.create({ data: { id: 'asset', symbol: 'SYN', type: 'stock', name: 'fixture' } })
++})
++after(async () => { await app.close(); await prisma.$disconnect() })
++
++async function draft(id: string, owner = userId) {
++  await prisma.gridPlan.create({ data: {
++    id: 'plan-' + id, userId: owner, assetId: 'asset', mode: 'fixture', createdAt: at,
++    orders: { create: { id, side: 'buy', level: 1, quantity: 100, price: 2, amount: 200 } },
++  } })
++}
++async function source(id: string, owner = userId) {
++  await prisma.transaction.create({ data: {
++    id, userId: owner, assetId: 'asset', type: 'buy', quantity: 50, price: 2, amount: 100, executedAt: at,
++  } })
++}
++async function suggest(id: string, gridOrderDraftId: string) {
++  await source(id)
++  const result = await plan.suggest({ userId, transactionId: id, explicitGridOrderDraftId: gridOrderDraftId })
++  return result.links[0].id
++}
++
++test('REST rejects unknown decisions and foreign subjects before writing; rejection is immutable', async () => {
++  await draft('d1')
++  const linkId = await suggest('t1', 'd1')
++  const post = (fields: object) => app.inject({ method: 'POST', url: '/api/v1/trade-ledger/execution-links/' + linkId + '/decision',
++    payload: { ...actor, confirmed: true, ...fields } })
++  for (const decision of [undefined, 'confirm', null, ['confirmed']]) assert.equal((await post({ decision })).statusCode, 400)
++  assert.equal((await post({ userId: 'other', decision: 'confirmed' })).statusCode, 403)
++  assert.equal((await prisma.planExecutionLink.findUniqueOrThrow({ where: { id: linkId } })).matchStatus, 'suggested')
++  assert.equal((await post({ decision: 'rejected' })).statusCode, 200)
++  assert.equal((await post({ decision: 'rejected' })).statusCode, 200)
++  assert.equal((await post({ decision: 'confirmed' })).statusCode, 409)
++  assert.equal((await post({ decision: 'rejected', reason: 'changed' })).statusCode, 409)
++  assert.equal(await prisma.gridOrderDraftEvent.count({ where: { gridOrderDraftId: 'd1' } }), 0)
++})
++
++test('transactional fill replay, event key collision and partial-fill ceiling', async () => {
++  await draft('d2')
++  const first = { ...actor, decision: 'confirmed' as const, linkId: await suggest('t2', 'd2') }
++  const second = { ...first, linkId: await suggest('t3', 'd2') }
++  const results = await Promise.all([plan.decide(first), plan.decide(first)])
++  assert.equal(results[0].id, results[1].id)
++  await assert.rejects(plan.decide({ ...first, confirmedBy: 'different' }), { code: 'EXECUTION_DECISION_CONFLICT' })
++  await assert.rejects(plan.decide(second), { code: 'DRAFT_EVENT_IDEMPOTENCY_CONFLICT' })
++  assert.equal((await prisma.planExecutionLink.findUniqueOrThrow({ where: { id: second.linkId } })).matchStatus, 'suggested')
++  await plan.decide({ ...second, idempotencyKey: 'second' })
++  assert.equal((await prisma.gridOrderDraft.findUniqueOrThrow({ where: { id: 'd2' } })).status, 'filled')
++  await plan.decide(first)
++  assert.equal(await prisma.gridOrderDraftEvent.count({ where: { gridOrderDraftId: 'd2' } }), 2)
++})
++
++test('foreign source or foreign plan cannot be confirmed through a locally owned link', async () => {
++  await draft('d3')
++  await draft('foreign', 'other')
++  await source('local')
++  await source('foreign', 'other')
++  for (const [transactionId, gridOrderDraftId] of [['local', 'foreign'], ['foreign', 'd3']]) {
++    const link = await prisma.planExecutionLink.create({ data: {
++      userId, transactionId, gridOrderDraftId, linkKey: 'invalid-' + transactionId, matchMethod: 'manual', confidence: 1,
++    } })
++    await assert.rejects(plan.decide({ ...actor, linkId: link.id, decision: 'confirmed' }), { code: 'EXECUTION_LINK_IDENTITY_MISMATCH' })
++    assert.equal((await prisma.planExecutionLink.findUniqueOrThrow({ where: { id: link.id } })).matchStatus, 'suggested')
++  }
++})
++
++test('lifecycle replay after cancellation returns original receipt, never reopens', async () => {
++  await draft('d4')
++  const input = { ...actor, gridOrderDraftId: 'd4', eventType: 'accepted' as const, occurredAt: at }
++  const first = await plan.appendLifecycleEvent(input)
++  await plan.appendLifecycleEvent({ ...input, eventType: 'cancelled', idempotencyKey: 'cancel' })
++  assert.equal((await plan.appendLifecycleEvent(input)).id, first.id)
++  await assert.rejects(plan.appendLifecycleEvent({ ...input, occurredAt: new Date(0) }), { code: 'DRAFT_EVENT_IDEMPOTENCY_CONFLICT' })
++  assert.equal((await prisma.gridOrderDraft.findUniqueOrThrow({ where: { id: 'd4' } })).status, 'cancelled')
++})
++
++test('reconciliation binds owner, channel, state; receipt failure rolls back the batch claim', async () => {
++  const input = { userId, accountSource: 'tonghuashun', ingestionBatchId: 'b', idempotencyKey: 'recon',
++    status: 'ready' as const, asOf: at, coverage: {}, summary: {}, differences: [], inputRefs: {},
++    holdings: [], transactions: [], orders: [] }
++  await prisma.tradeIngestionBatch.create({ data: {
++    id: 'b', userId, accountSource: input.accountSource, sourceType: 'manual', inputHash: 'fixture',
++    status: 'confirmed', idempotencyKey: 'batch',
++  } })
++  for (const patch of [{ userId: 'other' }, { accountSource: 'alipay' }, { ingestionBatchId: 'missing' }])
++    await assert.rejects(ledger.persistReconciliation({ ...input, ...patch }), { code: 'RECONCILIATION_BATCH_MISMATCH' })
++  await assert.rejects(ledger.persistReconciliation({ ...input, dailyReviewRunId: 'missing' }), { code: 'RECONCILIATION_REVIEW_MISMATCH' })
++  await prisma.$executeRawUnsafe("CREATE TRIGGER fail_receipt BEFORE INSERT ON TradeReconciliationRun BEGIN SELECT RAISE(ABORT, 'fixture'); END")
++  await assert.rejects(ledger.persistReconciliation(input))
++  await prisma.$executeRawUnsafe('DROP TRIGGER fail_receipt')
++  assert.equal((await ledger.getBatch(userId, 'b')).status, 'confirmed')
++  assert.equal(await prisma.tradeReconciliationRun.count(), 0)
++  const saved = await ledger.persistReconciliation(input)
++  assert.equal((await ledger.getBatch(userId, 'b')).status, 'reconciled')
++  const replay = await ledger.persistReconciliation(input)
++  assert.equal(replay.reused, true)
++  assert.equal(replay.reconciliation.id, saved.reconciliation.id)
++  await assert.rejects(ledger.persistReconciliation({ ...input, orders: ['changed'] }), { code: 'RECONCILIATION_IDEMPOTENCY_CONFLICT' })
++  await assert.rejects(ledger.persistReconciliation({ ...input, idempotencyKey: 'new' }), { code: 'RECONCILIATION_BATCH_MISMATCH' })
++  assert.equal(await prisma.tradeReconciliationRun.count(), 1)
++})
++
++test('late failure and zero-attestation replay do not reopen a reconciled batch', async () => {
++  const input = { userId, accountSource: 'tonghuashun', coverageKinds: ['trades'], confirmedBy: 'fixture', confirmedAt: at }
++  const batch = await ledger.confirmZeroAttestation(input)
++  assert.ok(batch)
++  assert.equal(batch.status, 'confirmed')
++  await ledger.persistReconciliation({
++    userId, accountSource: input.accountSource, ingestionBatchId: batch.id, status: 'ready',
++    asOf: at, coverage: {}, summary: {}, differences: [], inputRefs: { zeroAttestationBatchId: batch.id },
++    holdings: [], transactions: [], orders: [],
++  })
++  await ledger.markBatchFailed(batch.id, Error('late'))
++  const replay = await ledger.confirmZeroAttestation(input)
++  assert.equal(replay?.id, batch.id)
++  assert.equal(replay?.status, 'reconciled')
++})
+diff --git a/C/backend/tests/r3perf.test.ts b/C/backend/tests/r3perf.test.ts
+new file mode 100644
+index 0000000..1dbe5f1
+--- /dev/null
++++ b/C/backend/tests/r3perf.test.ts
+@@ -0,0 +1,48 @@
++import { test } from 'node:test'
++import assert from 'node:assert/strict'
++import Fastify from 'fastify'
++
++const at='2026-01-01T00:00:00.000Z'
++const id='tonghuashun'
++async function boot(tree:string){
++  const base='/work/'+tree+'/backend/src/'
++  const { registerPlatformWorkflow }=await import(base+'routes/platformWorkflow.ts')
++  const { TwoStrategyApplicationService }=await import(base+'services/investment-workflow/twoStrategyApplicationService.ts')
++  const { emptyContext }=await import(base+'platform/account-context/repository.ts')
++  const app=Fastify()
++  const owner={principalId:'synthetic-owner',accountIds:new Set([id]),scopes:new Set(['platform:read'])}
++  const service=new TwoStrategyApplicationService({read:async()=>emptyContext()},()=>new Date(at),undefined,'synthetic_control')
++  await registerPlatformWorkflow(app,service,new Map([['synthetic-only',owner]]))
++  await app.ready()
++  return app
++}
++
++test('paired preview: same rows, alternating order and identical response',async t=>{
++  assert.equal(process.cwd(),'/work/C/backend')
++  const apps=[await boot('R2'),await boot('C')]
++  t.after(async()=>{for(const app of apps)await app.close()})
++  for(const size of [1,25]){
++    const rows=Array.from({length:size},(_,i)=>({section:'holdings',sheet:'fixture',rowIndex:i+1,
++      fields:{holdingId:'h'+i,symbol:'SYN'+i,market:'SSE',quantity:'10',sellableQuantity:'10',frozenQuantity:'0',costAmount:'20'}}))
++    const payload={accountId:id,accountGroup:id,currency:'CNY',sourceKind:'excel',sourceRef:'fixture',sourceSha256:'a'.repeat(64),asOf:at,
++      rows:[...rows,{section:'cash',sheet:'fixture',rowIndex:size+1,fields:{availableAmount:'50',frozenAmount:'0',inTransitAmount:'0'}}]}
++    const timings:number[][]=[[],[]]
++    for(let i=-20;i<200;i++){
++      let expected
++      for(const j of i%2?[1,0]:[0,1]){
++        const start=performance.now()
++        const res=await apps[j].inject({method:'POST',url:'/api/v1/platform-workflow/v2/intake/prepare',
++          headers:{authorization:'Bearer synthetic-only'},payload})
++        if(i>=0)timings[j].push(performance.now()-start)
++        assert.equal(res.statusCode,200,res.body.slice(0,200))
++        assert.equal(res.json().snapshotDraft.holdings.length,size)
++        if(expected)assert.deepEqual(res.json(),expected)
++        else expected=res.json()
++      }
++    }
++    t.diagnostic(JSON.stringify({size,samples:200,unit:'ms',order:['R2','C'],results:timings.map(v=>{
++      v.sort((a,b)=>a-b)
++      return {p50:v[99],p95:v[189]}
++    })}))
++  }
++})
+diff --git a/C/backend/tests/r3positionScope.test.ts b/C/backend/tests/r3positionScope.test.ts
+new file mode 100644
+index 0000000..66edf58
+--- /dev/null
++++ b/C/backend/tests/r3positionScope.test.ts
+@@ -0,0 +1,180 @@
++import assert from 'node:assert/strict'
++import { existsSync, realpathSync } from 'node:fs'
++import { registerHooks } from 'node:module'
++import test from 'node:test'
++import Fastify from 'fastify'
++import { Prisma, PrismaClient } from '@prisma/client'
++
++assert.equal(realpathSync('.'), '/work/C/backend')
++assert.equal(process.env.FAMS_RESEARCH_SANDBOX, 'platform-candidate-v1')
++assert.equal(process.env.FAMS_PLATFORM_CANDIDATE, '1')
++assert.equal(process.env.DATABASE_URL, 'file:/work/C/test.db')
++assert.equal(process.env.FAMS_SQLITE_DATABASE_PATH, '/work/C/test.db')
++assert.equal(existsSync('/work/C/test.db'), false)
++const db = new PrismaClient({ datasourceUrl: 'file:/work/C/test.db?connection_limit=1' })
++const app = Fastify()
++test.after(async () => { await app.close(); await db.$disconnect() })
++const [main] = await db.$queryRaw<Array<{ file: string }>>`PRAGMA database_list`
++assert.equal(main.file, '/work/C/test.db')
++const types: Record<string, string> = { Boolean: 'BOOLEAN', Int: 'INTEGER', DateTime: 'DATETIME', Float: 'REAL' }
++for (const name of ['Asset', 'Position', 'AssetTag', 'Tag', 'PriceHistory', 'PositionSleeveAllocation', 'Operation']) {
++  const columns = Prisma.dmmf.datamodel.models.find(m => m.name === name)!.fields
++    .filter(f => f.kind === 'scalar').map(f => '"' + f.name + '" ' + (types[f.type] || 'TEXT')
++      + (f.isId ? ' PRIMARY KEY' : f.isUnique ? ' UNIQUE' : ''))
++  await db.$executeRawUnsafe('CREATE TABLE "' + name + '" (' + columns.join(',') + ')')
++}
++await db.$executeRawUnsafe('CREATE UNIQUE INDEX asset_tag ON AssetTag(assetId,tagId)')
++const changes = () => db.$queryRaw<Array<{ n: bigint }>>`SELECT total_changes() AS n`
++const a = '账户:支付宝'
++const b = '账户:同花顺'
++const asset = await db.asset.create({ data: { id: 'asset', name: 'synthetic', symbol: 'SYN', type: 'cash' } })
++const seed = (id: string, userId: string, labels: string[]) => db.position.create({
++  data: { id, assetId: asset.id, userId, labels: JSON.stringify(labels), quantity: 1, avgCost: 1, marketValue: 1, costBasis: 1 },
++})
++const foreign = await seed('secret', 'foreign', [b])
++await seed('local', 'default', [a])
++
++// Exercise the real routes, service, marker resolver and SQLite predicates. Do
++// not initialize schedulers or call any market, trading or materialization path.
++const calls: string[] = []
++let valid = true
++const forbidden = () => { calls.push('forbidden'); throw new Error('unexpected dependency') }
++const io = {
++  prisma: db,
++  ensureUser: forbidden,
++  priceService: { getRealTimePrice: forbidden, getPriceHistory: forbidden },
++  transactionService: { createTransaction: forbidden },
++  assetIdentityResolver: { resolve: async () => ({ matchedAsset: asset, assetType: 'cash' }) },
++  operationService: { startRefreshPricesOperation: forbidden },
++  volatilitySleeveService: { activateAllocation: forbidden, transfer: forbidden, getLedger: forbidden },
++  allocationPolicyService: {
++    getCurrentPlan: async (user: string) => {
++      assert.equal(user, 'default')
++      calls.push('read')
++      return { accounts: [{ id: 'alipay', currentValue: 1, buckets: [{ key: 'cash', tag: 'cash', currentValue: 1 }] }] }
++    },
++    materializeCurrentPlan: forbidden,
++  },
++  portfolioAllocationPlanService: {
++    getActive: async () => ({
++      status: 'active', planHash: 'active', executionEligible: true,
++      dynamicValidity: { status: valid ? 'ready_for_manual_review' : 'expired' },
++      plan: { decisionKernel: { decisionKernelHash: 'kernel' }, targetWeights: { cash: 100 } },
++    }),
++  },
++  portfolioDecisionSnapshotService: { getLatestForPlan: async () => ({
++    integrity: { status: 'verified' }, readinessStatus: 'transaction_grade_candidate',
++    decision: { evidenceContract: { decisionKernelHash: 'kernel' } },
++  }) },
++}
++Object.assign(globalThis, { r3PositionIO: io })
++const hook = registerHooks({
++  resolve(name, context, next) {
++    if (context.parentURL?.startsWith('file:///work/C/backend/src/') && name.startsWith('.')) {
++      const file = name.split('/').at(-1)!.replace(/\.js$/, '')
++      const key = file === 'user' ? 'ensureUser' : file
++      if (Object.hasOwn(io, key)) return { shortCircuit: true,
++        url: 'data:text/javascript,' + encodeURIComponent('export const ' + key + '=globalThis.r3PositionIO.' + key) }
++    }
++    return next(name, context)
++  },
++})
++const { positionRoutes } = await import('../src/routes/position.js')
++const { positionService } = await import('../src/services/position/positionService.js')
++hook.deregister()
++await app.register(positionRoutes, { prefix: '/positions' })
++const read = (id: string) => db.position.findUnique({ where: { id } })
++const save = (labels: string[], tags: string[] = []) => positionService.batchSavePositions('default', [
++  { assetId: 'asset', quantity: 2, avgCost: 1, labels, tags },
++])
++
++test('local principal is pinned before body stripping, lookup, cache or dispatch', async () => {
++  const before = await changes()
++  for (const url of ['/?userId=foreign', '/?userId=default&userId=foreign', '/allocation-plan/foreign',
++    '/targets/foreign', '/by-tag/foreign', '/local/sleeves?userId=foreign', '/secret?userId=foreign']) {
++    assert.equal((await app.inject({ url: '/positions' + url })).statusCode, 403, url)
++  }
++  for (const [method, url] of [['PATCH', '/local'], ['POST', '/refresh-prices'], ['POST', '/local/sleeves/transfer'],
++    ['POST', '/manual-buy'], ['POST', '/save']] as const) {
++    assert.equal((await app.inject({ method, url: '/positions' + url, payload: { userId: 'foreign', quantity: 9 } })).statusCode, 403)
++  }
++  assert.equal((await app.inject({ url: '/positions/', remoteAddress: '192.0.2.1' })).statusCode, 403)
++  await assert.rejects(positionService.getPositions('foreign'), { statusCode: 403 })
++  await assert.rejects(positionService.clearAllPositions('foreign'), { statusCode: 403 })
++  assert.deepEqual((await app.inject({ url: '/positions/' })).json().data.map((p: { id: string }) => p.id), ['local'])
++  assert.deepEqual(await changes(), before)
++  assert.deepEqual(calls, [])
++})
++
++test('foreign id is indistinguishable from absent on detail, analysis and every mutation', async () => {
++  const before = await changes()
++  for (const id of ['secret', 'absent']) {
++    for (const [method, suffix] of [['GET', ''], ['GET', '/analysis'], ['PATCH', ''], ['PUT', ''],
++      ['POST', '/close'], ['DELETE', '']] as const) {
++      const payload = method === 'PATCH' || method === 'PUT' ? { quantity: 9 } : undefined
++      const response = await app.inject({ method, url: '/positions/' + id + suffix, payload })
++      assert.equal(response.statusCode, 404, response.body)
++      assert.ok(!response.body.includes('foreign'))
++    }
++  }
++  assert.deepEqual(await read('secret'), foreign)
++  assert.deepEqual(await changes(), before)
++  assert.deepEqual(calls, [])
++})
++
++test('same asset: conflicting or missing channel cannot update a tagged open position', async () => {
++  const before = await changes()
++  for (const result of [await save([b]), await save([]), await save([a], ['同花顺·核心仓']), await save([a, b])]) {
++    assert.equal(result.failed, 1)
++    assert.equal(result.results[0].error, 'POSITION_CHANNEL_CONFLICT')
++  }
++  for (const payload of [{ labels: [b] }, { tags: ['同花顺·核心仓'] }, { labels: [] }]) {
++    assert.equal((await app.inject({ method: 'PATCH', url: '/positions/local', payload })).statusCode, 409)
++  }
++  await assert.rejects(positionService.createManualBuyPosition('default', { input: 'SYN', tags: [b] }), { statusCode: 409 })
++  assert.deepEqual(await changes(), before)
++  assert.deepEqual(calls, [])
++  assert.equal((await save([a])).success, 1)
++  assert.equal((await read('local'))?.quantity, 2)
++  assert.deepEqual(await read('secret'), foreign)
++})
++
++test('read-only projection rechecks plan expiry and external changes without waiting for a route write', async () => {
++  const plan = () => app.inject({ url: '/positions/allocation-plan/default' })
++  const targets = () => app.inject({ url: '/positions/targets/default' })
++  const before = await changes()
++  assert.equal((await plan()).json().executionDecisionBindingValid, true)
++  assert.ok((await targets()).json().cash)
++  valid = false
++  const expired = await plan()
++  assert.match(String(expired.headers['cache-control']), /no-store/)
++  assert.equal(expired.json().executionDecisionBindingValid, false)
++  assert.deepEqual((await targets()).json(), {})
++  assert.deepEqual(calls, ['read', 'read', 'read', 'read'])
++  assert.deepEqual(await changes(), before)
++  const grouped = () => app.inject({ url: '/positions/by-tag/default' })
++  const initial = (await grouped()).json().totalValue
++  await db.position.update({ where: { id: 'local' }, data: { marketValue: 3 } })
++  assert.notEqual((await grouped()).json().totalValue, initial)
++})
++
++test('editing a position cannot reclassify a shared asset or publish its channel tags', async () => {
++  const response = await app.inject({ method: 'PATCH', url: '/positions/local', payload: { tags: [a, '股票'] } })
++  assert.equal(response.statusCode, 200, response.body)
++  assert.ok(response.json().tags.includes(a))
++  assert.equal(await db.assetTag.count(), 0)
++  assert.deepEqual(await db.asset.findUnique({ where: { id: asset.id } }), asset)
++  assert.deepEqual(await read('secret'), foreign)
++})
++
++test('ambiguous legacy duplicates and conflicting stored markers stop updates; valid ID edits remain possible', async () => {
++  await seed('duplicate', 'default', [a, b])
++  const result = await save([a])
++  assert.equal(result.failed, 1)
++  await assert.rejects(positionService.updatePosition('duplicate', { quantity: 5 }), { statusCode: 409 })
++  const updated = await app.inject({ method: 'PATCH', url: '/positions/local', payload: { stopLoss: -2 } })
++  assert.equal(updated.statusCode, 200, updated.body)
++  assert.equal(updated.json().stopLoss, -2)
++  assert.deepEqual(await read('secret'), foreign)
++  assert.ok(!calls.includes('forbidden'))
++})
+diff --git a/C/backend/tests/r3read.test.ts b/C/backend/tests/r3read.test.ts
+new file mode 100644
+index 0000000..d3f412e
+--- /dev/null
++++ b/C/backend/tests/r3read.test.ts
+@@ -0,0 +1,106 @@
++import { test } from 'node:test'
++import Fastify from 'fastify'
++import { investmentPolicyRoutes } from '../src/routes/investmentPolicy.js'
++import { portfolioExecutionRoutes } from '../src/routes/portfolioExecution.js'
++import { tradeLedgerRoutes } from '../src/routes/tradeLedger.js'
++import assert from 'node:assert/strict'
++import { execFileSync } from 'node:child_process'
++import { prisma } from '../src/db/prisma.js'
++import { allocationPolicyService as allocation } from '../src/services/allocation/allocationPolicyService.js'
++import { portfolioAllocationPlanService as plans } from '../src/services/allocation/portfolioAllocationPlanService.js'
++import { portfolioDecisionSnapshotService as decisions } from '../src/services/allocation/portfolioDecisionSnapshotService.js'
++import { positionService } from '../src/services/position/positionService.js'
++import { investmentPolicyService } from '../src/services/investment-policy/investmentPolicyService.js'
++
++test('plan queries: no user, DDL, fund refresh or derived writes; explicit materialization reused',async t=>{
++  assert.equal(process.cwd(),'/work/C/backend')
++  assert.equal(process.env.DATABASE_URL,'file:/work/C/test.db')
++  execFileSync(process.execPath,['node_modules/prisma/build/index.js','db','push','--skip-generate'],{timeout:15000})
++  t.after(()=>prisma.$disconnect())
++  const userId='default'
++  const asOf=new Date('2026-12-17T00:00:00Z')
++  await prisma.user.create({data:{id:userId,name:'Fixture',email:'fixture@example.invalid',passwordHash:'disabled'}})
++  const writes:string[]=[]
++  let observe=false
++  prisma.$use((p,next)=>{
++    if(observe&&!['findFirst','findUnique','findUniqueOrThrow','findMany','count','aggregate','queryRaw'].includes(p.action)) writes.push(p.action)
++    return next(p)
++  })
++  let calls=0
++  const original=globalThis.fetch
++  globalThis.fetch=async()=>{calls++;throw Error('NO_NETWORK')}
++  t.after(()=>{globalThis.fetch=original})
++  for(const tables of [false,true]){
++    if(tables){
++      await plans.ensureStorage()
++      await decisions.ensureStorage()
++    }
++    await prisma.$executeRawUnsafe('PRAGMA query_only=ON')
++    observe=true
++    await assert.rejects(allocation.getCurrentPlan('absent',asOf),{code:'P2025'})
++    await assert.rejects(investmentPolicyService.getCurrent('absent'),{code:'P2025'})
++    assert.deepEqual(await plans.list(userId),[])
++    assert.deepEqual(await decisions.list(userId),[])
++    assert.equal(await decisions.getLatest(userId),null)
++    assert.equal(await decisions.getById('absent',userId),null)
++    assert.equal(await decisions.getLatestForPlan(userId,'f'.repeat(64)),null)
++    assert.equal(await plans.getActivePlanHash(userId),null)
++    assert.equal((await allocation.getCurrentPlan(userId,asOf)).portfolioExposureSnapshotId,null)
++    assert.equal((await positionService.getApprovedAllocationPlan(userId)).executionDecisionBindingValid,false)
++    assert.equal((await investmentPolicyService.getCurrent(userId)).activePolicy,null)
++    assert.equal(await investmentPolicyService.evaluate(userId),null)
++    await assert.rejects(investmentPolicyService.evaluate('absent'),{code:'P2025'})
++    observe=false
++    await prisma.$executeRawUnsafe('PRAGMA query_only=OFF')
++    // PRAGMA is connection-local. Retire the pool before exercising commands.
++    await prisma.$disconnect()
++  }
++  const id=(await allocation.materializeCurrentPlan(userId,asOf)).portfolioExposureSnapshotId
++  assert.ok(id)
++  assert.equal((await allocation.materializeCurrentPlan(userId,asOf)).portfolioExposureSnapshotId,id)
++  assert.equal((await allocation.getCurrentPlan(userId,asOf)).portfolioExposureSnapshotId,id)
++  {
++    const asset=await prisma.asset.create({data:{type:'fund',symbol:'SYNTHETIC',name:'test'}})
++    await prisma.position.create({data:{userId,assetId:asset.id,quantity:1,avgCost:1,marketValue:1,labels:'["账户:支付宝"]'}})
++  }
++  observe=true
++  assert.equal((await allocation.getCurrentPlan(userId,asOf)).portfolioExposureSnapshotId,null)
++  assert.equal(await prisma.portfolioExposureSnapshot.count(),1)
++  assert.equal(await prisma.user.count(),1)
++  assert.deepEqual(writes,[])
++  assert.equal(calls,0)
++  const app=Fastify()
++  t.after(()=>app.close())
++  app.register(investmentPolicyRoutes,{prefix:'/api/policy'})
++  app.register(portfolioExecutionRoutes,{prefix:'/api/execution'})
++  app.register(tradeLedgerRoutes,{prefix:'/api/ledger'})
++  for(const url of ['/api/policy/current','/api/execution/batches','/api/ledger/ingestion-batches']){
++    assert.equal((await app.inject(url+'?userId=other')).statusCode,403)
++    assert.equal((await app.inject(url)).statusCode,200)
++  }
++  assert.deepEqual(writes,[])
++  observe=false
++  const draft=await investmentPolicyService.createDraft({userId,createdBy:'fixture'})
++  const policyId=draft.id
++  await assert.rejects(investmentPolicyService.activate({userId:'other',policyId,confirmed:true,confirmedBy:'fixture'}),/not found/)
++  const contract=structuredClone(draft.contract)
++  contract.reserveCash.floorPercent=10
++  contract.riskRules.portfolio.drawdownReviewPercent=10
++  for(const bucket of contract.strategyBuckets){
++    bucket.warningBand={minPercent:bucket.targetPercent-5,maxPercent:bucket.targetPercent+5}
++  }
++  await investmentPolicyService.updateDraft({userId,policyId,contract})
++  const activate=(id:string)=>investmentPolicyService.activate({userId,policyId:id,confirmed:true,confirmedBy:'fixture'})
++  const results=await Promise.allSettled([activate(policyId),activate(policyId)])
++  assert.equal(results.filter(r=>r.status==='fulfilled').length,1,JSON.stringify(results.map(r=>r.status==='rejected'?String(r.reason):r.status)))
++  assert.equal(await prisma.investmentPolicyEvaluationSnapshot.count(),1)
++  for(const status of ['active','superseded']){
++    if(status==='superseded'){
++      const next=await investmentPolicyService.createDraft({userId,createdBy:'fixture'})
++      await activate(next.id)
++    }
++    assert.equal((await prisma.investmentPolicyVersion.findUniqueOrThrow({where:{id:policyId}})).status,status)
++    assert.equal(await prisma.investmentPolicyVersion.count({where:{userId,status:'active'}}),1)
++    await assert.rejects(investmentPolicyService.updateDraft({userId,policyId,contract:draft.contract}),/immutable/)
++  }
++})
+diff --git a/C/backend/tests/r3researchHistory.test.ts b/C/backend/tests/r3researchHistory.test.ts
+new file mode 100644
+index 0000000..06563ca
+--- /dev/null
++++ b/C/backend/tests/r3researchHistory.test.ts
+@@ -0,0 +1,146 @@
++import assert from 'node:assert/strict'
++import { createHash } from 'node:crypto'
++import { existsSync, realpathSync } from 'node:fs'
++import { registerHooks } from 'node:module'
++import test from 'node:test'
++import { gzipSync } from 'node:zlib'
++import { Prisma, PrismaClient } from '@prisma/client'
++
++assert.equal(realpathSync('.'), '/work/C/backend')
++assert.equal(process.env.FAMS_RESEARCH_SANDBOX, 'platform-candidate-v1')
++assert.equal(process.env.FAMS_PLATFORM_CANDIDATE, '1')
++assert.equal(process.env.DATABASE_URL, 'file:/work/C/test.db')
++assert.equal(process.env.FAMS_SQLITE_DATABASE_PATH, '/work/C/test.db')
++assert.equal(existsSync('/work/C/test.db'), false)
++
++const db = new PrismaClient({ datasourceUrl: 'file:/work/C/test.db?connection_limit=1',
++  log: [{ level: 'query', emit: 'event' }] })
++const queries: string[] = []
++let endRead!: () => void
++const drained = new Promise<void>(resolve => { endRead = resolve })
++db.$on('query', e => {
++  queries.push(e.query)
++  if (e.query.includes('r3_read_end')) endRead()
++})
++test.after(async () => { await db.$disconnect() })
++const [main] = await db.$queryRaw<Array<{ file: string }>>`PRAGMA database_list`
++assert.equal(main.file, '/work/C/test.db')
++const types: Record<string, string> = { Boolean: 'BOOLEAN', Int: 'INTEGER', DateTime: 'DATETIME' }
++const columns = Prisma.dmmf.datamodel.models.find(m => m.name === 'Operation')!.fields
++  .filter(f => f.kind === 'scalar').map(f => '"' + f.name + '" ' + (types[f.type] || 'TEXT') + (f.isId ? ' PRIMARY KEY' : ''))
++await db.$executeRawUnsafe('CREATE TABLE Operation (' + columns.join(',') + ')')
++
++// Both trees use the real Prisma read path. Any attempted refresh or recomputation is a test failure.
++let sideEffects = 0
++const unexpected = () => { sideEffects++; throw new Error('unexpected non-history dependency') }
++Object.assign(globalThis, { r3ArchiveDb: db, r3Forbidden: new Proxy(unexpected, { get: unexpected }) })
++async function load(tree: 'C' | 'N') {
++  const url = 'file:///work/' + tree + '/backend/src/services/review/alipayResearchWorkflowService.ts'
++  const replacements: Record<string, string> = {
++    user: 'ensureUser', allocationPolicyService: 'isAlipayPosition',
++    completedSessionFreshness: 'isHistoryDecisionUsable',
++  }
++  const hook = registerHooks({
++    resolve(name, context, next) {
++      if (context.parentURL !== url || !name.startsWith('.')) return next(name, context)
++      const dep = name.split('/').at(-1)!.replace(/\.js$/, '')
++      if (dep === 'alipayAllocationStrategy') return next(name, context)
++      const source = dep === 'prisma' ? 'export const prisma = globalThis.r3ArchiveDb'
++        : 'export const ' + (replacements[dep] ?? dep) + ' = globalThis.r3Forbidden'
++      return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(source) }
++    },
++  })
++  try {
++    const mod: typeof import('../src/services/review/alipayResearchWorkflowService.js') = await import(url)
++    return mod.alipayResearchWorkflowService
++  } finally { hook.deregister() }
++}
++
++const at = '2026-01-01T00:00:00.000Z'
++const hash = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex')
++const original = { positions: [], dates: ['2025-12-31'], series: {} }
++const sourceHash = hash(JSON.stringify(original))
++function stored(version: number, fault = '') {
++  const study = {
++    schemaVersion: 'portfolio.alipay_comparison.v1', accountId: fault === 'channel' ? 'other' : 'alipay',
++    userId: fault === 'owner' ? 'other' : 'owner', status: 'insufficient', generatedAt: at,
++    snapshot: { positions: original.positions }, frozenRules: { driftComparison: 'strictly_greater_than' },
++    sourceSnapshot: fault === 'legacy' ? { sourceHash } : { schemaVersion: 'portfolio.alipay_comparison.source_snapshot.v1', sourceHash,
++      commonDates: fault === 'dates' ? [] : original.dates, series: original.series },
++    strategies: [{ strategyId: 'archived-only', status: 'insufficient' }],
++  }
++  const plain = Buffer.from(JSON.stringify(study))
++  const bytes = gzipSync(plain)
++  return JSON.stringify({
++    schemaVersion: 'portfolio.alipay_comparison.saved_run.v' + version,
++    summary: { sourceHash: fault === 'summary' ? '0'.repeat(64) : sourceHash },
++    payload: { encoding: 'gzip+base64', data: bytes.toString('base64'), sha256: fault === 'digest' ? '0'.repeat(64) : hash(plain),
++      compressedBytes: bytes.length, uncompressedBytes: plain.length },
++    tradeAdvice: version === 3 ? { status: 'archived' } : null,
++    currentAdviceReadiness: version === 4 ? { status: 'blocked', currentAdviceReady: false } : null,
++  })
++}
++const type = 'alipay_portfolio_comparison_run'
++const rows = [
++  ['v3', stored(3)], ['v4', stored(4)], ['legacy', stored(3, 'legacy')], ['failed', '{}'], ['other-type', stored(4)], ['foreign', stored(4)],
++  ...['owner', 'channel', 'summary', 'dates', 'digest'].map(fault => [fault, stored(4, fault)]),
++]
++for (const [id, resultJson] of rows) {
++  await db.operation.create({ data: { id, userId: id === 'foreign' ? 'other' : 'owner',
++    type: id === 'other-type' ? 'unrelated' : type, resultJson,
++    requestedAt: new Date(at), status: id === 'failed' ? 'failed' : id === 'v3' ? 'completed' : 'partial' } })
++}
++const changes = () => db.$queryRaw<Array<{ n: bigint }>>`SELECT total_changes() AS n`
++const before = await changes()
++await db.$executeRawUnsafe('PRAGMA query_only = ON')
++const n = await load('N')
++const c = await load('C')
++await db.$queryRawUnsafe('SELECT 1 AS r3_read_begin')
++
++test('N/C v3 and history-only v4 decode identical archived versions and frozen inputs', async () => {
++  assert.deepEqual(await c.loadStudy('legacy', 'owner'), await n.loadStudy('legacy', 'owner'))
++  for (const id of ['v3', 'v4']) {
++    const old = await n.loadStudy(id, 'owner')
++    const saved = await c.loadStudy(id, 'owner')
++    assert.deepEqual(saved, old)
++    assert.deepEqual(await c.loadStudy(id, 'owner'), saved)
++    const { study } = saved
++    assert.equal(study.strategies[0].strategyId, 'archived-only')
++    assert.equal(study.frozenRules.driftComparison, 'strictly_greater_than')
++    assert.equal(hash(JSON.stringify({ positions: study.snapshot.positions,
++      dates: study.sourceSnapshot.commonDates, series: study.sourceSnapshot.series })), sourceHash)
++    assert.deepEqual(saved.tradeAdvice, id === 'v3' ? { status: 'archived' } : null)
++    if (id === 'v4') assert.equal(saved.currentAdviceReadiness?.currentAdviceReady, false)
++  }
++})
++test('failed runs remain visible, wrong scope, wrong type and bad checksum fail closed', async () => {
++  const list = await c.listRuns('owner')
++  assert.ok(list.runs.some(row => row.operationId === 'failed' && row.status === 'failed'))
++  assert.ok(!list.runs.some(row => ['foreign', 'other-type'].includes(row.operationId)))
++  for (const id of ['foreign', 'other-type', 'absent']) {
++    await assert.rejects(c.loadStudy(id, 'owner'), /comparison_run_not_found/)
++  }
++  await assert.rejects(c.loadStudy('digest', 'owner'), /comparison_payload_checksum_mismatch/)
++})
++test('missing ID cannot silently become an unrestricted findFirst; blank owner is not a default', async () => {
++  await assert.rejects(c.loadStudy(undefined as unknown as string, 'owner'), /comparison_run_not_found/)
++  await assert.rejects(c.loadStudy('v3', '  '), /comparison_run_not_found/)
++})
++for (const fault of ['owner', 'channel', 'summary', 'dates']) {
++  test('reject internally inconsistent archive: ' + fault, async () => {
++    await assert.rejects(c.loadStudy(fault, 'owner'), /comparison_payload_(identity|source)_mismatch/)
++  })
++}
++test('all read calls are SELECT only, no transaction, write, preheat or window replay', async t => {
++  assert.deepEqual(await changes(), before)
++  await db.$queryRawUnsafe('SELECT 1 AS r3_read_end')
++  await drained
++  const begin = queries.findIndex(q => q.includes('r3_read_begin'))
++  assert.ok(begin >= 0)
++  const reads = queries.slice(begin + 1, -1)
++  assert.match(reads.pop()!, /^SELECT total_changes\(\)/)
++  assert.equal(reads.length, 17)
++  assert.ok(reads.every(sql => /^SELECT /i.test(sql) && sql.includes('Operation')))
++  assert.equal(sideEffects, 0)
++  t.diagnostic('Operation SELECT=' + reads.length + '; writes=0; transactions=0; refresh/replay=0')
++})
+diff --git a/C/backend/tests/r3researchSealed.test.ts b/C/backend/tests/r3researchSealed.test.ts
+new file mode 100644
+index 0000000..3dfa98a
+--- /dev/null
++++ b/C/backend/tests/r3researchSealed.test.ts
+@@ -0,0 +1,150 @@
++import assert from 'node:assert/strict'
++import { createHash } from 'node:crypto'
++import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
++import test from 'node:test'
++import { budgetStrategyKeys, canonicalBudgetKey } from '../src/platform/account-context/coreSwingContracts.js'
++import { readRelease } from '../src/platform/strategy-release/reader.js'
++import type { ReadRequest, StrategyKey } from '../src/platform/strategy-release/contracts.js'
++import { projectLegacyEtf } from '../src/platform/strategy-release/legacyIndustryEtf.js'
++import { buildFivdRCapabilityFlags, deriveFivdRCapabilityState } from '../src/services/analysis/fivdRCapabilityState.js'
++import { deriveProhibitedActions } from '../src/services/analysis/fivdRProhibitedActions.js'
++
++assert.equal(realpathSync('.'), '/work/C/backend')
++assert.equal(process.env.FAMS_RESEARCH_SANDBOX, 'platform-candidate-v1')
++assert.equal(process.env.FAMS_PLATFORM_CANDIDATE, '1')
++assert.equal(process.env.DATABASE_URL, 'file:/work/C/test.db')
++const baseline = await import(new URL('file:///work/N/backend/src/platform/strategy-release/reader.ts').href)
++const hash = (text: string) => createHash('sha256').update(text).digest('hex')
++const at = '2026-01-02T00:00:00Z'
++const now = new Date(at)
++const deny = { manualPlanningAllowed: false, formalTradingUnlocked: false, autoTradeUnlocked: false,
++  canCreateOrder: false, orderCreateAllowed: false }
++
++// Separate trusted projection; never derive expected permissions from the reader under test.
++function seal(strategyKey: StrategyKey, innerVersion = 'rules-1'): ReadRequest {
++  const dir = mkdtempSync('/tmp/r3research-')
++  const releaseRoot = dir + '/release'
++  mkdirSync(releaseRoot)
++  function save(path: string, value: unknown) {
++    const text = JSON.stringify(value)
++    writeFileSync(path, text, { flag: 'wx' })
++    return { sha256: hash(text), bytes: Buffer.byteLength(text) }
++  }
++  const identity = { programId: 'synthetic', strategyKey, releaseId: 'rules-1', runId: 'run-a' }
++  const result = { schemaVersion: 'fams.sealed-result.v1', ...identity, releaseId: innerVersion,
++    dataAsOf: '2026-01-01T00:00:00Z', researchConclusion: 'negative', qualificationValidUntil: null,
++    summary: 'synthetic', limitations: ['not eligible'], evidenceRefs: ['evidence.json'] }
++  const files = ['source_manifest', 'acceptance_receipt', 'result', 'evidence'].map(role => {
++    const path = role + '.json'
++    return { role, path, ...save(releaseRoot + '/' + path, role === 'result' ? result : { role }) }
++  })
++  const sourceManifestSha256 = files[0].sha256
++  const acceptanceReceiptSha256 = files[1].sha256
++  const parentManifestSha256 = hash('parent')
++  const manifestSha256 = save(releaseRoot + '/manifest.json', { schemaVersion: 'fams.sealed-release.v1',
++    ...identity, sourceManifestSha256, acceptanceReceiptSha256, parentManifestSha256, files }).sha256
++  const consumerPrincipal = 'fixture-reader'
++  const authorizationPath = dir + '/authorization.json'
++  const authorizationSha256 = save(authorizationPath, { schemaVersion: 'fams.release-consumption.v1',
++    authorizationId: 'fixture', userEvidenceRef: 'synthetic', authorizedBy: 'fixture', consumerPrincipal,
++    consumerProgram: 'FAMS_PLATFORM_P1', ...identity, manifestSha256, acceptanceReceiptSha256, parentManifestSha256,
++    scope: ['read_result', 'read_evidence'], issuedAt: at, validUntil: '2026-01-03T00:00:00Z' }).sha256
++  const hashes = { manifestSha256, sourceManifestSha256, acceptanceReceiptSha256 }
++  const expectedDtoPath = dir + '/expected.json'
++  const expectedDtoSha256 = save(expectedDtoPath, { schemaVersion: 'fams.p1.expected.v1',
++    approvedBy: 'fixture', userEvidenceRef: 'synthetic', ...hashes,
++    projection: { ...result, ...identity, schemaVersion: 'fams.p1.read-result.v1', ...hashes,
++      qualificationEvaluatedAt: at, consumptionMode: 'read_only', ...deny,
++      blockers: ['P1_READ_ONLY_SCOPE', 'QUALIFICATION_NOT_ATTESTED', 'RESEARCH_NOT_QUALIFIED'] } }).sha256
++  return { releaseRoot, authorizationPath, expectedDtoPath, anchor: { ...identity, ...hashes, parentManifestSha256,
++    consumerPrincipal, authorizationSha256, expectedDtoSha256, evaluationAt: at } }
++}
++
++for (const key of ['permanent_portfolio', 'industry_etf_rotation_cn'] as const) {
++  test(key + ': N/C read the same sealed result and input digest without granting activation', () => {
++    const request = seal(key)
++    const saved = readRelease(request, now)
++    assert.deepEqual(saved, baseline.readRelease(request, now))
++    assert.deepEqual(readRelease(request, now), saved)
++    assert.match(saved.runtime.inputTreeSha256, /^[a-f0-9]{64}$/)
++    assert.equal(saved.dto.researchConclusion, 'negative')
++    assert.equal(saved.dto.consumptionMode, 'read_only')
++    for (const field of Object.keys(deny) as (keyof typeof deny)[]) assert.equal(saved.dto[field], false)
++    for (const [change, code] of [
++      [{ releaseId: 'rules-2' }, 'IDENTITY_MISMATCH'], [{ runId: 'other' }, 'IDENTITY_MISMATCH'],
++      [{ parentManifestSha256: null }, 'PARENT_IDENTITY_MISMATCH'],
++      [{ consumerPrincipal: 'other' }, 'AUTHORIZATION_INVALID'],
++      [{ sourceManifestSha256: hash('other') }, 'IDENTITY_MISMATCH'],
++    ] as const) {
++      assert.throws(() => readRelease({ ...request, anchor: { ...request.anchor, ...change } }, now), { code })
++    }
++    assert.throws(() => readRelease(request, new Date('2026-01-03T00:00:00Z')), { code: 'AUTHORIZATION_INVALID' })
++    assert.throws(() => readRelease(seal(key, 'rules-2'), now), { code: 'IDENTITY_MISMATCH' })
++  })
++}
++
++test('altered payload and linked handoff are not readable releases', () => {
++  const request = seal('permanent_portfolio')
++  writeFileSync(request.releaseRoot + '/evidence.json', '{}')
++  assert.throws(() => readRelease(request, now), { code: 'INTEGRITY_INVALID' })
++  const other = seal('industry_etf_rotation_cn')
++  const link = other.releaseRoot + '-link'
++  symlinkSync(other.releaseRoot, link)
++  assert.throws(() => readRelease({ ...other, releaseRoot: link }, now), { code: 'LINK_REJECTED' })
++})
++
++test('five budget keys are not release eligibility; volatility does not inherit dividend scope', () => {
++  assert.deepEqual([...budgetStrategyKeys].sort(), ['dividend_low_vol_cn', 'equity_leader_policy_cycle_cn',
++    'industry_etf_rotation_cn', 'permanent_portfolio', 'qqq_us_index_research'])
++  assert.equal(canonicalBudgetKey('volatility_swing.v1'), null)
++  assert.equal(canonicalBudgetKey('a_share_leader_grid'), 'equity_leader_policy_cycle_cn')
++  assert.equal(canonicalBudgetKey('qqq'), 'qqq_us_index_research')
++  const request = seal('permanent_portfolio')
++  for (const key of ['qqq_us_index_research', 'equity_leader_policy_cycle_cn', 'dividend_low_vol_cn', 'volatility_swing.v1']) {
++    assert.throws(() => readRelease({ ...request, anchor: { ...request.anchor, strategyKey: key as StrategyKey } }, now),
++      { code: 'CONTRACT_INVALID' })
++  }
++})
++
++test('legacy ETF retains reported versions, null metrics and missing provenance without fabrication', () => {
++  const date = '2026-01-01'
++  const period = { analysisStartDate: date, analysisEndDate: date, dataSnapshotEndDate: date }
++  const metrics = { startDate: date, endDate: date, tradingDays: 1, initialCapital: 1, finalCapital: 1,
++    totalReturnPercent: 0, annualizedReturnPercent: null, maxDrawdownPercent: 0, totalFees: 0, totalSlippage: 0,
++    tradeCount: 0, averageExposurePercent: 0 }
++  const curve = [{ date, equity: 1, cash: 1, investedValue: 0, drawdownPercent: 0 }]
++  const variant = { id: 'adaptive_main_wave_rrg', name: 'fixture' }
++  const summary = { schemaVersion: 'fams.industry-etf-backtest-summary.v1', generatedAt: at,
++    sourceFile: 'industry-etf-default.json.gz', dataQuality: period, variant: { ...variant, metrics } }
++  const report = { schemaVersion: 'fams.relative_rotation.industry_etf_backtest.v1', ...deny, generatedAt: at,
++    backtestId: 'old', strategy: { version: 'frozen', limitations: ['diagnostic'] }, dataQuality: period,
++    adaptiveMainWaveResearch: { implementationVersion: 'engine-1', specificationHash: hash('fixture') },
++    variants: [{ ...variant, main: { equityCurve: curve, metrics: { ...metrics, maxProfitDate: date, maxProfitPercent: 0,
++      buyCount: 0, sellCount: 0, rotationExitCount: 0, skippedInsufficientCashCount: 0, emptyDays: 1, longestEmptyStreak: 1 } } }] }
++  const result = projectLegacyEtf(report, summary)
++  assert.equal(result.sourceReported.strategyVersion, 'frozen')
++  assert.equal(result.sourceReported.engineVersion, 'engine-1')
++  assert.equal(result.sourceReported.snapshotHash, null)
++  assert.equal(result.sourceReported.specificationHash, hash('fixture'))
++  assert.equal(result.storedMetrics.annualizedReturnPercent, null)
++  assert.deepEqual(result.storedCurve, curve)
++  assert.throws(() => projectLegacyEtf(report, { ...summary, generatedAt: '2026-01-01T00:00:00Z' }), { code: 'IDENTITY_MISMATCH' })
++})
++
++test('FIVD-R research readiness does not grant formal or automatic actions', () => {
++  for (const validationEvidencePassed of [false, true]) for (const dataSufficient of [false, true]) {
++    const input = { validationEvidencePassed, dataSufficient }
++    const prohibitedActions = deriveProhibitedActions(input)
++    const capabilityState = deriveFivdRCapabilityState({ validationEvidencePassed, prohibitedActions,
++      summaryStatus: 'available', blockedReasons: [], missingData: dataSufficient ? [] : ['valuation'] })
++    const flags = buildFivdRCapabilityFlags({ ...input, capabilityState })
++    assert.equal(flags.formalTradeActionAllowed, false)
++    assert.equal(flags.autoTradeAllowed, false)
++    assert.ok(prohibitedActions.includes('AUTO_TRADE'))
++    if (!validationEvidencePassed || !dataSufficient) {
++      assert.equal(flags.manualTradeDraftAllowed, false)
++      assert.ok(prohibitedActions.includes('ADD') && prohibitedActions.includes('REDUCE'))
++      assert.notEqual(capabilityState, 'RESEARCH_READY')
++    } else assert.equal(capabilityState, 'RESEARCH_READY')
++  }
++})
+diff --git a/C/backend/tests/r3scope.test.ts b/C/backend/tests/r3scope.test.ts
+new file mode 100644
+index 0000000..101b9b1
+--- /dev/null
++++ b/C/backend/tests/r3scope.test.ts
+@@ -0,0 +1,30 @@
++import { test } from 'node:test'
++import { assetIdentityResolver } from '../src/services/asset/assetIdentityResolver.js'
++
++test('asset matching uses supplied transaction for exact and candidate reads',async()=>{
++  const calls:string[]=[]
++  const db={asset:{
++    async findFirst(){calls.push('exact');return null},
++    async findMany(){calls.push('candidates');return []},
++  }} as unknown as NonNullable<Parameters<typeof assetIdentityResolver.resolve>[1]>
++  await assetIdentityResolver.resolve('FIXTURE',db)
++  assert.deepEqual(calls,['exact','candidates'])
++})
++import assert from 'node:assert/strict'
++import { emptyContext } from '../src/platform/account-context/repository.js'
++import { prepareFactsIntake } from '../src/platform/account-context/intake.js'
++
++test('preview refuses mismatched prior identities and duplicate aliases',()=>{
++  const now=new Date('2026-01-01T00:00:00Z')
++  const raw={accountId:'a',accountGroup:'alipay',sourceRef:'fixture',sourceKind:'excel',
++    sourceSha256:'a'.repeat(64),asOf:now.toISOString(),currency:'CNY',
++    rows:[{section:'cash',sheet:'x',rowIndex:1,fields:{availableAmount:0}}]}
++  const snapshot=prepareFactsIntake(emptyContext(),'owner',raw,now).snapshotDraft
++  for(const field of ['accountId','principalId']){
++    const ctx=emptyContext()
++    ctx.snapshot={...snapshot,[field]:'other'} as unknown as NonNullable<typeof ctx.snapshot>
++    assert.throws(()=>prepareFactsIntake(ctx,'owner',raw,now),/INTAKE_ACCOUNT_IDENTITY_MISMATCH/)
++  }
++  Object.assign(raw.rows[0].fields,{availableCash:0})
++  assert.throws(()=>prepareFactsIntake(emptyContext(),'owner',raw,now),/AMBIGUOUS_INTAKE_COLUMN/)
++})
