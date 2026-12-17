@@ -1,0 +1,77 @@
+{
+  "baseline": "05676fe24168e3b9b0e54281db836b43291a2e8b85c2c54f8281babf3ab60fa1",
+  "serviceOnlyBeforeMcp": [
+    {
+      "scenario": "candidate-bind-failure",
+      "abortMs": 17785,
+      "reverseMs": 18054,
+      "failedMs": 35838,
+      "localCutoffMs": 120000,
+      "restoredCount": 1
+    },
+    {
+      "scenario": "lost-ack",
+      "abortMs": 17842,
+      "reverseMs": 17301,
+      "failedMs": 35142,
+      "localCutoffMs": 120000,
+      "restoredCount": 2
+    },
+    {
+      "scenario": "supervisor-interrupt",
+      "abortMs": 20588,
+      "reverseMs": 35899,
+      "failedMs": 56487,
+      "localCutoffMs": 120000,
+      "restoredCount": 2
+    }
+  ],
+  "afterMcp": "698d1a18056453829f52ea6492dda24c7551f909166a34f2c11e7e92b19c58a1",
+  "runs": [
+    {
+      "name": "Mcp",
+      "passes": 1,
+      "ms": 2161.426781
+    },
+    {
+      "name": "Anchor",
+      "passes": 6,
+      "ms": 6535.686963
+    },
+    {
+      "name": "AnchorNegative",
+      "passes": 9,
+      "ms": 7149.104417
+    },
+    {
+      "name": "W",
+      "passes": 1,
+      "ms": 6836.869322
+    },
+    {
+      "name": "Boot",
+      "passes": 1,
+      "ms": 15665.002975
+    },
+    {
+      "name": "Ledger",
+      "passes": 9,
+      "ms": 665.032501
+    },
+    {
+      "name": "Account",
+      "passes": 1,
+      "ms": 835.254978
+    },
+    {
+      "name": "Capture",
+      "passes": 1,
+      "ms": 6588.756773
+    },
+    {
+      "name": "H",
+      "passes": 6,
+      "ms": 12505.611087
+    }
+  ]
+}

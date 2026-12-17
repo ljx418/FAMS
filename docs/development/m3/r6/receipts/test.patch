@@ -1,0 +1,59 @@
+diff --git a/C/backend/tests/r6rollbackMcp.test.ts b/C/backend/tests/r6rollbackMcp.test.ts
+new file mode 100644
+index 0000000..3217d8b
+--- /dev/null
++++ b/C/backend/tests/r6rollbackMcp.test.ts
+@@ -0,0 +1,53 @@
++import test from 'node:test'
++import assert from 'node:assert/strict'
++import { execFileSync } from 'node:child_process'
++import { existsSync, readFileSync, statfsSync } from 'node:fs'
++import { DatabaseSync } from 'node:sqlite'
++import Fastify from 'fastify'
++
++test('Rollback MCP: replay, budget conflicts and parent lease', async t => {
++  const file = '/work/C/test.db'
++  assert.equal(process.cwd(),'/work/C/backend')
++  assert.equal(process.env.FAMS_TEST_ROLLBACK,'1')
++  assert.equal(process.env.FAMS_RESEARCH_SANDBOX,'platform-candidate-v1')
++  assert.equal(process.env.DATABASE_URL,'file:'+file)
++  assert.equal(process.env.FAMS_SQLITE_DATABASE_PATH,file)
++  assert.equal(statfsSync('/work/C').type,0x01021994)
++  assert(!existsSync(file))
++  const mounts = readFileSync('/proc/self/mountinfo','utf8').split('\n').map(s=>s.split(' '))
++  for (const [tree,suffix] of [['C','/build.ready'],['N','/rollback/N/backend/dist']]) {
++    assert(mounts.some(row=>row[4]==='/work/'+tree+'/backend/dist' && row[3].endsWith(suffix)
++      && row[5].split(',').includes('ro')))
++  }
++  process.env.FAMS_DAILY_REVIEW_LLM_ENABLED = 'false'
++  execFileSync(process.execPath,['node_modules/prisma/build/index.js','db','push','--skip-generate'],{timeout:20000})
++  const base='/work/N/backend/dist/'
++  const {prisma}=await import(base+'db/prisma.js')
++  t.after(async()=>{await prisma.$disconnect()})
++  const {ensureUser}=await import(base+'utils/user.js')
++  await ensureUser(prisma,'default')
++  const {portfolioWorkflowFacade:api}=await import(base+'services/mcp/portfolioWorkflowFacade.js')
++  const {assertAlipayBudget}=await import(base+'services/runtime/reviewBudgetFence.js')
++  const input = { userId: 'default', idempotencyKey: 'w-original', sessionType: 'manual', portfolioChangedSinceLastCapture: false }
++  const op = await prisma.operation.create({ data: { userId: 'default', type: 'portfolio_management_review', status: 'completed', createdBy: 'agent', idempotencyKey: input.idempotencyKey, inputJson: JSON.stringify(input) } })
++  const replay = await api.startReview(input)
++  assert.equal(replay.operationId, op.id)
++  assert.equal(replay.reused, true)
++  await assert.rejects(() => api.startReview({ ...input, portfolioChangedSinceLastCapture: true }), /IDEMPOTENCY_CONFLICT/)
++  assert.equal(await prisma.operation.count({ where: { userId: 'default', idempotencyKey: input.idempotencyKey } }), 1)
++
++  const alipay = await prisma.operation.create({ data: { userId: 'default', type: 'alipay_restricted_current_advice_review', status: 'running', createdBy: 'agent', idempotencyKey: input.idempotencyKey + ':alipay', inputJson: JSON.stringify(input) } })
++  await assert.rejects(() => assertAlipayBudget(prisma, 'default'), /REVIEW_BUDGET_UNRESOLVED/)
++  await prisma.operation.update({ where: { id: alipay.id }, data: { status: 'completed' } })
++  await assertAlipayBudget(prisma, 'default')
++
++  await prisma.operation.update({ where: { id: op.id }, data: { status: 'running', leaseToken: 'lease-w', leaseExpiresAt: new Date(Date.now() + 60_000) } })
++  const parent = { id: op.id, token: 'lease-w' }
++  await assert.rejects(() => assertAlipayBudget(prisma, 'default', { id: op.id, token: 'wrong-token' }), /REVIEW_PARENT_LEASE_LOST/)
++  await assertAlipayBudget(prisma, 'default', parent)
++  await prisma.operation.update({ where: { id: op.id }, data: { leaseExpiresAt: new Date(Date.now() - 1_000) } })
++  await assert.rejects(() => assertAlipayBudget(prisma, 'default', parent), /REVIEW_PARENT_LEASE_LOST/)
++  await prisma.operation.update({ where: { id: op.id }, data: { status: 'completed', leaseToken: null, leaseExpiresAt: null } })
++  assert.equal(await prisma.operation.count(),2)
++  assert.equal(await prisma.dailyReviewRun.count(),0)
++})
