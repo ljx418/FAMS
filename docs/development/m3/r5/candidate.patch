@@ -1,0 +1,2997 @@
+diff --git a/R4/backend/src/platform/account-context/volatilityAdapter.ts b/C/backend/src/platform/account-context/volatilityAdapter.ts
+index d39d549..6ac9ce2 100755
+--- a/R4/backend/src/platform/account-context/volatilityAdapter.ts
++++ b/C/backend/src/platform/account-context/volatilityAdapter.ts
+@@ -16,8 +16,11 @@ import {
+   type PlanningEvidence,
+   type PlanningSources,
+ } from './industryEtfAdapter.js'
+-import { instanceView, listInstances, type StrategyInstance } from './instances.js'
++import { instanceView, legacyInstanceId, listInstances, type StrategyInstance } from './instances.js'
+ import type { AccountContext } from './repository.js'
++import { readPromotion } from '../strategy-release/reader.js'
++import { promotionDirectory } from '../strategy-release/current.js'
++import type { PromotionAssessment } from '../strategy-release/promotion.js'
+ 
+ // The legacy volatility plan is a read-only source that a named owner handed over.
+ // This module only adapts and verifies it: it never reads a file, a URL or a live
+@@ -741,6 +744,7 @@ export const verifyExitAllocation = (options: {
+ }
+ 
+ export type LegacyOverlayEligibility = {
++  promotion?: PromotionAssessment
+   evidence: PlanningEvidence | null
+   // The source itself is not current: its qualification or its overlay capability is
+   // not valid any more.
+@@ -758,6 +762,7 @@ export type LegacyOverlayEligibility = {
+ export const evaluateLegacyOverlay = (options: {
+   context: AccountContext
+   sources: PlanningSources
++  holdingId?: string
+   now: Date
+   instance: StrategyInstance | null
+   ruleSha256: string
+@@ -769,11 +774,32 @@ export const evaluateLegacyOverlay = (options: {
+   if (!instance || instance.retired) {
+     return { evidence: null, sourceBlockers, stateBlockers, blockers: [...sourceBlockers, ...stateBlockers] }
+   }
++  const snapshot = options.context.snapshot
++  const governance = snapshot && promotionDirectory.overlay({userId:snapshot.principalId,
++    accountId:snapshot.accountId,instanceId:instance.instanceId},options.now)
++  let promotion: PromotionAssessment | undefined
++  if (snapshot && governance?.mode === 'legacy') {
++    if (instance.instanceId !== legacyInstanceId(snapshot.principalId,snapshot.accountId,instance.policy)
++      || governance.policyHash !== instance.policy.policyHash || governance.policyVersion !== instance.policyVersion
++      || governance.ruleSha256 !== options.ruleSha256) add(sourceBlockers,'LEGACY_OVERLAY_SCOPE_MISMATCH')
++  } else {
++    const binding = governance?.mode === 'governed' ? governance.binding : undefined
++    const head = binding?.current
++    const holding = snapshot?.holdings.find(h => h.assetId === head?.subject?.instrumentId
++      && (!options.holdingId || options.holdingId === h.holdingId))
++    const current = snapshot && holding && head && head.account?.userId === snapshot.principalId
++      && head.account.accountId === snapshot.accountId && head.account.basketId === instance.basketId
++      && head.account.policyVersion === instance.policyVersion && head.subject.ruleSha256 === options.ruleSha256
++      && head.subject.symbol === holding.symbol && head.subject.market === holding.market ? head : undefined
++    promotion = readPromotion(binding?.packet, 'volatility_overlay', current, options.now)
++    if (!promotion.eligible) add(sourceBlockers, 'OVERLAY_PROMOTION_' + promotion.reason)
++  }
+   const view = instanceView(options.context, instance)
+   const parsed = planningEvidenceSchema.safeParse(options.sources.evidence.get(planningEvidenceKey(view)))
+   if (!parsed.success) {
+     add(sourceBlockers, 'CURRENT_MARKET_AND_EXECUTION_INPUTS_REQUIRED')
+-    return { evidence: null, sourceBlockers, stateBlockers, blockers: [...sourceBlockers, ...stateBlockers] }
++    return { evidence: null, sourceBlockers, stateBlockers, blockers: [...sourceBlockers, ...stateBlockers],
++      ...(promotion ? { promotion } : {}) }
+   }
+   const evidence = parsed.data
+   const evaluation = evaluatePlanning(view, options.sources, options.now)
+@@ -787,7 +813,8 @@ export const evaluateLegacyOverlay = (options: {
+   else if (!qualification.allowedCapabilities.includes(`legacy_volatility_overlay:${options.ruleSha256}`)) {
+     add(sourceBlockers, 'OVERLAY_QUALIFICATION_REQUIRED')
+   }
+-  return { evidence, sourceBlockers, stateBlockers, blockers: [...sourceBlockers, ...stateBlockers] }
++  return { evidence, sourceBlockers, stateBlockers, blockers: [...sourceBlockers, ...stateBlockers],
++    ...(promotion ? { promotion } : {}) }
+ }
+ 
+ export function normalizeLegacyPlan(options: LegacyNormalizationOptions): LegacyPlanNormalization {
+@@ -885,7 +912,7 @@ export function normalizeLegacyPlan(options: LegacyNormalizationOptions): Legacy
+   // promise a confirmation that the same predicate would refuse.
+   let evidence: PlanningEvidence | null = null
+   if (instance && !instance.retired) {
+-    const overlay = evaluateLegacyOverlay({ context, sources, now, instance, ruleSha256: payload.ruleSha256 })
++    const overlay = evaluateLegacyOverlay({ context, sources, now, instance, holdingId:payload.holdingId, ruleSha256: payload.ruleSha256 })
+     evidence = overlay.evidence
+     for (const code of overlay.blockers) addGlobal(code)
+   }
+diff --git a/C/backend/src/platform/strategy-release/current.ts b/C/backend/src/platform/strategy-release/current.ts
+new file mode 100644
+index 0000000..a7f5ada
+--- /dev/null
++++ b/C/backend/src/platform/strategy-release/current.ts
+@@ -0,0 +1,45 @@
++import type { PromotionPacket, PromotionUse } from './promotion.js'
++
++type Governed = {
++  mode:'governed'
++  readPacket:()=>PromotionPacket | undefined
++  readCurrent:(at:Date)=>PromotionUse | undefined
++}
++type Legacy = { mode:'legacy'; policyHash:string; policyVersion:number; ruleSha256:string }
++type OverlayKey = { userId:string; accountId:string; instanceId:string }
++const overlayKey = (key:OverlayKey) => JSON.stringify([key.userId,key.accountId,key.instanceId])
++
++// 仅服务端组合根登记读取函数。治理模式与可撤回的凭据分储，缺省不视为旧版。
++export function createPromotionDirectory() {
++  const positions = new Map<string,Governed>()
++  const overlays = new Map<string,Governed|Legacy>()
++  function read(source:Governed|undefined, at:Date) {
++    if (!source) return undefined
++    try {
++      const packet = source.readPacket()
++      const current = source.readCurrent(new Date(at))
++      return current ? {current,packet} : undefined
++    } catch {
++      return undefined
++    }
++  }
++  return {
++    bindPosition(positionId:string, source:Governed) {
++      if (positions.has(positionId)) throw Error('POSITION_ALREADY_GOVERNED')
++      positions.set(positionId,Object.freeze({...source}))
++    },
++    bindOverlay(key:OverlayKey, source:Governed|Legacy) {
++      const id = overlayKey(key)
++      const old = overlays.get(id)
++      if (old && (old.mode !== 'legacy' || source.mode !== 'governed')) throw Error('OVERLAY_MODE_LOCKED')
++      overlays.set(id,Object.freeze({...source}))
++    },
++    position:(positionId:string, at:Date)=>read(positions.get(positionId),at),
++    overlay(key:OverlayKey, at:Date) {
++      const source = overlays.get(overlayKey(key))
++      if (source?.mode === 'legacy') return source
++      return {mode:'governed' as const,binding:read(source,at)}
++    },
++  }
++}
++export const promotionDirectory = Object.freeze(createPromotionDirectory())
+diff --git a/C/backend/src/platform/strategy-release/promotion.ts b/C/backend/src/platform/strategy-release/promotion.ts
+new file mode 100644
+index 0000000..6427710
+--- /dev/null
++++ b/C/backend/src/platform/strategy-release/promotion.ts
+@@ -0,0 +1,166 @@
++import { z } from 'zod'
++import { hashSchema, idSchema } from '../account-context/contracts.js'
++import { canonicalStrategyKey, strategySpecDigest, strategySpecSchema } from '../strategy-spec/index.js'
++import { permissionBoundary } from './contracts.js'
++import { exactEqual, timestamp, validatePromotionControl } from './validate.js'
++
++const version = z.number().int().positive().safe()
++const ref = z.object({ id:idSchema, version, sha256:hashSchema }).strict()
++const pinned = idSchema.refine(value => /^[\w.-]+@[1-9]\d*$/.test(value))
++const instant = z.string().refine(value => {
++  try { timestamp(value); return true } catch { return false }
++})
++const purpose = z.enum(['assessmentOnly','manual_plan'])
++const subject = z.object({
++  strategyKey:idSchema, strategySha256:hashSchema, ruleVersion:idSchema, ruleSha256:hashSchema,
++  model:pinned, universe:pinned, data:pinned, benchmark:pinned, cost:pinned,
++  symbol:idSchema, market:idSchema, instrumentId:idSchema, inputSha256:hashSchema,
++  target:z.enum(['position_advice','volatility_overlay']), purpose,
++}).strict()
++const account = z.object({
++  userId:idSchema, accountId:idSchema, basketId:idSchema.nullable(), policyVersion:version,
++}).strict()
++const common = z.object({
++  id:idSchema, version, issuedAt:instant, validUntil:instant, revoked:z.boolean(),
++  authorizationRef:pinned, limitations:z.array(idSchema).max(128),
++}).strict()
++const gate = z.object({ verdict:z.enum(['pass','failed','unknown']), evidence:ref }).strict()
++const research = common.extend({
++  schemaVersion:z.literal('fams.research-decision.v1'), subject,
++  origin:z.enum(['synthetic','sealed']).default('synthetic'),
++  observedAt:instant, availableAt:instant, sample:z.enum(['complete','truncated','unknown']),
++  exposureRef:pinned, sourceManifest:ref, acceptance:ref, operation:ref,
++  conclusion:z.enum(['independently_supported','operational_shadow','negative','insufficient','diagnostic']),
++  gates:z.object({data:gate,technical:gate,economic:gate,forward:gate,manual:gate}).strict(),
++})
++const publication = common.extend({
++  schemaVersion:z.literal('fams.purpose-release.v1'), research:ref, subject,
++  status:z.enum(['published','withdrawn','pending']),
++})
++const activation = common.extend({
++  schemaVersion:z.literal('fams.account-activation.v1'), publication:ref, account,
++  previousPolicyVersion:version, confirmation:ref, status:z.enum(['active','withdrawn','pending']),
++})
++const anchor = z.object({
++  origin:z.enum(['synthetic','sealed']), strategy:strategySpecSchema, subject, account,
++  previousPolicyVersion:version, research:ref, publication:ref, activation:ref,
++}).strict()
++
++export type PromotionAnchor = z.infer<typeof anchor>
++const status = z.enum(['active','revoked','suspended'])
++const projection = z.object({
++  account, subject, research:ref, publication:ref, activation:ref, checkedAt:instant,
++  status:z.object({research:status,publication:status,activation:status}).strict(),
++}).strict()
++export type PromotionUse = z.infer<typeof projection>
++export type PromotionPacket = {
++  anchor: PromotionAnchor
++  receipts: Partial<Record<'research'|'publication'|'activation',Buffer>>
++}
++export type PromotionTarget = PromotionAnchor['subject']['target']
++
++// 只评估既有回执。既不发布、激活或变更账户，也不接受 P1 的只读 DTO 作为任一层。
++export function assessPromotion(packet: PromotionPacket | undefined, target: PromotionTarget, now: Date,
++  current?:PromotionUse) {
++  const state = { research:false, publication:false, activation:false }
++  const restrictions = new Set<string>()
++  let stage = 'ANCHOR'
++  let verified: PromotionAnchor | undefined
++  let decision: z.infer<typeof research> | undefined
++  let deadline = Infinity
++  const finish = (reason: string | null) => ({
++    schemaVersion:'fams.promotion.assessment.v1' as const, ...permissionBoundary(),
++    layers:{ ...state }, reason, eligible:reason === null, target,
++    strategyKey:verified?.subject.strategyKey ?? null, strategyVersion:verified?.strategy.version ?? null,
++    ruleVersion:verified?.subject.ruleVersion ?? null, model:verified?.subject.model ?? null,
++    strategySha256:verified?.subject.strategySha256 ?? null, ruleSha256:verified?.subject.ruleSha256 ?? null,
++    universe:verified?.subject.universe ?? null, data:verified?.subject.data ?? null,
++    cost:verified?.subject.cost ?? null, benchmark:verified?.subject.benchmark ?? null,
++    exposureRef:decision?.exposureRef ?? null, conclusion:decision?.conclusion ?? null,
++    sample:decision?.sample ?? null, origin:verified?.origin ?? null,
++    sourceManifest:decision?.sourceManifest ?? null, acceptance:decision?.acceptance ?? null,
++    purpose:verified?.subject.purpose ?? null, inputSha256:verified?.subject.inputSha256 ?? null,
++    references:verified ? {research:verified.research,publication:verified.publication,activation:verified.activation} : null,
++    gates:decision?.gates ?? null, operation:decision?.operation ?? null,
++    observedAt:decision?.observedAt ?? null, availableAt:decision?.availableAt ?? null,
++    evaluatedAt:Number.isFinite(now.getTime()) ? now.toISOString() : null,
++    validUntil:Number.isFinite(deadline) ? new Date(deadline).toISOString() : null,
++    limitations:[...restrictions],
++  })
++  if (!packet) return finish('NOT_QUALIFIED')
++  try {
++    const at = now.getTime()
++    if (!Number.isFinite(at)) return finish('INVALID_TIME')
++    const a = anchor.parse(packet.anchor)
++    verified = a
++    const s = a.subject
++    const spec = a.strategy
++    if (canonicalStrategyKey(s.strategyKey) !== s.strategyKey || spec.strategyKey !== s.strategyKey
++      || strategySpecDigest(spec) !== s.strategySha256 || spec.ruleSha256 !== s.ruleSha256
++      || spec.ruleVersion !== s.ruleVersion || spec.market !== s.market || spec.model !== s.model
++      || spec.cost !== s.cost || spec.benchmark !== s.benchmark) return finish('STRATEGY_MISMATCH')
++    if (s.target !== target || spec.purpose !== s.purpose
++      || (target === 'volatility_overlay') !== (s.strategyKey === 'high_volatility_grid')) return finish('PURPOSE_DENIED')
++    const verify = (row:z.infer<typeof common>, pin:z.infer<typeof ref>) => {
++      deadline = Math.min(deadline,timestamp(row.validUntil))
++      for (const item of row.limitations) restrictions.add(item)
++      if (row.id !== pin.id || row.version !== pin.version) return 'VERSION_MISMATCH'
++      if (row.revoked) return 'REVOKED'
++      if (timestamp(row.issuedAt) > at) return 'FUTURE_DATA'
++      if (deadline <= at) return 'EXPIRED'
++      return null
++    }
++    stage = 'RESEARCH'
++    if (!packet.receipts.research) return finish('RESEARCH_MISSING')
++    const r = research.parse(validatePromotionControl(packet.receipts.research,a.research.sha256))
++    let error = verify(r,a.research)
++    if (error) return finish(stage+'_'+error)
++    if (r.origin !== a.origin || !exactEqual(r.subject,s)) return finish('RESEARCH_IDENTITY_MISMATCH')
++    decision = r
++    if (timestamp(r.availableAt) > at || timestamp(r.observedAt) > timestamp(r.availableAt)
++      || timestamp(r.availableAt) > timestamp(r.issuedAt)) return finish('FUTURE_DATA')
++    if (r.sample !== 'complete') return finish('SAMPLE_INCOMPLETE')
++    if (r.conclusion !== 'independently_supported' || Object.values(r.gates).some(g => g.verdict !== 'pass'))
++      return finish('RESEARCH_NOT_QUALIFIED')
++    state.research = true
++
++    stage = 'PUBLICATION'
++    if (!packet.receipts.publication) return finish('PUBLICATION_MISSING')
++    const p = publication.parse(validatePromotionControl(packet.receipts.publication,a.publication.sha256))
++    error = verify(p,a.publication)
++    if (error) return finish(stage+'_'+error)
++    if (p.status !== 'published' || !exactEqual(p.research,a.research) || !exactEqual(p.subject,s)
++      || timestamp(p.issuedAt) < timestamp(r.issuedAt)) return finish('PUBLICATION_MISMATCH')
++    state.publication = true
++
++    stage = 'ACTIVATION'
++    if (!packet.receipts.activation) return finish('ACTIVATION_MISSING')
++    const c = activation.parse(validatePromotionControl(packet.receipts.activation,a.activation.sha256))
++    error = verify(c,a.activation)
++    if (error) return finish(stage+'_'+error)
++    if (c.status !== 'active' || !exactEqual(c.publication,a.publication) || !exactEqual(c.account,a.account)
++      || c.previousPolicyVersion !== a.previousPolicyVersion || c.account.policyVersion <= c.previousPolicyVersion
++      || timestamp(c.issuedAt) < timestamp(p.issuedAt)) return finish('ACTIVATION_MISMATCH')
++    state.activation = true
++    // 包内撤销位只证明签发时状态。正式消费必须另查决策时刻的三层有效头。
++    if (a.origin === 'sealed' || current !== undefined) {
++      stage = 'CURRENT'
++      if (!current) return finish('CURRENT_REQUIRED')
++      const head = projection.parse(current)
++      if (timestamp(head.checkedAt) !== at) return finish('CURRENT_STALE')
++      for (const layer of ['research','publication','activation'] as const) {
++        if (head.status[layer] !== 'active') return finish('CURRENT_'+layer.toUpperCase()+'_INACTIVE')
++        if (!exactEqual(head[layer],a[layer])) return finish('CONSUMER_BINDING_MISMATCH')
++      }
++      if (!exactEqual(head.account,a.account) || !exactEqual(head.subject,a.subject))
++        return finish('CONSUMER_BINDING_MISMATCH')
++    }
++    if (a.origin === 'synthetic') return finish('SYNTHETIC_ONLY')
++    if (s.purpose !== 'manual_plan') return finish('ASSESSMENT_ONLY')
++    if (restrictions.size) return finish('LIMITATIONS_PRESENT')
++    return finish(null)
++  } catch {
++    return finish(stage+'_INVALID')
++  }
++}
++export type PromotionAssessment = ReturnType<typeof assessPromotion>
+diff --git a/R4/backend/src/platform/strategy-release/reader.ts b/C/backend/src/platform/strategy-release/reader.ts
+index 8c4fded..e7be7df 100755
+--- a/R4/backend/src/platform/strategy-release/reader.ts
++++ b/C/backend/src/platform/strategy-release/reader.ts
+@@ -4,6 +4,18 @@ import { randomUUID } from 'node:crypto';
+ import { ReleaseError, type ReadRequest } from './contracts.js';
+ import { validateRelease, assertUnchanged, exactEqual, type SyntheticReadProbe } from './validate.js';
+ import { buildReadDTO } from './readiness.js';
++import { assessPromotion, type PromotionUse, type PromotionPacket, type PromotionTarget } from './promotion.js'
++
++export type { PromotionUse } from './promotion.js'
++
++// 当前绑定由消费者提供，不能从待校验的发布包中反推。
++export function readPromotion(packet: PromotionPacket | undefined, target: PromotionTarget,
++  current: PromotionUse | undefined, now: Date) {
++  const assessment = assessPromotion(packet, target, now, current)
++  if (!current && assessment.reason === 'SYNTHETIC_ONLY')
++    return { ...assessment, eligible:false, reason:'CONSUMER_BINDING_MISMATCH' }
++  return assessment
++}
+ 
+ export function readRelease(request: ReadRequest, now = new Date(), syntheticProbe?: SyntheticReadProbe) {
+   const verified = validateRelease(request, now, syntheticProbe);
+diff --git a/R4/backend/src/platform/strategy-release/validate.ts b/C/backend/src/platform/strategy-release/validate.ts
+index 8bee79a..5c08b7a 100755
+--- a/R4/backend/src/platform/strategy-release/validate.ts
++++ b/C/backend/src/platform/strategy-release/validate.ts
+@@ -11,6 +11,15 @@ type ObjectValue = Record<string, unknown>;
+ export const sha256 = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex');
+ export const exactEqual = isDeepStrictEqual;
+ 
++// 三份资格凭据各由包外的受信引用钉住，不能以自报摘要替代。
++export function validatePromotionControl(bytes: Buffer, digest: string) {
++  hash(digest)
++  check(Buffer.isBuffer(bytes) && bytes.length > 0 && bytes.length <= LIMITS.control, 'INTEGRITY_INVALID')
++  const frozen = Buffer.from(bytes)
++  check(sha256(frozen) === digest, 'INTEGRITY_INVALID')
++  return parseControlJson(frozen)
++}
++
+ export function object(value: unknown, keys: string[]): ObjectValue {
+   check(value !== null && typeof value === 'object' && !Array.isArray(value));
+   const obj = value as ObjectValue;
+diff --git a/C/backend/src/platform/strategy-spec/identity.ts b/C/backend/src/platform/strategy-spec/identity.ts
+new file mode 100644
+index 0000000..dfa124a
+--- /dev/null
++++ b/C/backend/src/platform/strategy-spec/identity.ts
+@@ -0,0 +1,57 @@
++// Preserve the persisted lookup key. Never coerce a security code to a number.
++export function normalizeSymbol(symbol: string): string {
++  return String(symbol || '').trim().toUpperCase().replace(/\.(SH|SZ|BJ|SS)$/, '')
++}
++
++export const productStrategyKeys = Object.freeze([
++  'permanent_portfolio', 'qqq_us_index_research', 'industry_etf_rotation_cn',
++  'dividend_low_vol_cn', 'equity_leader_policy_cycle_cn',
++] as const)
++export type ProductStrategyKey = typeof productStrategyKeys[number]
++export type StrategyKey = ProductStrategyKey | 'high_volatility_grid'
++// The current research queue is not the product eligibility list.
++export const researchStrategyKeys = Object.freeze([
++  'permanent_portfolio', 'high_volatility_grid', 'industry_etf_rotation_cn',
++  'equity_leader_policy_cycle_cn', 'qqq_us_index_research',
++] as const satisfies readonly StrategyKey[])
++export const C4_STRATEGY_ID = 'a_share_industry_leader_c4_shadow'
++export const legacyWorkflowFamilies = Object.freeze([
++  'rotation_volatility', 'industry_etf_rotation', 'dividend_low_vol', C4_STRATEGY_ID, 'portfolio',
++] as const)
++
++// A research descriptor cannot be assigned to a holding, even in a development build.
++export const syntheticStrategyKey = 'fixture'
++export function assertAssignmentPurpose(key: string): void {
++  if (key === syntheticStrategyKey) throw Error('PURPOSE_DENIED')
++}
++
++// These aliases reproduce assignment history only, not eligibility or a release.
++export const LEGACY_FAMILY_TO_STRATEGY: Readonly<Record<string, string>> = Object.freeze({
++  rotation_volatility: 'industry_etf_rotation',
++  industry_etf_rotation: 'industry_etf_rotation',
++  high_volatility_grid: 'industry_etf_rotation',
++  a_share_industry_leader_c4_shadow: C4_STRATEGY_ID,
++  dividend_low_vol: 'dividend_low_vol',
++  portfolio: 'defensive_permanent_portfolio',
++  portfolio_policy: 'defensive_permanent_portfolio',
++  permanent_portfolio_policy: 'defensive_permanent_portfolio',
++  defensive_permanent_portfolio: 'defensive_permanent_portfolio',
++  hk_us_portfolio: 'hk_us_portfolio',
++})
++
++export function legacyAssignmentId(family: string): string {
++  return Object.hasOwn(LEGACY_FAMILY_TO_STRATEGY, family) ? LEGACY_FAMILY_TO_STRATEGY[family] : family
++}
++
++// A historical assignment is not a way to infer an executable strategy.
++export function canonicalStrategyKey(key: string): StrategyKey | null {
++  switch (key) {
++    case 'high_volatility_grid': return key
++    case 'qqq': return 'qqq_us_index_research'
++    case 'industry_etf_rotation': return 'industry_etf_rotation_cn'
++    case 'defensive_permanent_portfolio': return 'permanent_portfolio'
++    case 'dividend_low_vol': return 'dividend_low_vol_cn'
++    case 'a_share_leader_grid': return 'equity_leader_policy_cycle_cn'
++    default: return productStrategyKeys.find(value => value === key) ?? null
++  }
++}
+diff --git a/C/backend/src/platform/strategy-spec/index.ts b/C/backend/src/platform/strategy-spec/index.ts
+new file mode 100644
+index 0000000..e3bb02d
+--- /dev/null
++++ b/C/backend/src/platform/strategy-spec/index.ts
+@@ -0,0 +1,35 @@
++import { z } from 'zod'
++import { hash, hashSchema, idSchema } from '../account-context/contracts.js'
++export * from './identity.js'
++
++const ref = idSchema.refine(value => /^[a-zA-Z0-9_.-]+@[1-9][0-9]*$/.test(value), 'EXACT_VERSION_REQUIRED')
++const parameter = z.object({ name: idSchema, min: z.number().finite(), max: z.number().finite() })
++  .strict().refine(p => p.min <= p.max)
++
++// Static contract only: declaring a purpose never proves qualification.
++export const strategySpecSchema = z.object({
++  spec: z.literal('StrategySpec'), id: idSchema, version: z.number().int().positive().safe(),
++  strategyKey: idSchema, ruleVersion: idSchema, ruleSha256: hashSchema,
++  inputSchema: ref, outputSchema: ref, market: idSchema,
++  purpose: z.enum(['researchOnly', 'assessmentOnly', 'manual_plan']),
++  requires: z.array(ref), effect: z.literal('compute'),
++  implementationKey: ref, implementationSha256: hashSchema,
++  model: ref, benchmark: ref, cost: ref, parameters: z.array(parameter),
++}).strict().superRefine((spec, ctx) => {
++  const refs = new Set(spec.requires)
++  if (refs.size !== spec.requires.length || [spec.model, spec.benchmark, spec.cost].some(key => !refs.has(key)))
++    ctx.addIssue({ code: 'custom', message: 'STRATEGY_DEPENDENCY_INVALID' })
++  if (new Set(spec.parameters.map(p => p.name)).size !== spec.parameters.length)
++    ctx.addIssue({ code: 'custom', message: 'STRATEGY_PARAMETER_CONFLICT' })
++  if (spec.market === 'synthetic' && spec.purpose !== 'researchOnly')
++    ctx.addIssue({ code: 'custom', message: 'PURPOSE_DENIED' })
++})
++
++export type StrategySpec = z.infer<typeof strategySpecSchema>
++export function strategySpecDigest(spec: StrategySpec): string {
++  return hash(strategySpecSchema.parse(spec))
++}
++
++export function assertStrategyPurpose(spec: StrategySpec, purpose: string): void {
++  if (strategySpecSchema.parse(spec).purpose !== purpose) throw Error('PURPOSE_DENIED')
++}
+diff --git a/C/backend/src/platform/strategy-spec/policy.ts b/C/backend/src/platform/strategy-spec/policy.ts
+new file mode 100644
+index 0000000..327a83f
+--- /dev/null
++++ b/C/backend/src/platform/strategy-spec/policy.ts
+@@ -0,0 +1,50 @@
++import { z } from 'zod'
++import { dateTimeSchema, hash, hashSchema, idSchema } from '../account-context/contracts.js'
++import { limitsSchema } from './risk.js'
++
++const policy = z.object({
++  version: z.number().int().safe().positive(), specDigest: hashSchema, account: idSchema,
++  threshold: z.number().int().min(0).max(10000), limits: limitsSchema, validUntil: dateTimeSchema,
++}).strict()
++export type CandidatePolicy = z.infer<typeof policy>
++
++// Isolated computational policies only. No account activation or persistent side effects.
++export class CandidatePolicies {
++  readonly #history = new Map<number, CandidatePolicy>()
++  readonly #principal: string
++  readonly #workspace: string
++  constructor(principal: string, workspace: string) {
++    this.#principal = idSchema.parse(principal)
++    this.#workspace = idSchema.parse(workspace)
++  }
++
++  read(version: number) {
++    return structuredClone(this.#history.get(version))
++  }
++
++  preview(proposal: CandidatePolicy) {
++    const next = policy.parse(proposal)
++    const prior = this.#history.get(next.version)
++    if (prior && hash(prior) !== hash(next)) throw Error('POLICY_VERSION_CONFLICT')
++    if (!prior && next.version !== this.#history.size + 1) throw Error('POLICY_VERSION_STALE')
++    const previous = this.read(next.version - 1) ?? null
++    if (previous && previous.account !== next.account) throw Error('SCOPE_DENIED')
++    const changed = (Object.keys(next) as (keyof CandidatePolicy)[]).filter(key => !previous || hash(previous[key]) !== hash(next[key]))
++    const digest = hash(['candidate-policy.v1', this.#principal, this.#workspace, previous, next])
++    return { previous, next, changed, digest }
++  }
++
++  confirm(proposal: CandidatePolicy, principal: string, digest: string) {
++    if (principal !== this.#principal) throw Error('SCOPE_DENIED')
++    const preview = this.preview(proposal)
++    if (digest !== preview.digest) throw Error('POLICY_CONFIRMATION_MISMATCH')
++    if (!this.#history.has(preview.next.version)) this.#history.set(preview.next.version, preview.next)
++    return { version: preview.next.version, digest, accountActivated: false }
++  }
++
++  current(version: number) {
++    const current = this.read(version)
++    if (!current || version !== this.#history.size) throw Error('POLICY_VERSION_STALE')
++    return current
++  }
++}
+diff --git a/C/backend/src/platform/strategy-spec/research.ts b/C/backend/src/platform/strategy-spec/research.ts
+new file mode 100644
+index 0000000..3701a4f
+--- /dev/null
++++ b/C/backend/src/platform/strategy-spec/research.ts
+@@ -0,0 +1,111 @@
++// Deliberately not re-exported from the production-facing descriptor module.
++import { z } from 'zod'
++import { dateTimeSchema, hash, hashSchema, idSchema } from '../account-context/contracts.js'
++import { assertStrategyPurpose, strategySpecDigest, strategySpecSchema, syntheticStrategyKey, type StrategySpec } from './index.js'
++import { CandidatePolicies } from './policy.js'
++import { assessSharedBudget, candidateSchema, reservationSchema } from './risk.js'
++
++const small = z.number().int().min(-10000).max(10000)
++const snapshotSchema = z.object({
++  kind: z.literal('synthetic'), snapshotId: idSchema, account: idSchema, workspace: idSchema,
++  observedAt: dateTimeSchema, availableAt: dateTimeSchema, asOf: dateTimeSchema,
++  reservations: reservationSchema.array(),
++  rows: z.array(z.object({ candidate: candidateSchema, value: small, reference: small }).strict()),
++}).strict()
++export type SyntheticSnapshot = z.infer<typeof snapshotSchema>
++
++const grantSchema = z.object({
++  principal: idSchema, workspace: idSchema, account: idSchema, authorizationRef: idSchema,
++  purpose: z.literal('researchOnly'), specDigest: hashSchema, snapshotDigest: hashSchema,
++  policyVersion: z.number().int().positive().safe(), asOf: dateTimeSchema, validUntil: dateTimeSchema,
++}).strict()
++export type SyntheticGrant = z.infer<typeof grantSchema>
++
++// A deterministic engineering fixture, not a backtest or an investment rule.
++function spread(snapshot: SyntheticSnapshot, threshold: number) {
++  return snapshot.rows.map(({ candidate, value, reference }) => ({ candidate, score: value - reference }))
++    .filter(row => row.score >= threshold)
++    .sort((a, b) => b.score - a.score || (a.candidate.id < b.candidate.id ? -1 : a.candidate.id > b.candidate.id ? 1 : 0))
++}
++
++export function syntheticSpec(version = 1): StrategySpec {
++  if (version !== 1 && version !== 2) throw Error('UNKNOWN_STRATEGY_VERSION')
++  const parameters = [{ name: 'threshold', min: 0, max: 10000 }]
++  const ruleVersion = 'spread@' + version
++  return strategySpecSchema.parse({
++    spec: 'StrategySpec', id: syntheticStrategyKey, version, strategyKey: syntheticStrategyKey,
++    ruleVersion, ruleSha256: hash([ruleVersion, parameters, 'fixed@1']),
++    purpose: 'researchOnly', market: 'synthetic', inputSchema: 'synthetic@1', outputSchema: 'ranked@1',
++    requires: ['spread@1','hold@1','fixed@1'], model: 'spread@1', benchmark: 'hold@1', cost: 'fixed@1',
++    effect: 'compute', parameters, implementationKey: 'fixture@1', implementationSha256: hash(spread.toString()),
++  })
++}
++
++function assertIsolated() {
++  if (process.env.FAMS_RESEARCH_SANDBOX !== 'platform-candidate-v1' || process.env.FAMS_PLATFORM_CANDIDATE !== '1')
++    throw Error('PURPOSE_DENIED')
++}
++
++export class SyntheticCatalog {
++  readonly #descriptors = new Map<number, StrategySpec>()
++  readonly #withdrawn = new Set<number>()
++  readonly #principal: string
++  readonly #workspace: string
++  readonly policies: CandidatePolicies
++
++  constructor(principal: string, workspace: string, specs: readonly StrategySpec[]) {
++    assertIsolated()
++    this.#principal = principal
++    this.#workspace = workspace
++    this.policies = new CandidatePolicies(principal, workspace)
++    for (const value of specs) {
++      const spec = strategySpecSchema.parse(value)
++      if (this.#descriptors.has(spec.version)) throw Error('STRATEGY_VERSION_CONFLICT')
++      assertStrategyPurpose(spec, 'researchOnly')
++      // The allowlist pins the whole envelope, including all dependency versions and the handler.
++      if (strategySpecDigest(spec) !== strategySpecDigest(syntheticSpec(spec.version))) throw Error('UNTRUSTED_STRATEGY')
++      this.#descriptors.set(spec.version, spec)
++    }
++  }
++
++  describe(version: number) {
++    const spec = this.#descriptors.get(version)
++    if (!spec) throw Error('UNKNOWN_STRATEGY_VERSION')
++    return { spec: structuredClone(spec), digest: strategySpecDigest(spec), withdrawn: this.#withdrawn.has(version) }
++  }
++
++  withdraw(version: number) {
++    const { digest } = this.describe(version)
++    this.#withdrawn.add(version)
++    return { version, digest, withdrawn: true }
++  }
++
++  run(version: number, grant: SyntheticGrant, input: SyntheticSnapshot) {
++    assertIsolated()
++    const descriptor = this.describe(version)
++    if (descriptor.withdrawn) throw Error('STRATEGY_WITHDRAWN')
++    assertStrategyPurpose(descriptor.spec, grant.purpose)
++    const auth = grantSchema.parse(grant)
++    const snapshot = snapshotSchema.parse(input)
++    const policy = this.policies.current(auth.policyVersion)
++    if (auth.principal !== this.#principal || auth.workspace !== this.#workspace || snapshot.workspace !== auth.workspace
++      || auth.account !== snapshot.account || policy.account !== snapshot.account
++      || snapshot.rows.some(row => row.candidate.account !== auth.account)) throw Error('SCOPE_DENIED')
++    if (descriptor.digest !== auth.specDigest || policy.specDigest !== auth.specDigest
++      || hash(snapshot) !== auth.snapshotDigest || snapshot.asOf !== auth.asOf) throw Error('INPUT_CHANGED')
++    // fixed@1 charges exactly one minor unit per candidate; it is not an input override.
++    if (snapshot.rows.some(row => row.candidate.fee !== 1)) throw Error('COST_MISMATCH')
++    const at = Date.parse(auth.asOf)
++    if (Date.parse(snapshot.observedAt) > Date.parse(snapshot.availableAt) || Date.parse(snapshot.availableAt) > at
++      || at >= Date.parse(auth.validUntil) || at >= Date.parse(policy.validUntil)) throw Error('TIME_NOT_ELIGIBLE')
++    const ranked = spread(snapshot, policy.threshold)
++    const results = assessSharedBudget(snapshot.account, policy.limits, snapshot.reservations, ranked.map(row => row.candidate))
++    return {
++      descriptor, snapshotId: snapshot.snapshotId, snapshotDigest: auth.snapshotDigest, asOf: auth.asOf,
++      policyVersion: policy.version, policyDigest: hash(policy), authorizationRef: auth.authorizationRef,
++      modelUsed: descriptor.spec.model, cost: descriptor.spec.cost, unit: 'minor_units', currency: 'CNY',
++      results: results.map((row, index) => ({ ...row, score: ranked[index].score })),
++      researchOnly: true, executionAllowed: false, draftAllowed: false, accountActivated: false,
++    }
++  }
++}
+diff --git a/C/backend/src/platform/strategy-spec/risk.ts b/C/backend/src/platform/strategy-spec/risk.ts
+new file mode 100644
+index 0000000..a05b632
+--- /dev/null
++++ b/C/backend/src/platform/strategy-spec/risk.ts
+@@ -0,0 +1,67 @@
++import { z } from 'zod'
++import { hash, idSchema } from '../account-context/contracts.js'
++
++// Money is integer minor units throughout. Every cap spans both roles.
++const amount = z.number().int().safe().nonnegative()
++const dimension = z.enum(['account', 'basket', 'instrument', 'industry', 'currency'])
++export const limitsSchema = z.array(z.object({
++  dimension, key: idSchema, limit: amount.nullable(),
++}).strict()).refine(rows => new Set(rows.map(r => r.dimension + ':' + r.key)).size === rows.length, 'LIMIT_CONFLICT')
++
++const exposure = z.object({
++  id: idSchema, account: idSchema, basket: idSchema, instrument: idSchema,
++  industry: idSchema, currency: idSchema, role: z.enum(['core', 'swing']),
++  amount: amount.positive(), fee: amount, exclusiveGroup: idSchema.nullable(),
++}).strict()
++export const reservationSchema = exposure.extend({ kind: z.enum(['held','reserved']) })
++export const candidateSchema = exposure.extend({ direction: z.enum(['increase','reduce']) })
++export type Candidate = z.infer<typeof candidateSchema>
++export type Reservation = z.infer<typeof reservationSchema>
++export type Limits = z.infer<typeof limitsSchema>
++
++export function assessSharedBudget(account: string, limits: Limits, reservations: Reservation[], ranked: Candidate[]) {
++  const caps = new Map(limitsSchema.parse(limits).map(r => [r.dimension + ':' + r.key, r.limit]))
++  const totals = new Map<string, bigint>()
++  const references = new Map<string, string>()
++  const groups = new Set<string>()
++  const charged = (row: Candidate | Reservation) => BigInt(row.amount) + BigInt(row.fee)
++  function keys(row: Candidate | Reservation) {
++    if (row.account !== account) throw Error('SCOPE_DENIED')
++    return dimension.options.map(field => field + ':' + row[field])
++  }
++  function occupy(row: Candidate | Reservation) {
++    for (const key of keys(row)) totals.set(key, (totals.get(key) ?? 0n) + charged(row))
++    if (row.exclusiveGroup) groups.add(row.exclusiveGroup)
++  }
++  for (const row of reservationSchema.array().parse(reservations)) {
++    // Account and industry limits use CNY minor units. No FX projection is supplied here.
++    if (row.currency !== 'CNY') throw Error('FX_REQUIRED')
++    const digest = hash(row)
++    if (references.has(row.id)) {
++      if (references.get(row.id) !== digest) throw Error('RESERVATION_CONFLICT')
++      continue
++    }
++    references.set(row.id, digest)
++    occupy(row)
++  }
++  return candidateSchema.array().parse(ranked).map(row => {
++    const blockers: string[] = []
++    if (references.has(row.id)) throw Error('CANDIDATE_ID_CONFLICT')
++    references.set(row.id, hash(row))
++    const dimensions = keys(row)
++    if (row.direction === 'reduce') {
++      // No settlement or lot proof in this contract. Never finance another leg from a reduction.
++      blockers.push(row.role === 'core' ? 'CORE_PROTECTED' : 'LOT_PROOF_REQUIRED')
++    } else {
++      if (row.currency !== 'CNY') blockers.push('FX_REQUIRED')
++      for (const key of dimensions) {
++        const cap = caps.get(key)
++        if (cap == null) blockers.push('BUDGET_UNKNOWN:' + key)
++        else if ((totals.get(key) ?? 0n) + charged(row) > BigInt(cap)) blockers.push('BUDGET_EXCEEDED:' + key)
++      }
++    }
++    if (row.exclusiveGroup && groups.has(row.exclusiveGroup)) blockers.push('MUTUALLY_EXCLUSIVE')
++    if (!blockers.length) occupy(row)
++    return { candidate: row, blockers, withinLimits: blockers.length === 0 }
++  })
++}
+diff --git a/R4/backend/src/routes/portfolioBacktest.ts b/C/backend/src/routes/portfolioBacktest.ts
+index b7e3eff..8d62a9e 100755
+--- a/R4/backend/src/routes/portfolioBacktest.ts
++++ b/C/backend/src/routes/portfolioBacktest.ts
+@@ -1,5 +1,7 @@
+-import { FastifyInstance } from 'fastify'
++import type { FastifyInstance, FastifyReply } from 'fastify'
+ import { prisma } from '../db/prisma.js'
++import { installLocalIdentity, localPrincipal } from '../platform/account-context/localIdentity.js'
++import { readPortfolioArchive } from '../services/portfolio-backtest/portfolioArchive.js'
+ import { portfolioBacktestEngine } from '../services/portfolio-backtest/portfolioBacktestEngine.js'
+ import { portfolioBacktestInputBuilder } from '../services/portfolio-backtest/portfolioBacktestInputBuilder.js'
+ import { portfolioBacktestReviewService } from '../services/portfolio-backtest/portfolioBacktestReviewService.js'
+@@ -125,7 +127,285 @@ export function mapAlipayComparisonReadinessError(error: unknown) {
+     blockers: [], retryable: true }
+ }
+ 
++function historyError(reply: FastifyReply, error: unknown) {
++  const message = error instanceof Error ? error.message : ''
++  if (message.endsWith('_not_found')) return reply.code(404).send({ error: 'ARCHIVE_NOT_FOUND', retryable: false })
++  if (error instanceof Error && error.name.startsWith('PrismaClient'))
++    return reply.code(503).send({ error: 'ARCHIVE_UNAVAILABLE', retryable: true })
++  return reply.code(409).send({ error: 'CORRUPT', retryable: false })
++}
++
++export async function portfolioArchiveRoutes(app: FastifyInstance) {
++  installLocalIdentity(app)
++  // Historical links share the same local principal as the sealed-result reader.
++  app.get('/lookthrough-long-horizon/runs', async (request) => {
++    const query = (request.query || {}) as { userId?: string; limit?: string }
++    return lookthroughLongHorizonService.list(
++      typeof query.userId === 'string' && query.userId.trim() ? query.userId.trim() : 'default',
++      Number.parseInt(String(query.limit || '20'), 10) || 20,
++    )
++  })
++
++  app.get('/lookthrough-long-horizon/runs/:operationId', async (request, reply) => {
++    const { operationId } = request.params as { operationId: string }
++    const query = (request.query || {}) as { userId?: string }
++    try {
++      const saved = await lookthroughLongHorizonService.load(operationId, query.userId || 'default')
++      return {
++        schemaVersion: 'portfolio.lookthrough_long_horizon.saved_run_detail.v1',
++        operationId: saved.operation.id,
++        status: saved.operation.status,
++        summary: saved.summary,
++        study: saved.study,
++        notTradingAdvice: true,
++      }
++    } catch (error) {
++      return historyError(reply, error)
++    }
++  })
++
++  app.get('/alipay-comparison/report', async (request, reply) => {
++    const query = (request.query || {}) as { userId?: string; operationId?: string }
++    const userId = typeof query.userId === 'string' && query.userId.trim() ? query.userId.trim() : 'default'
++    if (query.operationId !== undefined && (typeof query.operationId !== 'string' || !query.operationId.trim()))
++      return reply.code(404).send({ error: 'archive_not_found' })
++    let saved
++    try {
++      saved = query.operationId
++        ? await alipayResearchWorkflowService.loadStudy(query.operationId, userId)
++        : await alipayResearchWorkflowService.getLatest(userId)
++    } catch (error) {
++      return historyError(reply, error)
++    }
++    if (!saved) return reply.status(404).type('text/html; charset=utf-8').send('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>尚无持久化回测</title><body><h1>尚无持久化回测</h1><p>请返回持仓组合对比页面，点击“运行完整分析”。</p></body></html>')
++    return reply
++      .header('Cache-Control', 'no-store')
++      .type('text/html; charset=utf-8')
++      .send(renderAlipayPortfolioComparisonHtml(saved.study, {
++        operationId: saved.operation.id, currentAdviceReadiness: saved.currentAdviceReadiness,
++      }))
++  })
++
++  app.get('/alipay-comparison/runs', async (request) => {
++    const query = (request.query || {}) as { userId?: string; limit?: string }
++    return alipayResearchWorkflowService.listRuns(
++      typeof query.userId === 'string' && query.userId.trim() ? query.userId.trim() : 'default',
++      Number.parseInt(String(query.limit || '20'), 10) || 20,
++    )
++  })
++
++  app.get('/alipay-comparison/runs/:operationId', async (request, reply) => {
++    const { operationId } = request.params as { operationId: string }
++    const query = (request.query || {}) as { userId?: string }
++    try {
++      const saved = await alipayResearchWorkflowService.loadStudy(operationId, query.userId || 'default')
++      return {
++        schemaVersion: 'portfolio.alipay_comparison.saved_run_detail.v1',
++        operationId: saved.operation.id,
++        status: saved.operation.status,
++        summary: saved.summary,
++        currentAdviceReadiness: saved.currentAdviceReadiness,
++        study: saved.study,
++        // Saved Operation artifacts are immutable research evidence, not a
++        // current execution authority.  This local read
++        // endpoint must therefore never re-publish the exact historical
++        // quantities/amounts stored in the internal artifact.  A current,
++        // transaction-grade decision must be obtained through the active-plan
++        // authority chain instead of inferred from a saved run.
++        tradeAdvice: projectTradePrecisionForPublic(saved.tradeAdvice, false),
++        amountDisclosure: 'withheld_saved_research_artifact',
++        precisionRedacted: true,
++        allowedActions: ['READ', 'REVIEW', 'COMPARE'],
++        prohibitedActions: ['ORDER_CREATE', 'AUTO_TRADE'],
++        notTradingAdvice: true,
++      }
++    } catch (error) {
++      return historyError(reply, error)
++    }
++  })
++
++  app.get('/alipay-comparison/runs/:operationId/report', async (request, reply) => {
++    const { operationId } = request.params as { operationId: string }
++    const query = (request.query || {}) as { userId?: string }
++    try {
++      const saved = await alipayResearchWorkflowService.loadStudy(operationId, query.userId || 'default')
++      return reply.header('Cache-Control', 'no-store').type('text/html; charset=utf-8')
++        .send(renderAlipayPortfolioComparisonHtml(saved.study, {
++          operationId: saved.operation.id, currentAdviceReadiness: saved.currentAdviceReadiness,
++        }))
++    } catch (error) {
++      return historyError(reply, error)
++    }
++  })
++
++  app.get('/runs', async (request) => {
++    const query = request.query as { userId?: string; limit?: string }
++    const userId = String(query.userId || 'default')
++    const limit = Math.min(100, Math.max(1, Number.parseInt(String(query.limit || '20'), 10) || 20))
++    return readThroughCache(`runs:${userId}:${limit}`, async () => {
++      const operations = await prisma.operation.findMany({
++        where: { userId, type: 'portfolio_backtest_run' },
++        orderBy: { requestedAt: 'desc' },
++        take: limit,
++        select: {
++          id: true,
++          status: true,
++          requestedAt: true,
++          completedAt: true,
++          inputJson: true,
++          artifactRefsJson: true,
++          resultJson: true,
++        },
++      })
++      const parse = <T,>(value: string, fallback: T): T => {
++        try { return JSON.parse(value) as T } catch { return fallback }
++      }
++      return {
++        schemaVersion: 'portfolio.strategy_backtest.run_history.v1',
++        generatedAt: new Date().toISOString(),
++        cacheTtlMs: READ_CACHE_TTL_MS,
++        userId,
++        runs: operations.map((operation) => {
++          const input = parse<Record<string, any>>(operation.inputJson, {})
++          const artifactRefs = parse<string[]>(operation.artifactRefsJson, [])
++          const stored = parse<Record<string, any>>(operation.resultJson, {})
++          const fixedRuleAvailable = artifactRefs.some((ref) => ref.endsWith(':23_fixed_rule_primary_run.json'))
++          return {
++            operationId: operation.id,
++            status: operation.status,
++            requestedAt: operation.requestedAt,
++            completedAt: operation.completedAt,
++            strategyIds: input.portfolioStrategyIds || [],
++            startDate: input.startDate || null,
++            endDate: input.endDate || null,
++            initialCapital: input.initialCapital || null,
++            ruleMode: input.ruleMode || 'request_override',
++            fixedRuleAvailable,
++            resultAvailable: Boolean(extractPortfolioBacktestResult(stored)),
++            artifactRefs,
++          }
++        }),
++        notTradingAdvice: true,
++      }
++    })
++  })
++
++  app.get('/runs/latest-compatible', async (request) => {
++    const query = request.query as { userId?: string; strategyIds?: string }
++    const userId = String(query.userId || 'default')
++    const requestedStrategyIds = Array.from(new Set(String(query.strategyIds || '')
++      .split(',')
++      .map((item) => item.trim())
++      .filter(Boolean)))
++      .sort()
++    if (requestedStrategyIds.length === 0) {
++      return {
++        schemaVersion: 'portfolio.strategy_backtest.latest_compatible.v1',
++        found: false,
++        reason: 'strategy_ids_required',
++        notTradingAdvice: true,
++      }
++    }
++    return readThroughCache(`latest:${userId}:${requestedStrategyIds.join(',')}`, async () => {
++      const candidates = await prisma.operation.findMany({
++        where: { userId, type: 'portfolio_backtest_run', status: { in: ['completed', 'succeeded'] } },
++        orderBy: { requestedAt: 'desc' },
++        take: 50,
++        select: {
++          id: true,
++          status: true,
++          requestedAt: true,
++          completedAt: true,
++          inputJson: true,
++          artifactRefsJson: true,
++        },
++      })
++      for (const candidate of candidates) {
++        let input: Record<string, any> = {}
++        try { input = JSON.parse(candidate.inputJson || '{}') } catch { input = {} }
++        const storedStrategyIds = Array.from(new Set((Array.isArray(input.portfolioStrategyIds) ? input.portfolioStrategyIds : []).map(String))).sort()
++        if (storedStrategyIds.length !== requestedStrategyIds.length || storedStrategyIds.some((id, index) => id !== requestedStrategyIds[index])) continue
++        const operation = await prisma.operation.findFirst({
++          where: { id: candidate.id, userId, type: 'portfolio_backtest_run' }, select: { resultJson: true },
++        })
++        let stored: Record<string, any> = {}
++        try { stored = JSON.parse(operation?.resultJson || '{}') } catch { stored = {} }
++        const result = extractPortfolioBacktestResult(stored)
++        if (!result) continue
++        return {
++          schemaVersion: 'portfolio.strategy_backtest.latest_compatible.v1',
++          generatedAt: new Date().toISOString(),
++          cacheTtlMs: READ_CACHE_TTL_MS,
++          found: true,
++          operationId: candidate.id,
++          status: candidate.status,
++          requestedAt: candidate.requestedAt,
++          completedAt: candidate.completedAt,
++          strategyIds: storedStrategyIds,
++          result,
++          artifactRefs: JSON.parse(candidate.artifactRefsJson || '[]'),
++          allowedActions: ['RESEARCH', 'OBSERVE', 'COMPARE', 'PLAN_DRAFT'],
++          prohibitedActions: ['ADD', 'REDUCE', 'ORDER_CREATE', 'AUTO_TRADE'],
++          notTradingAdvice: true,
++        }
++      }
++      return {
++        schemaVersion: 'portfolio.strategy_backtest.latest_compatible.v1',
++        generatedAt: new Date().toISOString(),
++        cacheTtlMs: READ_CACHE_TTL_MS,
++        found: false,
++        reason: 'no_compatible_saved_run',
++        requestedStrategyIds,
++        notTradingAdvice: true,
++      }
++    })
++  })
++
++  app.get('/runs/:operationId', async (request, reply) => {
++    const { operationId } = request.params as { operationId: string }
++    const operation = await prisma.operation.findFirst({
++      where: {
++        id: operationId,
++        type: 'portfolio_backtest_run',
++        userId: localPrincipal(request)?.userId ?? 'default',
++      },
++    })
++    if (!operation) return reply.status(404).send({ error: 'portfolio_backtest_run_not_found' })
++    let parsed: Record<string, any> = {}
++    try { parsed = JSON.parse(operation.resultJson) } catch { parsed = {} }
++    const result = extractPortfolioBacktestResult(parsed)
++    return {
++      schemaVersion: 'portfolio.strategy_backtest.saved_run.v1',
++      operationId: operation.id,
++      status: operation.status,
++      requestedAt: operation.requestedAt,
++      completedAt: operation.completedAt,
++      result,
++      resultAvailable: Boolean(result),
++      artifactRefs: JSON.parse(operation.artifactRefsJson || '[]'),
++      notTradingAdvice: true,
++    }
++  })
++
++  app.get('/archive/:operationId', async (request, reply) => {
++    reply.header('Cache-Control', 'no-store')
++    const principal = localPrincipal(request)
++    if (!principal?.scopes.has('platform:read')) return reply.code(403).send({ error: 'ARCHIVE_DENIED' })
++    const { operationId } = request.params as { operationId: string }
++    try {
++      return await readPortfolioArchive(prisma, { userId: principal.userId, scopes: new Set(['archive.read']) }, operationId)
++    } catch (error) {
++      const code = error instanceof Error ? error.message : ''
++      if (code === 'ARCHIVE_NOT_FOUND') return reply.code(404).send({ error: code })
++      if (code === 'ARCHIVE_DENIED') return reply.code(403).send({ error: code })
++      if (code === 'CORRUPT') return reply.code(409).send({ error: code })
++      return reply.code(503).send({ error: 'ARCHIVE_UNAVAILABLE' })
++    }
++  })
++}
++
+ export async function portfolioBacktestRoutes(app: FastifyInstance) {
++  await app.register(portfolioArchiveRoutes)
+   app.post('/lookthrough-long-horizon/run', async (request, reply) => {
+     const body = (request.body || {}) as {
+       userId?: string
+@@ -174,14 +454,6 @@ export async function portfolioBacktestRoutes(app: FastifyInstance) {
+     }
+   })
+ 
+-  app.get('/lookthrough-long-horizon/runs', async (request) => {
+-    const query = (request.query || {}) as { userId?: string; limit?: string }
+-    return lookthroughLongHorizonService.list(
+-      typeof query.userId === 'string' && query.userId.trim() ? query.userId.trim() : 'default',
+-      Number.parseInt(String(query.limit || '20'), 10) || 20,
+-    )
+-  })
+-
+   app.get('/lookthrough-long-horizon/default', async (request) => {
+     const query = (request.query || {}) as { userId?: string }
+     const userId = typeof query.userId === 'string' && query.userId.trim() ? query.userId.trim() : 'default'
+@@ -237,25 +509,6 @@ export async function portfolioBacktestRoutes(app: FastifyInstance) {
+     }
+   })
+ 
+-  app.get('/lookthrough-long-horizon/runs/:operationId', async (request, reply) => {
+-    const { operationId } = request.params as { operationId: string }
+-    const query = (request.query || {}) as { userId?: string }
+-    try {
+-      const saved = await lookthroughLongHorizonService.load(operationId, query.userId || 'default')
+-      return {
+-        schemaVersion: 'portfolio.lookthrough_long_horizon.saved_run_detail.v1',
+-        operationId: saved.operation.id,
+-        status: saved.operation.status,
+-        summary: saved.summary,
+-        study: saved.study,
+-        notTradingAdvice: true,
+-      }
+-    } catch (error) {
+-      const message = error instanceof Error ? error.message : String(error)
+-      return reply.status(message.includes('not_found') ? 404 : 409).send({ error: message, retryable: false })
+-    }
+-  })
+-
+   app.post('/alipay-comparison/run', async (request, reply) => {
+     const body = (request.body || {}) as { userId?: string; idempotencyKey?: string }
+     const userId = typeof body.userId === 'string' && body.userId.trim() ? body.userId.trim() : 'default'
+@@ -295,29 +548,6 @@ export async function portfolioBacktestRoutes(app: FastifyInstance) {
+     }
+   })
+ 
+-  app.get('/alipay-comparison/report', async (request, reply) => {
+-    const query = (request.query || {}) as { userId?: string; operationId?: string }
+-    const userId = typeof query.userId === 'string' && query.userId.trim() ? query.userId.trim() : 'default'
+-    const saved = query.operationId
+-      ? await alipayResearchWorkflowService.loadStudy(query.operationId, userId).catch(() => null)
+-      : await alipayResearchWorkflowService.getLatest(userId)
+-    if (!saved) return reply.status(404).type('text/html; charset=utf-8').send('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>尚无持久化回测</title><body><h1>尚无持久化回测</h1><p>请返回持仓组合对比页面，点击“运行完整分析”。</p></body></html>')
+-    return reply
+-      .header('Cache-Control', 'no-store')
+-      .type('text/html; charset=utf-8')
+-      .send(renderAlipayPortfolioComparisonHtml(saved.study, {
+-        operationId: saved.operation.id, currentAdviceReadiness: saved.currentAdviceReadiness,
+-      }))
+-  })
+-
+-  app.get('/alipay-comparison/runs', async (request) => {
+-    const query = (request.query || {}) as { userId?: string; limit?: string }
+-    return alipayResearchWorkflowService.listRuns(
+-      typeof query.userId === 'string' && query.userId.trim() ? query.userId.trim() : 'default',
+-      Number.parseInt(String(query.limit || '20'), 10) || 20,
+-    )
+-  })
+-
+   app.get('/alipay-comparison/active-plan', async (request, reply) => {
+     const query = (request.query || {}) as { userId?: string }
+     const userId = typeof query.userId === 'string' && query.userId.trim() ? query.userId.trim() : 'default'
+@@ -406,52 +636,6 @@ export async function portfolioBacktestRoutes(app: FastifyInstance) {
+     }
+   })
+ 
+-  app.get('/alipay-comparison/runs/:operationId', async (request, reply) => {
+-    const { operationId } = request.params as { operationId: string }
+-    const query = (request.query || {}) as { userId?: string }
+-    try {
+-      const saved = await alipayResearchWorkflowService.loadStudy(operationId, query.userId || 'default')
+-      return {
+-        schemaVersion: 'portfolio.alipay_comparison.saved_run_detail.v1',
+-        operationId: saved.operation.id,
+-        status: saved.operation.status,
+-        summary: saved.summary,
+-        currentAdviceReadiness: saved.currentAdviceReadiness,
+-        study: saved.study,
+-        // Saved Operation artifacts are immutable research evidence, not a
+-        // current execution authority.  This unauthenticated local read
+-        // endpoint must therefore never re-publish the exact historical
+-        // quantities/amounts stored in the internal artifact.  A current,
+-        // transaction-grade decision must be obtained through the active-plan
+-        // authority chain instead of inferred from a saved run.
+-        tradeAdvice: projectTradePrecisionForPublic(saved.tradeAdvice, false),
+-        amountDisclosure: 'withheld_saved_research_artifact',
+-        precisionRedacted: true,
+-        allowedActions: ['READ', 'REVIEW', 'COMPARE'],
+-        prohibitedActions: ['ORDER_CREATE', 'AUTO_TRADE'],
+-        notTradingAdvice: true,
+-      }
+-    } catch (error) {
+-      const message = error instanceof Error ? error.message : String(error)
+-      return reply.status(message.includes('not_found') ? 404 : 409).send({ error: message, retryable: false })
+-    }
+-  })
+-
+-  app.get('/alipay-comparison/runs/:operationId/report', async (request, reply) => {
+-    const { operationId } = request.params as { operationId: string }
+-    const query = (request.query || {}) as { userId?: string }
+-    try {
+-      const saved = await alipayResearchWorkflowService.loadStudy(operationId, query.userId || 'default')
+-      return reply.header('Cache-Control', 'no-store').type('text/html; charset=utf-8')
+-        .send(renderAlipayPortfolioComparisonHtml(saved.study, {
+-          operationId: saved.operation.id, currentAdviceReadiness: saved.currentAdviceReadiness,
+-        }))
+-    } catch (error) {
+-      const message = error instanceof Error ? error.message : String(error)
+-      return reply.status(message.includes('not_found') ? 404 : 409).send({ error: message, retryable: false })
+-    }
+-  })
+-
+   app.post('/alipay-comparison/runs/:operationId/window', async (request, reply) => {
+     const { operationId } = request.params as { operationId: string }
+     const body = (request.body || {}) as { userId?: string; startDate?: string; endDate?: string }
+@@ -908,154 +1092,6 @@ export async function portfolioBacktestRoutes(app: FastifyInstance) {
+     }
+   })
+ 
+-  app.get('/runs', async (request) => {
+-    const query = request.query as { userId?: string; limit?: string }
+-    const userId = String(query.userId || 'default')
+-    const limit = Math.min(100, Math.max(1, Number.parseInt(String(query.limit || '20'), 10) || 20))
+-    return readThroughCache(`runs:${userId}:${limit}`, async () => {
+-      const operations = await prisma.operation.findMany({
+-        where: { userId, type: 'portfolio_backtest_run' },
+-        orderBy: { requestedAt: 'desc' },
+-        take: limit,
+-        select: {
+-          id: true,
+-          status: true,
+-          requestedAt: true,
+-          completedAt: true,
+-          inputJson: true,
+-          artifactRefsJson: true,
+-          resultJson: true,
+-        },
+-      })
+-      const parse = <T,>(value: string, fallback: T): T => {
+-        try { return JSON.parse(value) as T } catch { return fallback }
+-      }
+-      return {
+-        schemaVersion: 'portfolio.strategy_backtest.run_history.v1',
+-        generatedAt: new Date().toISOString(),
+-        cacheTtlMs: READ_CACHE_TTL_MS,
+-        userId,
+-        runs: operations.map((operation) => {
+-          const input = parse<Record<string, any>>(operation.inputJson, {})
+-          const artifactRefs = parse<string[]>(operation.artifactRefsJson, [])
+-          const stored = parse<Record<string, any>>(operation.resultJson, {})
+-          const fixedRuleAvailable = artifactRefs.some((ref) => ref.endsWith(':23_fixed_rule_primary_run.json'))
+-          return {
+-            operationId: operation.id,
+-            status: operation.status,
+-            requestedAt: operation.requestedAt,
+-            completedAt: operation.completedAt,
+-            strategyIds: input.portfolioStrategyIds || [],
+-            startDate: input.startDate || null,
+-            endDate: input.endDate || null,
+-            initialCapital: input.initialCapital || null,
+-            ruleMode: input.ruleMode || 'request_override',
+-            fixedRuleAvailable,
+-            resultAvailable: Boolean(extractPortfolioBacktestResult(stored)),
+-            artifactRefs,
+-          }
+-        }),
+-        notTradingAdvice: true,
+-      }
+-    })
+-  })
+-
+-  app.get('/runs/latest-compatible', async (request) => {
+-    const query = request.query as { userId?: string; strategyIds?: string }
+-    const userId = String(query.userId || 'default')
+-    const requestedStrategyIds = Array.from(new Set(String(query.strategyIds || '')
+-      .split(',')
+-      .map((item) => item.trim())
+-      .filter(Boolean)))
+-      .sort()
+-    if (requestedStrategyIds.length === 0) {
+-      return {
+-        schemaVersion: 'portfolio.strategy_backtest.latest_compatible.v1',
+-        found: false,
+-        reason: 'strategy_ids_required',
+-        notTradingAdvice: true,
+-      }
+-    }
+-    return readThroughCache(`latest:${userId}:${requestedStrategyIds.join(',')}`, async () => {
+-      const candidates = await prisma.operation.findMany({
+-        where: { userId, type: 'portfolio_backtest_run', status: { in: ['completed', 'succeeded'] } },
+-        orderBy: { requestedAt: 'desc' },
+-        take: 50,
+-        select: {
+-          id: true,
+-          status: true,
+-          requestedAt: true,
+-          completedAt: true,
+-          inputJson: true,
+-          artifactRefsJson: true,
+-        },
+-      })
+-      for (const candidate of candidates) {
+-        let input: Record<string, any> = {}
+-        try { input = JSON.parse(candidate.inputJson || '{}') } catch { input = {} }
+-        const storedStrategyIds = Array.from(new Set((Array.isArray(input.portfolioStrategyIds) ? input.portfolioStrategyIds : []).map(String))).sort()
+-        if (storedStrategyIds.length !== requestedStrategyIds.length || storedStrategyIds.some((id, index) => id !== requestedStrategyIds[index])) continue
+-        const operation = await prisma.operation.findUnique({ where: { id: candidate.id }, select: { resultJson: true } })
+-        let stored: Record<string, any> = {}
+-        try { stored = JSON.parse(operation?.resultJson || '{}') } catch { stored = {} }
+-        const result = extractPortfolioBacktestResult(stored)
+-        if (!result) continue
+-        return {
+-          schemaVersion: 'portfolio.strategy_backtest.latest_compatible.v1',
+-          generatedAt: new Date().toISOString(),
+-          cacheTtlMs: READ_CACHE_TTL_MS,
+-          found: true,
+-          operationId: candidate.id,
+-          status: candidate.status,
+-          requestedAt: candidate.requestedAt,
+-          completedAt: candidate.completedAt,
+-          strategyIds: storedStrategyIds,
+-          result,
+-          artifactRefs: JSON.parse(candidate.artifactRefsJson || '[]'),
+-          allowedActions: ['RESEARCH', 'OBSERVE', 'COMPARE', 'PLAN_DRAFT'],
+-          prohibitedActions: ['ADD', 'REDUCE', 'ORDER_CREATE', 'AUTO_TRADE'],
+-          notTradingAdvice: true,
+-        }
+-      }
+-      return {
+-        schemaVersion: 'portfolio.strategy_backtest.latest_compatible.v1',
+-        generatedAt: new Date().toISOString(),
+-        cacheTtlMs: READ_CACHE_TTL_MS,
+-        found: false,
+-        reason: 'no_compatible_saved_run',
+-        requestedStrategyIds,
+-        notTradingAdvice: true,
+-      }
+-    })
+-  })
+-
+-  app.get('/runs/:operationId', async (request, reply) => {
+-    const { operationId } = request.params as { operationId: string }
+-    const query = request.query as { userId?: string }
+-    const operation = await prisma.operation.findFirst({
+-      where: {
+-        id: operationId,
+-        type: 'portfolio_backtest_run',
+-        ...(query.userId ? { userId: String(query.userId) } : {}),
+-      },
+-    })
+-    if (!operation) return reply.status(404).send({ error: 'portfolio_backtest_run_not_found' })
+-    let parsed: Record<string, any> = {}
+-    try { parsed = JSON.parse(operation.resultJson) } catch { parsed = {} }
+-    const result = extractPortfolioBacktestResult(parsed)
+-    return {
+-      schemaVersion: 'portfolio.strategy_backtest.saved_run.v1',
+-      operationId: operation.id,
+-      status: operation.status,
+-      requestedAt: operation.requestedAt,
+-      completedAt: operation.completedAt,
+-      result,
+-      resultAvailable: Boolean(result),
+-      artifactRefs: JSON.parse(operation.artifactRefsJson || '[]'),
+-      notTradingAdvice: true,
+-    }
+-  })
+-
+   app.get('/reviews/:runId', async (request) => {
+     const { runId } = request.params as { runId: string }
+     return portfolioBacktestReviewService.getReview(runId)
+diff --git a/R4/backend/src/routes/relativeRotation.ts b/C/backend/src/routes/relativeRotation.ts
+index 4ad4004..a5220e5 100755
+--- a/R4/backend/src/routes/relativeRotation.ts
++++ b/C/backend/src/routes/relativeRotation.ts
+@@ -1,4 +1,5 @@
+ import { FastifyInstance } from 'fastify'
++import { explainModel, notParticipating, type ExplanationInput } from '../services/analysis/modelConsumer.js'
+ import { prisma } from '../db/prisma.js'
+ import { operationService } from '../services/operation/operationService.js'
+ import { volatilitySleeveService } from '../services/volatility-sleeve/volatilitySleeveService.js'
+@@ -12,7 +13,20 @@ import {
+   type ResearchTimelineRequest,
+ } from '../services/relative-rotation/relativeRotationResearchStudyService.js'
+ 
+-export async function relativeRotationRoutes(app: FastifyInstance) {
++export function explainRotation(timeline:{market:string;benchmark:{symbol:string;status:string};items:{symbol:string}[]},
++  context?:ExplanationInput) {
++  if (!context) return notParticipating('rrg')
++  const { subject,benchmarkSymbol } = context.input.request
++  if (timeline.market !== subject.market || !timeline.items.some(row => row.symbol === subject.symbol))
++    return notParticipating('rrg','SUBJECT_MISMATCH')
++  if (timeline.benchmark.status === 'unavailable' || timeline.benchmark.symbol !== benchmarkSymbol)
++    return notParticipating('rrg','BENCHMARK_MISSING')
++  return explainModel('rrg',context)
++}
++
++export async function relativeRotationRoutes(app: FastifyInstance, options:{
++  rotationEvidence?:(userId:string,market:string)=>ExplanationInput|undefined
++} = {}) {
+   app.get('/industry-crowding', async (request) => {
+     const query = request.query as Record<string, string | undefined>
+     const boardCodes = query.boardCodes
+@@ -155,11 +169,13 @@ export async function relativeRotationRoutes(app: FastifyInstance) {
+ 
+   app.get('/universe/timeline', async (request) => {
+     const query = request.query as Record<string, string | undefined>
+-    return relativeRotationUniverseService.getUniverseTimeline(query.userId || 'default', {
++    const userId = query.userId || 'default'
++    const timeline = await relativeRotationUniverseService.getUniverseTimeline(userId, {
+       market: query.market,
+       frequency: query.frequency,
+       years: Number(query.years || 8),
+     })
++    return { ...timeline, modelParticipation: explainRotation(timeline,options.rotationEvidence?.(userId,timeline.market)) }
+   })
+ 
+   app.post('/universe/refresh', async (request) => {
+diff --git a/R4/backend/src/services/allocation/fundExposureSnapshotService.ts b/C/backend/src/services/allocation/fundExposureSnapshotService.ts
+index acc3298..3c0aa67 100755
+--- a/R4/backend/src/services/allocation/fundExposureSnapshotService.ts
++++ b/C/backend/src/services/allocation/fundExposureSnapshotService.ts
+@@ -1,4 +1,5 @@
+ import { execFile } from 'node:child_process'
++import { explainModel, type ExplanationInput } from '../analysis/modelConsumer.js'
+ import { createHash } from 'node:crypto'
+ import { promisify } from 'node:util'
+ import { prisma } from '../../db/prisma.js'
+@@ -119,6 +120,10 @@ function toSnapshotInput(row: any): ExposureSnapshotInput {
+ }
+ 
+ class FundExposureSnapshotService {
++  explainPointInTime(context?: ExplanationInput) {
++    return explainModel('exposure',context)
++  }
++
+   async preparePositionInputs(positions: PositionRow[], asOf: Date, purpose: 'read' | 'materialize' = 'read'): Promise<ExposurePositionInput[]> {
+     return Promise.all(positions.filter(isAlipayPosition).map(async (position) => {
+       const bucket = classifyAlipayBucket(position)
+diff --git a/R4/backend/src/services/analysis/analysisService.ts b/C/backend/src/services/analysis/analysisService.ts
+index eddceee..501e14e 100755
+--- a/R4/backend/src/services/analysis/analysisService.ts
++++ b/C/backend/src/services/analysis/analysisService.ts
+@@ -245,7 +245,13 @@ type AdviceExecutionDiagnostic = {
+   reasonCodes: string[]
+ }
+ 
++import { explainModel, type ExplanationInput } from './modelConsumer.js'
++
+ class AnalysisService {
++  // Never run a provider, tournament or trading workflow while explaining frozen evidence.
++  explainPointInTime(kind:'market'|'index'|'fivd'|'spread', context?:ExplanationInput) {
++    return explainModel(kind,context)
++  }
+   private readonly adviceDisclaimer = 'AI 建议仅用于辅助决策，不自动交易，不构成投资建议。'
+   private fivdRPortfolioCache: {
+     userId: string
+@@ -2723,7 +2729,7 @@ class AnalysisService {
+ 
+     const generatedAt = new Date().toISOString()
+     const runId = `fivd-r:summary:${normalizedUserId}:${now}`
+-    const latestValidation = await this.getLatestFivdRValidationSummaryEvidence()
++    const latestValidation = await this.getLatestFivdRValidationSummaryEvidence(normalizedUserId)
+     const [holdingsCount, nonCashHoldingsCount] = await Promise.all([
+       prisma.position.count({ where: { userId: normalizedUserId, status: 'open' } }),
+       prisma.position.count({
+@@ -2894,7 +2900,7 @@ class AnalysisService {
+       const generatedAt = new Date().toISOString()
+       const runId = `fivd-r:${userId}:${Date.now()}`
+       const latestValidation = await this.withTimeout(
+-        this.getLatestFivdRValidationSummaryEvidence(),
++        this.getLatestFivdRValidationSummaryEvidence(userId),
+         this.getConfiguredTimeoutMs('FAMS_FIVDR_REFRESH_VALIDATION_TIMEOUT_MS', 15_000),
+         'validation_evidence_timeout',
+       )
+@@ -3146,7 +3152,7 @@ class AnalysisService {
+     await this.ensureUser(normalizedUserId)
+     const generatedAt = new Date().toISOString()
+     const runId = `fivd-r:${normalizedUserId}:${Date.now()}`
+-    const latestValidation = await this.getLatestFivdRValidationEvidence()
++    const latestValidation = await this.getLatestFivdRValidationEvidence(normalizedUserId)
+ 
+     if (options.scope === 'portfolio' || (!options.positionId && !options.symbol)) {
+       const holdings = await this.getHoldingsResearch(normalizedUserId)
+@@ -3368,7 +3374,7 @@ class AnalysisService {
+     await this.ensureUser(normalizedUserId)
+     const generatedAt = new Date().toISOString()
+     const runId = `fivd-r:candidates:${normalizedUserId}:${Date.now()}`
+-    const latestValidation = await this.getLatestFivdRValidationEvidence()
++    const latestValidation = await this.getLatestFivdRValidationEvidence(normalizedUserId)
+     const normalizedCandidates = options.candidates
+       .map((candidate) => ({
+         ...candidate,
+@@ -3387,7 +3393,7 @@ class AnalysisService {
+     const assetBySymbol = new Map(assets.map((asset) => [this.normalizeCandidateSymbol(asset.symbol), asset]))
+     const identityBySymbol = new Map(identities.filter(Boolean).map((identity) => [identity!.symbol, identity!]))
+     const validationUsable = latestValidation?.validationDecision?.usableForTradingAdvice === true
+-    const candidateDisposition = latestValidation?.candidateDisposition as any
++    const candidateDisposition = validationUsable ? latestValidation?.candidateDisposition as any : null
+     const dispositionByName = new Map<string, any>(
+       Array.isArray(candidateDisposition?.candidates)
+         ? candidateDisposition.candidates.map((candidate: any) => [String(candidate.name || '').trim(), candidate])
+@@ -3413,7 +3419,7 @@ class AnalysisService {
+         + (feature ? 30 : 0)
+         + (asset ? 15 : identityResolved ? 8 : 0)
+         + (Array.isArray(candidate.evidenceRefs) && candidate.evidenceRefs.length > 0 ? 10 : 0)
+-        + (latestValidation ? 10 : 0)
++        + (validationUsable ? 10 : 0)
+       )
+       const marketState = this.clampScore((trend + momentum + liquidity) / 3)
+       const blockers = [
+@@ -3861,7 +3867,7 @@ class AnalysisService {
+   } = {}) {
+     const normalizedUserId = userId || 'default'
+     await this.ensureUser(normalizedUserId)
+-    const source = await this.getFivdRValidationSourceOperation(input.operationId)
++    const source = await this.getFivdRValidationSourceOperation(normalizedUserId,input.operationId)
+     const generatedAt = new Date()
+     if (!source) {
+       const dataGapSummary = dataGapSummaryService.build({
+@@ -4132,7 +4138,7 @@ class AnalysisService {
+       }
+     }
+ 
+-    const source = await this.getFivdRValidationSourceOperation()
++    const source = await this.getFivdRValidationSourceOperation(normalizedUserId)
+     if (!source) {
+       return this.buildFivdRValidationFailureTaxonomy({
+         generatedAt: new Date(),
+@@ -4474,7 +4480,7 @@ class AnalysisService {
+     const normalizedUserId = userId || 'default'
+     await this.ensureUser(normalizedUserId)
+     const generatedAt = new Date()
+-    const latestValidation = await this.getLatestFivdRValidationEvidence()
++    const latestValidation = await this.getLatestFivdRValidationEvidence(normalizedUserId)
+     const allowed = latestValidation?.validationDecision?.usableForTradingAdvice === true
+       && latestValidation?.candidateDisposition?.status === 'ready_for_manual_review'
+     const blockedReasons = allowed ? [] : ['validation_evidence']
+@@ -4911,11 +4917,11 @@ class AnalysisService {
+     }
+   }
+ 
+-  private async getFivdRValidationSourceOperation(operationId?: string) {
++  private async getFivdRValidationSourceOperation(userId:string, operationId?: string) {
+     if (operationId) {
+       return prisma.operation.findFirst({
+         where: {
+-          id: operationId,
++          id: operationId, userId,
+           type: { in: ['stock_screener_full_scan', 'strategy_tournament_run'] },
+           status: { in: ['completed', 'succeeded', 'partial'] },
+         },
+@@ -4923,7 +4929,7 @@ class AnalysisService {
+     }
+     return prisma.operation.findFirst({
+       where: {
+-        type: { in: ['stock_screener_full_scan', 'strategy_tournament_run'] },
++        userId, type: { in: ['stock_screener_full_scan', 'strategy_tournament_run'] },
+         status: { in: ['completed', 'succeeded', 'partial'] },
+       },
+       orderBy: [
+@@ -4933,9 +4939,10 @@ class AnalysisService {
+     })
+   }
+ 
+-  private async getLatestFivdRValidationSummaryEvidence() {
++  private async getLatestFivdRValidationSummaryEvidence(userId:string) {
+     const auditOperation = await prisma.operation.findFirst({
+       where: {
++        userId,
+         type: 'fivd_r_validation_retest_audit',
+         status: { in: ['completed', 'succeeded'] },
+       },
+@@ -4953,13 +4960,14 @@ class AnalysisService {
+     if (auditOperation) {
+       const result = this.parseJson<Record<string, any>>(auditOperation.resultJson, {})
+       const summary = result.summary || {}
+-      const usableForTradingAdvice = result.status === 'passed' || result.decision === 'READY_FOR_MANUAL_TRADE_DRAFT'
++      // A latest-by-time audit has no exact strategy, symbol and purpose binding.
+       return {
+         operationId: result.sourceOperationId || auditOperation.id,
+         generatedAt: auditOperation.completedAt?.toISOString() || auditOperation.requestedAt.toISOString(),
+         validationDecision: {
+-          decision: usableForTradingAdvice ? 'READY_FOR_MANUAL_TRADE_DRAFT' : 'OBSERVE_ONLY',
+-          usableForTradingAdvice,
++          decision: 'OBSERVE_ONLY',
++          usableForTradingAdvice: false as boolean,
++          participation: 'unbound_history', primaryBlocker: 'MODEL_BINDING_REQUIRED',
+           confidence: summary.passedCandidates > 0 ? 'high' : 'medium',
+         },
+         strategyValidation: {
+@@ -4991,14 +4999,16 @@ class AnalysisService {
+         ],
+       }
+     }
+-    return this.getLatestFivdRValidationEvidence()
++    return this.getLatestFivdRValidationEvidence(userId)
+   }
+ 
+-  private async getLatestFivdRValidationEvidence() {
+-    const operation = await this.getFivdRValidationSourceOperation()
++  private async getLatestFivdRValidationEvidence(userId:string) {
++    const operation = await this.getFivdRValidationSourceOperation(userId)
+     if (!operation) return null
+     const result = this.parseJson<Record<string, any>>(operation.resultJson, {})
+-    const validationDecision = result.validationDecision || result.dataQuality?.validationDecision || null
++    const historical = result.validationDecision || result.dataQuality?.validationDecision
++    const validationDecision = { confidence: historical?.confidence, decision: 'OBSERVE_ONLY',
++      usableForTradingAdvice: false as boolean, participation: 'unbound_history', primaryBlocker: 'MODEL_BINDING_REQUIRED' }
+     const validationEvidenceMatrix = result.validationEvidenceMatrix || result.dataQuality?.validationEvidenceMatrix || null
+     const oosMultiWindowRegimeRetest = result.oosMultiWindowRegimeRetest || result.dataQuality?.oosMultiWindowRegimeRetest || null
+     const candidateDisposition = result.validationCandidateDisposition || result.dataQuality?.validationCandidateDisposition || null
+diff --git a/C/backend/src/services/analysis/modelConsumer.ts b/C/backend/src/services/analysis/modelConsumer.ts
+new file mode 100644
+index 0000000..4f91b61
+--- /dev/null
++++ b/C/backend/src/services/analysis/modelConsumer.ts
+@@ -0,0 +1,218 @@
++import { hash } from '../../platform/account-context/contracts.js'
++import { strategySpecDigest } from '../../platform/strategy-spec/index.js'
++import type { PromotionAnchor } from '../../platform/strategy-release/promotion.js'
++import { readPromotion } from '../../platform/strategy-release/reader.js'
++import { experimentSchema, type ExperimentSpec } from '../portfolio-backtest/portfolioExperiment.js'
++import { isFormalTradeabilityFact } from '../investment-workflow/forwardShadowVirtualEngine.js'
++import {
++  algorithmDigest, dataSourceSpecSchema, features, grantSchema, modelSpecSchema, reference,
++  requestSchema, snapshotSchema, type ModelAccess, type ModelInput, type ModelKind, type ModelRow,
++  type ModelSpec, type ModelUse, type DataSourceSpec, type ModelRequest,
++} from './modelSpec.js'
++
++const reject = (code:string):never => { throw Error(code) }
++const field = (row:ModelRow, key:string) => row.fields[key] ?? reject('INSUFFICIENT')
++const positive = (row:ModelRow, key:string) => {
++  const n = field(row,key)
++  return n > 0 ? n : reject('INSUFFICIENT')
++}
++function evaluate(model:ModelSpec, source:DataSourceSpec, request:ModelRequest, row:ModelRow, peers:ModelRow[]) {
++  switch (model.kind) {
++    case 'market': {
++      const fact = row.tradeability
++      if (!fact || fact.provider !== source.provider || !fact.listed || !isFormalTradeabilityFact(fact))
++        return reject('TRADEABILITY_UNPROVEN')
++      if (fact.suspended) return reject('SUSPENDED')
++      const close = positive(row,'close')
++      if (close < fact.limitDown || close > fact.limitUp) return reject('CONFLICT')
++      return close
++    }
++    case 'exposure': {
++      const buckets = ['cash','gold','bond','equity'].map(k => field(row,k))
++      const total = buckets.reduce((a,b) => a+b,0)
++      if (total < 80 || total > 130 || buckets.some(n => n < 0)) return reject('INSUFFICIENT')
++      return buckets[3] * 100 / total
++    }
++    case 'valuation':
++      positive(row,'pb')
++      positive(row,'industryPe')
++      field(row,'quality')
++      field(row,'risk')
++      return positive(row,'pe')
++    case 'index':
++      if ((row.symbol === 'NDX' && source.adjustment !== 'price')
++        || (row.symbol === 'XNDX' && source.adjustment !== 'totalReturn')
++        || !['price','totalReturn'].includes(source.adjustment)) return reject('MODEL_MISMATCH')
++      return positive(row,'level')
++    case 'fivd': {
++      const score = field(row,'score')
++      if (score < 0 || score > 100 || field(row,'valuationLower') > field(row,'valuationUpper')) return reject('CONFLICT')
++      return score
++    }
++    case 'rrg': {
++      if (peers.length !== 1 || peers[0].symbol !== request.benchmarkSymbol) return reject('BENCHMARK_MISSING')
++      positive(peers[0],'benchmarkLevel')
++      const trend = positive(row,'relativeTrend'), momentum = positive(row,'relativeMomentum')
++      return trend >= 100 ? (momentum >= 100 ? 'leading' : 'weakening') : (momentum >= 100 ? 'improving' : 'lagging')
++    }
++    case 'spread': {
++      if (!peers.length) return reject('INSUFFICIENT')
++      const returns = peers.map(p => field(p,'return')).sort((a,b) => a-b)
++      const mid = Math.floor(returns.length/2)
++      const median = returns.length%2 ? returns[mid] : (returns[mid-1]+returns[mid])/2
++      return (field(row,'return')-median)*10000
++    }
++  }
++}
++
++export const notParticipating = (kind:ModelKind, reason='NOT_REGISTERED') => ({
++  kind, reason, value:null, participated:false, decisionUsed:false, executionAllowed:false,
++} as const)
++
++function consume(model:ModelSpec, source:DataSourceSpec, request:ModelRequest, input:ModelInput,
++  use:ModelUse, access:ModelAccess, scope?:ExplanationScope) {
++  const {strategy,subject,decisionAt} = request
++  const at = Date.parse(decisionAt)
++  if (strategy.model !== reference(model) || strategy.market !== source.market || subject.market !== source.market)
++    return reject('MODEL_MISMATCH')
++  if (!model.uses.includes(use) || !source.uses.includes(use)
++    || (use === 'backtest' ? strategy.purpose !== 'researchOnly' : strategy.purpose !== 'assessmentOnly'))
++    return reject('PURPOSE_DENIED')
++  if (at < Date.parse(model.validFrom) || at >= Date.parse(model.validUntil)) return reject('STALE')
++  // Frozen facts may be reused, permission may not. A live explanation must
++  // still be valid at consumption as well as at the original decision.
++  const now = use === 'backtest' ? at : scope?.shadow && scope.shadowClock ? scope.shadowClock().getTime() : Date.now()
++  if (!Number.isFinite(now) || now < at) return reject('FUTURE_DATA')
++  if (now >= Date.parse(model.validUntil)) return reject('STALE')
++  const auth = access(use,structuredClone(request),new Date(now))
++  const grant = grantSchema.safeParse(auth?.grant)
++  if (!grant.success || grant.data.revoked || grant.data.use !== use || grant.data.license !== source.license
++    || grant.data.requestSha256 !== hash(request) || grant.data.strategySha256 !== strategySpecDigest(strategy)
++    || grant.data.modelSha256 !== hash(model) || Date.parse(grant.data.validFrom) > at || Date.parse(grant.data.validUntil) <= now)
++    return reject('PERMISSION_DENIED')
++  const parsed = snapshotSchema.safeParse(input.snapshot)
++  if (!parsed.success || !parsed.data.rows.length || parsed.data.coverage !== 'complete') return reject('INSUFFICIENT')
++  const snapshot = parsed.data
++  if (snapshot.source !== reference(source) || snapshot.sourceSha256 !== hash(source)
++    || snapshot.revision !== source.revision) return reject('SOURCE_MISMATCH')
++  if (hash(snapshot.subject) !== hash(subject)) return reject('SUBJECT_MISMATCH')
++  const keys = new Set<string>(), symbols = new Set<string>()
++  for (const row of snapshot.rows) {
++    if (keys.has(row.key) || symbols.has(row.symbol)) return reject('CONFLICT')
++    keys.add(row.key)
++    symbols.add(row.symbol)
++    if (row.market !== subject.market || row.currency !== source.currency || row.unit !== source.unit)
++      return reject('SOURCE_MISMATCH')
++    if (row.status !== 'ready') return reject(row.status === 'missing' ? 'INSUFFICIENT' : row.status.toUpperCase())
++    const observed = Date.parse(row.observedAt), published = Date.parse(row.publishedAt), available = Date.parse(row.availableAt)
++    if (Math.max(observed,published,available) > at) return reject('FUTURE_DATA')
++    if (observed > published || published > available) return reject('CONFLICT')
++    if (now-observed > model.parameters.maxAgeMs) return reject('STALE')
++    const {rawSha256,...raw} = row
++    if (hash(raw) !== rawSha256) return reject('DIGEST_MISMATCH')
++  }
++  const row = snapshot.rows.find(r => r.symbol === subject.symbol)
++  if (!row) return reject('SUBJECT_MISMATCH')
++  if (hash([...symbols].sort()) !== subject.poolSha256 || snapshot.rows.some(r => r.observedAt !== row.observedAt))
++    return reject('COVERAGE_MISMATCH')
++  if (hash(snapshot) !== request.inputSha256) return reject('DIGEST_MISMATCH')
++  if (use === 'explain') {
++    const packet = auth?.promotion
++    if (!packet || !scope || !auth.current) return reject('NOT_QUALIFIED')
++    const check = readPromotion(packet,'position_advice',auth.current,new Date(now))
++    // For an older decision verify issuance chronology only; its old head
++    // can never substitute for the live head used by check.reason below.
++    if (now !== at && !readPromotion(packet,'position_advice',undefined,new Date(at)).layers.activation)
++      return reject('NOT_QUALIFIED')
++    const {anchor} = packet
++    if (!check.layers.activation || check.limitations.length || check.purpose !== 'assessmentOnly'
++      || check.reason !== (scope.shadow ? 'SYNTHETIC_ONLY' : 'ASSESSMENT_ONLY')
++      || anchor.origin !== (scope.shadow ? 'synthetic' : 'sealed')
++      || hash(anchor.account) !== hash(scope.account) || check.inputSha256 !== request.inputSha256
++      || anchor.subject.strategySha256 !== grant.data.strategySha256 || anchor.subject.data !== source.dataset
++      || anchor.subject.symbol !== subject.symbol || anchor.subject.instrumentId !== subject.instrumentId
++      || anchor.subject.universe !== subject.universe || reference(anchor.publication) !== grant.data.releaseRef
++      || reference(anchor.research) !== grant.data.qualificationRef
++      || !check.availableAt || snapshot.rows.some(r => Date.parse(r.availableAt) > Date.parse(check.availableAt!)))
++      return reject('NOT_QUALIFIED')
++  }
++  const value = evaluate(model,source,request,row,snapshot.rows.filter(r=>r !== row))
++  if (typeof value === 'number' && !Number.isFinite(value)) return reject('INSUFFICIENT')
++  return {
++    kind:model.kind, use, value, unit:model.unit, participated:true, decisionUsed:false, executionAllowed:false,
++    role:use === 'backtest' ? 'isolated_feature' : scope?.shadow ? 'shadow_explanation' : 'explanation_only',
++    model:reference(model), modelSha256:hash(model), algorithmSha256:model.algorithmSha256,
++    source:reference(source), provider:source.provider, dataset:source.dataset, revision:source.revision,
++    adjustment:source.adjustment, currency:source.currency, inputSha256:request.inputSha256,
++    strategy:reference(strategy), ruleVersion:strategy.ruleVersion, strategySha256:grant.data.strategySha256,
++    subject, benchmark:strategy.benchmark, cost:strategy.cost, sampleRef:request.sampleRef,
++    releaseRef:grant.data.releaseRef, qualificationRef:grant.data.qualificationRef, permissionRef:grant.data.permissionRef,
++    decisionAt, consumedAt:new Date(now).toISOString(), sourceSha256:snapshot.sourceSha256,
++    evidence:snapshot.rows.map(({key,symbol,observedAt,publishedAt,availableAt,rawSha256}) =>
++      ({key,symbol,observedAt,publishedAt,availableAt,rawSha256})),
++  } as const
++}
++
++// Registry is local to a composition root. Registration grants no data permission.
++type ExplanationScope = {account:PromotionAnchor['account']; shadow:boolean; shadowClock?:()=>Date}
++export function createModelRegistry(access:ModelAccess = () => null, scope?:ExplanationScope) {
++  const sources = new Map<string,DataSourceSpec>(), models = new Map<string,ModelSpec>()
++  const revoked = new Set<string>()
++  function read(kind:ModelKind, use:ModelUse, input:ModelInput) {
++    const result = requestSchema.safeParse(input?.request)
++    if (!result.success) return notParticipating(kind,'MODEL_MISMATCH')
++    const model = models.get(result.data.strategy.model)
++    if (!model || model.kind !== kind || revoked.has('model:'+reference(model))) return notParticipating(kind,'MODEL_MISMATCH')
++    const source = sources.get(model.source)
++    if (!source || revoked.has('source:'+model.source)) return notParticipating(kind,'SOURCE_MISSING')
++    try { return consume(model,source,result.data,input,use,access,scope) }
++    catch (error) { return notParticipating(kind,error instanceof Error && /^[A-Z_]+$/.test(error.message) ? error.message : 'INSUFFICIENT') }
++  }
++  return {
++    registerSource(spec:DataSourceSpec) {
++      const source = dataSourceSpecSchema.parse(spec)
++      const key = reference(source)
++      if (sources.has(key)) return reject('CONFLICT')
++      new Intl.DateTimeFormat('en',{timeZone:source.timezone})
++      if (source.version > 1) {
++        const previous = sources.get(source.id+'@'+(source.version-1))
++        if (!previous || hash(previous) !== source.previous || previous.revision === source.revision) return reject('SOURCE_MISMATCH')
++      } else if (source.previous !== null) return reject('SOURCE_MISMATCH')
++      sources.set(key,source)
++      return () => { revoked.add('source:'+key) }
++    },
++    registerModel(spec:ModelSpec) {
++      const model = modelSpecSchema.parse(spec)
++      const key = reference(model), source = sources.get(model.source)
++      const [feature,input,unit] = features[model.kind]
++      if (models.has(key)) return reject('CONFLICT')
++      if (!source || hash(source) !== model.sourceSha256 || source.unit !== input) return reject('SOURCE_MISMATCH')
++      if (model.algorithmSha256 !== algorithmDigest(model.kind) || model.feature !== feature || model.unit !== unit
++        || Date.parse(model.validUntil) <= Date.parse(model.validFrom)) return reject('MODEL_MISMATCH')
++      models.set(key,model)
++      return () => { revoked.add('model:'+key) }
++    },
++    backtestFeature:(kind:ModelKind,input:ModelInput) => read(kind,'backtest',input),
++    experimentFeature(kind:ModelKind, input:ModelInput, experiment:ExperimentSpec, arm:'off'|'on') {
++      if (arm === 'off') return notParticipating(kind,'DISABLED')
++      const e = experimentSchema.safeParse(experiment)
++      const request = requestSchema.safeParse(input.request)
++      if (arm !== 'on' || !e.success || !request.success) return notParticipating(kind,'EXPERIMENT_MISMATCH')
++      const model = models.get(e.data.strategy.model)
++      const source = model && sources.get(model.source)
++      if (!model || !source || e.data.adjustment !== source.adjustment || e.data.currency !== source.currency
++        || e.data.strategyDigest !== strategySpecDigest(request.data.strategy)
++        || e.data.modelDigest !== hash(model) || e.data.poolDigest !== request.data.subject.poolSha256
++        || e.data.inputDigest !== request.data.inputSha256 || e.data.asOf !== request.data.decisionAt
++        || !input.snapshot?.rows?.length || input.snapshot.rows.some(row => Date.parse(row.availableAt) > Date.parse(e.data.availableAt)))
++        return notParticipating(kind,'EXPERIMENT_MISMATCH')
++      return read(kind,'backtest',input)
++    },
++    explain:(kind:ModelKind,input:ModelInput) => read(kind,'explain',input),
++  }
++}
++export type ModelRegistry = ReturnType<typeof createModelRegistry>
++export type ExplanationInput = {registry:ModelRegistry;input:ModelInput}
++export function explainModel(kind:ModelKind, context?:ExplanationInput) {
++  return context ? context.registry.explain(kind,context.input) : notParticipating(kind)
++}
+diff --git a/C/backend/src/services/analysis/modelSpec.ts b/C/backend/src/services/analysis/modelSpec.ts
+new file mode 100644
+index 0000000..5741d91
+--- /dev/null
++++ b/C/backend/src/services/analysis/modelSpec.ts
+@@ -0,0 +1,77 @@
++import { z } from 'zod'
++import { dateTimeSchema, hash, hashSchema, idSchema } from '../../platform/account-context/contracts.js'
++import { strategySpecSchema } from '../../platform/strategy-spec/index.js'
++import type { PromotionPacket } from '../../platform/strategy-release/promotion.js'
++import type { PromotionUse } from '../../platform/strategy-release/reader.js'
++
++const version = z.number().int().positive().safe()
++const name = z.string().regex(/^[a-zA-Z0-9_.-]+$/)
++const unit = z.string().max(48).regex(/^[A-Za-z]+(?:\/[A-Za-z]+)?$/)
++const ref = z.string().regex(/^[a-zA-Z0-9_.-]+@[1-9][0-9]*$/)
++const use = z.enum(['backtest','explain'])
++const uses = z.array(use).nonempty().refine(list => new Set(list).size === list.length)
++export const modelKinds = ['market','exposure','valuation','index','fivd','rrg','spread'] as const
++export type ModelKind = typeof modelKinds[number]
++export type ModelUse = z.infer<typeof use>
++
++// Closed implementation set. A source label or release title is not an algorithm.
++export const features = {
++  market: ['close','currency/share','currency/share'],
++  exposure: ['equityWeight','percent','percent'],
++  valuation: ['pe','multiple','multiple'],
++  index: ['level','points','points'],
++  fivd: ['sealedScore','score','score'],
++  rrg: ['quadrant','relativeIndex','quadrant'],
++  spread: ['peerMedianSpread','fraction','bp'],
++} as const
++export const dataSourceSpecSchema = z.object({
++  spec:z.literal('DataSourceSpec'), id:name, version, provider:idSchema, dataset:ref,
++  market:idSchema, currency:idSchema, calendar:ref, timezone:z.string().min(1).max(64), unit,
++  adjustment:z.enum(['raw','adjusted','price','totalReturn','none']),
++  revision:idSchema, previous:hashSchema.nullable(), license:ref, uses,
++}).strict()
++export const modelSpecSchema = z.object({
++  spec:z.literal('ModelSpec'), id:name, version, kind:z.enum(modelKinds), feature:idSchema,
++  algorithmSha256:hashSchema, parameters:z.object({maxAgeMs:version}).strict(),
++  source:ref, sourceSha256:hashSchema, unit, uses, missing:z.literal('unknown'),
++  validFrom:dateTimeSchema, validUntil:dateTimeSchema,
++}).strict()
++export type ModelSpec = z.infer<typeof modelSpecSchema>
++export type DataSourceSpec = z.infer<typeof dataSourceSpecSchema>
++export const reference = (spec:{id:string;version:number}) => spec.id+'@'+spec.version
++export const algorithmDigest = (kind:ModelKind) => hash(['fams.point-in-time.v1',kind,features[kind]])
++
++const subject = z.object({symbol:idSchema, instrumentId:idSchema, market:idSchema, universe:ref, poolSha256:hashSchema}).strict()
++export const requestSchema = z.object({
++  subject, strategy:strategySpecSchema, decisionAt:dateTimeSchema, inputSha256:hashSchema,
++  sampleRef:idSchema, benchmarkSymbol:idSchema,
++}).strict()
++export const rowSchema = z.object({
++  key:idSchema, symbol:idSchema, market:idSchema, currency:idSchema, unit,
++  observedAt:dateTimeSchema, publishedAt:dateTimeSchema, availableAt:dateTimeSchema,
++  status:z.enum(['ready','suspended','missing','not_applicable','conflict']),
++  fields:z.record(z.number().finite().nullable()), rawSha256:hashSchema,
++  tradeability:z.object({provider:idSchema,validationStatus:idSchema,limitUp:z.number(),limitDown:z.number(),
++    sourceRefsJson:z.string(),listed:z.boolean(),suspended:z.boolean()}).strict().optional(),
++}).strict()
++export const snapshotSchema = z.object({
++  source:ref, sourceSha256:hashSchema, revision:idSchema, subject,
++  coverage:z.enum(['complete','truncated','missing']), rows:z.array(rowSchema),
++}).strict()
++export type ModelRow = z.infer<typeof rowSchema>
++export type ModelRequest = z.infer<typeof requestSchema>
++export type ModelSnapshot = z.infer<typeof snapshotSchema>
++
++// The owner supplies grants out-of-band, never from a report, URL or submitted dataset.
++export const grantSchema = z.object({
++  permissionRef:idSchema, use, strategySha256:hashSchema, modelSha256:hashSchema,
++  requestSha256:hashSchema, license:ref, validFrom:dateTimeSchema, validUntil:dateTimeSchema,
++  revoked:z.boolean(), releaseRef:ref, qualificationRef:ref,
++}).strict()
++export type ModelGrant = z.infer<typeof grantSchema>
++export type ModelInput = {request:ModelRequest; snapshot:ModelSnapshot|null}
++export type ModelAccess = (use:ModelUse, request:ModelRequest, consumedAt:Date) => {
++  grant:ModelGrant
++  promotion?:PromotionPacket
++  current?:PromotionUse
++} | null
+diff --git a/R4/backend/src/services/dividend-low-vol/dividendLowVolFivdRAdapter.ts b/C/backend/src/services/dividend-low-vol/dividendLowVolFivdRAdapter.ts
+index b255220..f0ec10a 100755
+--- a/R4/backend/src/services/dividend-low-vol/dividendLowVolFivdRAdapter.ts
++++ b/C/backend/src/services/dividend-low-vol/dividendLowVolFivdRAdapter.ts
+@@ -1,15 +1,26 @@
+ import { dividendLowVolStrategyService } from './dividendLowVolStrategyService.js'
++import { explainModel, notParticipating, type ExplanationInput } from '../analysis/modelConsumer.js'
+ import type { DividendLowVolFactSet, DividendLowVolInput } from './dividendLowVolTypes.js'
+ 
+ export class DividendLowVolFivdRAdapter {
+-  buildCandidates(inputs: DividendLowVolInput[]) {
++  explainPointInTime(symbol:string, context?:ExplanationInput) {
++    if (context && (context.input.request.subject.symbol !== symbol
++      || context.input.request.strategy.strategyKey !== 'dividend_low_vol_cn'))
++      return notParticipating('fivd','SUBJECT_MISMATCH')
++    return explainModel('fivd',context)
++  }
++
++  buildCandidates(inputs: DividendLowVolInput[], evidence?:ExplanationInput) {
+     const pool = dividendLowVolStrategyService.buildCandidatePool(inputs)
+     return {
+       schemaVersion: 'dividend.low_vol.fivd_r_adapter.v1',
+       generatedAt: new Date().toISOString(),
+       strategyFamily: dividendLowVolStrategyService.strategyFamily,
+       strategyId: dividendLowVolStrategyService.strategyId,
+-      candidates: pool.candidates.map((candidate) => this.mapCandidate(candidate)),
++      candidates: pool.candidates.map(candidate => ({
++        ...this.mapCandidate(candidate),
++        modelParticipation: this.explainPointInTime(candidate.identity.symbol,evidence),
++      })),
+       policy: pool.policy,
+     }
+   }
+diff --git a/R4/backend/src/services/investment-workflow/accountScopeResolver.ts b/C/backend/src/services/investment-workflow/accountScopeResolver.ts
+index c1c9d9b..2efa2d6 100755
+--- a/R4/backend/src/services/investment-workflow/accountScopeResolver.ts
++++ b/C/backend/src/services/investment-workflow/accountScopeResolver.ts
+@@ -12,6 +12,8 @@
+  * account: it is reported as `blocked_unknown_account_membership` and the caller decides
+  * what to do with it.
+  */
++import { normalizeSymbol } from '../../platform/strategy-spec/identity.js'
++export { normalizeSymbol }
+ import { prisma } from '../../db/prisma.js'
+ 
+ export type AccountSource = 'tonghuashun' | 'alipay'
+@@ -84,10 +86,6 @@ export function basketFromMarkers(markers: string[]): string | null {
+   return null
+ }
+ 
+-export function normalizeSymbol(symbol: string): string {
+-  return String(symbol || '').trim().toUpperCase().replace(/\.(SH|SZ|BJ|SS)$/i, '')
+-}
+-
+ export function isEquitySymbol(symbol: string): boolean {
+   return /^\d{6}$/.test(normalizeSymbol(symbol))
+ }
+diff --git a/R4/backend/src/services/investment-workflow/assetStrategyAssignmentService.ts b/C/backend/src/services/investment-workflow/assetStrategyAssignmentService.ts
+index ea853ab..a7ef054 100755
+--- a/R4/backend/src/services/investment-workflow/assetStrategyAssignmentService.ts
++++ b/C/backend/src/services/investment-workflow/assetStrategyAssignmentService.ts
+@@ -17,6 +17,8 @@
+  * a real position.
+  */
+ import { z } from 'zod'
++import { assertAssignmentPurpose, normalizeSymbol } from '../../platform/strategy-spec/identity.js'
++export { normalizeSymbol }
+ import { prisma } from '../../db/prisma.js'
+ import { assertSchemaReady } from './migrationReadiness.js'
+ import { resolveAccountScope } from './accountScopeResolver.js'
+@@ -52,10 +54,6 @@ export const upsertAssignmentSchema = assignmentKeySchema.extend({
+ })
+ export type UpsertAssignmentInput = z.infer<typeof upsertAssignmentSchema>
+ 
+-export function normalizeSymbol(symbol: string) {
+-  return String(symbol || '').trim().toUpperCase().replace(/\.(SH|SZ|BJ|SS)$/, '')
+-}
+-
+ type AssignmentRow = {
+   id: string
+   userId: string
+@@ -83,6 +81,7 @@ export class AssetStrategyAssignmentService {
+   async upsert(input: UpsertAssignmentInput) {
+     await assertSchemaReady()
+     const parsed = upsertAssignmentSchema.parse(input)
++    assertAssignmentPurpose(parsed.strategyId)
+     const scope = parsed.scope
+     const accountKey = scope === 'account' ? parsed.accountKey : (parsed.accountKey || '')
+     const basketId = scope === 'basket' ? parsed.basketId : (parsed.basketId || '')
+diff --git a/R4/backend/src/services/investment-workflow/investmentWorkflowService.ts b/C/backend/src/services/investment-workflow/investmentWorkflowService.ts
+index cc5f4e2..114fb62 100755
+--- a/R4/backend/src/services/investment-workflow/investmentWorkflowService.ts
++++ b/C/backend/src/services/investment-workflow/investmentWorkflowService.ts
+@@ -1,5 +1,6 @@
+ import { createHash } from 'node:crypto'
+ import { z } from 'zod'
++import { assertAssignmentPurpose, legacyWorkflowFamilies, normalizeSymbol } from '../../platform/strategy-spec/identity.js'
+ import { prisma } from '../../db/prisma.js'
+ import { ensureUser } from '../../utils/user.js'
+ import { marketDataFreshnessService } from '../market-data/marketDataFreshnessService.js'
+@@ -8,7 +9,7 @@ import { fundamentalDataProvider } from '../technical/fundamentalDataProvider.js
+ // The legacy family vocabulary is the one the result contract and the rotation strategy
+ // service speak. FSI-1 adds the C4 forward shadow family so this flow and the asset
+ // strategy catalog name the same strategy instead of drifting apart.
+-const strategyFamilySchema = z.enum(['rotation_volatility', 'industry_etf_rotation', 'a_share_industry_leader_c4_shadow', 'dividend_low_vol', 'portfolio', 'unclassified'])
++const strategyFamilySchema = z.enum([...legacyWorkflowFamilies, 'unclassified'] as const)
+ const accountSourceSchema = z.enum(['tonghuashun', 'alipay'])
+ 
+ export type InvestmentStrategyFamily = z.infer<typeof strategyFamilySchema>
+@@ -42,10 +43,6 @@ function stableStringify(value: unknown): string {
+   return JSON.stringify(value)
+ }
+ 
+-function normalizeSymbol(symbol: string) {
+-  return String(symbol || '').trim().toUpperCase().replace(/\.(SH|SZ|BJ|SS)$/, '')
+-}
+-
+ function accountSourceFromMarkers(markers: string[]) {
+   const text = markers.join(' ').toLowerCase()
+   if (text.includes('支付宝') || text.includes('alipay')) return 'alipay' as const
+@@ -106,9 +103,8 @@ export class InvestmentWorkflowService {
+       }))),
+     ])
+     const assignmentByPosition = new Map(assignments.map((item) => [item.positionId, item]))
+-    const strategyFamilies = ['rotation_volatility', 'industry_etf_rotation', 'dividend_low_vol', 'a_share_industry_leader_c4_shadow', 'portfolio'] as const
+     const strategies = []
+-    for (const strategyFamily of strategyFamilies) {
++    for (const strategyFamily of legacyWorkflowFamilies) {
+       const familyAssignments = assignments.filter((item) => item.strategyFamily === strategyFamily)
+       const confirmedAssignments = familyAssignments.filter((item) => item.status === 'confirmed')
+       const familyPositions = positions.filter((position) => confirmedAssignments.some((item) => item.positionId === position.id))
+@@ -249,6 +245,7 @@ export class InvestmentWorkflowService {
+     strategyFamily: InvestmentStrategyFamily
+     confirmedBy: string
+   }) {
++    assertAssignmentPurpose(input.strategyFamily)
+     const strategyFamily = strategyFamilySchema.parse(input.strategyFamily)
+     const confirmedBy = z.string().trim().min(1).parse(input.confirmedBy)
+     const position = await prisma.position.findFirst({ where: { id: input.positionId, userId: input.userId, status: 'open' } })
+@@ -285,6 +282,7 @@ export class InvestmentWorkflowService {
+     accountSource?: 'tonghuashun' | 'alipay'
+     positionIds?: string[]
+   }) {
++    assertAssignmentPurpose(input.strategyFamily)
+     await ensureUser(prisma, input.userId)
+     const strategyFamily = strategyFamilySchema.parse(input.strategyFamily)
+     const accountSource = input.accountSource ? accountSourceSchema.parse(input.accountSource) : undefined
+diff --git a/R4/backend/src/services/investment-workflow/rotationVolatilityStrategyService.ts b/C/backend/src/services/investment-workflow/rotationVolatilityStrategyService.ts
+index 6fd10ce..325c2b4 100755
+--- a/R4/backend/src/services/investment-workflow/rotationVolatilityStrategyService.ts
++++ b/C/backend/src/services/investment-workflow/rotationVolatilityStrategyService.ts
+@@ -1,3 +1,4 @@
++import { assertAssignmentPurpose, normalizeSymbol } from '../../platform/strategy-spec/identity.js'
+ import { prisma } from '../../db/prisma.js'
+ import { buildRelativeRotationSeries, type RotationInputPoint } from '../relative-rotation/relativeRotationService.js'
+ import { gridStrategyService } from '../strategy/gridStrategyService.js'
+@@ -66,10 +67,6 @@ function parseJson<T>(value: string, fallback: T): T {
+   try { return JSON.parse(value) as T } catch { return fallback }
+ }
+ 
+-function normalizeSymbol(value: string) {
+-  return String(value || '').trim().toUpperCase().replace(/\.(SH|SZ|BJ|SS)$/, '')
+-}
+-
+ function numberOrNull(value: unknown) {
+   const parsed = Number(value)
+   return Number.isFinite(parsed) && parsed > 0 ? parsed : null
+@@ -163,6 +160,7 @@ export class RotationVolatilityStrategyService {
+   }
+ 
+   async run(input: StrategyRunInput) {
++    assertAssignmentPurpose(input.snapshot.input.strategyFamily)
+     if (input.snapshot.input.strategyFamily !== 'rotation_volatility') {
+       throw new Error('Rotation strategy requires a rotation_volatility research snapshot')
+     }
+diff --git a/R4/backend/src/services/investment-workflow/strategyAssignmentResolver.ts b/C/backend/src/services/investment-workflow/strategyAssignmentResolver.ts
+index 8b3e885..9c5ae7e 100755
+--- a/R4/backend/src/services/investment-workflow/strategyAssignmentResolver.ts
++++ b/C/backend/src/services/investment-workflow/strategyAssignmentResolver.ts
+@@ -31,31 +31,18 @@
+  */
+ import { prisma } from '../../db/prisma.js'
+ import { findAssetStrategy, type AssetStrategyEntry } from '../strategy/assetStrategyCatalog.js'
+-import { accountSourceFromMarkers, basketFromMarkers, normalizeSymbol, parseMarkers } from './accountScopeResolver.js'
++import { accountSourceFromMarkers, basketFromMarkers, parseMarkers } from './accountScopeResolver.js'
++import { legacyAssignmentId, normalizeSymbol } from '../../platform/strategy-spec/identity.js'
+ import { assertSchemaReady } from './migrationReadiness.js'
+ 
+ export type AssignmentScope = 'account' | 'basket' | 'instrument'
+ export type ResolutionSource = 'asset_strategy_assignment' | 'position_strategy_assignment' | 'none'
+ 
+-export const C4_STRATEGY_ID = 'a_share_industry_leader_c4_shadow'
++export { C4_STRATEGY_ID, LEGACY_FAMILY_TO_STRATEGY } from '../../platform/strategy-spec/identity.js'
+ export const EXPLICIT_CONFLICT = 'explicit_conflict'
+ export const AMBIGUOUS_LEGACY = 'ambiguous_legacy_assignment'
+ export const BASKET_CONTEXT_REQUIRED = 'instrument_assignment_requires_basket_context'
+ 
+-/** The mapping from the legacy family vocabulary to the asset-strategy catalog. */
+-export const LEGACY_FAMILY_TO_STRATEGY: Record<string, string> = {
+-  rotation_volatility: 'industry_etf_rotation',
+-  industry_etf_rotation: 'industry_etf_rotation',
+-  high_volatility_grid: 'industry_etf_rotation',
+-  a_share_industry_leader_c4_shadow: C4_STRATEGY_ID,
+-  dividend_low_vol: 'dividend_low_vol',
+-  portfolio: 'defensive_permanent_portfolio',
+-  portfolio_policy: 'defensive_permanent_portfolio',
+-  permanent_portfolio_policy: 'defensive_permanent_portfolio',
+-  defensive_permanent_portfolio: 'defensive_permanent_portfolio',
+-  hk_us_portfolio: 'hk_us_portfolio',
+-}
+-
+ export interface EffectiveStrategyResolution {
+   symbol: string
+   accountKey: string
+@@ -355,15 +342,25 @@ async function collectLegacy(
+   ambiguity: { positionIds: string[]; legacyStrategyIds: string[] } | null
+ }> {
+   if (input.positionId) {
+-    // Exact holding: one position, one legacy row, no ambiguity is possible.
+-    const rows = await prisma.positionStrategyAssignment.findMany({
+-      where: { userId: input.userId, positionId: input.positionId },
+-      include: { position: true },
++    // Start from the holding: missing legacy data must not bypass scope checks.
++    const position = await prisma.position.findFirst({
++      where: { userId: input.userId, id: input.positionId },
++      select: {
++        tags: true, labels: true, asset: { select: { symbol: true } },
++        strategyAssignment: { select: { userId: true, strategyFamily: true, status: true } },
++      },
+     })
+-    const row = rows[0]
+-    if (!row) return { legacy: null, positionId: input.positionId, ambiguity: null }
++    const markers = [...parseMarkers(position?.tags), ...parseMarkers(position?.labels)]
++    const row = position?.strategyAssignment
++    // An account-wide preview may omit the basket. Keep the existing basket-context blocker.
++    if (!position || !accountKey || accountSourceFromMarkers(markers)?.accountKey !== accountKey
++      || (input.basketId && basketFromMarkers(markers) !== input.basketId)
++      || !symbol || normalizeSymbol(position.asset.symbol) !== symbol
++      || (row && row.userId !== input.userId)) {
++      throw Object.assign(new Error('POSITION_SCOPE_MISMATCH'), { statusCode: 403, code: 'POSITION_SCOPE_MISMATCH' })
++    }
+     return {
+-      legacy: { strategyId: LEGACY_FAMILY_TO_STRATEGY[row.strategyFamily] ?? row.strategyFamily, status: row.status },
++      legacy: row ? { strategyId: legacyAssignmentId(row.strategyFamily), status: row.status } : null,
+       positionId: input.positionId,
+       ambiguity: null,
+     }
+@@ -385,7 +382,7 @@ async function collectLegacy(
+ 
+   // Several holdings for one symbol, or several disagreeing legacy assignments, is
+   // ambiguous: guessing one of them would be exactly the silent override this stage bans.
+-  const strategyIds = [...new Set(rows.map((row) => LEGACY_FAMILY_TO_STRATEGY[row.strategyFamily] ?? row.strategyFamily))]
++  const strategyIds = [...new Set(rows.map((row) => legacyAssignmentId(row.strategyFamily)))]
+   if (positions.length > 1 || strategyIds.length > 1) {
+     return {
+       legacy: null,
+@@ -414,7 +411,7 @@ async function collectLegacy(
+   }
+ 
+   return {
+-    legacy: { strategyId: LEGACY_FAMILY_TO_STRATEGY[row.strategyFamily] ?? row.strategyFamily, status: row.status },
++    legacy: { strategyId: legacyAssignmentId(row.strategyFamily), status: row.status },
+     positionId: row.positionId,
+     ambiguity: null,
+   }
+@@ -483,10 +480,16 @@ export async function findDuplicateExposure(userId: string): Promise<DuplicateEx
+     const markers = [...parseMarkers(position.tags), ...parseMarkers(position.labels)]
+     const account = accountSourceFromMarkers(markers)
+     const basketId = basketFromMarkers(markers) ?? ''
++    if (!account) {
++      entry.locations.push({
++        scope: 'position', accountKey: '', basketId, strategyId: 'blocked_unknown_account_membership', source: 'none',
++      })
++      continue
++    }
+ 
+     const resolution = await resolveEffectiveStrategy({
+       userId,
+-      accountKey: account?.accountKey ?? '',
++      accountKey: account.accountKey,
+       basketId,
+       symbol,
+       positionId: position.id,
+@@ -515,11 +518,6 @@ export async function findDuplicateExposure(userId: string): Promise<DuplicateEx
+       })
+       if (resolution.ambiguity) entry.kind = 'ambiguous_legacy_assignment'
+     }
+-    if (!account) {
+-      entry.locations.push({
+-        scope: 'position', accountKey: '', basketId, strategyId: 'blocked_unknown_account_membership', source: 'none',
+-      })
+-    }
+   }
+ 
+   return [...bySymbol.values()]
+diff --git a/R4/backend/src/services/operation/operationService.ts b/C/backend/src/services/operation/operationService.ts
+index 68d0c48..0ef8233 100755
+--- a/R4/backend/src/services/operation/operationService.ts
++++ b/C/backend/src/services/operation/operationService.ts
+@@ -43,7 +43,7 @@ const QUOTE_LIST_MARKET_CAP_UNAVAILABLE_WARNING = 'BaoStock 派生流通市值
+ type OperationStatus = 'queued' | 'running' | 'completed' | 'succeeded' | 'failed' | 'cancelling' | 'cancelled' | 'partial'
+ type OperationType = 'refresh_prices' | 'check_alerts' | 'generate_daily_advice' | 'run_backtest' | 'generate_backtest_report' | 'stock_screener_full_scan' | 'strategy_tournament_run' | 'batch_factset_refresh' | 'quote_list_market_cap_warmup' | 'market_bar_cache_preheat' | 'fivd_r_portfolio_refresh' | 'fivd_r_fund_factset_refresh' | 'fivd_r_gold_macro_factset_refresh' | 'dividend_low_vol_daily_scan' | 'relative_rotation_backtest' | 'relative_rotation_history_refresh' | 'relative_rotation_universe_refresh' | 'relative_rotation_research_refresh' | 'volatility_sleeve_daily_analysis' | 'industry_crowding_backfill'
+ 
+-interface OperationAction {
++export interface OperationAction {
+   type: string
+   label: string
+   href?: string
+diff --git a/C/backend/src/services/portfolio-backtest/pairedRun.ts b/C/backend/src/services/portfolio-backtest/pairedRun.ts
+new file mode 100644
+index 0000000..b77131e
+--- /dev/null
++++ b/C/backend/src/services/portfolio-backtest/pairedRun.ts
+@@ -0,0 +1,74 @@
++import { z } from 'zod'
++import { dateTimeSchema, hash } from '../../platform/account-context/contracts.js'
++import { type SyntheticCatalog, type SyntheticGrant, type SyntheticSnapshot } from '../../platform/strategy-spec/research.js'
++import { type ModelRegistry } from '../analysis/modelConsumer.js'
++import { type ModelInput } from '../analysis/modelSpec.js'
++import { experimentSchema, type ExperimentSpec, type Pair } from './portfolioExperiment.js'
++
++// One independent, fixed-notional engineering probe per supplied synthetic session.
++// Keep next-session outcomes out of the decision input; this is not a market simulator.
++export const pairedSpec = Object.freeze({
++  spec:'BacktestSpec', id:'paired', version:1, input:'ranked@1', output:'gap@2',
++  signal:'decisionAt', timing:'nextSession', cost:'fixed@1', fee:1, slippage:1,
++  unit:'minor_units', notional:10000, seed:7, tradeability:'explicit',
++} as const)
++
++export type PairedSession = {
++  model:ModelInput
++  snapshot:SyntheticSnapshot
++  outcome:{at:string; tradeable:boolean; gross:number|null}
++}
++const outcomeSchema = z.object({at:dateTimeSchema, tradeable:z.boolean(),
++  gross:z.number().int().safe().min(-10000).max(10000).nullable()}).strict()
++
++export function pairedRun(experiment:ExperimentSpec, sessions:PairedSession[],
++  catalog:SyntheticCatalog, models:ModelRegistry,
++  authorize:(snapshot:SyntheticSnapshot)=>SyntheticGrant) {
++  const e = experimentSchema.parse(experiment)
++  if (e.inputDigest !== hash(sessions) || !sessions.length || sessions.length > 10000
++    || e.seed !== pairedSpec.seed || e.cost !== pairedSpec.cost || e.adjustment !== 'none'
++    || e.environmentDigest !== hash(pairedSpec) || e.stopCondition !== 'fixed-window')
++    throw Error('INPUT_MISMATCH')
++  const pairs:Pair[] = []
++  const trace = []
++  let previous = ''
++  for (const {model,snapshot,outcome} of sessions) {
++    const {at,tradeable,gross} = outcomeSchema.parse(outcome)
++    const date = at.slice(0,10)
++    const {decisionAt,subject} = model.request
++    if (!at.endsWith('Z') || !decisionAt.endsWith('Z') || snapshot.asOf !== decisionAt
++      || date <= decisionAt.slice(0,10) || decisionAt.slice(0,10) < e.from
++      || date <= previous || Date.parse(at) > Date.parse(e.availableAt)
++      || date > e.through || snapshot.rows.length !== 1 || subject.poolSha256 !== e.poolDigest)
++      throw Error('SESSION_MISMATCH')
++    previous = date
++    const row = snapshot.rows[0]
++    const c = row.candidate
++    if (row.value !== 0 || row.reference !== 0 || c.instrument !== subject.instrumentId
++      || c.direction !== 'increase' || c.amount !== pairedSpec.notional || c.fee !== pairedSpec.fee
++      || c.currency !== e.currency) throw Error('CANDIDATE_MISMATCH')
++    const feature = models.backtestFeature('spread',model)
++    if (!feature.participated) throw Error(feature.reason)
++    if (feature.modelSha256 !== e.modelDigest || feature.strategySha256 !== e.strategyDigest
++      || feature.currency !== e.currency || feature.adjustment !== e.adjustment
++      || feature.unit !== 'bp' || typeof feature.value !== 'number') throw Error('FEATURE_MISMATCH')
++    const arms = e.arms.map(arm=>{
++      const input = structuredClone(snapshot)
++      if (arm === 'on') input.rows[0].value = Math.round(feature.value as number)
++      const grant = authorize(structuredClone(input))
++      const policy = catalog.policies.current(grant.policyVersion)
++      if (policy.threshold !== e.parameters.threshold || grant.specDigest !== e.strategyDigest)
++        throw Error('POLICY_MISMATCH')
++      const ranked = catalog.run(e.strategy.version, grant, input)
++      const active = ranked.results[0]?.withinLimits === true
++      const net = !tradeable || gross === null ? null : active
++        ? (gross - pairedSpec.fee - pairedSpec.slippage) / pairedSpec.notional : 0
++      return { net, policy:ranked.policyDigest, snapshot:ranked.snapshotDigest, active,
++        blockers:ranked.results[0]?.blockers ?? [] }
++    })
++    if (arms[0].policy !== arms[1].policy) throw Error('POLICY_MISMATCH')
++    pairs.push({date,off:arms[0].net,on:arms[1].net})
++    trace.push({date,decisionAt,feature,arms})
++  }
++  return {pairs,trace,traceDigest:hash(trace),executionAllowed:false, researchOnly:true}
++}
+diff --git a/C/backend/src/services/portfolio-backtest/portfolioArchive.ts b/C/backend/src/services/portfolio-backtest/portfolioArchive.ts
+new file mode 100644
+index 0000000..eebe92d
+--- /dev/null
++++ b/C/backend/src/services/portfolio-backtest/portfolioArchive.ts
+@@ -0,0 +1,103 @@
++import { createHash } from 'node:crypto'
++import type { Prisma } from '@prisma/client'
++import { z } from 'zod'
++import { canonical, hash, hashSchema, idSchema, parseStrictJson } from '../../platform/account-context/contracts.js'
++import { experimentSchema, gapResultSpec } from './portfolioExperiment.js'
++
++export const archiveType = 'portfolio_backtest_archive'
++export const retirementType = 'portfolio_candidate_retired'
++export const retirementKey = (userId: string, strategyId: string, version: string) =>
++  hash([retirementType, userId, strategyId, version])
++export type ArchiveReader = Pick<Prisma.TransactionClient, 'operation'>
++export type ArchiveAccess = { userId: string; scopes: ReadonlySet<string> }
++
++export function fail(code: string, statusCode = 409): never {
++  throw Object.assign(Error(code), { code, statusCode })
++}
++export function requireAccess(access: ArchiveAccess, scope: string) {
++  if (!idSchema.safeParse(access.userId).success || !access.scopes.has(scope)) fail('ARCHIVE_DENIED', 403)
++}
++export const terminal = z.enum(['completed', 'failed', 'truncated', 'negative'])
++const manifest = z.object({
++  source: z.literal(archiveType), operationId: idSchema, userId: idSchema,
++  kind: idSchema, schemaVersion: z.number().int().positive().safe(),
++  strategyId: idSchema, strategyVersion: idSchema, status: terminal,
++  bytes: z.number().int().nonnegative(), detailDigest: hashSchema,
++  trial: z.number().int().positive(), budget: z.number().int().positive(), parentRunId: idSchema.nullable(),
++  failureCode: idSchema.nullable(), limitations: z.array(idSchema),
++}).strict()
++export type ArchiveManifest = z.infer<typeof manifest>
++export const maxBytes = 4 * 1024 * 1024
++export const detailSha256 = (raw: string) => createHash('sha256').update(raw, 'utf8').digest('hex')
++const point = z.object({ date: z.string().date(), value: z.number().finite().nullable(),
++  rowKey: idSchema, reason: z.literal('MISSING_ARM').nullable() }).strict()
++const detailSchema = z.object({
++  experiment: experimentSchema, resultSpec: z.unknown(),
++  points: z.array(point).max(10000), count: z.number().int().nonnegative(), pointsDigest: hashSchema,
++  pairs: z.array(z.object({ date: z.string().date(), off: z.number().finite().nullable(),
++    on: z.number().finite().nullable() }).strict()).max(10000),
++}).strict()
++
++// Supplied by an independent custodian, never from the stored result or HTTP query.
++export type ReplayEvidence = {
++  operationId: string; digest: string; inputDigest: string; poolDigest: string; modelDigest: string
++  strategyDigest: string; environmentDigest: string; implementationSha256: string; ruleSha256: string
++  permitUntil: string; userId: string
++}
++function project(raw: string, meta: ArchiveManifest, digest: string, access: ArchiveAccess, proof?: ReplayEvidence) {
++  const { operationId, kind, schemaVersion, strategyId, strategyVersion, status, trial, parentRunId, failureCode, limitations } = meta
++  const base = { operationId, kind, schemaVersion, status, digest, strategyId, strategyVersion, trial, budget: meta.budget,
++    parentRunId, failureCode, limitations, recomputed: false as const, canPromote: false as const }
++  if (kind !== gapResultSpec.kind || schemaVersion !== gapResultSpec.schemaVersion)
++    return { ...base, readState: 'METADATA_ONLY' as const, metrics: [], charts: [], canView: false,
++      canRecompute: false, reasons: ['UNKNOWN_RESULT_VERSION', 'PROMOTION_NOT_AUTHORIZED'] }
++  const detail = detailSchema.parse(parseStrictJson(raw))
++  const { experiment: e, points, pairs } = detail
++  if (canonical(detail.resultSpec) !== canonical(gapResultSpec)
++    || strategyId !== e.strategy.strategyKey || strategyVersion !== e.strategy.ruleVersion
++    || trial !== e.trial || meta.budget !== e.budget || parentRunId !== e.parentRunId
++    || points.length !== detail.count || pairs.length !== detail.count || hash(points) !== detail.pointsDigest
++    || points.some((p, i) => p.date !== pairs[i].date || p.date < e.from || p.date > e.through
++      || p.rowKey !== 'paired-' + p.date || (i > 0 && p.date <= points[i-1].date)
++      || (p.value === null) !== (pairs[i].off === null || pairs[i].on === null)
++      || (p.value === null) !== (p.reason !== null))) fail('CORRUPT')
++  const canRecompute = !!proof && access.scopes.has('experiment.recompute')
++    && proof.userId === access.userId && proof.operationId === operationId && proof.digest === digest
++    && proof.inputDigest === e.inputDigest && proof.poolDigest === e.poolDigest
++    && proof.strategyDigest === e.strategyDigest && proof.modelDigest === e.modelDigest
++    && proof.environmentDigest === e.environmentDigest && proof.ruleSha256 === e.strategy.ruleSha256
++    && proof.implementationSha256 === e.strategy.implementationSha256 && Date.parse(proof.permitUntil) > Date.now()
++  const reasons = ['PROMOTION_NOT_AUTHORIZED']
++  if (!canRecompute) reasons.push('REPLAY_EVIDENCE_OR_PERMISSION_MISSING')
++  if (!points.length) reasons.push('EMPTY_SERIES')
++  if (points.some(p => p.reason)) reasons.push('MISSING_ARM')
++  const { unit, metric, chart } = gapResultSpec
++  return { ...base, readState: 'READABLE' as const, canView: true, canRecompute, reasons,
++    scenario: e.id, benchmark: e.benchmark, asOf: e.asOf,
++    metrics: [{ key: metric, unit, value: points.at(-1)?.value ?? null }],
++    charts: [{ key: chart, unit, points }] }
++}
++
++export async function readPortfolioArchive(db: ArchiveReader, access: ArchiveAccess, operationId: string, proof?: ReplayEvidence) {
++  requireAccess(access, 'archive.read')
++  if (!idSchema.safeParse(operationId).success) fail('ARCHIVE_NOT_FOUND', 404)
++  const { userId } = access
++  const row = await db.operation.findFirst({
++    where: { id: operationId, userId, type: archiveType },
++    select: { status: true, completedAt: true, inputJson: true, artifactRefsJson: true, resultJson: true },
++  }).catch(() => fail('ARCHIVE_UNAVAILABLE', 503))
++  requireAccess(access, 'archive.read')
++  if (userId !== access.userId) fail('ARCHIVE_DENIED', 403)
++  if (!row) fail('ARCHIVE_NOT_FOUND', 404)
++  try {
++    if (!row.completedAt || Buffer.byteLength(row.inputJson) > 65536 || Buffer.byteLength(row.artifactRefsJson) > 128
++      || Buffer.byteLength(row.resultJson) > maxBytes) fail('CORRUPT')
++    const meta = manifest.parse(parseStrictJson(row.inputJson))
++    const digest = hash(meta)
++    if (meta.operationId !== operationId || meta.userId !== access.userId || meta.status !== row.status
++      || row.artifactRefsJson !== canonical(['sha256:' + digest]) || meta.bytes !== Buffer.byteLength(row.resultJson)
++      || meta.trial > meta.budget || meta.parentRunId === operationId
++      || detailSha256(row.resultJson) !== meta.detailDigest) fail('CORRUPT')
++    return project(row.resultJson, meta, digest, access, proof)
++  } catch { return fail('CORRUPT') }
++}
+diff --git a/C/backend/src/services/portfolio-backtest/portfolioArchiveWriter.ts b/C/backend/src/services/portfolio-backtest/portfolioArchiveWriter.ts
+new file mode 100644
+index 0000000..95b638f
+--- /dev/null
++++ b/C/backend/src/services/portfolio-backtest/portfolioArchiveWriter.ts
+@@ -0,0 +1,113 @@
++import type { PrismaClient } from '@prisma/client'
++import { z } from 'zod'
++import { syntheticSpec } from '../../platform/strategy-spec/research.js'
++import { strategySpecDigest } from '../../platform/strategy-spec/index.js'
++import { canonical, hash, idSchema } from '../../platform/account-context/contracts.js'
++import { archiveType, detailSha256, fail, maxBytes, readPortfolioArchive, requireAccess, retirementKey, retirementType,
++  terminal, type ArchiveAccess, type ArchiveManifest } from './portfolioArchive.js'
++import { gapDetail, type ExperimentSpec, type Pair } from './portfolioExperiment.js'
++import { portfolioStrategyRegistry } from './portfolioStrategyRegistry.js'
++
++export type SealRequest = {
++  operationId: string; experiment: ExperimentSpec; pairs: Pair[]; status: z.infer<typeof terminal>
++  failureCode: string | null; limitations: string[]
++}
++type Writer = Pick<PrismaClient, '$transaction'>
++
++function requireSandbox() {
++  if (process.env.FAMS_RESEARCH_SANDBOX !== 'platform-candidate-v1' || process.env.FAMS_PLATFORM_CANDIDATE !== '1')
++    fail('ARCHIVE_DENIED', 403)
++}
++
++// Only the isolated synthetic writer has this capability. No HTTP registration.
++export async function sealPortfolioArchive(db: Writer, access: ArchiveAccess, request: SealRequest) {
++  requireSandbox()
++  requireAccess(access, 'archive.seal')
++  requireAccess(access, 'experiment.run')
++  const { userId } = access
++  const operationId = idSchema.parse(request.operationId)
++  const { experiment, resultSpec } = portfolioStrategyRegistry.bindExperiment(request.experiment)
++  if (experiment.strategyDigest !== strategySpecDigest(syntheticSpec(experiment.strategy.version)))
++    fail('UNTRUSTED_STRATEGY')
++  const strategyId = experiment.strategy.strategyKey
++  const strategyVersion = experiment.strategy.ruleVersion
++  const status = terminal.parse(request.status)
++  const failureCode = idSchema.nullable().parse(request.failureCode)
++  if ((status === 'failed' || status === 'truncated') && !failureCode) fail('FAILURE_REASON_REQUIRED')
++  const { parentRunId, trial } = experiment
++  if (operationId === parentRunId) fail('PARENT_INVALID')
++  const detail = gapDetail(experiment, request.pairs)
++  const resultJson = canonical({ experiment, resultSpec, ...detail })
++  const meta: ArchiveManifest = { source: archiveType, operationId, userId, kind: resultSpec.kind,
++    schemaVersion: resultSpec.schemaVersion, strategyId, strategyVersion, trial, budget: experiment.budget, status, parentRunId,
++    failureCode, limitations: z.array(idSchema).max(64).parse(request.limitations),
++    bytes: Buffer.byteLength(resultJson), detailDigest: detailSha256(resultJson) }
++  if (meta.bytes > maxBytes) fail('ARCHIVE_TOO_LARGE')
++  const digest = hash(meta)
++  const receipt = { operationId, digest }
++  // The existing unique (type, idempotencyKey) is the admission lock, not the caller's experiment ID.
++  const trialKey = (n: number) => hash([userId, strategyId, strategyVersion, n])
++  const idempotencyKey = trialKey(trial)
++  return db.$transaction(async tx => {
++    const prior = await tx.operation.findFirst({ where: { type: archiveType, userId, id: operationId },
++      select: { idempotencyKey: true, inputJson: true, resultJson: true, artifactRefsJson: true, status: true, completedAt: true } })
++    if (prior) {
++      if (prior.idempotencyKey !== idempotencyKey || prior.status !== status || !prior.completedAt
++        || prior.inputJson !== canonical(meta) || prior.resultJson !== resultJson
++        || prior.artifactRefsJson !== canonical(['sha256:' + digest])) fail('ARCHIVE_CONFLICT')
++      return receipt
++    }
++    if (await tx.operation.findFirst({ where: { type: retirementType, userId,
++      idempotencyKey: retirementKey(userId, strategyId, strategyVersion) }, select: { id: true } })) fail('STRATEGY_RETIRED')
++    const trialRow = (n: number) => tx.operation.findFirst({
++      where: { type: archiveType, userId, idempotencyKey: trialKey(n) }, select: { id: true },
++    })
++    if (await trialRow(trial)) fail('TRIAL_ALREADY_CONSUMED')
++    if (trial > 1) {
++      const prev = await trialRow(trial - 1)
++      if (!prev) fail('TRIAL_GAP')
++      const previous = await readPortfolioArchive(tx, { userId, scopes: new Set(['archive.read']) }, prev.id)
++      if (!previous.canView || previous.trial !== trial - 1 || previous.budget !== experiment.budget
++        || previous.strategyId !== strategyId || previous.strategyVersion !== strategyVersion) fail('TRIAL_BUDGET_CHANGED')
++    }
++    if (parentRunId) {
++      const parent = await readPortfolioArchive(tx, access, parentRunId)
++      if (!parent.canView || parent.strategyId !== strategyId || parent.strategyVersion !== strategyVersion)
++        fail('PARENT_INVALID')
++    }
++    requireAccess(access, 'archive.seal')
++    requireAccess(access, 'experiment.run')
++    if (userId !== access.userId) fail('ARCHIVE_DENIED', 403)
++    await tx.operation.create({ data: { id: operationId, type: archiveType, userId, status, idempotencyKey,
++      completedAt: new Date(), inputJson: canonical(meta), resultJson, artifactRefsJson: canonical(['sha256:' + digest]) },
++      select: { id: true } })
++    return receipt
++  }).catch((error: unknown) => {
++    // A reused primary key or admission slot does not prove ownership or commit success.
++    if (error && typeof error === 'object' && 'code' in error && error.code === 'P2002') fail('ARCHIVE_CONFLICT')
++    throw error
++  })
++}
++
++// Append a tombstone rather than deleting Strategy -> Backtest -> BacktestResult.
++export async function retirePortfolioCandidate(db: Writer, access: ArchiveAccess, operationId: string, reason: string) {
++  requireSandbox()
++  requireAccess(access, 'strategy.retire')
++  const { userId } = access
++  return db.$transaction(async tx => {
++    const { strategyId, strategyVersion, digest, canView } = await readPortfolioArchive(tx, access, operationId)
++    if (!canView) fail('UNKNOWN_RESULT_VERSION')
++    const idempotencyKey = retirementKey(userId, strategyId, strategyVersion)
++    const ref = { operationId, digest }
++    const inputJson = canonical({ strategyId, strategyVersion, reason: idSchema.parse(reason), before: ref, after: ref })
++    const prior = await tx.operation.findFirst({ where: { type: retirementType, userId, idempotencyKey },
++      select: { inputJson: true, status: true, completedAt: true } })
++    if (prior && (prior.inputJson !== inputJson || prior.status !== 'completed' || !prior.completedAt))
++      fail('RETIREMENT_CONFLICT')
++    requireAccess(access, 'strategy.retire')
++    if (userId !== access.userId) fail('ARCHIVE_DENIED', 403)
++    if (!prior) await tx.operation.create({ data: { type: retirementType, userId, idempotencyKey,
++      status: 'completed', completedAt: new Date(), inputJson }, select: { id: true } })
++    return ref
++  })
++}
+diff --git a/C/backend/src/services/portfolio-backtest/portfolioExperiment.ts b/C/backend/src/services/portfolio-backtest/portfolioExperiment.ts
+new file mode 100644
+index 0000000..8287107
+--- /dev/null
++++ b/C/backend/src/services/portfolio-backtest/portfolioExperiment.ts
+@@ -0,0 +1,51 @@
++import { z } from 'zod'
++import { hashSchema, idSchema, hash } from '../../platform/account-context/contracts.js'
++import { strategySpecSchema, strategySpecDigest } from '../../platform/strategy-spec/index.js'
++
++export const gapResultSpec = Object.freeze({
++  spec: 'ResultSpec', id: 'gap', version: 2, kind: 'gap', schemaVersion: 2,
++  metric: 'netGap', unit: 'bp', nullable: true, chart: 'gapLine@1',
++} as const)
++export type ResultSpec = typeof gapResultSpec
++
++const day = z.string().date()
++const positive = z.number().int().positive().safe()
++export const experimentSchema = z.object({
++  spec: z.literal('ExperimentSpec'), id: idSchema, version: positive,
++  strategy: strategySpecSchema, strategyDigest: hashSchema, backtest: z.literal('paired@1'),
++  taskId: idSchema, hypothesis: idSchema, exposure: z.literal('synthetic'),
++  arms: z.tuple([z.literal('off'), z.literal('on')]),
++  budget: positive, trial: positive, stopCondition: idSchema,
++  from: day, through: day, asOf: z.string().datetime(), availableAt: z.string().datetime(),
++  inputDigest: hashSchema, poolDigest: hashSchema, modelDigest: hashSchema,
++  environmentDigest: hashSchema, benchmark: idSchema, cost: idSchema,
++  currency: z.literal('CNY'), adjustment: idSchema, seed: z.number().int().safe(),
++  parameters: z.record(z.string(), z.number().finite()), parentRunId: idSchema.nullable(),
++}).strict().superRefine((e, ctx) => {
++  const s = e.strategy
++  if (s.market !== 'synthetic' || s.purpose !== 'researchOnly' || s.outputSchema !== 'ranked@1'
++    || strategySpecDigest(s) !== e.strategyDigest || s.benchmark !== e.benchmark || s.cost !== e.cost
++    || e.trial > e.budget || e.from > e.through || e.through > e.asOf.slice(0, 10)
++    || Date.parse(e.availableAt) > Date.parse(e.asOf)
++    || Object.keys(e.parameters).length !== s.parameters.length
++    || s.parameters.some(p => !Object.hasOwn(e.parameters, p.name)
++      || e.parameters[p.name] < p.min || e.parameters[p.name] > p.max))
++    ctx.addIssue({ code: 'custom', message: 'EXPERIMENT_BINDING_INVALID' })
++})
++export type ExperimentSpec = z.infer<typeof experimentSchema>
++
++const rate = z.number().finite().nullable()
++const pair = z.object({ date: day, off: rate, on: rate }).strict()
++export const pairSchema = z.array(pair).max(10000)
++export type Pair = z.infer<typeof pair>
++export function gapDetail(experiment: ExperimentSpec, input: Pair[]) {
++  const pairs = pairSchema.parse(input).sort((a, b) => a.date.localeCompare(b.date))
++  const points = pairs.map(({ date, off, on }, index) => {
++    if (date < experiment.from || date > experiment.through || pairs[index - 1]?.date === date)
++      throw Error('PAIR_DATE_INVALID')
++    const value = off === null || on === null ? null : (on - off) * 10000
++    if (value !== null && !Number.isFinite(value)) throw Error('PAIR_VALUE_INVALID')
++    return { date, value, rowKey: 'paired-' + date, reason: value === null ? 'MISSING_ARM' : null }
++  })
++  return { pairs, points, count: points.length, pointsDigest: hash(points) }
++}
+diff --git a/R4/backend/src/services/portfolio-backtest/portfolioStrategyRegistry.ts b/C/backend/src/services/portfolio-backtest/portfolioStrategyRegistry.ts
+index 23e7d98..88cd1ad 100755
+--- a/R4/backend/src/services/portfolio-backtest/portfolioStrategyRegistry.ts
++++ b/C/backend/src/services/portfolio-backtest/portfolioStrategyRegistry.ts
+@@ -1,3 +1,6 @@
++import { experimentSchema, gapResultSpec, type ExperimentSpec } from './portfolioExperiment.js'
++export type { ExperimentSpec, ResultSpec } from './portfolioExperiment.js'
++
+ import type {
+   PortfolioDividendPolicy,
+   PortfolioRebalanceFrequency,
+@@ -75,6 +78,12 @@ function baseDefinition(
+ }
+ 
+ export class PortfolioStrategyRegistry {
++  // Synthetic candidates never enter preset discovery or the production executor.
++  bindExperiment(input: ExperimentSpec) {
++    const experiment = experimentSchema.parse(input)
++    return { experiment, resultSpec: gapResultSpec }
++  }
++
+   getPresetStrategy(strategyId: string, options: RegistryOptions = {}) {
+     if (strategyId === 'permanent_portfolio') return this.buildPermanentPortfolio(options)
+     if (strategyId === 'all_weather') return this.buildAllWeatherPortfolio(options)
+diff --git a/R4/backend/src/services/position/positionAdviceService.ts b/C/backend/src/services/position/positionAdviceService.ts
+index e3ef052..af4156f 100755
+--- a/R4/backend/src/services/position/positionAdviceService.ts
++++ b/C/backend/src/services/position/positionAdviceService.ts
+@@ -1,4 +1,11 @@
+ import { prisma } from '../../db/prisma.js'
++import { readPromotion, type PromotionUse } from '../../platform/strategy-release/reader.js'
++import type { PromotionPacket, PromotionAssessment } from '../../platform/strategy-release/promotion.js'
++import { exactEqual, sha256 } from '../../platform/strategy-release/validate.js'
++import { promotionDirectory } from '../../platform/strategy-release/current.js'
++import { accountSourceFromMarkers, basketFromMarkers } from '../investment-workflow/accountScopeResolver.js'
++import { createModelRegistry, explainModel, notParticipating } from '../analysis/modelConsumer.js'
++import type { ModelKind, ModelInput, DataSourceSpec, ModelSpec, ModelAccess } from '../analysis/modelSpec.js'
+ import { positionService } from './positionService.js'
+ import { stockAnalysisService, type StockAnalysis } from '../technical/stockAnalysisService.js'
+ import { marketFeatureDailyService } from '../market-data/marketFeatureDailyService.js'
+@@ -101,6 +108,7 @@ export interface PositionAdviceFactSet {
+     }>
+   }
+   fivdRImpact?: {
++    qualification?: PromotionAssessment
+     schemaVersion: 'fivd.r.position_advice_adapter.v1'
+     generatedAt: string
+     runRef: string
+@@ -135,6 +143,7 @@ export interface PositionAdvice {
+ }
+ 
+ export interface PositionAdviceResult {
++  modelExplanation?: ReturnType<typeof explainModel>
+   factSet: PositionAdviceFactSet
+   advice: PositionAdvice
+   cache?: {
+@@ -147,7 +156,25 @@ export interface PositionAdviceResult {
+   }
+ }
+ 
+-class PositionAdviceService {
++// 仅由服务端组合根绑定，不从建议请求、缓存或扫描结果接收资格。
++export interface PositionAdviceBindings {
++  promotion?(positionId:string, at:Date): { current:PromotionUse; packet?:PromotionPacket } | undefined
++  explanation?(positionId:string, at:Date): {
++    kind:ModelKind; account:PromotionUse['account']; shadow:boolean; input:ModelInput
++    sources:readonly DataSourceSpec[]; model:ModelSpec; access:ModelAccess
++  } | undefined
++}
++
++function matchesPosition(position:any, account:PromotionUse['account'], subject:{instrumentId:string;symbol:string;market:string}) {
++  const markers = [...(position.tags ?? []), ...(position.labels ?? [])]
++  return position.userId === account.userId && accountSourceFromMarkers(markers)?.source === account.accountId
++    && basketFromMarkers(markers) === account.basketId
++    && position.asset.id === subject.instrumentId && position.asset.symbol === subject.symbol
++    && position.asset.exchange === subject.market
++}
++
++export class PositionAdviceService {
++  constructor(private readonly bindings:PositionAdviceBindings = {}) {}
+   private readonly factsetSchemaVersion = 'position.advice.factset.v1'
+   private readonly defaultCacheTtlMs = 6 * 60 * 60 * 1000
+   private readonly backgroundRefreshKeys = new Set<string>()
+@@ -202,11 +229,34 @@ class PositionAdviceService {
+   }
+ 
+   private async getPositionAdviceForFormattedPosition(
++    position:any, portfolio:PositionAdviceFactSet['portfolio'], options:PositionAdviceOptions
++  ): Promise<PositionAdviceResult> {
++    const result = await this.calculateAdvice(position,portfolio,options)
++    if (!this.bindings.explanation) return result
++    // X4 的解释不回写事实、风险、目标权重或缓存。
++    try {
++      const at = new Date()
++      const source = this.bindings.explanation(position.id,new Date(at))
++      if (!source) return result
++      const request = source.input.request
++      if (!matchesPosition(position,source.account,request.subject) || Date.parse(request.decisionAt) !== at.getTime())
++        return { ...result, modelExplanation:notParticipating(source.kind,'SUBJECT_OR_TIME_MISMATCH') }
++      const registry = createModelRegistry(source.access,{account:source.account,shadow:source.shadow})
++      for (const spec of source.sources) registry.registerSource(spec)
++      registry.registerModel(source.model)
++      const modelExplanation = explainModel(source.kind,{registry,input:source.input})
++      return { ...result, modelExplanation }
++    } catch {
++      return result
++    }
++  }
++
++  private async calculateAdvice(
+     position: any,
+     portfolio: PositionAdviceFactSet['portfolio'],
+     options: PositionAdviceOptions
+   ): Promise<PositionAdviceResult> {
+-    if (options.useCache === false || options.includeExternalAnalysis === true) {
++    if (!options.cacheOnly && (options.useCache === false || options.includeExternalAnalysis === true)) {
+       const factSet = await this.buildFactSet(position, portfolio, options)
+       return {
+         factSet,
+@@ -223,7 +273,7 @@ class PositionAdviceService {
+   }
+ 
+   private async readCachedAdvice(position: any, options: PositionAdviceOptions): Promise<PositionAdviceResult | null> {
+-    if (options.forceRefresh) return null
++    if (options.forceRefresh && !options.cacheOnly) return null
+     const cache = await prisma.positionAdviceCache.findUnique({
+       where: {
+         userId_positionId_factsetSchemaVersion: {
+@@ -242,10 +292,36 @@ class PositionAdviceService {
+       && cache.generatedAt.getTime() >= sourceUpdatedAt
+ 
+     const factSet = this.parseJson<PositionAdviceFactSet | null>(cache.factsJson, null)
+-    const advice = this.parseJson<PositionAdvice | null>(cache.adviceJson, null)
+-    if (!factSet || !advice) return null
++    if (!factSet || factSet.schemaVersion !== this.factsetSchemaVersion
++      || factSet.position?.positionId !== position.id || factSet.position.assetId !== position.asset.id
++      || factSet.position.symbol !== position.asset.symbol) return null
++    // 缓存只提供事实，不复用旧动作。仅同一组输入、回执且仍有效的缓存可保留原资格。
++    const impact = factSet.fivdRImpact
++    const prior = impact?.qualification
++    const at = new Date(now)
++    const qualification = this.currentQualification(position,at)
++    const same = isFresh && prior?.eligible && qualification.eligible
++      && prior.inputSha256 === qualification.inputSha256 && exactEqual(prior.references,qualification.references)
++      && impact?.validationUsableForTradingAdvice && impact.valuationStatus === 'available'
++    const validation = same && await this.loadPinnedValidation(position.userId,qualification,at)
++    if (impact) impact.qualification = qualification
++    if (validation) {
++      factSet.strategyEvidence = {matchedStrategies:[validation.summary.strategyId],backtestSummary:[validation.summary]}
++    } else {
++      factSet.strategyEvidence = {matchedStrategies:[],backtestSummary:[]}
++      const keep = (ref:string) => !/^(operation:|backtest-result:|validation_)/.test(ref)
++      factSet.evidenceRefs = factSet.evidenceRefs.filter(keep)
++      factSet.blockedReasons = [...new Set([...factSet.blockedReasons,'validation_evidence','strategy_evidence_missing'])]
++      if (impact) {
++        impact.combinedMultiplier = impact.validationGateMultiplier = 0
++        impact.validationUsableForTradingAdvice = false
++        impact.evidenceRefs = impact.evidenceRefs.filter(keep)
++        impact.blockedReasons = [...new Set([...impact.blockedReasons,'validation_evidence'])]
++      }
++    }
++    const advice = this.generateAdvice(factSet)
+ 
+-    if (!isFresh) {
++    if (!isFresh && !options.cacheOnly) {
+       await prisma.positionAdviceCache.update({
+         where: { id: cache.id },
+         data: { status: 'stale' },
+@@ -465,8 +541,15 @@ class PositionAdviceService {
+     const technical = this.buildTechnicalFacts(stockAnalysis, marketFeature, assetType, blockedReasons, evidenceRefs)
+     const fundamental = this.buildFundamentalFacts(stockAnalysis, assetType, blockedReasons, evidenceRefs)
+     const news = this.buildNewsFacts(stockAnalysis, assetType, evidenceRefs)
+-    const strategyEvidence = await this.buildStrategyEvidence(position.asset.symbol, assetType, evidenceRefs, blockedReasons)
+-    const fivdRImpact = await this.buildFivdRPositionAdviceImpact(position, evidenceRefs, blockedReasons)
++    const at = new Date()
++    const qualification = this.currentQualification(position,at)
++    const validation = await this.loadPinnedValidation(position.userId,qualification,at)
++    const strategyEvidence:PositionAdviceFactSet['strategyEvidence'] = {
++      matchedStrategies:validation ? [validation.summary.strategyId] : [],
++      backtestSummary:validation ? [validation.summary] : [],
++    }
++    if (!validation && ['stock','etf'].includes(assetType)) blockedReasons.push('strategy_evidence_missing')
++    const fivdRImpact = await this.buildFivdRPositionAdviceImpact(position, evidenceRefs, blockedReasons, qualification, validation)
+     const marketValue = this.safeNumber(position.marketValue)
+     const costBasis = this.safeNumber(position.costBasis)
+     const currentWeight = this.ratio(marketValue, portfolio.totalMarketValue)
+@@ -514,25 +597,25 @@ class PositionAdviceService {
+   private async buildFivdRPositionAdviceImpact(
+     position: any,
+     evidenceRefs: string[],
+-    blockedReasons: string[]
++    blockedReasons: string[],
++    qualification: PromotionAssessment,
++    validation: Awaited<ReturnType<PositionAdviceService['loadPinnedValidation']>>
+   ): Promise<PositionAdviceFactSet['fivdRImpact']> {
+     const generatedAt = new Date().toISOString()
+-    const [valuation, latestValidation] = await Promise.all([
+-      valueAssessmentService.assessPosition(position).catch(() => null),
+-      this.loadLatestFivdRValidationEvidence(),
+-    ])
++    const valuation = await valueAssessmentService.assessPosition(position).catch(() => null)
+     const valuationMultiplier = this.clampMultiplier(
+       this.safeNumber(valuation?.valuation?.targetWeightMultiplier, 1)
+     )
+     const valuationConfidence = this.normalizeAdviceConfidence(valuation?.valuation?.confidence)
+     const evidenceConfidenceMultiplier = this.confidenceMultiplier(valuationConfidence)
+     const riskPenaltyMultiplier = this.fivdRRiskPenaltyMultiplier(valuation)
+-    const validationUsableForTradingAdvice = latestValidation?.validationDecision?.usableForTradingAdvice === true
++    const validationUsableForTradingAdvice = qualification.eligible && !!validation
++      && valuation?.valuation?.status === 'available' && !valuation.valuation.blockedReasons?.length
+     const validationGateMultiplier = validationUsableForTradingAdvice ? 1 : 0
+     const adapterEvidenceRefs = [
+       `fivd-r:position:${position.id}:${generatedAt}`,
+       ...(valuation?.evidenceRefs ?? []),
+-      ...(latestValidation?.evidenceRefs ?? []),
++      ...(validation?.evidenceRefs ?? []),
+     ]
+     const adapterBlockedReasons = [
+       ...(valuation?.valuation?.blockedReasons ?? []),
+@@ -544,6 +627,7 @@ class PositionAdviceService {
+ 
+     return {
+       schemaVersion: 'fivd.r.position_advice_adapter.v1',
++      qualification,
+       generatedAt,
+       runRef: `fivd-r:position:${position.id}:${generatedAt}`,
+       valuationMultiplier,
+@@ -561,41 +645,44 @@ class PositionAdviceService {
+     }
+   }
+ 
+-  private async loadLatestFivdRValidationEvidence(): Promise<{
+-    operationId: string
+-    generatedAt: string
+-    validationDecision: Record<string, any> | null
+-    candidateDisposition: Record<string, any> | null
+-    evidenceRefs: string[]
+-  } | null> {
++  private currentQualification(position:any, at:Date) {
++    const binding = this.bindings.promotion?.(position.id,new Date(at))
++    const current = binding && matchesPosition(position,binding.current.account,binding.current.subject)
++      ? binding.current : undefined
++    return readPromotion(binding?.packet,'position_advice',current,at)
++  }
++
++  private async loadPinnedValidation(userId:string, qualification:PromotionAssessment, at:Date) {
++    const pin = qualification.operation
++    if (!userId || !qualification.eligible || !pin || !qualification.strategyKey || !qualification.availableAt) return null
+     const operation = await prisma.operation.findFirst({
+       where: {
+-        type: { in: ['stock_screener_full_scan', 'strategy_tournament_run'] },
+-        status: { in: ['completed', 'succeeded', 'partial'] },
++        id:pin.id, userId,
++        type:{ in:['stock_screener_full_scan','strategy_tournament_run'] },
++        status:{ in:['completed','succeeded'] },
++        completedAt:{ lte:new Date(qualification.availableAt) },
+       },
+-      orderBy: [
+-        { completedAt: 'desc' },
+-        { requestedAt: 'desc' },
+-      ],
++      select:{ resultJson:true },
+     })
+-    if (!operation) return null
+-    const result = this.parseJson<Record<string, any>>(operation.resultJson, {})
+-    const validationDecision = result.validationDecision && typeof result.validationDecision === 'object'
+-      ? result.validationDecision as Record<string, any>
+-      : null
+-    const candidateDisposition = result.validationCandidateDisposition && typeof result.validationCandidateDisposition === 'object'
+-      ? result.validationCandidateDisposition as Record<string, any>
+-      : null
++    if (!operation?.resultJson || sha256(operation.resultJson) !== pin.sha256) return null
++    const result = this.parseJson<Record<string,any>>(operation.resultJson,{})
++    if (result?.version !== pin.version || result.strategyKey !== qualification.strategyKey
++      || result.strategyVersion !== qualification.strategyVersion || result.inputSha256 !== qualification.inputSha256
++      || result.validationDecision?.usableForTradingAdvice !== true
++      || (result.validationCandidateDisposition != null
++        && result.validationCandidateDisposition.status !== 'ready_for_manual_review')
++      || !qualification.validUntil || at.getTime() >= Date.parse(qualification.validUntil)) return null
++    const metrics = result.longSampleAcceptance?.summary
++    if (!metrics) return null
++    const { sampleSize, winRate, avgReturn, benchmarkReturn } = metrics
++    const excessReturn = avgReturn - benchmarkReturn
++    if (!Number.isSafeInteger(sampleSize) || sampleSize <= 0 || ![winRate,avgReturn,benchmarkReturn,excessReturn].every(Number.isFinite)
++      || winRate < 0 || winRate > 1) return null
+     return {
+-      operationId: operation.id,
+-      generatedAt: operation.completedAt?.toISOString() || operation.requestedAt.toISOString(),
+-      validationDecision,
+-      candidateDisposition,
+-      evidenceRefs: [
+-        `operation:${operation.id}`,
+-        'validation_decision.json',
+-        ...(candidateDisposition ? ['validation_candidate_disposition.json'] : []),
+-      ],
++      summary:{ strategyId:qualification.strategyKey, sampleSize, winRate, avgReturn, benchmarkReturn,
++        excessReturn, confidence:this.confidenceFromBacktest(sampleSize,excessReturn) },
++      evidenceRefs:['operation:'+pin.id, 'validation_decision.json',
++        ...(result.validationCandidateDisposition ? ['validation_candidate_disposition.json'] : [])],
+     }
+   }
+ 
+@@ -783,130 +870,6 @@ class PositionAdviceService {
+     }
+   }
+ 
+-  private async buildStrategyEvidence(
+-    symbol: string,
+-    assetType: AssetType,
+-    evidenceRefs: string[],
+-    blockedReasons: string[]
+-  ): Promise<PositionAdviceFactSet['strategyEvidence']> {
+-    if (!['stock', 'etf'].includes(assetType)) {
+-      return {
+-        matchedStrategies: [],
+-        backtestSummary: [],
+-      }
+-    }
+-
+-    const reports = await prisma.backtestResult.findMany({
+-      orderBy: { createdAt: 'desc' },
+-      take: 30,
+-      include: { backtest: true },
+-    })
+-    const summaries: PositionAdviceFactSet['strategyEvidence']['backtestSummary'] = []
+-
+-    for (const result of reports) {
+-      const report = this.parseJson<Record<string, unknown>>(result.reviewReportJson, {})
+-      const text = JSON.stringify(report)
+-      if (!text.includes(symbol)) continue
+-      const sampleSize = this.safeNumber(result.tradesCount)
+-      const winRate = this.safeNumber(result.winRate)
+-      const avgReturn = this.safeNumber(result.totalReturn)
+-      const benchmarkReturn = this.safeNumber((report as { benchmarkReturn?: number }).benchmarkReturn)
+-      summaries.push({
+-        strategyId: result.backtest.strategyId,
+-        sampleSize,
+-        winRate,
+-        avgReturn,
+-        benchmarkReturn,
+-        excessReturn: avgReturn - benchmarkReturn,
+-        confidence: this.confidenceFromBacktest(sampleSize, avgReturn - benchmarkReturn),
+-      })
+-      evidenceRefs.push(`backtest-result:${result.id}`)
+-    }
+-
+-    if (summaries.length === 0) {
+-      const latestScreenerEvidence = await this.loadLatestScreenerEvidence()
+-      if (latestScreenerEvidence) {
+-        summaries.push(latestScreenerEvidence.summary)
+-        evidenceRefs.push(latestScreenerEvidence.evidenceRef)
+-        evidenceRefs.push(...latestScreenerEvidence.evidenceRefs)
+-        blockedReasons.push(...latestScreenerEvidence.blockedReasons)
+-      } else {
+-        blockedReasons.push('strategy_evidence_missing')
+-      }
+-    }
+-
+-    return {
+-      matchedStrategies: [...new Set(summaries.map((summary) => summary.strategyId))],
+-      backtestSummary: summaries,
+-    }
+-  }
+-
+-  private async loadLatestScreenerEvidence(): Promise<{
+-    evidenceRef: string
+-    evidenceRefs: string[]
+-    blockedReasons: string[]
+-    summary: PositionAdviceFactSet['strategyEvidence']['backtestSummary'][number]
+-  } | null> {
+-    const operation = await prisma.operation.findFirst({
+-      where: {
+-        type: { in: ['stock_screener_full_scan', 'strategy_tournament_run'] },
+-        status: { in: ['completed', 'succeeded', 'partial'] },
+-      },
+-      orderBy: [
+-        { completedAt: 'desc' },
+-        { requestedAt: 'desc' },
+-      ],
+-    })
+-    if (!operation) return null
+-    const result = this.parseJson<Record<string, any>>(operation.resultJson, {})
+-    const acceptance = result.longSampleAcceptance && typeof result.longSampleAcceptance === 'object'
+-      ? result.longSampleAcceptance as Record<string, any>
+-      : null
+-    const summary = acceptance?.summary && typeof acceptance.summary === 'object'
+-      ? acceptance.summary as Record<string, any>
+-      : {}
+-    const bestSampleSize = this.safeNumber(summary.bestSampleSize)
+-    const bestCredibility = typeof summary.bestCredibility === 'string'
+-      ? summary.bestCredibility as AdviceConfidence
+-      : 'insufficient'
+-    if (bestSampleSize <= 0) return null
+-    const validationDecision = result.validationDecision && typeof result.validationDecision === 'object'
+-      ? result.validationDecision as Record<string, any>
+-      : null
+-    const candidateDisposition = result.validationCandidateDisposition && typeof result.validationCandidateDisposition === 'object'
+-      ? result.validationCandidateDisposition as Record<string, any>
+-      : null
+-    const validationUsable = validationDecision?.usableForTradingAdvice === true
+-    const evidenceRefs = [
+-      'validation_decision.json',
+-      ...(candidateDisposition ? ['validation_candidate_disposition.json'] : []),
+-    ]
+-    const blockedReasons = [
+-      ...(!validationUsable ? ['validation_evidence'] : []),
+-      ...(candidateDisposition?.status && candidateDisposition.status !== 'ready_for_manual_review'
+-        ? ['candidate_disposition_research_only']
+-        : []),
+-    ]
+-    return {
+-      evidenceRef: `operation:${operation.id}:long-sample-evidence`,
+-      evidenceRefs,
+-      blockedReasons,
+-      summary: {
+-        strategyId: 'full_a_async_screener_evidence',
+-        sampleSize: bestSampleSize,
+-        winRate: 0,
+-        avgReturn: 0,
+-        benchmarkReturn: 0,
+-        excessReturn: 0,
+-        confidence: !validationUsable
+-          ? 'low'
+-          : ['high', 'medium', 'low', 'insufficient'].includes(bestCredibility)
+-          ? bestCredibility
+-          : 'insufficient',
+-      },
+-    }
+-  }
+-
+   private generateAdvice(factSet: PositionAdviceFactSet): PositionAdvice {
+     const confidence = this.overallConfidence(factSet)
+     const baseTarget = this.baseTargetWeight(factSet.position.assetType)
+@@ -914,7 +877,7 @@ class PositionAdviceService {
+       * this.marketRegimeMultiplier(factSet)
+       * this.signalMultiplier(factSet)
+       * this.riskPenaltyMultiplier(factSet)
+-      * (factSet.fivdRImpact?.combinedMultiplier ?? 1)
++      * (factSet.fivdRImpact?.combinedMultiplier ?? 0)
+       * this.confidenceMultiplier(confidence)
+     const targetWeightRange: [number, number] = [
+       this.roundRatio(targetWeight * 0.9),
+@@ -1166,4 +1129,4 @@ class PositionAdviceService {
+   }
+ }
+ 
+-export const positionAdviceService = new PositionAdviceService()
++export const positionAdviceService = new PositionAdviceService({promotion:promotionDirectory.position})
+diff --git a/R4/backend/src/services/review/r4PositionPrecision.ts b/C/backend/src/services/review/r4PositionPrecision.ts
+index b24cddc..6afdf02 100644
+--- a/R4/backend/src/services/review/r4PositionPrecision.ts
++++ b/C/backend/src/services/review/r4PositionPrecision.ts
+@@ -1,5 +1,5 @@
+ import type { Prisma } from '@prisma/client'
+-import { hash } from '../../platform/account-context/contracts.js'
++
+ import { portfolioAllocationPlanService, portfolioAllocationPlanHash } from '../allocation/portfolioAllocationPlanService.js'
+ import { portfolioDecisionSnapshotService } from '../allocation/portfolioDecisionSnapshotService.js'
+ import { positionDraftDigest } from './r4PositionProjection.js'
+diff --git a/R4/backend/src/services/runtime/runtimeReadiness.ts b/C/backend/src/services/runtime/runtimeReadiness.ts
+index c2c930e..1a7dc44 100644
+--- a/R4/backend/src/services/runtime/runtimeReadiness.ts
++++ b/C/backend/src/services/runtime/runtimeReadiness.ts
+@@ -77,7 +77,10 @@ export async function evaluateReadiness(options: ReadinessOptions | undefined, r
+   keys.delete('identity')
+   await Promise.all([...keys].map(async key => {
+     if (!snapshot || typeof identity === 'string' || !identity.ok || identity.expiresAt <= Date.now()) return
+-    if (key === 'recovery') return outcomes.set(key, recovery ?? 'MISSING')
++    if (key === 'recovery') {
++      outcomes.set(key, recovery ?? 'MISSING')
++      return
++    }
+     const value = await sample(options?.probes?.[key], snapshot, timeout)
+     outcomes.set(key, value)
+   }))
+diff --git a/R4/backend/src/services/valuation/valueAssessmentService.ts b/C/backend/src/services/valuation/valueAssessmentService.ts
+index 90fa4ff..b2d83cf 100755
+--- a/R4/backend/src/services/valuation/valueAssessmentService.ts
++++ b/C/backend/src/services/valuation/valueAssessmentService.ts
+@@ -1,4 +1,5 @@
+ import { prisma } from '../../db/prisma.js'
++import { explainModel, type ExplanationInput } from '../analysis/modelConsumer.js'
+ import { fundamentalDataProvider, type FundamentalSnapshot } from '../technical/fundamentalDataProvider.js'
+ import { alternativeAssetFactsetService, type FundLikeFactSet, type GoldMacroFactSet } from './alternativeAssetFactsetService.js'
+ 
+@@ -94,6 +95,10 @@ function normalizeSymbol(symbol: string) {
+ }
+ 
+ class ValueAssessmentService {
++  explainPointInTime(context?: ExplanationInput) {
++    return explainModel('valuation',context)
++  }
++
+   readonly schemaVersion = 'value.assessment.factset.v1'
+ 
+   async getPortfolioValueAssessments(userId = 'default') {

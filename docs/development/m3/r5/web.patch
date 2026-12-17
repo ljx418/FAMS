@@ -1,0 +1,368 @@
+diff --git a/R4/frontend/src/pages/ResearchHistoryWorkspace.tsx b/C/frontend/src/pages/ResearchHistoryWorkspace.tsx
+index c12e8dc..57ffbf1 100755
+--- a/R4/frontend/src/pages/ResearchHistoryWorkspace.tsx
++++ b/C/frontend/src/pages/ResearchHistoryWorkspace.tsx
+@@ -36,6 +36,8 @@ import {
+   type ResearchHistoryStrategyKey,
+ } from '../services/researchHistoryService'
+ import './ResearchHistoryWorkspace.css'
++import { API_BASE } from '../config/api'
++import { ArchivePanel } from '../research/ArchivePanel'
+ 
+ const ACCOUNT_LABEL: Record<string, string> = {
+   alipay: '支付宝工作台',
+@@ -364,7 +366,25 @@ function buildChartOption(series: {
+   } as EChartsOption
+ }
+ 
+-const ResearchHistoryWorkspace: React.FC<{ initialStrategy?: ResearchHistoryStrategyKey }> = ({ initialStrategy }) => {
++type HistoryProps = { initialStrategy?: ResearchHistoryStrategyKey }
++
++function ResearchHistoryWorkspace(props: HistoryProps) {
++  const [params, setParams] = useSearchParams()
++  if (!props.initialStrategy && params.has('archiveId')) {
++    const id = params.get('archiveId') ?? ''
++    const digest = params.get('digest') ?? undefined
++    return <div className="fams-page rh-page">
++      <Button onClick={() => setParams({})}>返回策略目录</Button>
++      {params.getAll('archiveId').length !== 1 || params.getAll('digest').length > 1 ?
++        <Alert type="error" message="封存链接参数重复" /> :
++        <ArchivePanel key={params.toString()} base={API_BASE} id={id} digest={digest}
++          open={archiveId => setParams({ archiveId })} />}
++    </div>
++  }
++  return <StrategyHistory {...props} />
++}
++
++const StrategyHistory: React.FC<HistoryProps> = ({ initialStrategy }) => {
+   const [searchParams, setSearchParams] = useSearchParams()
+   const navigate = useNavigate()
+   const liveIdentity = useReadOnlyIdentity()
+@@ -533,6 +553,9 @@ const ResearchHistoryWorkspace: React.FC<{ initialStrategy?: ResearchHistoryStra
+             统一目录、具名版本、已接受历史曲线与证据。只读投影：打开历史不会触发研究、模拟、采集或写入。
+           </p>
+         </div>
++        {!initialStrategy && <Button icon={<FileTextOutlined />} onClick={() => setSearchParams({ archiveId: '' })}>
++          按运行 ID 查看封存
++        </Button>}
+         <Tooltip title={detailKey ? '重新载入当前策略详情' : '重新载入目录'}>
+           <Button
+             icon={<ReloadOutlined />}
+diff --git a/R4/frontend/src/qqq-app-integration/CapitalWeights.ts b/C/frontend/src/qqq-app-integration/CapitalWeights.ts
+index 9694058..549f764 100755
+--- a/R4/frontend/src/qqq-app-integration/CapitalWeights.ts
++++ b/C/frontend/src/qqq-app-integration/CapitalWeights.ts
+@@ -54,7 +54,7 @@ export function attachCapitalWeights(doc: Document, win: any) {
+   // Keep the two original comparison curves first, then put the weight charts below.
+   section.insertBefore(grid, oldWeights)
+   let stopped = false, generation = 0, signature = '', frame = 0, accounts: Account[] = []
+-  let selectedLabel = '', inFlight = 0
++  let inFlight = 0
+   const queue: { key: string; resolve: (a: Account) => void; reject: (e: Error) => void }[] = []
+   const pending = new Map<string, Promise<Account>>()
+   const ownCharts = new Map<string, any>(), clickBindings = new Map<any, (event: any) => void>(), renderBindings = new Map<any, () => void>()
+@@ -74,7 +74,7 @@ export function attachCapitalWeights(doc: Document, win: any) {
+   }
+   function cancelQueued() { for (const task of queue.splice(0)) { pending.delete(task.key); task.reject(Error('STALE')) } }
+   function clear(message: string) {
+-    accounts = []; selectedLabel = ''; snapshot.replaceChildren(); dateSelect.replaceChildren(); dateSelect.disabled = true
++    accounts = []; snapshot.replaceChildren(); dateSelect.replaceChildren(); dateSelect.disabled = true
+     for (const [key, chart] of ownCharts) { unbind(chart); api.charts.delete(key); chart.dispose() }
+     ownCharts.clear(); grid.replaceChildren(); status.textContent = message; root.dataset.ready = 'false'
+     for (const k of ['date', 'phase', 'label']) delete snapshot.dataset[k]
+@@ -97,7 +97,7 @@ export function attachCapitalWeights(doc: Document, win: any) {
+   }
+   function selectObservation(label: string) {
+     if (stopped || !accounts.length || !accounts.some(a => observation(a, label))) return
+-    selectedLabel = label; dateSelect.value = label; snapshot.replaceChildren(); snapshot.dataset.label = label
++    dateSelect.value = label; snapshot.replaceChildren(); snapshot.dataset.label = label
+     const sample = accounts.map(a => observation(a, label)).find(Boolean)!
+     snapshot.dataset.date = sample.point.date; snapshot.dataset.phase = sample.point.phase
+     const heading = doc.createElement('strong'); heading.textContent = label + ' · 各策略实际资金权重'; snapshot.append(heading)
+diff --git a/R4/frontend/src/qqq-app-integration/entry-research/EntryResearch.tsx b/C/frontend/src/qqq-app-integration/entry-research/EntryResearch.tsx
+index b2af47f..92cbda3 100755
+--- a/R4/frontend/src/qqq-app-integration/entry-research/EntryResearch.tsx
++++ b/C/frontend/src/qqq-app-integration/entry-research/EntryResearch.tsx
+@@ -23,10 +23,10 @@ export function validPacket(p:any) {
+   const date=(v:any)=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v
+   const timestamp=(v:any)=>typeof v==='string'&&/T.*(?:Z|[+-]00:00)$/.test(v)&&Number.isFinite(Date.parse(v))
+   if(!record(p)||p.schema!=='QQQ_ENTRY_RESEARCH_747_V1'||p.researchPrincipalUSD!==5000||p.executionReady!==false||p.sourceFactsSHA256!==packet.sourceFactsSHA256||p.marketAsOfSession!=='2026-11-20'||typeof p.version!=='string'||!p.version||!timestamp(p.snapshotObservedUTC))return false
+-  if(!Array.isArray(p.allCells)||p.allCells.length!==36||!p.allCells.every((r:any)=>record(r)&&arms.includes(r.arm)&&Object.hasOwn(profiles,r.profile)&&[12,24,36].includes(r.months)&&r.n===({12:108,24:96,36:84} as Record<number,number>)[r.months]&&[r.medianCAGR,r.medianMDD,r.medianDeltaCAGR,r.worstMDD,r.median_totalCost,r.median_maxUnderwaterDays].every(Number.isFinite)&&r.median_maxUnderwaterDays>=0&&r.median_totalCost>=0)||new Set(p.allCells.map((r:any)=>`${r.arm}|${r.profile}|${r.months}`)).size!==36)return false
++  if(!Array.isArray(p.allCells)||p.allCells.length!==36||!p.allCells.every((r:any)=>record(r)&&arms.includes(r.arm)&&Object.prototype.hasOwnProperty.call(profiles,r.profile)&&[12,24,36].includes(r.months)&&r.n===({12:108,24:96,36:84} as Record<number,number>)[r.months]&&[r.medianCAGR,r.medianMDD,r.medianDeltaCAGR,r.worstMDD,r.median_totalCost,r.median_maxUnderwaterDays].every(Number.isFinite)&&r.median_maxUnderwaterDays>=0&&r.median_totalCost>=0)||new Set(p.allCells.map((r:any)=>`${r.arm}|${r.profile}|${r.months}`)).size!==36)return false
+   if(!record(p.features)||!['QQQ','SPY'].every(symbol=>{const f=p.features[symbol];return record(f)&&f.symbol===symbol&&f.currency==='USD'&&f.asOfSession===p.marketAsOfSession&&decimal(f.P0)&&Number(f.P0)>0&&decimal(f.SMA200)&&Number(f.SMA200)>0}))return false
+   if(!record(p.campaign)||!date(p.campaign.deadlineDate)||p.campaign.deadlineSessionOrdinal!==63||p.campaign.researchBucketUSD!=='5000'||p.campaign.anchorSession!==p.marketAsOfSession||!date(p.campaign.firstSession)||!Array.isArray(p.campaign.batches)||p.campaign.batches.length!==4||!p.campaign.batches.every((b:any,i:any)=>record(b)&&b.batch===i+1&&date(b.date)&&b.totalSpendCapUSD==='1250'))return false
+-  if(!Array.isArray(p.referenceQuotes)||p.referenceQuotes.length!==6||!p.referenceQuotes.every((q:any)=>record(q)&&['E0','E1'].includes(q.arm)&&Object.hasOwn(profiles,q.profile)&&Number.isInteger(q.shares)&&q.shares>=0&&decimal(q.commissionUSD)&&decimal(q.spendUSD)&&q.actualOrderShares===null&&q.referenceOnly===true)||new Set(p.referenceQuotes.map((q:any)=>q.arm+'|'+q.profile)).size!==6)return false
++  if(!Array.isArray(p.referenceQuotes)||p.referenceQuotes.length!==6||!p.referenceQuotes.every((q:any)=>record(q)&&['E0','E1'].includes(q.arm)&&Object.prototype.hasOwnProperty.call(profiles,q.profile)&&Number.isInteger(q.shares)&&q.shares>=0&&decimal(q.commissionUSD)&&decimal(q.spendUSD)&&q.actualOrderShares===null&&q.referenceOnly===true)||new Set(p.referenceQuotes.map((q:any)=>q.arm+'|'+q.profile)).size!==6)return false
+   if(!Array.isArray(p.calendar)||p.calendar.length<=300||!p.calendar.every((r:any,i:any)=>record(r)&&date(r.date)&&timestamp(r.openUTC)&&timestamp(r.closeUTC)&&Date.parse(r.openUTC)<Date.parse(r.closeUTC)&&r.closeUTC.slice(0,10)===r.date&&(i===0||p.calendar[i-1].date<r.date)))return false
+   return p.calendar.some((r:any)=>r.date===p.marketAsOfSession)&&p.calendar.some((r:any)=>r.date===p.campaign.deadlineDate)
+  } catch {return false}
+diff --git a/R4/frontend/src/qqq-research/main.tsx b/C/frontend/src/qqq-research/main.tsx
+index dfda71a..d351c22 100755
+--- a/R4/frontend/src/qqq-research/main.tsx
++++ b/C/frontend/src/qqq-research/main.tsx
+@@ -1,4 +1,4 @@
+-import React, { useEffect, useState, useRef } from 'react'
++import { useEffect, useState, useRef } from 'react'
+ import { createRoot } from 'react-dom/client'
+ import './style.css'
+ 
+diff --git a/R4/frontend/src/qqq-six-chart/main.tsx b/C/frontend/src/qqq-six-chart/main.tsx
+index b058f22..63bdf44 100755
+--- a/R4/frontend/src/qqq-six-chart/main.tsx
++++ b/C/frontend/src/qqq-six-chart/main.tsx
+@@ -1,4 +1,4 @@
+-import React,{useEffect,useRef,useState} from 'react'
++import {useEffect,useRef,useState} from 'react'
+ import {createRoot} from 'react-dom/client'
+ import Chart from 'echarts-for-react'
+ import '../qqq-research/style.css'
+@@ -12,7 +12,7 @@ function Select({label,value,onChange,options}:any){return <label>{label}<select
+ function Table({rows,cols,caption,onOpen,rowKey}:any){return <div className="table-scroll" tabIndex={0}><table><caption>{caption}</caption><thead><tr>{cols.map((c:any)=><th key={c[0]}>{c[1]}</th>)}</tr></thead><tbody>{rows.map((r:any,i:number)=><tr key={rowKey?rowKey(r):r.key||r.symbol||r.config||i} tabIndex={onOpen?0:undefined} onDoubleClick={()=>onOpen?.(r)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();onOpen?.(r)}}}>{cols.map((c:any)=><td className="scalar" key={c[0]}>{c[2]?c[2](r[c[0]],r):r[c[0]]==null?'—':String(r[c[0]])}</td>)}</tr>)}</tbody></table>{!rows.length&&<p className="empty">没有已封存的完整样本，缺失未填零。</p>}</div>}
+ function Lines({accounts,field,title,onPoint,focus}:any){
+  const label=(p:any)=>p.date+(p.phase==='INITIAL_CASH'?' · 入场前现金':' · 收盘');const dates=[...new Set<string>(accounts.flatMap((a:any)=>a.points.map(label)))].sort()
+- const options={animation:false,color:colors,legend:{type:'scroll',top:0},tooltip:{trigger:'axis',valueFormatter:(v:any)=>num(v)},grid:{left:75,right:30,top:65,bottom:70},dataZoom:[{type:'inside'},{type:'slider',bottom:10}],xAxis:{type:'category',data:dates,axisLabel:{formatter:(v:string)=>v.split(' · ')[0]}},yAxis:{type:'value',name:field==='nav'?'USD':field.includes('Weight')?'实际权重（%）':'收益 / 回撤（%）',axisLabel:{formatter:(v:number)=>num(v)}},series:accounts.map((a:any,i:number)=>({id:a.key,name:`${a.config} · ${a.entry}`,type:'line',showSymbol:true,symbolSize:4,connectNulls:false,lineStyle:{width:2},markLine:focus&&focus.account.entry===a.entry&&focus.account.end===a.end?{symbol:'none',data:[{xAxis:label(focus.point),name:'已选时点'}]}:undefined,data:a.points.map((p:any,j:number)=>({value:[label(p),field==='nav'?Number(p.nav):p[field]==null?null:Number(p[field])*100],accountKey:a.key,pointIndex:j}))}))}
++ const options={animation:false,color:colors,legend:{type:'scroll',top:0},tooltip:{trigger:'axis',valueFormatter:(v:any)=>num(v)},grid:{left:75,right:30,top:65,bottom:70},dataZoom:[{type:'inside'},{type:'slider',bottom:10}],xAxis:{type:'category',data:dates,axisLabel:{formatter:(v:string)=>v.split(' · ')[0]}},yAxis:{type:'value',name:field==='nav'?'USD':field.includes('Weight')?'实际权重（%）':'收益 / 回撤（%）',axisLabel:{formatter:(v:number)=>num(v)}},series:accounts.map((a:any)=>({id:a.key,name:`${a.config} · ${a.entry}`,type:'line',showSymbol:true,symbolSize:4,connectNulls:false,lineStyle:{width:2},markLine:focus&&focus.account.entry===a.entry&&focus.account.end===a.end?{symbol:'none',data:[{xAxis:label(focus.point),name:'已选时点'}]}:undefined,data:a.points.map((p:any,j:number)=>({value:[label(p),field==='nav'?Number(p.nav):p[field]==null?null:Number(p[field])*100],accountKey:a.key,pointIndex:j}))}))}
+  function ready(chart:any){chart.getZr().on('click',(e:any)=>{const xy=[e.offsetX,e.offsetY];if(!onPoint||!chart.containPixel({gridIndex:0},xy))return;const opt=chart.getOption(),ix=Math.round(chart.convertFromPixel({xAxisIndex:0},e.offsetX)),near=new Set(opt.xAxis[0].data.slice(Math.max(0,ix-2),ix+3));let best:any=null,distance=12;for(let si=0;si<opt.series.length;si++){const series=opt.series[si];if(opt.legend?.[0]?.selected?.[series.name]===false)continue;for(const d of series.data){if(!near.has(d.value[0])||d.value[1]==null)continue;const q=chart.convertToPixel({seriesIndex:si},d.value),delta=Math.hypot(q[0]-xy[0],q[1]-xy[1]);if(delta<=distance){distance=delta;best=d}}}if(best)onPoint(best.accountKey,best.pointIndex)})}
+  return <div className="plot" data-chart={field}><h3>{title}</h3><Chart option={options} style={{height:370}} notMerge onChartReady={ready}/></div>
+ }
+diff --git a/C/frontend/src/research/ArchiveEvidence.tsx b/C/frontend/src/research/ArchiveEvidence.tsx
+new file mode 100644
+index 0000000..7987544
+--- /dev/null
++++ b/C/frontend/src/research/ArchiveEvidence.tsx
+@@ -0,0 +1,51 @@
++import React from 'react'
++import { GapLine } from './GapLine'
++import type { ArchiveView } from './archiveReader'
++
++const size = 50
++export function archivePage(view: ArchiveView, index: number) {
++  if (!view.detail || !Number.isSafeInteger(index) || index < 0) throw new Error('封存页无效')
++  const points = view.detail.charts[0].points.slice(index * size, (index + 1) * size)
++  return {
++    kind: view.kind, schemaVersion: view.schemaVersion, digest: view.digest, scenario: view.detail.scenario,
++    metric: 'netGap', unit: 'bp', points,
++  }
++}
++
++function GapPages({ view }: { view: ArchiveView }) {
++  const [page, setPage] = React.useState(0)
++  if (!view.detail) return null
++  const { scenario, benchmark, asOf, metrics, charts } = view.detail
++  const total = charts[0].points.length
++  const pages = Math.ceil(total / size)
++  const current = archivePage(view, page)
++  return <section className="rh-section">
++    <h2 className="rh-section-heading">净收益率差 · netGap（bp）</h2>
++    <p>场景 {scenario} · 基准 {benchmark} · 截至 {asOf}</p>
++    <p>末点：{metrics[0].value === null ? '缺失' : metrics[0].value + ' bp'}</p>
++    <GapLine key={page} points={current.points} chart={charts[0].key === 'gapLine@1'} />
++    {pages > 1 && <nav aria-label="封存分页" className="flex flex-wrap items-center gap-3">
++      <button type="button" disabled={!page} onClick={() => setPage(page - 1)}>上一页</button>
++      <span aria-live="polite">{page + 1} / {pages} 页 · 共 {total} 点</span>
++      <button type="button" disabled={page + 1 === pages} onClick={() => setPage(page + 1)}>下一页</button>
++    </nav>}
++    {current.points.length > 0 && <a download="netGap.json"
++      href={'data:application/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(current))}>导出本页净差 JSON</a>}
++  </section>
++}
++
++export function ArchiveEvidence({ view }: { view: ArchiveView }) {
++  return <article data-testid="research-archive-evidence" style={{ overflowWrap: 'anywhere' }}>
++    <section className="rh-section">
++      <h2 className="rh-section-heading">封存证据 · {view.operationId}</h2>
++      <p>{view.kind} v{view.schemaVersion} · {view.strategyId} / {view.strategyVersion} · {view.status}</p>
++      <p>试验序号 / 预算 {view.trial} / {view.budget} · 父记录 {view.parentRunId ?? '无'} · 失败码 {view.failureCode ?? '无'}</p>
++      <p className="rh-caption rh-mono">清单 SHA-256：{view.digest}</p>
++      <p>查看：{view.detail ? '只读' : '仅元数据'} · 复算：{view.detail?.canRecompute ? '条件齐备，未复算' : '未证明'} · 晋级：未授权</p>
++      <ul>{[...view.limitations, ...view.reasons].map((text, i) => <li key={i}>{text}</li>)}</ul>
++    </section>
++    {view.detail ?
++      <GapPages key={JSON.stringify([view.digest, view.detail.scenario])} view={view} /> :
++      <p role="status">当前读器不支持此版本，净差未知。</p>}
++  </article>
++}
+diff --git a/C/frontend/src/research/ArchivePanel.tsx b/C/frontend/src/research/ArchivePanel.tsx
+new file mode 100644
+index 0000000..ac52240
+--- /dev/null
++++ b/C/frontend/src/research/ArchivePanel.tsx
+@@ -0,0 +1,44 @@
++import React from 'react'
++import { readArchive, type ArchiveView } from './archiveReader'
++import { ArchiveEvidence } from './ArchiveEvidence'
++
++type Props = { base: string; id: string; digest?: string; open: (id: string) => void }
++
++export function ArchivePanel({ base, id, digest, open }: Props) {
++  const [attempt, retry] = React.useReducer(n => n + 1, 0)
++  const [result, setResult] = React.useState<ArchiveView>()
++  const [error, setError] = React.useState('')
++  React.useEffect(() => {
++    if (!id) return
++    const controller = new AbortController()
++    const timeout = window.setTimeout(() => {
++      controller.abort()
++      setError('读取超时，请按原 ID 重试。')
++    }, 10000)
++    readArchive(base, id, digest, controller.signal).then(view => {
++      if (!controller.signal.aborted) setResult(view)
++    }).catch(reason => {
++      if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : '封存不可用。')
++    }).finally(() => window.clearTimeout(timeout))
++    return () => {
++      controller.abort()
++      window.clearTimeout(timeout)
++    }
++  }, [base, id, digest, attempt])
++  return <main className="rh-detail">
++    <h1 className="fams-page-title rh-title">研究封存</h1>
++    <form className="flex flex-wrap items-center gap-3" onSubmit={event => {
++      event.preventDefault()
++      const next = String(new FormData(event.currentTarget).get('archiveId') ?? '').trim()
++      if (next && next !== id) open(next)
++    }}>
++      <label className="max-w-full">运行 ID <input required maxLength={128} className="max-w-full rounded border p-2" name="archiveId" defaultValue={id} /></label>
++      <button type="submit" className="rounded bg-blue-700 px-3 py-2 text-white">查看封存</button>
++    </form>
++    {error ? <div role="alert">{error} <button onClick={() => { setError(''); retry() }}>重试</button></div>
++      : result ? <>
++        <a href={'?' + new URLSearchParams({ archiveId: id, digest: result.digest })}>固定清单摘要链接</a>
++        <ArchiveEvidence view={result} />
++      </> : id ? <p role="status">正在校验封存记录…</p> : null}
++  </main>
++}
+diff --git a/C/frontend/src/research/GapLine.tsx b/C/frontend/src/research/GapLine.tsx
+new file mode 100644
+index 0000000..927cc0a
+--- /dev/null
++++ b/C/frontend/src/research/GapLine.tsx
+@@ -0,0 +1,67 @@
++import React from 'react'
++import ChartModule from 'echarts-for-react'
++import type { EChartsOption } from 'echarts'
++
++// Native ESM can wrap this CommonJS default export once more than Vite.
++const ReactECharts = (ChartModule as { default?: typeof ChartModule }).default ?? ChartModule
++
++export type GapPoint = {
++  date: string
++  value: number | null
++  reason: string | null
++  rowKey: string
++}
++
++export function gapOption(points: GapPoint[]): EChartsOption {
++  return {
++    animation: false,
++    grid: { left: 12, right: 18, top: 36, bottom: 12, containLabel: true },
++    tooltip: {
++      trigger: 'axis', renderMode: 'richText',
++      formatter: params => {
++        const item = Array.isArray(params) ? params[0] : params
++        const point = points[item?.dataIndex]
++        return point ? [point.date, describe(point), point.rowKey].join('\n') : ''
++      },
++    },
++    xAxis: { type: 'category', data: points.map(p => p.date), axisLabel: { hideOverlap: true } },
++    yAxis: { type: 'value', name: 'bp', scale: true },
++    series: [{ name: '净收益率差', type: 'line', connectNulls: false, showAllSymbol: true,
++      data: points.map(p => p.value) }],
++  }
++}
++
++function describe(point: GapPoint) {
++  return point.value === null ? '缺失：' + (point.reason || '原因未记录') : point.value + ' bp'
++}
++
++class ChartBoundary extends React.Component<React.PropsWithChildren> {
++  state = { failed: false }
++  static getDerivedStateFromError() { return { failed: true } }
++  render() {
++    return this.state.failed ? <p role="status">图形不可用，以下表格保留原始点。</p> : this.props.children
++  }
++}
++
++export function GapLine({ points, chart }: { points: GapPoint[]; chart: boolean }) {
++  if (!points.length) return <p role="status">没有封存数据点。</p>
++  return <>
++    {chart && points.some(p => p.value !== null) ?
++      <ChartBoundary>
++        <ReactECharts option={gapOption(points)} style={{ width: '100%', height: 260 }} notMerge />
++      </ChartBoundary> : <p role="status">无可显示曲线，仅列出封存点。</p>}
++    <div tabIndex={0} role="region" aria-label="净收益率差明细" style={{ overflowX: 'auto' }}>
++      <table className="rh-metric-table" style={{ minWidth: 432, tableLayout: 'fixed' }}>
++        <caption>净收益率差（bp） · {points.length} 点</caption>
++        <thead><tr>
++          <th scope="col" style={{ width: '25%' }}>日期</th>
++          <th scope="col" style={{ width: '36%' }}>净差 / 缺失原因</th>
++          <th scope="col" style={{ width: '39%' }}>来源行</th>
++        </tr></thead>
++        <tbody>{points.map(p => <tr key={p.date}>
++          <th scope="row">{p.date}</th><td>{describe(p)}</td><td>{p.rowKey}</td>
++        </tr>)}</tbody>
++      </table>
++    </div>
++  </>
++}
+diff --git a/C/frontend/src/research/archiveReader.ts b/C/frontend/src/research/archiveReader.ts
+new file mode 100644
+index 0000000..04dcbe5
+--- /dev/null
++++ b/C/frontend/src/research/archiveReader.ts
+@@ -0,0 +1,55 @@
++import { z } from 'zod'
++
++const id = z.string().min(1).max(128).refine(s =>
++  s === s.trim() && s !== '.' && s !== '..' && !/[\/\\:*?"<>|%\p{Cc}]/u.test(s) &&
++  new TextEncoder().encode(s).length <= 128)
++const digest = z.string().regex(/^[a-f0-9]{64}$/)
++const base = z.object({
++  operationId: id, kind: id, schemaVersion: z.number().int().positive().safe(), digest,
++  strategyId: id, strategyVersion: id, status: z.enum(['completed', 'failed', 'truncated', 'negative']),
++  trial: z.number().int().positive(), budget: z.number().int().positive(), parentRunId: id.nullable(), failureCode: id.nullable(),
++  limitations: z.array(id), reasons: z.array(id), recomputed: z.literal(false), canPromote: z.literal(false),
++})
++const point = z.object({
++  date: z.string().date(), rowKey: z.string(), value: z.number().finite().nullable(),
++  reason: z.literal('MISSING_ARM').nullable(),
++})
++const gap = z.object({
++  readState: z.literal('READABLE'), canView: z.literal(true), canRecompute: z.boolean(),
++  scenario: id, benchmark: id, asOf: z.string().datetime(),
++  metrics: z.tuple([z.object({ key: z.literal('netGap'), unit: z.literal('bp'), value: z.number().finite().nullable() })]),
++  charts: z.tuple([z.object({ key: z.string().min(1).max(128), unit: z.literal('bp'), points: z.array(point).max(10000) })]),
++})
++
++export function decodeArchive(raw: unknown, operationId: string, expectedDigest?: string) {
++  const meta = base.safeParse(raw)
++  if (!meta.success || meta.data.operationId !== operationId || meta.data.trial > meta.data.budget ||
++      (expectedDigest !== undefined && meta.data.digest !== expectedDigest))
++    throw new Error('封存身份或清单摘要不匹配。')
++  const m = meta.data
++  if (m.kind !== 'gap' || m.schemaVersion !== 2) return { ...m, detail: null }
++  const parsed = gap.safeParse(raw)
++  if (!parsed.success) throw new Error('封存明细、单位或查看权限无效。')
++  const detail = parsed.data
++  const points = detail.charts[0].points
++  if (points.some((p, i) => (i > 0 && p.date <= points[i - 1].date) || p.date > detail.asOf.slice(0, 10) ||
++      p.rowKey !== 'paired-' + p.date || (p.value === null) !== (p.reason !== null)) ||
++      detail.metrics[0].value !== (points[points.length - 1]?.value ?? null))
++    throw new Error('封存点顺序、来源行或指标不一致。')
++  return { ...m, detail }
++}
++export type ArchiveView = ReturnType<typeof decodeArchive>
++
++export async function readArchive(baseUrl: string, operationId: string, expectedDigest: string | undefined, signal: AbortSignal) {
++  if (!id.safeParse(operationId).success || (expectedDigest !== undefined && !digest.safeParse(expectedDigest).success))
++    throw new Error('运行 ID 或清单摘要格式错误。')
++  const response = await fetch(`${baseUrl}/api/v1/portfolio-backtest/archive/${encodeURIComponent(operationId)}`, {
++    method: 'GET', cache: 'no-store', redirect: 'error', signal,
++  })
++  if (!response.ok) {
++    if (response.status === 409) throw new Error('封存摘要或明细校验失败，拒绝展示。')
++    if ([401, 403, 404].includes(response.status)) throw new Error('无权查看或封存记录不存在。')
++    throw new Error('封存服务不可用，请按原 ID 重试。')
++  }
++  return decodeArchive(await response.json(), operationId, expectedDigest)
++}

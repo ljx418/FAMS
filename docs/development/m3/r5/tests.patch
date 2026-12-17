@@ -1,0 +1,1846 @@
+diff --git a/C/backend/tests/r5aCatalog.test.ts b/C/backend/tests/r5aCatalog.test.ts
+new file mode 100644
+index 0000000..13c6f16
+--- /dev/null
++++ b/C/backend/tests/r5aCatalog.test.ts
+@@ -0,0 +1,177 @@
++import assert from 'node:assert/strict'
++import test from 'node:test'
++import { hash, snapshotSchema } from '../src/platform/account-context/contracts.js'
++import { emptyContext } from '../src/platform/account-context/repository.js'
++import { valuationSchema } from '../src/platform/account-context/instances.js'
++import { prepareRoleAllocation } from '../src/platform/account-context/roleAllocation.js'
++import { projectStrategyBudgets, projectTransition, strategyCeilings } from '../src/platform/account-context/transition.js'
++import { budgetStrategyKeys } from '../src/platform/account-context/coreSwingContracts.js'
++import { productStrategyKeys, researchStrategyKeys } from '../src/platform/strategy-spec/index.js'
++import { assertStrategyPurpose, strategySpecDigest, strategySpecSchema, C4_STRATEGY_ID } from '../src/platform/strategy-spec/index.js'
++import { SyntheticCatalog, syntheticSpec, type SyntheticGrant, type SyntheticSnapshot } from '../src/platform/strategy-spec/research.js'
++import { assessSharedBudget, type Candidate, type Limits, type Reservation } from '../src/platform/strategy-spec/risk.js'
++
++assert.equal(process.cwd(), '/work/C/backend')
++assert.equal(process.env.FAMS_RESEARCH_SANDBOX, 'platform-candidate-v1')
++assert.equal(process.env.FAMS_PLATFORM_CANDIDATE, '1')
++
++const principal = 'alice', workspace = 'synthetic', account = 'a'
++const asOf = '2026-01-02T10:00:00Z', validUntil = '2026-01-02T11:00:00Z'
++const core: Candidate = { id: 'core', account, basket: 'b', instrument: 'i', industry: 's', currency: 'CNY',
++  role: 'core', direction: 'increase', amount: 59, fee: 1, exclusiveGroup: null }
++const swing: Candidate = { ...core, id: 'swing', role: 'swing' }
++const limits: Limits = [
++  { dimension: 'account', key: account, limit: 100 },
++  { dimension: 'basket', key: 'b', limit: 150 },
++  { dimension: 'instrument', key: 'i', limit: 150 },
++  { dimension: 'industry', key: 's', limit: 150 },
++  { dimension: 'currency', key: 'CNY', limit: 150 },
++]
++const snapshot: SyntheticSnapshot = {
++  kind: 'synthetic', workspace, account, snapshotId: 'snapshot', asOf, observedAt: asOf, availableAt: asOf,
++  reservations: [], rows: [{ candidate: swing, value: 8, reference: 3 }, { candidate: core, value: 10, reference: 2 }],
++}
++const specDigest = strategySpecDigest(syntheticSpec())
++const policy = { account, specDigest, limits, version: 1, threshold: 4, validUntil }
++const auth: SyntheticGrant = { principal, workspace, account, authorizationRef: 'fixture-grant', purpose: 'researchOnly',
++  specDigest, snapshotDigest: hash(snapshot), policyVersion: 1, asOf, validUntil }
++function configured() {
++  const catalog = new SyntheticCatalog(principal, workspace, [syntheticSpec(), syntheticSpec(2)])
++  catalog.policies.confirm(policy, principal, catalog.policies.preview(policy).digest)
++  return catalog
++}
++
++test('固定实现与依赖：同版异实现、错成本、旧 C4、缺模型和生产用途均拒绝', () => {
++  const spec = syntheticSpec()
++  assert.throws(() => syntheticSpec(3), /UNKNOWN_STRATEGY_VERSION/)
++  const other = { ...spec, implementationSha256: hash('other') }
++  assert.throws(() => new SyntheticCatalog(principal, workspace, [spec, other]), /STRATEGY_VERSION_CONFLICT/)
++  for (const changed of [other, { ...spec, strategyKey: C4_STRATEGY_ID }, { ...spec, ruleVersion: 'wrong@2' },
++    { ...spec, cost: 'other@1', requires: ['other@1',spec.model,spec.benchmark] }])
++    assert.throws(() => new SyntheticCatalog(principal, workspace, [changed]), /UNTRUSTED_STRATEGY/)
++  assert.equal(strategySpecSchema.safeParse({ ...spec, requires: [spec.cost, spec.benchmark] }).success, false)
++  assert.equal(strategySpecSchema.safeParse({ ...spec, purpose: 'manual_plan' }).success, false)
++  for (const purpose of ['assessmentOnly','manual_plan','production','draft','activate']) {
++    assert.throws(() => assertStrategyPurpose(spec, purpose), /PURPOSE_DENIED/)
++    assert.throws(() => configured().run(1, { ...auth, purpose } as SyntheticGrant, snapshot), /PURPOSE_DENIED/)
++  }
++})
++
++test('政策差异与确认：主体、摘要、同版冲突、跳版；旧版可查且不回落', () => {
++  const catalog = configured(), book = catalog.policies
++  const next = { ...policy, version: 2, threshold: 6 }
++  const { changed, digest } = book.preview(next)
++  assert.deepEqual(changed, ['version', 'threshold'])
++  assert.throws(() => book.confirm(next, 'other', digest), /SCOPE_DENIED/)
++  assert.throws(() => book.confirm({ ...next, threshold: 7 }, principal, digest), /POLICY_CONFIRMATION_MISMATCH/)
++  assert.throws(() => book.preview({ ...next, version: 3 }), /POLICY_VERSION_STALE/)
++  assert.deepEqual(book.current(1), policy)
++  const receipt = book.confirm(next, principal, digest)
++  assert.equal(receipt.accountActivated, false)
++  assert.deepEqual(book.confirm(next, principal, digest), receipt)
++  assert.throws(() => book.confirm({ ...next, threshold: 7 }, principal, digest), /POLICY_VERSION_CONFLICT/)
++  assert.throws(() => catalog.run(1, auth, snapshot), /POLICY_VERSION_STALE/)
++  assert.deepEqual(book.read(1), policy)
++  assert.deepEqual(book.current(2), next)
++  assert.equal(catalog.run(1, { ...auth, policyVersion: 2 }, snapshot).results.length, 1)
++})
++
++test('真实合成执行：固定快照排序、含费共用预算、撤销后禁止新计算并可读旧版', () => {
++  const catalog = configured()
++  const first = catalog.run(1, auth, snapshot)
++  assert.deepEqual(first.results.map(r => [r.candidate.id,r.score,r.blockers]), [
++    ['core',8,[]], ['swing',5,['BUDGET_EXCEEDED:account:a']],
++  ])
++  assert.equal(first.modelUsed, 'spread@1')
++  assert.equal(first.draftAllowed || first.executionAllowed || first.accountActivated, false)
++  assert.deepEqual(catalog.run(1, auth, snapshot), first)
++  const archived = hash(first)
++  const v2 = catalog.describe(2)
++  assert.notEqual(v2.spec.ruleVersion, first.descriptor.spec.ruleVersion)
++  assert.notEqual(v2.digest, first.descriptor.digest)
++  assert.throws(() => catalog.run(2, auth, snapshot), /INPUT_CHANGED/)
++  catalog.withdraw(1)
++  assert.throws(() => catalog.run(1, auth, snapshot), /STRATEGY_WITHDRAWN/)
++  assert.deepEqual(catalog.describe(1).spec, first.descriptor.spec)
++  assert.equal(hash(first), archived)
++  assert.deepEqual(catalog.describe(2), v2)
++  const next = { ...policy, specDigest: v2.digest, version: 2 }
++  catalog.policies.confirm(next, principal, catalog.policies.preview(next).digest)
++  assert.deepEqual(catalog.run(2, { ...auth, policyVersion: 2, specDigest: v2.digest }, snapshot).results, first.results)
++})
++
++test('错主体、空间、快照漂移、未来可得、过期和非合成输入均不进入计算', () => {
++  const catalog = configured()
++  for (const patch of [{ principal: 'other' }, { workspace: 'other' }, { account: 'other' }])
++    assert.throws(() => catalog.run(1, { ...auth, ...patch }, snapshot), /SCOPE_DENIED/)
++  assert.throws(() => catalog.run(1, auth, { ...snapshot, rows: [] }), /INPUT_CHANGED/)
++  const future = { ...snapshot, availableAt: validUntil }
++  const altered = structuredClone(snapshot)
++  altered.rows[0].candidate.fee = 0
++  assert.throws(() => catalog.run(1, { ...auth, snapshotDigest: hash(altered) }, altered), /COST_MISMATCH/)
++  assert.throws(() => catalog.run(1, { ...auth, snapshotDigest: hash(future) }, future), /TIME_NOT_ELIGIBLE/)
++  assert.throws(() => catalog.run(1, { ...auth, validUntil: asOf }, snapshot), /TIME_NOT_ELIGIBLE/)
++  assert.throws(() => catalog.run(1, auth, { ...snapshot, kind: 'live' } as unknown as SyntheticSnapshot), { name: 'ZodError' })
++})
++
++test('核心保护、预留去重、五维限额、未知预算、互斥和费用边界', () => {
++  const held: Reservation = { id: 'held', kind: 'held', role: 'core', amount: 20, fee: 0, account,
++    basket: 'b', instrument: 'i', industry: 's', currency: 'CNY', exclusiveGroup: null }
++  const reserved: Reservation = { ...held, id: 'reserved', kind: 'reserved', role: 'swing' }
++  for (const target of limits) {
++    const caps = limits.map(row => ({ ...row, limit: row === target ? 100 : 200 }))
++    const code = target.dimension + ':' + target.key
++    const evaluate = (candidate: Candidate) => assessSharedBudget(account, caps, [held,reserved,reserved], [candidate])[0]
++    assert.equal(evaluate(swing).withinLimits, true)
++    assert.deepEqual(evaluate({ ...swing, fee: 2 }).blockers, ['BUDGET_EXCEEDED:' + code])
++    assert.deepEqual(assessSharedBudget(account, caps.filter(row => row.dimension !== target.dimension), [], [swing])[0].blockers,
++      ['BUDGET_UNKNOWN:' + code])
++  }
++  assert.throws(() => assessSharedBudget(account, limits, [reserved, { ...reserved, amount: 1 }], [swing]), /RESERVATION_CONFLICT/)
++  const results = assessSharedBudget(account, limits, [{ ...held, exclusiveGroup: 'batch' }], [
++    { ...core, direction: 'reduce' }, { ...swing, exclusiveGroup: 'batch' }, { ...swing, id: 'other', currency: 'USD' },
++  ])
++  assert.deepEqual(results.map(r => r.blockers), [['CORE_PROTECTED'],['MUTUALLY_EXCLUSIVE'],['FX_REQUIRED','BUDGET_UNKNOWN:currency:USD']])
++  assert.throws(() => assessSharedBudget(account, limits, [{ ...held, currency: 'USD' }], [core]), /FX_REQUIRED/)
++})
++
++test('现役账户投影：产品五键独立于研究五席；同一策略核心与波动共用额度，归属未知不增风险', () => {
++  assert.deepEqual(productStrategyKeys, budgetStrategyKeys)
++  assert.deepEqual(researchStrategyKeys.filter(key => !productStrategyKeys.some(p => p === key)), ['high_volatility_grid'])
++  assert.deepEqual(productStrategyKeys.filter(key => !researchStrategyKeys.some(r => r === key)), ['dividend_low_vol_cn'])
++  const ctx = emptyContext()
++  const source = { sourceRef: 'synthetic', sourceSha256: hash('synthetic') }
++  const holding = { holdingId: 'h', assetId: 'i', market: 'CN', currency: 'CNY' }
++  ctx.snapshot = snapshotSchema.parse({
++    schemaVersion: 'fams.account-snapshot.v1', snapshotId: 'snap', principalId: principal, accountId: account,
++    accountGroup: 'tonghuashun', currency: 'CNY', asOf, recordedAt: asOf, sourceSetSha256: hash('snap'),
++    holdings: [{ ...holding, version: 1, symbol: '000001', asOf, quantity: '10', sellableQuantity: '10',
++      frozenQuantity: '0', costAmount: null, sourceRef: 'synthetic' }],
++    cash: { asOf, availableAmount: '100', frozenAmount: '0', inTransitAmount: '0', sourceRef: 'synthetic' },
++    pendingOrders: [], confirmedInputReceiptRef: 'synthetic',
++  })
++  ctx.valuation = valuationSchema.parse({ ...source, snapshotId: 'snap', asOf, rows: [{
++    ...holding, expectedHoldingVersion: 1, observedAt: asOf, publishedAt: asOf, sourceSha256: hash('price'),
++    marketValue: '100', cnyValue: '100', fxSourceRef: null,
++  }] })
++  const now = new Date(asOf), strategyKey = 'industry_etf_rotation_cn'
++  const project = () => projectStrategyBudgets([{ accountId: account, context: ctx, reservations: [] }],
++    principal, now).find(row => row.strategyKey === strategyKey)!
++  assert.equal(project().globalHeadroomCny, null)
++  assert.ok(project().globalBlockers.includes('UNCONFIRMED_BUDGET_ATTRIBUTION'))
++  const roles = prepareRoleAllocation({
++    ...source, schemaVersion: 'fams.role-allocation.v1', accountId: account, sourceSnapshotId: 'snap',
++    expectedRoleVersion: 0, reason: 'synthetic', rows: ['core','swing'].map(role => ({
++      roleId: role, role, quantity: role === 'core' ? '6' : '4', holdingId: 'h', expectedHoldingVersion: 1,
++      budgetStrategyKey: strategyKey, managementState: 'legacy', managedSliceId: null, policyRef: null, policySha256: null,
++    })),
++  }, ctx, now)
++  ctx.roleAllocationSet = roles.state
++  ctx.roleVersion = roles.state.version
++  const segments = projectTransition(ctx, principal, account).holdings[0].roleAllocations
++  assert.deepEqual(segments.map(s => [s.roleId,s.cnyValue]), [['core','60'],['swing','40']])
++  const budget = project()
++  assert.deepEqual(budget.globalBlockers, [])
++  assert.equal(budget.globalKnownHoldingCny, '100')
++  assert.equal(budget.globalHeadroomCny, String(Number(strategyCeilings[strategyKey]) - 100))
++})
+diff --git a/C/backend/tests/r5aIdentity.test.ts b/C/backend/tests/r5aIdentity.test.ts
+new file mode 100644
+index 0000000..e4041b9
+--- /dev/null
++++ b/C/backend/tests/r5aIdentity.test.ts
+@@ -0,0 +1,214 @@
++import assert from 'node:assert/strict'
++import { existsSync, statfsSync } from 'node:fs'
++import { registerHooks } from 'node:module'
++import test from 'node:test'
++import Fastify from 'fastify'
++import { Prisma, PrismaClient } from '@prisma/client'
++import { canonicalStrategyKey, C4_STRATEGY_ID, normalizeSymbol, productStrategyKeys } from '../src/platform/strategy-spec/index.js'
++
++assert.equal(process.cwd(), '/work/C/backend')
++assert.equal(process.env.DATABASE_URL, 'file:/work/C/test.db')
++assert.equal(process.env.FAMS_SQLITE_DATABASE_PATH, '/work/C/test.db')
++assert.equal(process.env.FAMS_PLATFORM_CANDIDATE, '1')
++assert.equal(statfsSync('/work/C').type, 0x01021994)
++assert.equal(existsSync('/work/C/test.db'), false)
++const db = new PrismaClient({ datasourceUrl: 'file:/work/C/test.db?connection_limit=1', log: [{ level: 'query', emit: 'event' }] })
++const writes: string[] = []
++db.$on('query', event => {
++  if (/^\s*(INSERT|UPDATE|DELETE|REPLACE|CREATE|DROP|ALTER)\b/i.test(event.query)) writes.push(event.query)
++})
++test.after(() => db.$disconnect())
++const [main] = await db.$queryRaw<Array<{file: string}>>`PRAGMA database_list`
++assert.equal(main.file, '/work/C/test.db')
++
++// Keep both trees on the same synthetic ledger. Do not load research bindings or providers.
++Object.assign(globalThis, { r5aDb: db })
++const hooks = registerHooks({
++  resolve(id, context, next) {
++    if (context.parentURL?.endsWith('/routes/assetStrategyRoutes.ts') && id.startsWith('../services/')) {
++      const file = id.split('/').at(-1)!.replace(/\.js$/, '')
++      if (['accountScopeResolver','assetStrategyAssignmentService','strategyAssignmentResolver','migrationReadiness'].includes(file))
++        return next(id, context)
++      const exports: Record<string, string> = {
++        assetStrategyCatalog: 'listAssetStrategies', c4ForwardShadowRunService: 'c4ForwardShadowRunService,forwardShadowRunSchema,permissionState',
++        c4ForwardVirtualLedgerService: 'c4ForwardVirtualLedgerService,forwardVirtualAdvanceSchema',
++        c4ForwardDailyCycleService: 'c4DailyCycleInputSchema,c4ForwardDailyCycleService',
++        tonghuashunWorkflowDescriptor: 'buildTonghuashunWorkflow', formalProviderPreflight: 'formalProviderPreflightService',
++      }
++      return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent('export const {' + (exports[file] ?? file) + '} = {}') }
++    }
++    if (!context.parentURL?.includes('/services/investment-workflow/')) return next(id, context)
++    if (id === '../../db/prisma.js') return { shortCircuit: true, url: 'data:text/javascript,export%20const%20prisma=globalThis.r5aDb' }
++    if (id === '../strategy/assetStrategyCatalog.js') {
++      const source = "export const findAssetStrategy = strategyId => ({strategyId, readiness:'blocked', runnable:false})"
++      return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent(source) }
++    }
++    const unused: Record<string, string> = {
++      user: 'ensureUser', marketDataFreshnessService: 'marketDataFreshnessService', fundamentalDataProvider: 'fundamentalDataProvider',
++      relativeRotationService: 'buildRelativeRotationSeries', gridStrategyService: 'gridStrategyService',
++      technicalIndicatorService: 'technicalIndicatorService', investmentPolicyService: 'investmentPolicyService',
++      tradeLedgerService: 'sha256,stableJson', investmentStrategyResultContract: 'investmentStrategyResultSchema',
++    }
++    const names = unused[id.split('/').at(-1)!.replace(/\.js$/, '')]
++    if (!names) return next(id, context)
++    return { shortCircuit: true, url: 'data:text/javascript,' + encodeURIComponent('export const {' + names + '} = {}') }
++  },
++  load(url, context, next) {
++    const result = next(url, context)
++    if (!/\/(investmentWorkflowService|rotationVolatilityStrategyService)\.ts$/.test(url)) return result
++    return { ...result, source: String(result.source) + '\nexport { normalizeSymbol as testKey }' }
++  },
++})
++async function tree(name: 'C' | 'N') {
++  const load = (file: string) => import('file:///work/' + name + '/backend/src/services/investment-workflow/' + file + '.ts')
++  return { scope: await load('accountScopeResolver'), asset: await load('assetStrategyAssignmentService'),
++    workflow: await load('investmentWorkflowService'), rotation: await load('rotationVolatilityStrategyService'),
++    resolver: await load('strategyAssignmentResolver') }
++}
++const old = await tree('N')
++const current = await tree('C')
++const { assetStrategyRoutes } = await import('../src/routes/assetStrategyRoutes.js')
++hooks.deregister()
++Reflect.deleteProperty(globalThis, 'r5aDb')
++
++test('四调用方 N/C 归一逐值差分，保留前导零、非内地后缀及原导出', () => {
++  const keys = (t: typeof old) => [t.scope.normalizeSymbol, t.asset.normalizeSymbol, t.workflow.testKey, t.rotation.testKey]
++  for (const [index, normalize] of keys(current).entries()) {
++    assert.equal(normalize, normalizeSymbol)
++    for (const [raw, expected] of [[' 000001.sz ', '000001'], ['000001.SH','000001'], ['000013.ss','000013'],
++      ['000003.bj','000003'], ['00700.hk','00700.HK'], ['qqq.us','QQQ.US'], ['brk.b','BRK.B'], ['  ','']]) {
++      assert.equal(normalize(raw), keys(old)[index](raw))
++      assert.equal(normalize(raw), expected)
++    }
++  }
++  for (const key of ['scope','asset','workflow','rotation','resolver'] as const)
++    assert.deepEqual(Object.keys(current[key]).sort(), Object.keys(old[key]).sort())
++  assert.deepEqual(current.resolver.LEGACY_FAMILY_TO_STRATEGY, old.resolver.LEGACY_FAMILY_TO_STRATEGY)
++  assert.equal(current.resolver.C4_STRATEGY_ID, C4_STRATEGY_ID)
++  assert.equal(canonicalStrategyKey(C4_STRATEGY_ID), null)
++  assert.equal(canonicalStrategyKey('rotation_volatility'), null)
++  assert.equal(canonicalStrategyKey('high_volatility_grid'), 'high_volatility_grid')
++  assert.equal(new Set(productStrategyKeys).size, 5)
++  assert.deepEqual(productStrategyKeys.map(canonicalStrategyKey), productStrategyKeys)
++})
++
++test('同码跨篮子、无篮子、歧义、旧 C4：合法查询与 N 等价，错配不得拼接，分配零写', async () => {
++  const types: Record<string, string> = { Boolean: 'BOOLEAN', Int: 'INTEGER', DateTime: 'DATETIME', Float: 'REAL' }
++  for (const name of ['Asset','Position','PositionStrategyAssignment','AssetStrategyAssignment','ForwardShadowRun','ForwardShadowObservation']) {
++    const fields = Prisma.dmmf.datamodel.models.find(m => m.name === name)!.fields.filter(f => f.kind === 'scalar')
++    const columns = fields.map(f => '"' + f.name + '" ' + (types[f.type] || 'TEXT') + (f.isId ? ' PRIMARY KEY' : ''))
++    await db.$executeRawUnsafe('CREATE TABLE "' + name + '" (' + columns.join(',') + ')')
++  }
++  await db.$executeRawUnsafe('CREATE UNIQUE INDEX assignment ON AssetStrategyAssignment(userId,scope,accountKey,basketId,symbol)')
++  const userId = 'synthetic', accountKey = '同花顺', symbol = '000001'
++  for (const [basketId, strategyId, suffix] of [['A',C4_STRATEGY_ID,'SZ'], ['B','dividend_low_vol','SH']]) {
++    const assetId = 'asset-' + basketId
++    await db.asset.create({ data: { id: assetId, name: 'test', symbol: symbol + '.' + suffix, type: 'stock' } })
++    await db.position.create({ data: { id: basketId, userId, assetId, quantity: 10, avgCost: 1,
++      labels: JSON.stringify(['账户:' + accountKey, '资产桶:' + basketId]) } })
++    await db.positionStrategyAssignment.create({ data: { userId, positionId: basketId, strategyFamily: strategyId, status: 'confirmed' } })
++    await current.asset.assetStrategyAssignmentService.upsert({ userId, accountKey, scope: 'instrument', basketId,
++      symbol: ' ' + symbol + '.' + suffix.toLowerCase(), strategyId })
++  }
++  const state = () => Promise.all([db.assetStrategyAssignment.findMany(), db.positionStrategyAssignment.findMany(),
++    db.position.findMany(), db.$queryRaw`SELECT total_changes() AS n`])
++  const before = await state()
++  assert.ok(writes.length >= 8)
++  writes.length = 0
++  assert.deepEqual(before[0].map(row => row.symbol), [symbol, symbol])
++  for (const basket of ['A','B']) {
++    const preview = (t: typeof old) => t.asset.assetStrategyAssignmentService.preview(userId, accountKey, basket)
++    assert.deepEqual(await preview(current), await preview(old))
++  }
++  const resolve = async (basketId: string, positionId?: string) => {
++    const query = { userId, accountKey, basketId, positionId, symbol: basketId === 'B' ? '000001.SH' : '000001.SZ' }
++    const result = await current.resolver.resolveEffectiveStrategy(query)
++    assert.deepEqual(result, await old.resolver.resolveEffectiveStrategy(query))
++    return result
++  }
++  assert.equal((await resolve('A','A')).effectiveStrategyId, C4_STRATEGY_ID)
++  assert.equal((await resolve('B','B')).effectiveStrategyId, 'dividend_low_vol')
++  const mismatch = { userId, accountKey, symbol, basketId: 'A', positionId: 'B' }
++  assert.ok((await old.resolver.resolveEffectiveStrategy(mismatch)).blockingReasons.includes('explicit_conflict'))
++  await assert.rejects(current.resolver.resolveEffectiveStrategy(mismatch), { message: 'POSITION_SCOPE_MISMATCH' })
++  const ambiguous = await resolve('')
++  assert.ok(ambiguous.blockingReasons.includes('ambiguous_legacy_assignment'))
++  assert.ok(ambiguous.blockingReasons.includes('instrument_assignment_requires_basket_context'))
++  const denied = { message: 'PURPOSE_DENIED' }
++  await assert.rejects(current.asset.assetStrategyAssignmentService.upsert({
++    userId, accountKey, scope: 'instrument', basketId: 'A', symbol, strategyId: 'fixture',
++  }), denied)
++  await assert.rejects(current.workflow.investmentWorkflowService.confirmAssignment({
++    userId, positionId: 'A', strategyFamily: 'fixture', confirmedBy: userId,
++  }), denied)
++  await assert.rejects(current.workflow.investmentWorkflowService.createResearchSnapshot({
++    userId, strategyFamily: 'fixture',
++  }), denied)
++  await assert.rejects(current.rotation.rotationVolatilityStrategyService.run({
++    userId, snapshot: { input: { strategyFamily: 'fixture' } },
++  }), denied)
++  assert.deepEqual(await state(), before)
++  assert.deepEqual(writes, [])
++})
++
++test('持仓反查：旧映射、同持仓冲突与无映射分层；REST、服务与短入口拒绝错户错篮子错证券', async t => {
++  const userId = 'synthetic', accountKey = '同花顺'
++  for (const id of ['legacy','conflict','unassigned','unknown','foreign','wrong-owner']) {
++    const owner = id === 'foreign' ? 'other' : userId
++    await db.position.create({ data: { id, userId: owner, assetId: 'asset-A', quantity: 1, avgCost: 1,
++      labels: JSON.stringify(id === 'unknown' ? [] : ['账户:' + accountKey, '资产桶:' + id]) } })
++    if (id !== 'unassigned') await db.positionStrategyAssignment.create({ data: {
++      userId: id === 'wrong-owner' ? 'other' : owner, positionId: id, strategyFamily: C4_STRATEGY_ID, status: 'confirmed',
++    } })
++    if (id === 'conflict' || id === 'unassigned') await current.asset.assetStrategyAssignmentService.upsert({
++      userId, accountKey, scope: 'instrument', basketId: id, symbol: '000001', strategyId: 'dividend_low_vol',
++    })
++  }
++  const app = Fastify()
++  t.after(() => app.close())
++  await app.register(assetStrategyRoutes, { prefix: '/api/v1/investment-workflow' })
++  const get = (query: Record<string,string>) => app.inject({
++    method: 'GET', url: '/api/v1/investment-workflow/asset-strategies/effective', query,
++  })
++  const query = { userId, accountKey, symbol: '000001.sz', basketId: 'legacy', positionId: 'legacy' }
++  writes.length = 0
++  for (const id of ['legacy','conflict','unassigned']) {
++    const input = { ...query, basketId: id, positionId: id }
++    const valid = await current.resolver.resolveEffectiveStrategy(input)
++    assert.deepEqual(valid, await old.resolver.resolveEffectiveStrategy(input))
++    if (id === 'conflict') assert.ok(valid.blockingReasons.includes('explicit_conflict'))
++    else if (id === 'legacy') assert.equal(valid.inheritedFrom, 'legacy_position')
++    else assert.equal(valid.inheritedFrom, 'instrument')
++    const response = await get(input)
++    assert.equal(response.statusCode, 200, response.body)
++    assert.equal(response.json().effectiveStrategyId, id === 'legacy' ? C4_STRATEGY_ID : 'dividend_low_vol')
++  }
++  for (const patch of [
++    { accountKey: '支付宝' }, { basketId: 'A' }, { symbol: '000002' }, { symbol: '00700.HK' },
++    { positionId: 'missing' }, { positionId: 'foreign', basketId: 'foreign' },
++    { positionId: 'wrong-owner', basketId: 'wrong-owner' },
++    { positionId: 'unknown', basketId: 'unknown' }, { positionId: 'unassigned', basketId: 'A' },
++  ]) {
++    const input = { ...query, ...patch }
++    await assert.rejects(current.resolver.effectiveStrategyIdFor(input), { message: 'POSITION_SCOPE_MISMATCH' })
++    const response = await get(input)
++    assert.equal(response.statusCode, 403, response.body)
++    assert.equal(response.json().message, 'POSITION_SCOPE_MISMATCH')
++    assert.ok(!response.body.includes(C4_STRATEGY_ID))
++  }
++  assert.deepEqual(writes, [])
++})
++
++test('账户级预览保留缺篮子阻断，归属未知的持仓不参与旧策略拼接', async () => {
++  const userId = 'synthetic', accountKey = '同花顺'
++  // Remove only the deliberate inconsistent-owner fixture before exercising the normal account scan.
++  await db.positionStrategyAssignment.delete({ where: { positionId: 'wrong-owner' } })
++  writes.length = 0
++  const preview = await current.asset.assetStrategyAssignmentService.preview(userId, accountKey)
++  assert.equal(preview.instruments.length, 1)
++  assert.ok(preview.instruments[0].blockingReasons.includes('instrument_assignment_requires_basket_context'))
++  assert.ok(preview.blockedInstruments.some((row: { reason: string }) => row.reason === 'blocked_unknown_account_membership'))
++  assert.ok(preview.duplicateExposureWarning.some((item: { locations: { strategyId: string }[] }) =>
++    item.locations.some(row => row.strategyId === 'blocked_unknown_account_membership')))
++  assert.deepEqual(writes, [])
++})
+diff --git a/C/backend/tests/r5b.test.ts b/C/backend/tests/r5b.test.ts
+new file mode 100644
+index 0000000..442cf79
+--- /dev/null
++++ b/C/backend/tests/r5b.test.ts
+@@ -0,0 +1,241 @@
++import test from 'node:test'
++import assert from 'node:assert/strict'
++import { productStrategyKeys } from '../src/platform/strategy-spec/index.js'
++import { readPromotion } from '../src/platform/strategy-release/reader.js'
++import { promotionDirectory } from '../src/platform/strategy-release/current.js'
++import { legacyInstanceId } from '../src/platform/account-context/instances.js'
++import { syntheticPromotion } from './r5bFixture.js'
++import { evaluateLegacyOverlay } from '../src/platform/account-context/volatilityAdapter.js'
++import { emptyPlanningSources } from '../src/platform/account-context/industryEtfAdapter.js'
++import { emptyContext } from '../src/platform/account-context/repository.js'
++import type { Snapshot } from '../src/platform/account-context/contracts.js'
++import { r5dFixture } from './r5dFixture.js'
++
++assert.equal(process.cwd(),'/work/C/backend')
++assert.equal(process.env.FAMS_PLATFORM_CANDIDATE,'1')
++assert.equal(process.env.FAMS_RESEARCH_SANDBOX,'platform-candidate-v1')
++assert.equal(process.env.DATABASE_URL,'file:/work/C/test.db')
++
++for (const key of [...productStrategyKeys,'high_volatility_grid'] as const) {
++  test(key+' 精确三层绑定和反例',()=>{
++    const {packet,current,now} = syntheticPromotion(key)
++    const target = packet.anchor.subject.target
++    const assess = () => readPromotion(packet,target,current,now)
++    const ok = assess()
++    assert.equal(ok.reason,'SYNTHETIC_ONLY')
++    assert.deepEqual(ok.layers,{research:true,publication:true,activation:true})
++    assert.equal(ok.inputSha256,current.subject.inputSha256)
++    assert.equal(ok.strategyVersion,1)
++    assert.equal(ok.eligible,false)
++    assert.equal(ok.canCreateOrder,false)
++    assert.equal(ok.manualPlanningAllowed,false)
++    assert.equal(readPromotion(undefined,target,current,now).reason,'NOT_QUALIFIED')
++    assert.equal(readPromotion(packet,target==='position_advice'?'volatility_overlay':'position_advice',current,now).reason,'PURPOSE_DENIED')
++    for (const layer of ['research','publication','activation'] as const) {
++      const newer = structuredClone(current)
++      newer[layer].version++
++      assert.equal(readPromotion(packet,target,newer,now).reason,'CONSUMER_BINDING_MISMATCH')
++      const bytes = packet.receipts[layer]!
++      delete packet.receipts[layer]
++      assert.equal(assess().reason,layer.toUpperCase()+'_MISSING')
++      packet.receipts[layer] = Buffer.concat([bytes,Buffer.from(' ')])
++      assert.equal(assess().reason,layer.toUpperCase()+'_INVALID')
++      packet.receipts[layer] = bytes
++      for (const [field,value,error] of [['version',2,'VERSION_MISMATCH'],['revoked',true,'REVOKED'],
++        ['validUntil',now.toISOString(),'EXPIRED']] as const) {
++        const changed = syntheticPromotion(key,{edit(stage,row){if(stage===layer) row[field]=value}})
++        assert.equal(readPromotion(changed.packet,target,current,now).reason,layer.toUpperCase()+'_'+error)
++      }
++    }
++    const change = (layer:string,edit:(row:Record<string,any>)=>void) => {
++      const changed = syntheticPromotion(key,{edit(stage,row){if(stage===layer) edit(row)}})
++      return readPromotion(changed.packet,target,changed.current,now)
++    }
++    for (const g of ['data','technical','economic','forward','manual'])
++      assert.equal(change('research',r=>r.gates[g].verdict='unknown').reason,'RESEARCH_NOT_QUALIFIED')
++    for (const c of ['negative','insufficient','operational_shadow','diagnostic'])
++      assert.equal(change('research',r=>r.conclusion=c).reason,'RESEARCH_NOT_QUALIFIED')
++    assert.equal(change('research',r=>r.availableAt=new Date(+now+1).toISOString()).reason,'FUTURE_DATA')
++    assert.equal(change('research',r=>r.sample='truncated').reason,'SAMPLE_INCOMPLETE')
++    assert.equal(change('research',r=>r.subject.model='wrong@2').reason,'RESEARCH_IDENTITY_MISMATCH')
++    assert.equal(change('publication',r=>r.subject.purpose='assessmentOnly').reason,'PUBLICATION_MISMATCH')
++    assert.equal(change('publication',r=>r.research.version++).reason,'PUBLICATION_MISMATCH')
++    assert.equal(change('activation',r=>r.publication.version++).reason,'ACTIVATION_MISMATCH')
++    assert.equal(change('activation',r=>r.account.userId='other').reason,'ACTIVATION_MISMATCH')
++    assert.deepEqual(change('activation',r=>r.limitations=['restricted']).limitations,['restricted'])
++    const other = structuredClone(current)
++    other.subject.data = 'data@2'
++    assert.equal(readPromotion(packet,target,other,now).reason,'CONSUMER_BINDING_MISMATCH')
++    other.subject.data = current.subject.data
++    other.checkedAt = new Date(+now-1).toISOString()
++    assert.equal(readPromotion(packet,target,other,now).reason,'CURRENT_STALE')
++    other.checkedAt = current.checkedAt
++    for (const layer of ['research','publication','activation'] as const) {
++      other.status[layer] = 'revoked'
++      assert.equal(readPromotion(packet,target,other,now).reason,'CURRENT_'+layer.toUpperCase()+'_INACTIVE')
++      other.status[layer] = 'active'
++    }
++    other.account.userId='other'
++    assert.equal(readPromotion(packet,target,other,now).reason,'CONSUMER_BINDING_MISMATCH')
++    current.subject.inputSha256='0'.repeat(64)
++    assert.equal(assess().reason,'CONSUMER_BINDING_MISMATCH')
++    packet.anchor.strategy.version++
++    assert.equal(assess().reason,'STRATEGY_MISMATCH')
++  })
++}
++
++test('波动资格不替代现役规划证据，拒绝串持仓，账户零变化',()=>{
++  const binding = syntheticPromotion('high_volatility_grid',{account:{
++    userId:'tester',accountId:'alipay',basketId:'basket',policyVersion:2}})
++  const context = emptyContext()
++  context.snapshot = {principalId:'tester',accountId:'alipay',holdings:[
++    {holdingId:'holding',assetId:'asset',symbol:'510000',market:'SSE'}]} as Snapshot
++  const instance = {instanceId:'instance',basketId:'basket',policyVersion:2,retired:false,
++    policy:{releaseId:'test',policyHash:'test',basketId:'basket',strategyKey:'industry_etf_rotation_cn'}} as NonNullable<Parameters<typeof evaluateLegacyOverlay>[0]['instance']>
++  const before = structuredClone(context)
++  const sources = emptyPlanningSources()
++  const key = {userId:'tester',accountId:'alipay',instanceId:instance.instanceId}
++  let present = true
++  const provider = {mode:'governed' as const,readPacket:()=>present?binding.packet:undefined,
++    readCurrent:()=>present?binding.current:undefined}
++  promotionDirectory.bindOverlay(key,provider)
++  const args = {context,sources,instance,now:binding.now,ruleSha256:binding.current.subject.ruleSha256}
++  const result = evaluateLegacyOverlay(args)
++  assert.equal(result.promotion?.reason,'SYNTHETIC_ONLY')
++  assert.ok(result.blockers.includes('CURRENT_MARKET_AND_EXECUTION_INPUTS_REQUIRED'))
++  assert.ok(result.blockers.includes('OVERLAY_PROMOTION_SYNTHETIC_ONLY'))
++  assert.equal(evaluateLegacyOverlay({...args,holdingId:'other'}).promotion?.reason,'CONSUMER_BINDING_MISMATCH')
++  assert.equal(evaluateLegacyOverlay({...args,ruleSha256:'0'.repeat(64)}).promotion?.reason,'CONSUMER_BINDING_MISMATCH')
++  binding.current.status.activation = 'revoked'
++  assert.ok(evaluateLegacyOverlay(args).blockers.includes('OVERLAY_PROMOTION_CURRENT_ACTIVATION_INACTIVE'))
++  present=false
++  assert.ok(evaluateLegacyOverlay(args).blockers.includes('OVERLAY_PROMOTION_NOT_QUALIFIED'))
++  const legacy = {mode:'legacy' as const,policyHash:'test',policyVersion:2,ruleSha256:args.ruleSha256}
++  assert.throws(()=>promotionDirectory.bindOverlay(key,legacy),/MODE_LOCKED/)
++  const old = {...instance,instanceId:legacyInstanceId('tester','alipay',instance.policy)}
++  const oldKey = {...key,instanceId:old.instanceId}
++  const oldArgs = {...args,instance:old}
++  assert.ok(evaluateLegacyOverlay(oldArgs).blockers.includes('OVERLAY_PROMOTION_NOT_QUALIFIED'))
++  promotionDirectory.bindOverlay(oldKey,legacy)
++  assert.deepEqual(evaluateLegacyOverlay(oldArgs).blockers,['CURRENT_MARKET_AND_EXECUTION_INPUTS_REQUIRED'])
++  promotionDirectory.bindOverlay(oldKey,provider)
++  assert.ok(evaluateLegacyOverlay(oldArgs).blockers.includes('OVERLAY_PROMOTION_NOT_QUALIFIED'))
++  assert.throws(()=>promotionDirectory.bindOverlay(oldKey,legacy),/MODE_LOCKED/)
++  assert.deepEqual(context,before)
++})
++
++test('仓位实际计算：解释开关、撤权和错户不改变建议、风险与资格', async t=>{
++  const {PositionAdviceService} = await import('../src/services/position/positionAdviceService.js')
++  const {valueAssessmentService} = await import('../src/services/valuation/valueAssessmentService.js')
++  const {marketFeatureDailyService} = await import('../src/services/market-data/marketFeatureDailyService.js')
++  t.mock.method(valueAssessmentService,'assessPosition',async()=>null)
++  t.mock.method(marketFeatureDailyService,'getLatestFeatures',async()=>new Map())
++  const f = r5dFixture('spread')
++  const {strategy,subject,inputSha256,decisionAt} = f.explain.request
++  const now = new Date(decisionAt)
++  t.mock.timers.enable({apis:['Date'],now:now.getTime()})
++  const binding = syntheticPromotion('dividend_low_vol_cn',{strategy,now,subject:{
++    symbol:subject.symbol,instrumentId:subject.instrumentId,universe:subject.universe,
++    data:f.source.dataset,inputSha256,
++  }})
++  const position = {id:'pos',userId:'tester',tags:['alipay'],labels:[],marketValue:100,currentPrice:10,
++    asset:{id:'asset',symbol:subject.symbol,exchange:subject.market,name:'test',type:'etf',lastPriceSource:'test'}}
++  const portfolio = {totalMarketValue:100,cashRatio:0,stockRatio:1,fundRatio:0,goldRatio:0,
++    maxSinglePositionRatio:1,targetCashRatio:0.1,riskProfile:'balanced' as const}
++  const before = structuredClone({position,portfolio})
++  const access = {grant:f.grants.explain,promotion:binding.packet,current:binding.current}
++  const account = structuredClone(binding.current.account)
++  const explanation = ()=>({kind:f.kind,input:f.explain,model:f.model,sources:[f.source],account,
++    shadow:true,access:()=>access})
++  const promotion = ()=>binding
++  const calculate = (service:InstanceType<typeof PositionAdviceService>) =>
++    service['getPositionAdviceForFormattedPosition'](position,portfolio,{useCache:false})
++  const unbound = await calculate(new PositionAdviceService())
++  assert.equal(unbound.factSet.fivdRImpact?.qualification?.reason,'NOT_QUALIFIED')
++  const off = await calculate(new PositionAdviceService({promotion}))
++  assert.equal(off.factSet.fivdRImpact?.qualification?.reason,'SYNTHETIC_ONLY')
++  assert.equal(off.factSet.fivdRImpact?.combinedMultiplier,0)
++  assert.equal(off.advice.action,'OBSERVE')
++  assert.equal(off.advice.suggestedTradeRatio,undefined)
++  const service = new PositionAdviceService({promotion,explanation})
++  const {modelExplanation,...on} = await calculate(service)
++  assert.deepEqual(off,on)
++  assert.equal(modelExplanation?.participated,true,JSON.stringify(modelExplanation))
++  assert.equal(modelExplanation?.decisionUsed,false)
++  assert.equal(typeof modelExplanation?.value,'number')
++  access.grant.revoked=true
++  const {modelExplanation:revoked,...after} = await calculate(service)
++  assert.equal(revoked?.value,null)
++  assert.deepEqual(off,after)
++  access.grant.revoked=false
++  access.current.status.research='revoked'
++  assert.equal((await calculate(service)).modelExplanation?.value,null)
++  access.current.status.research='active'
++  account.userId='other'
++  assert.equal((await calculate(service)).modelExplanation?.value,null)
++  position.asset.exchange='other'
++  assert.equal((await calculate(service)).factSet.fivdRImpact?.qualification?.reason,'CONSUMER_BINDING_MISMATCH')
++  position.asset.exchange=subject.market
++  assert.deepEqual({position,portfolio},before)
++})
++
++test('正式单例 cacheOnly 每次复核当前头，旧包重送、撤回、过期缓存不写入',async t=>{
++  const {positionAdviceService:service} = await import('../src/services/position/positionAdviceService.js')
++  const {valueAssessmentService} = await import('../src/services/valuation/valueAssessmentService.js')
++  const {marketFeatureDailyService} = await import('../src/services/market-data/marketFeatureDailyService.js')
++  const {prisma} = await import('../src/db/prisma.js')
++  t.after(()=>prisma.$disconnect())
++  const {now,current,packet} = syntheticPromotion('permanent_portfolio',{account:{
++    userId:'default',accountId:'alipay',basketId:null,policyVersion:2}})
++  t.mock.timers.enable({apis:['Date'],now:+now})
++  const position = {id:'cache-pos',userId:'default',tags:'["alipay"]',labels:'[]',marketValue:100,currentPrice:10,
++    status:'open',costBasis:100,quantity:10,asset:{id:'asset',symbol:'510000',exchange:'SSE',name:'test',
++      type:'etf',lastUpdated:now,assetTags:[],priceHistory:[{source:'test',timestamp:now}]}}
++  const valuation = t.mock.method(valueAssessmentService,'assessPosition',async()=>null)
++  const market = t.mock.method(marketFeatureDailyService,'getLatestFeatures',async()=>new Map())
++  const calls:string[]=[]
++  const cache = {id:'cache',status:'fresh',generatedAt:now,staleAt:new Date(+now+1000),
++    nextRefreshAfter:new Date(+now+1000),factsJson:'',adviceJson:'{"action":"ADD"}',warningsJson:'[]'}
++  prisma.$use(async p=>{
++    const key=p.model+'.'+p.action
++    calls.push(key)
++    if (key==='Position.findUnique') return position
++    if (key==='Position.findMany') return [position]
++    if (key==='Operation.findFirst' && p.args.where.type==='refresh_prices') return null
++    if (key==='PositionAdviceCache.findUnique') return cache
++    throw Error('UNEXPECTED:'+key)
++  })
++  const {factSet} = await service.getPositionAdvice(position.id,{useCache:false})
++  factSet.fivdRImpact!.validationUsableForTradingAdvice=true
++  factSet.fivdRImpact!.combinedMultiplier=1
++  factSet.blockedReasons=[]
++  cache.factsJson=JSON.stringify(factSet)
++  const original = cache.factsJson
++  calls.length=0
++  let present=true,checks=0
++  promotionDirectory.bindPosition(position.id,{mode:'governed',readPacket:()=>packet,
++    readCurrent:()=>{checks++;return present?current:undefined}})
++  const read = async(reason:string)=>{
++    const result=await service.getPositionAdvice(position.id,{cacheOnly:true,useCache:true,externalAnalysisMode:'cached'})
++    assert.equal(result.factSet.fivdRImpact?.qualification?.reason,reason)
++    assert.equal(result.advice.action,'OBSERVE')
++    assert.equal(result.advice.fivdRImpact?.combinedMultiplier,0)
++    assert.equal(result.cache?.refreshed,false)
++    return result
++  }
++  await read('SYNTHETIC_ONLY')
++  current.status.publication='revoked'
++  await read('CURRENT_PUBLICATION_INACTIVE')
++  current.status.publication='active'
++  current.publication.version++
++  await read('CONSUMER_BINDING_MISMATCH')
++  present=false
++  cache.status='stale'
++  assert.equal((await read('NOT_QUALIFIED')).cache?.status,'stale')
++  assert.equal(checks,4)
++  assert.equal(valuation.mock.callCount(),1)
++  assert.equal(market.mock.callCount(),1)
++  assert.equal(cache.factsJson,original)
++  assert.deepEqual(calls,Array(4).fill(['Position.findUnique','Position.findMany','Position.findUnique',
++    'Position.findMany','Operation.findFirst','PositionAdviceCache.findUnique']).flat())
++})
+diff --git a/C/backend/tests/r5bFixture.ts b/C/backend/tests/r5bFixture.ts
+new file mode 100644
+index 0000000..39bf9ba
+--- /dev/null
++++ b/C/backend/tests/r5bFixture.ts
+@@ -0,0 +1,58 @@
++import { strategySpecDigest, type StrategySpec, type StrategyKey } from '../src/platform/strategy-spec/index.js'
++import { sha256 } from '../src/platform/strategy-release/validate.js'
++import type { PromotionAnchor, PromotionPacket } from '../src/platform/strategy-release/promotion.js'
++import type { PromotionUse } from '../src/platform/strategy-release/reader.js'
++
++type Options = {
++  strategy?:StrategySpec
++  subject?:Partial<PromotionAnchor['subject']>
++  account?:PromotionAnchor['account']
++  now?:Date
++  edit?:(stage:'research'|'publication'|'activation', row:Record<string,any>)=>void
++}
++
++// 每次修改后重新封装并重算上游引用，以区分语义拒绝与字节损坏。
++export function syntheticPromotion(strategyKey:StrategyKey = 'permanent_portfolio', options:Options = {}) {
++  const now = options.now ?? new Date('2026-12-17T06:00:00.000Z')
++  const time = (offset:number) => new Date(now.getTime()+offset).toISOString()
++  const strategy:StrategySpec = options.strategy ?? {
++    spec:'StrategySpec', id:'test-strategy', version:1, strategyKey,
++    ruleVersion:'1', ruleSha256:sha256('rule'), market:'SSE', purpose:'manual_plan',
++    model:'fivd@1', cost:'cost@1', benchmark:'benchmark@1', effect:'compute',
++    requires:['fivd@1','cost@1','benchmark@1'], parameters:[],
++    inputSchema:'input@1',outputSchema:'output@1',implementationKey:'test@1',implementationSha256:sha256('test'),
++  }
++  const subject:PromotionAnchor['subject'] = {
++    strategyKey, strategySha256:strategySpecDigest(strategy), ruleVersion:strategy.ruleVersion,
++    ruleSha256:strategy.ruleSha256, model:strategy.model, benchmark:strategy.benchmark, cost:strategy.cost,
++    market:strategy.market, universe:'pool@1', data:'data@1', instrumentId:'asset', symbol:'510000',
++    inputSha256:sha256('input'), purpose:strategy.purpose === 'assessmentOnly' ? 'assessmentOnly' : 'manual_plan',
++    target:strategyKey === 'high_volatility_grid' ? 'volatility_overlay' : 'position_advice', ...options.subject,
++  }
++  const account = options.account ?? { userId:'tester',accountId:'alipay',basketId:null,policyVersion:2 }
++  const receipts:PromotionPacket['receipts'] = {}
++  const ref = (id:string) => ({ id,version:1,sha256:sha256(id) })
++  const seal = (id:'research'|'publication'|'activation', fields:Record<string,unknown>) => {
++    const row = structuredClone({id,version:1,issuedAt:time(-1000),validUntil:time(60000),revoked:false,
++      authorizationRef:'test@1',limitations:[],...fields})
++    options.edit?.(id,row)
++    const bytes = Buffer.from(JSON.stringify(row))
++    receipts[id] = bytes
++    return {id,version:1,sha256:sha256(bytes)}
++  }
++  const gates = Object.fromEntries(['data','technical','economic','forward','manual'].map(id =>
++    [id,{verdict:'pass',evidence:ref(id)}]))
++  const research = seal('research',{schemaVersion:'fams.research-decision.v1',subject,origin:'synthetic',
++    observedAt:time(-4000),availableAt:time(-2000),sample:'complete',exposureRef:'exposure@1',
++    sourceManifest:ref('manifest'),acceptance:ref('acceptance'),operation:ref('operation'),
++    conclusion:'independently_supported',gates})
++  const publication = seal('publication',{schemaVersion:'fams.purpose-release.v1',research,subject,status:'published'})
++  const previousPolicyVersion = account.policyVersion-1
++  const activation = seal('activation',{schemaVersion:'fams.account-activation.v1',publication,account,
++    previousPolicyVersion,confirmation:ref('confirmation'),status:'active'})
++  const packet:PromotionPacket = {anchor:{origin:'synthetic',strategy,subject,account,previousPolicyVersion,
++    research,publication,activation},receipts}
++  const current:PromotionUse = structuredClone({account,subject,research,publication,activation,
++    checkedAt:now.toISOString(),status:{research:'active',publication:'active',activation:'active'}} as const)
++  return {packet,current,now,strategy}
++}
+diff --git a/C/backend/tests/r5cArchive.test.ts b/C/backend/tests/r5cArchive.test.ts
+new file mode 100644
+index 0000000..52212fd
+--- /dev/null
++++ b/C/backend/tests/r5cArchive.test.ts
+@@ -0,0 +1,193 @@
++import assert from 'node:assert/strict'
++import { createHash } from 'node:crypto'
++import { existsSync, realpathSync } from 'node:fs'
++import test from 'node:test'
++import Fastify from 'fastify'
++import { Prisma } from '@prisma/client'
++import { canonical, hash } from '../src/platform/account-context/contracts.js'
++import { bindLocalIdentity } from '../src/platform/account-context/localIdentity.js'
++import { readPortfolioArchive, archiveType } from '../src/services/portfolio-backtest/portfolioArchive.js'
++import { sealPortfolioArchive as seal, retirePortfolioCandidate as retire } from '../src/services/portfolio-backtest/portfolioArchiveWriter.js'
++import { r5cFixture } from './r5cFixture.js'
++
++assert.equal(realpathSync('.'), '/work/C/backend')
++assert.equal(process.env.FAMS_RESEARCH_SANDBOX, 'platform-candidate-v1')
++assert.equal(process.env.FAMS_PLATFORM_CANDIDATE, '1')
++assert.equal(process.env.DATABASE_URL, 'file:/work/C/test.db')
++assert.equal(process.env.FAMS_SQLITE_DATABASE_PATH, '/work/C/test.db')
++assert.equal(existsSync('/work/C/test.db'), false)
++const { prisma: db } = await import('../src/db/prisma.js')
++test.after(async () => { await db.$disconnect() })
++const types: Record<string, string> = { Boolean: 'BOOLEAN', Int: 'INTEGER', DateTime: 'DATETIME' }
++const models = Prisma.dmmf.datamodel.models
++const columns = models.find(m => m.name === 'Operation')!.fields
++  .filter(f => f.kind === 'scalar').map(f => '"' + f.name + '" ' + (types[f.type] || 'TEXT') + (f.isId ? ' PRIMARY KEY' : ''))
++await db.$executeRawUnsafe('CREATE TABLE Operation (' + columns.join(',') + ', UNIQUE(type,idempotencyKey))')
++const access = { userId: 'default', scopes: new Set(['archive.read', 'archive.seal', 'experiment.run', 'strategy.retire']) }
++const read = (id: string) => readPortfolioArchive(db, access, id)
++const fixture = r5cFixture()
++const id = fixture.operationId
++
++test('strategy locks, synthetic exposure, ordering, missing arms, conflicts and independent replay permission', async () => {
++  const bad = structuredClone(fixture)
++  bad.experiment.strategy.ruleVersion = 'other'
++  await assert.rejects(seal(db, access, bad))
++  const future = structuredClone(fixture)
++  future.experiment.availableAt = '2027-01-01T00:00:00Z'
++  await assert.rejects(seal(db, access, future))
++  await assert.rejects(seal(db, { ...access, scopes: new Set(['archive.read']) }, fixture), /DENIED/)
++  await assert.rejects(seal(db, access, { ...fixture, pairs: [...fixture.pairs, fixture.pairs[0]] }), /PAIR_DATE/)
++  await assert.rejects(seal(db, access, { ...fixture, pairs: Array(10001).fill(fixture.pairs[0]) }))
++  await assert.rejects(seal(db, access, { ...fixture, pairs: [{ date: '2026-01-04', on: 0, off: 0 }] }), /PAIR_DATE/)
++  const second = r5cFixture('second')
++  second.experiment.trial = 2
++  await assert.rejects(seal(db, access, second), /TRIAL_GAP/)
++  assert.equal(await db.operation.count(), 0)
++  const receipt = await seal(db, access, fixture)
++  assert.deepEqual(await seal(db, access, fixture), receipt)
++  await assert.rejects(seal(db, access, { ...fixture, status: 'completed' }), /ARCHIVE_CONFLICT/)
++  const result = await read(id)
++  assert.equal(result.readState, 'READABLE')
++  assert.equal(result.digest, receipt.digest)
++  assert.equal(result.status, 'negative')
++  assert.equal(result.canRecompute, false)
++  assert.equal(result.canPromote, false)
++  assert.deepEqual(result.metrics, [{ key: 'netGap', unit: 'bp', value: -5 }])
++  assert.equal(result.charts[0].key, 'gapLine@1')
++  assert.deepEqual(result.charts[0].points.map(p => p.value), [0, null, -5])
++  assert.equal(result.charts[0].points[1].reason, 'MISSING_ARM')
++  const e = fixture.experiment
++  const proof = { ...receipt, userId: access.userId, inputDigest: e.inputDigest, poolDigest: e.poolDigest,
++    strategyDigest: e.strategyDigest, ruleSha256: e.strategy.ruleSha256, modelDigest: e.modelDigest,
++    implementationSha256: e.strategy.implementationSha256, environmentDigest: e.environmentDigest,
++    permitUntil: '2099-01-01T00:00:00Z' }
++  const granted = { ...access, scopes: new Set(['archive.read', 'experiment.recompute']) }
++  const replay = await readPortfolioArchive(db, granted, id, proof)
++  assert.equal(replay.canRecompute, true)
++  assert.equal(replay.recomputed, false)
++  assert.equal((await readPortfolioArchive(db, access, id, proof)).canRecompute, false)
++  for (const key of ['environmentDigest','inputDigest','ruleSha256','implementationSha256','poolDigest','modelDigest',
++    'strategyDigest','permitUntil','operationId','digest','userId']) {
++    assert.equal((await readPortfolioArchive(db, granted, id, { ...proof, [key]: '' })).canRecompute, false)
++  }
++})
++
++test('new experiment IDs cannot reset exposure or expand budget; empty failed child stays linked', async () => {
++  const next = r5cFixture('child')
++  next.experiment.version++
++  await assert.rejects(seal(db, access, next), /TRIAL_ALREADY_CONSUMED/)
++  next.experiment.trial = 2
++  next.experiment.budget = 3
++  await assert.rejects(seal(db, access, next), /TRIAL_BUDGET_CHANGED/)
++  next.experiment.budget = 2
++  next.experiment.parentRunId = id
++  next.status = 'failed'
++  next.failureCode = 'EMPTY_INPUT'
++  next.pairs = []
++  await seal(db, access, next)
++  const result = await read('child')
++  assert.equal(result.status, 'failed')
++  assert.equal(result.parentRunId, id)
++  assert.equal(result.metrics[0].value, null)
++  assert.equal(result.charts[0].points.length, 0)
++  next.experiment.trial++
++  await assert.rejects(seal(db, access, { ...next, operationId: 'exhausted' }))
++  await assert.rejects(seal(db, access, { ...next, operationId: 'reset', experiment: { ...next.experiment, trial: 2 } }), /TRIAL_ALREADY/)
++})
++
++test('retirement is append-only and independent of cascading strategy tables', async t => {
++  for (const [name, parent] of [['StrategyVersion','Strategy'],['Backtest','Strategy'],['BacktestResult','Backtest']]) {
++    assert.equal(models.find(m => m.name === name)?.fields.find(f => f.type === parent)?.relationOnDelete, 'Cascade')
++  }
++  const inventory = () => db.operation.findMany({ where: { type: archiveType }, orderBy: { id: 'asc' },
++    select: { id: true, status: true, inputJson: true, resultJson: true, artifactRefsJson: true } })
++  const before = await inventory()
++  const ref = await read(id)
++  await assert.rejects(retire(db, { ...access, scopes: new Set(['archive.read']) }, id, 'denied'), /DENIED/)
++  const receipt = await retire(db, access, id, 'fixture-end')
++  assert.deepEqual(receipt, { operationId: id, digest: ref.digest })
++  assert.deepEqual(await retire(db, access, id, 'fixture-end'), receipt)
++  assert.deepEqual(await seal(db, access, fixture), receipt)
++  await assert.rejects(seal(db, access, r5cFixture('after')), /STRATEGY_RETIRED/)
++  const after = await inventory()
++  assert.deepEqual(after, before)
++  const reread = await read(id)
++  assert.deepEqual(reread, ref)
++  t.diagnostic(JSON.stringify({ ids: before.map(item => item.id), inventoryBefore: hash(before),
++    inventoryAfter: hash(after), operationId: id, before: ref.digest, after: reread.digest }))
++  assert.equal(await db.operation.count(), 3)
++})
++
++test('truncation consumes its slot; source and user are not interchangeable', async () => {
++  const owner = { ...access, userId: 'truncated-owner' }
++  const truncated = r5cFixture('cut')
++  truncated.status = 'truncated'
++  await assert.rejects(seal(db, owner, truncated), /FAILURE_REASON_REQUIRED/)
++  truncated.failureCode = 'STOP_CONDITION'
++  await seal(db, owner, truncated)
++  const result = await readPortfolioArchive(db, owner, 'cut')
++  assert.equal(result.status, 'truncated')
++  assert.equal(result.failureCode, 'STOP_CONDITION')
++  await assert.rejects(seal(db, owner, r5cFixture('retry')), /TRIAL_ALREADY_CONSUMED/)
++  await assert.rejects(read('cut'), /NOT_FOUND/)
++  await assert.rejects(readPortfolioArchive(db, { ...access, scopes: new Set(['archive.seal']) }, id), /DENIED/)
++  await db.operation.create({ data: { id: 'legacy', userId: access.userId, type: 'portfolio_backtest_run',
++    status: 'completed', resultJson: '{}' }, select: { id: true } })
++  await assert.rejects(read('legacy'), /NOT_FOUND/)
++})
++
++test('Fastify and actual archive reader: no current strategy, writes, fallback, or user override', async t => {
++  const { portfolioBacktestRoutes } = await import('../src/routes/portfolioBacktest.js')
++  const app = Fastify()
++  t.after(async () => { await app.close() })
++  const prefix = '/api/v1/portfolio-backtest'
++  await app.register(portfolioBacktestRoutes, { prefix })
++  const get = (key: string) => app.inject({ method: 'GET', url: prefix + '/archive/' + key })
++  const changes = () => db.$queryRawUnsafe('SELECT total_changes() AS n')
++  const before = await changes()
++  const response = await get(id)
++  assert.equal(response.statusCode, 200, response.body)
++  assert.deepEqual(response.json(), await read(id))
++  assert.equal(response.headers['cache-control'], 'no-store')
++  assert.equal((await get('missing')).statusCode, 404)
++  assert.equal((await get('legacy')).statusCode, 404)
++  assert.equal((await get(id + '?userId=other')).statusCode, 403)
++  bindLocalIdentity(app, { grant: { principalId: 'other', accountIds: new Set(), scopes: new Set(['platform:read']) } })
++  assert.equal((await get(id)).statusCode, 404)
++  bindLocalIdentity(app, { grant: { principalId: 'default', accountIds: new Set(), scopes: new Set() } })
++  assert.equal((await get(id)).statusCode, 403)
++  assert.deepEqual(await changes(), before)
++  bindLocalIdentity(app, {})
++  const snapshot = await db.operation.findUniqueOrThrow({ where: { id }, select: { artifactRefsJson: true } })
++  await db.operation.update({ where: { id }, data: { artifactRefsJson: '[]' }, select: { id: true } })
++  const corrupt = await get(id)
++  assert.equal(corrupt.statusCode, 409)
++  assert.deepEqual(corrupt.json(), { error: 'CORRUPT' })
++  await db.operation.update({ where: { id }, data: snapshot, select: { id: true } })
++})
++
++test('unknown version only metadata, malformed unit, count and digest fail closed', async () => {
++  const saved = await db.operation.findUniqueOrThrow({ where: { id }, select: { inputJson: true, resultJson: true, artifactRefsJson: true } })
++  const change = async (data: typeof saved) => db.operation.update({ where: { id }, data, select: { id: true } })
++  const write = async (resultJson: string, schemaVersion = 2) => {
++    const meta = { ...JSON.parse(saved.inputJson), schemaVersion, bytes: Buffer.byteLength(resultJson),
++      detailDigest: createHash('sha256').update(resultJson).digest('hex') }
++    await change({ resultJson, inputJson: canonical(meta), artifactRefsJson: canonical(['sha256:' + hash(meta)]) })
++  }
++  await write(saved.resultJson, 99)
++  const unknown = await read(id)
++  assert.equal(unknown.readState, 'METADATA_ONLY')
++  assert.equal(unknown.canRecompute, false)
++  assert.deepEqual(unknown.charts, [])
++  assert.deepEqual(unknown.metrics, [])
++  const detail = JSON.parse(saved.resultJson)
++  for (const patch of [{ count: 10 }, { resultSpec: { ...detail.resultSpec, unit: 'percent' } }, { pointsDigest: '0'.repeat(64) }]) {
++    await write(canonical({ ...detail, ...patch }))
++    await assert.rejects(read(id), /CORRUPT/)
++  }
++  await change({ ...saved, resultJson: saved.resultJson + ' ' })
++  await assert.rejects(read(id), /CORRUPT/)
++  await change({ ...saved, artifactRefsJson: '[]' })
++  await assert.rejects(read(id), /CORRUPT/)
++  await change(saved)
++})
+diff --git a/C/backend/tests/r5cFixture.ts b/C/backend/tests/r5cFixture.ts
+new file mode 100644
+index 0000000..b966340
+--- /dev/null
++++ b/C/backend/tests/r5cFixture.ts
+@@ -0,0 +1,23 @@
++import { hash } from '../src/platform/account-context/contracts.js'
++import { strategySpecDigest } from '../src/platform/strategy-spec/index.js'
++import { syntheticSpec } from '../src/platform/strategy-spec/research.js'
++import type { SealRequest } from '../src/services/portfolio-backtest/portfolioArchiveWriter.js'
++
++export function r5cFixture(operationId = 'r5c-gap', version = 1): SealRequest {
++  const strategy = syntheticSpec(version)
++  return {
++    operationId, status: 'negative', failureCode: null, limitations: ['SYNTHETIC_ONLY'],
++    experiment: {
++      spec: 'ExperimentSpec', id: 'pair-' + operationId, version: 1, strategy,
++      strategyDigest: strategySpecDigest(strategy), backtest: 'paired@1',
++      taskId: 'task-' + operationId, hypothesis: 'fixture', exposure: 'synthetic', arms: ['off', 'on'],
++      budget: 2, trial: 1, stopCondition: 'fixed-window', from: '2026-01-01', through: '2026-01-03',
++      asOf: '2026-01-03T12:00:00Z', availableAt: '2026-01-03T11:00:00Z',
++      inputDigest: hash('input'), poolDigest: hash('pool'), modelDigest: hash('model'),
++      environmentDigest: hash('environment'), benchmark: strategy.benchmark, cost: strategy.cost, currency: 'CNY',
++      adjustment: 'none', seed: 7, parameters: { threshold: 0 }, parentRunId: null,
++    },
++    pairs: [{ date: '2026-01-03', off: 0.0005, on: 0 }, { date: '2026-01-01', off: 0, on: 0 },
++      { date: '2026-01-02', off: null, on: 0.012 }],
++  }
++}
+diff --git a/C/backend/tests/r5cRecovery.test.ts b/C/backend/tests/r5cRecovery.test.ts
+new file mode 100644
+index 0000000..272c0c9
+--- /dev/null
++++ b/C/backend/tests/r5cRecovery.test.ts
+@@ -0,0 +1,158 @@
++import assert from 'node:assert/strict'
++import { existsSync, realpathSync } from 'node:fs'
++import test from 'node:test'
++import { gzipSync } from 'node:zlib'
++import Fastify from 'fastify'
++import { Prisma, type PrismaClient } from '@prisma/client'
++import { bindLocalIdentity } from '../src/platform/account-context/localIdentity.js'
++import { archiveType, detailSha256, readPortfolioArchive, retirementType } from '../src/services/portfolio-backtest/portfolioArchive.js'
++import { sealPortfolioArchive as seal, retirePortfolioCandidate as retire } from '../src/services/portfolio-backtest/portfolioArchiveWriter.js'
++import { r5cFixture } from './r5cFixture.js'
++
++assert.equal(realpathSync('.'), '/work/C/backend')
++assert.equal(process.env.FAMS_RESEARCH_SANDBOX, 'platform-candidate-v1')
++assert.equal(process.env.FAMS_PLATFORM_CANDIDATE, '1')
++assert.equal(process.env.DATABASE_URL, 'file:/work/C/test.db')
++assert.equal(process.env.FAMS_SQLITE_DATABASE_PATH, '/work/C/test.db')
++assert.equal(existsSync('/work/C/test.db'), false)
++const { prisma: db } = await import('../src/db/prisma.js')
++const { portfolioBacktestRoutes } = await import('../src/routes/portfolioBacktest.js')
++const app = Fastify()
++const prefix = '/api/v1/portfolio-backtest'
++await app.register(portfolioBacktestRoutes, { prefix })
++test.after(async () => { await app.close(); await db.$disconnect() })
++const get = (path: string) => app.inject({ method: 'GET', url: prefix + path })
++const access = { userId: 'default', scopes: new Set(['archive.read', 'archive.seal', 'experiment.run', 'strategy.retire']) }
++const foreign = { ...access, userId: 'different' }
++const fixture = r5cFixture('lost-receipt')
++const id = fixture.operationId
++const read = () => readPortfolioArchive(db, access, id)
++const changes = () => db.$queryRawUnsafe('SELECT total_changes() AS n')
++
++// Wrap only the transaction boundary. All queries, rollback and commit are SQLite/Prisma.
++function interrupted(phase: 'before' | 'after', type: string) {
++  const transaction = async (run: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
++    await db.$transaction(async tx => {
++      await run(tx)
++      assert.equal(await tx.operation.count({ where: { type, userId: access.userId } }), 1)
++      if (phase === 'before') throw Error('BEFORE_COMMIT')
++    })
++    throw Error('ACK_LOST')
++  }
++  return { $transaction: transaction as PrismaClient['$transaction'] }
++}
++
++test('local store unavailable is 503, not missing or corrupt; no raw database errors', async () => {
++  const response = await get('/archive/' + id)
++  assert.equal(response.statusCode, 503)
++  assert.deepEqual(response.json(), { error: 'ARCHIVE_UNAVAILABLE' })
++  for (const path of ['/alipay-comparison/runs/missing', '/alipay-comparison/report?operationId=missing']) {
++    const offline = await get(path)
++    assert.equal(offline.statusCode, 503)
++    assert.equal(offline.json().error, 'ARCHIVE_UNAVAILABLE')
++  }
++  await assert.rejects(read(), { statusCode: 503 })
++  const types: Record<string,string> = { Boolean: 'BOOLEAN', Int: 'INTEGER', DateTime: 'DATETIME' }
++  const columns = Prisma.dmmf.datamodel.models.find(m => m.name === 'Operation')!.fields
++    .filter(f => f.kind === 'scalar').map(f => '"' + f.name + '" ' + (types[f.type] || 'TEXT') + (f.isId ? ' PRIMARY KEY' : ''))
++  await db.$executeRawUnsafe('CREATE TABLE Operation (' + columns.join(',') + ', UNIQUE(type,idempotencyKey))')
++})
++
++test('rollback leaves neither seal nor consumed trial; lost acknowledgement recovers exactly one receipt', async () => {
++  await assert.rejects(seal(interrupted('before', archiveType), access, fixture), /BEFORE_COMMIT/)
++  assert.equal(await db.operation.count(), 0)
++  await assert.rejects(read(), { statusCode: 404 })
++  await assert.rejects(seal(interrupted('after', archiveType), access, fixture), /ACK_LOST/)
++  const saved = await read()
++  const before = await changes()
++  assert.deepEqual(await seal(db, access, structuredClone(fixture)), { operationId: id, digest: saved.digest })
++  await assert.rejects(seal(db, access, { ...fixture, limitations: ['different'] }), /ARCHIVE_CONFLICT/)
++  assert.equal(await db.operation.count(), 1)
++  assert.deepEqual(await changes(), before)
++})
++
++test('retirement rollback, receipt recovery, immutable preimage and per-owner boundaries', async () => {
++  const original = await read()
++  await assert.rejects(retire(db, foreign, id, 'stop'), { statusCode: 404 })
++  await assert.rejects(retire(interrupted('before', retirementType), access, id, 'stop'), /BEFORE_COMMIT/)
++  assert.equal(await db.operation.count({ where: { type: retirementType } }), 0)
++  await assert.rejects(retire(interrupted('after', retirementType), access, id, 'stop'), /ACK_LOST/)
++  const before = await changes()
++  assert.deepEqual(await retire(db, access, id, 'stop'), { operationId: id, digest: original.digest })
++  await assert.rejects(retire(db, access, id, 'rewrite'), /RETIREMENT_CONFLICT/)
++  assert.equal((await seal(db, access, fixture)).digest, original.digest)
++  await assert.rejects(seal(db, access, r5cFixture('fresh')), /STRATEGY_RETIRED/)
++  assert.deepEqual(await changes(), before)
++  await assert.rejects(seal(db, foreign, fixture), { message: 'ARCHIVE_CONFLICT' })
++  const child = r5cFixture('foreign-child')
++  child.experiment.parentRunId = id
++  await assert.rejects(seal(db, foreign, child), { statusCode: 404 })
++  await seal(db, foreign, r5cFixture('foreign-same-version'))
++  assert.deepEqual(await read(), original)
++  await assert.rejects(readPortfolioArchive(db, access, 'foreign-same-version'), { statusCode: 404 })
++})
++
++function comparison(corrupt: boolean) {
++  const sourceHash = detailSha256(JSON.stringify({ positions: [], dates: [], series: {} }))
++  const study = { userId: 'default', accountId: 'alipay', schemaVersion: 'portfolio.alipay_comparison.v1',
++    status: 'insufficient', generatedAt: '2026-01-03T00:00:00Z',
++    period: { requestedYears: 3, startDate: '2026-01-01', endDate: '2026-01-03', tradingDays: 0 },
++    strategies: [{ group: 'target', strategyId: 'retired', status: 'insufficient', displayName: 'fixture',
++      metrics: {}, triggerCounts: {}, components: [], warnings: [] }],
++    snapshot: { positions: [] }, frozenRules: { targetBucketWeights: {} }, ranking: {},
++    conclusion: { headline: 'sealed-fixture', mainVersusComparators: [], bullCase: [], bearCase: [], thesisBreakers: [] },
++    dataAudit: { items: [] }, sensitivity: { directHistoryOnly: { strategies: [] } },
++    sourceSnapshot: { schemaVersion: 'portfolio.alipay_comparison.source_snapshot.v1', commonDates: [], series: {}, sourceHash } }
++  const raw = JSON.stringify(study)
++  const bytes = gzipSync(raw)
++  return JSON.stringify({ schemaVersion: 'portfolio.alipay_comparison.saved_run.v4', summary: { sourceHash },
++    payload: { encoding: 'gzip+base64', data: bytes.toString('base64'), compressedBytes: bytes.length,
++      uncompressedBytes: Buffer.byteLength(raw), sha256: corrupt ? '0'.repeat(64) : detailSha256(raw) },
++    currentAdviceReadiness: { status: 'blocked', currentAdviceReady: false }, tradeAdvice: null })
++}
++
++test('old URLs and local projection stay pinned without research DB, live services or writes; revocation wins', async () => {
++  const legacy = 'portfolio_backtest_run'
++  const comparisonType = 'alipay_portfolio_comparison_run'
++  for (const [key, type, userId, resultJson] of [
++    ['old', legacy, 'default', JSON.stringify({ result: { runId: 'original', strategies: [] } })],
++    ['newer', legacy, 'default', JSON.stringify({ result: { runId: 'newer', strategies: [] } })],
++    ['foreign-old', legacy, 'different', '{}'],
++    ['old-study', comparisonType, 'default', comparison(false)],
++    ['bad-study', comparisonType, 'default', comparison(true)],
++  ]) await db.operation.create({ data: { id: key, type, userId, resultJson, status: 'completed',
++    artifactRefsJson: '[]' }, select: { id: true } })
++  await db.$executeRawUnsafe('PRAGMA query_only = ON')
++  const before = await changes()
++  const route = '/archive/' + id
++  const study = '/alipay-comparison/runs/old-study'
++  const local = await get(route)
++  assert.equal(local.statusCode, 200)
++  assert.equal(local.json().canRecompute, false)
++  assert.equal(local.json().metrics[0].value, -5)
++  assert.equal((await get('/runs/old')).json().result.runId, 'original')
++  assert.equal((await get('/runs/missing')).statusCode, 404)
++  assert.equal((await get('/runs/foreign-old')).statusCode, 404)
++  assert.equal((await get('/runs/foreign-old?userId=different')).statusCode, 403)
++  assert.equal((await get('/runs/' + id)).statusCode, 404)
++  assert.equal((await get(study)).json().study.strategies[0].strategyId, 'retired')
++  for (const link of [study + '/report', '/alipay-comparison/report?operationId=old-study']) {
++    const html = await get(link)
++    assert.equal(html.statusCode, 200, html.body.slice(0, 160))
++    assert.match(html.body, /sealed-fixture/)
++  }
++  assert.equal((await get('/alipay-comparison/report?operationId=')).statusCode, 404)
++  for (const path of ['/alipay-comparison/runs/bad-study', '/alipay-comparison/runs/bad-study/report',
++    '/alipay-comparison/report?operationId=bad-study']) {
++    const damaged = await get(path)
++    assert.equal(damaged.statusCode, 409)
++    assert.deepEqual(damaged.json(), { error: 'CORRUPT', retryable: false })
++  }
++  bindLocalIdentity(app, { grant: { principalId: 'default', accountIds: new Set(), scopes: new Set() } })
++  for (const link of [route, '/runs/old', study, study + '/report', '/archive/missing']) {
++    const denied = await get(link)
++    assert.equal(denied.statusCode, 403)
++    assert.doesNotMatch(denied.body, /sealed-fixture|original|netGap|retired/)
++  }
++  assert.deepEqual(await changes(), before)
++})
+diff --git a/C/backend/tests/r5dAdapters.test.ts b/C/backend/tests/r5dAdapters.test.ts
+new file mode 100644
+index 0000000..6e6dcc2
+--- /dev/null
++++ b/C/backend/tests/r5dAdapters.test.ts
+@@ -0,0 +1,114 @@
++import assert from 'node:assert/strict'
++import test from 'node:test'
++import { createRequire } from 'node:module'
++import { hash } from '../src/platform/account-context/contracts.js'
++import { r5dFixture } from './r5dFixture.js'
++import type { ExplanationInput } from '../src/services/analysis/modelConsumer.js'
++
++assert.equal(process.env.FAMS_RESEARCH_SANDBOX,'platform-candidate-v1')
++assert.equal(process.cwd(),'/work/C/backend')
++const reads:string[] = []
++const timeline = {market:'CN',benchmark:{symbol:'benchmark',status:'price_index'},
++  items:[{symbol:'000007',freshness:'fresh',readiness:'verified',lastPointDate:'2026-01-02'}]}
++const history = {status:'passed',summary:{passedCandidates:3},
++  validationDecision:{decision:'READY_FOR_MANUAL_TRADE_DRAFT',usableForTradingAdvice:true},
++  validationCandidateDisposition:{status:'ready_for_manual_review'}}
++const io = {
++  prisma:{operation:{findFirst:async ({where}:{where:{userId:string;type:unknown}})=>{
++    assert.equal(where.userId,'fixture')
++    reads.push('history')
++    return {id:'old',completedAt:new Date('2026-01-02T06:00:00Z'),resultJson:JSON.stringify(history)}
++  }}},
++  relativeRotationUniverseService:{getUniverseTimeline:async (id:string)=>{
++    assert.equal(id,'fixture')
++    reads.push('timeline')
++    return structuredClone(timeline)
++  }},
++  dividendLowVolStrategyService:{strategyId:'synthetic',strategyFamily:'fixture',
++    buildCandidatePool:()=>({policy:{limit:1},candidates:[{identity:{symbol:'000007',name:'fixture'},
++      disposition:'observe_only',scores:{timingScore:10,valuationScore:8,dividendQualityScore:3,riskScore:2,
++        totalResearchScore:7,evidenceAdjustedScore:5},evidenceRefs:['fixture'],dataGapSummary:[],blockedReasons:[]}]})},
++}
++// Bind only the IO boundary. Unused providers, writers and research engines are unavailable.
++Object.assign(globalThis,{r5dIO:io})
++const names = [...Object.keys(io),'positionService','transactionService','marketDataService','llmService',
++  'assetIdentityResolver','stockScreenerService','technicalIndicatorService','marketFeatureDailyService',
++  'marketBarCacheService','securityStatusService','valueAssessmentService','positionAdviceService',
++  'dataGapSummaryService','buildFivdRCapabilityFlags','deriveFivdRCapabilityState','deriveProhibitedActions',
++  'researchAssetIdentityService','alternativeAssetFactsetService','ensureUser','ALIPAY_ALLOCATION_STRATEGY',
++  'portfolioRelativeRotationService','projectOneClickContextForPublic','projectTradePrecisionForPublic',
++  'operationService','volatilitySleeveService','relativeRotationService','industryCrowdingService',
++  'relativeRotationResearchStudyService','fundamentalDataProvider','getFundExposureContract','PORTFOLIO_EXPOSURE_POLICY_VERSION']
++const url = 'data:text/javascript,'+encodeURIComponent('export const {'+names.join(',')+'}=globalThis.r5dIO')
++const {registerHooks} = createRequire(import.meta.url)('node:module')
++const hooks = registerHooks({resolve(id:string,ctx:{parentURL?:string},next:(id:string)=>unknown){
++  if (/(analysisService|valueAssessmentService|fundExposureSnapshotService|relativeRotation|dividendLowVolFivdRAdapter)\.ts$/.test(ctx.parentURL??'')
++    && !id.endsWith('/modelConsumer.js') && !id.startsWith('node:')) return {shortCircuit:true,url}
++  return next(id)
++}})
++const {analysisService:analysis} = await import('../src/services/analysis/analysisService.js')
++const {valueAssessmentService:valuation} = await import('../src/services/valuation/valueAssessmentService.js')
++const {fundExposureSnapshotService:exposure} = await import('../src/services/allocation/fundExposureSnapshotService.js')
++const {dividendLowVolFivdRAdapter:adapter} = await import('../src/services/dividend-low-vol/dividendLowVolFivdRAdapter.js')
++const {relativeRotationRoutes,explainRotation} = await import('../src/routes/relativeRotation.js')
++hooks.deregister()
++Reflect.deleteProperty(globalThis,'r5dIO')
++
++test('真实分析、穿透、估值及股指只读解释，不调取数和交易',()=>{
++  for (const kind of ['valuation','exposure','index','market','spread','fivd'] as const) {
++    const f = r5dFixture(kind)
++    const explain = (ctx?:ExplanationInput) => kind==='valuation' ? valuation.explainPointInTime(ctx)
++      : kind==='exposure' ? exposure.explainPointInTime(ctx) : analysis.explainPointInTime(kind,ctx)
++    assert.equal(explain().participated,false)
++    const expected = f.registry.backtestFeature(kind,f.backtest)
++    assert.ok(expected.participated)
++    const before = hash([f.model,f.source,f.explain,f.grants,f.promotion.anchor])
++    assert.equal(explain(f.context).value,expected.value)
++    assert.equal(explain(f.context).decisionUsed,false)
++    assert.equal(hash([f.model,f.source,f.explain,f.grants,f.promotion.anchor]),before)
++    f.grants.explain.revoked = true
++    assert.equal(explain(f.context).value,null)
++  }
++  assert.deepEqual(reads,[])
++})
++
++test('红利仅增加解释，原候选分数、资格、动作及限制完全不变',()=>{
++  const f = r5dFixture('fivd')
++  const before = adapter.buildCandidates([]), after = adapter.buildCandidates([],f.context)
++  const {modelParticipation:off,...base} = before.candidates[0]
++  const {modelParticipation:on,...observed} = after.candidates[0]
++  assert.deepEqual(base,observed)
++  assert.deepEqual(before.policy,after.policy)
++  assert.equal(off.value,null)
++  assert.equal(on.value,72)
++  assert.equal(on.executionAllowed,false)
++  assert.deepEqual(observed.prohibitedActions,['ADD','REDUCE','AUTO_TRADE'])
++  assert.equal(adapter.explainPointInTime('7',f.context).value,null)
++})
++
++test('RRG 同市场基准才解释，浏览不新建回测',async()=>{
++  const f = r5dFixture('rrg')
++  const routes = new Map<string,(req:unknown)=>Promise<any>>()
++  const app = {get:(path:string,handler:(req:unknown)=>Promise<any>)=>routes.set(path,handler),
++    post:()=>{},delete:()=>{},put:()=>{},patch:()=>{}}
++  await relativeRotationRoutes(app as unknown as Parameters<typeof relativeRotationRoutes>[0],
++    {rotationEvidence:()=>f.context})
++  const response = await routes.get('/universe/timeline')!({query:{userId:'fixture',market:'CN'}})
++  const {modelParticipation,...original} = response
++  assert.deepEqual(original,timeline)
++  assert.equal(modelParticipation.value,'weakening')
++  assert.equal(explainRotation({...timeline,market:'US'},f.context).value,null)
++  assert.equal(explainRotation({...timeline,benchmark:{symbol:'other',status:'price_index'}},f.context).value,null)
++  assert.deepEqual(reads,['timeline'])
++})
++
++test('最近扫描与审计均通过也不证明适用版本，查询限定同户',async()=>{
++  for (const name of ['getLatestFivdRValidationEvidence','getLatestFivdRValidationSummaryEvidence'] as const) {
++    const row = await analysis[name]('fixture')
++    assert.equal(row?.operationId,'old')
++    assert.equal(row?.validationDecision.usableForTradingAdvice,false)
++    assert.equal(row?.validationDecision.decision,'OBSERVE_ONLY')
++    assert.equal(row?.validationDecision.primaryBlocker,'MODEL_BINDING_REQUIRED')
++  }
++  assert.deepEqual(reads.slice(-2),['history','history'])
++})
+diff --git a/C/backend/tests/r5dAuthority.test.ts b/C/backend/tests/r5dAuthority.test.ts
+new file mode 100644
+index 0000000..1264c04
+--- /dev/null
++++ b/C/backend/tests/r5dAuthority.test.ts
+@@ -0,0 +1,72 @@
++import assert from 'node:assert/strict'
++import test from 'node:test'
++import { hash } from '../src/platform/account-context/contracts.js'
++import { createModelRegistry, explainModel } from '../src/services/analysis/modelConsumer.js'
++import { r5dFixture } from './r5dFixture.js'
++
++for (const layer of ['research','publication','activation'] as const) {
++  for (const status of ['revoked','suspended'] as const) test('未过期包最新状态 '+layer+' '+status,()=>{
++    const f = r5dFixture('valuation')
++    const read = ()=>f.registry.explain('valuation',f.explain)
++    assert.ok(read().participated)
++    f.live.current.status[layer] = status
++    assert.equal(read().value,null)
++    assert.equal(read().value,null)
++  })
++  for (const field of ['id','version','sha256'] as const) test('旧包重送拒绝 '+layer+'.'+field,()=>{
++    const f = r5dFixture()
++    const read = ()=>explainModel('spread',f.context)
++    const original = hash(f.explain)
++    assert.equal(read().participated,true)
++    const ref = f.live.current[layer]
++    if (field==='version') ref.version++
++    else ref[field] = field==='id'?'replacement':hash('replacement')
++    assert.equal(read().value,null)
++    assert.equal(read().value,null)
++    assert.equal(hash(f.explain),original)
++  })
++}
++test('同一缓存输入：撤权、移除绑定、恢复旧包均无解释；授权回调逐次调用',()=>{
++  const f = r5dFixture()
++  const {account} = f.live.current
++  let current: typeof f.live.current | undefined = f.live.current
++  let calls = 0
++  const registry = createModelRegistry((use,request,consumedAt)=>{
++    calls++
++    assert.equal(request.decisionAt,f.explain.request.decisionAt)
++    assert.equal(consumedAt.getTime(),f.live.now.getTime())
++    return {grant:f.grants[use],promotion:f.promotion,current}
++  },{account:structuredClone(account),shadow:true,shadowClock:()=>f.live.now})
++  registry.registerSource(f.source)
++  registry.registerModel(f.model)
++  const cached = structuredClone(f.explain)
++  const read = ()=>registry.explain('spread',cached)
++  assert.ok(read().participated)
++  f.grants.explain.revoked=true
++  assert.equal(read().value,null)
++  current = undefined
++  f.grants.explain.revoked=false
++  assert.equal(read().value,null)
++  current = structuredClone(f.live.current)
++  current.subject.data='replacement@2'
++  assert.equal(read().value,null)
++  current = structuredClone(f.live.current)
++  current.account.policyVersion++
++  assert.equal(read().value,null)
++  assert.equal(calls,5)
++  assert.deepEqual(cached,f.explain)
++})
++
++test('消费点恰好到期，旧决策时点不可续期',()=>{
++  const f = r5dFixture()
++  const at = f.live.now.getTime()
++  const read = ()=>f.registry.explain('spread',f.explain)
++  f.live.now = new Date(at+59999)
++  assert.equal(read().value,null)
++  f.live.current.checkedAt = f.live.now.toISOString()
++  assert.ok(read().participated)
++  f.live.now = new Date(at+60000)
++  f.live.current.checkedAt = f.live.now.toISOString()
++  assert.equal(read().value,null)
++  assert.equal(f.explain.request.decisionAt,'2026-01-02T08:00:00Z')
++})
+diff --git a/C/backend/tests/r5dCache.test.ts b/C/backend/tests/r5dCache.test.ts
+new file mode 100644
+index 0000000..adeaa13
+--- /dev/null
++++ b/C/backend/tests/r5dCache.test.ts
+@@ -0,0 +1,78 @@
++import assert from 'node:assert/strict'
++import test from 'node:test'
++import { r5dFixture } from './r5dFixture.js'
++
++test('真实 cacheOnly 命中后逐次核模型授权，失效仅撤解释，禁止写入和外部刷新',async t=>{
++  assert.equal(process.cwd(),'/work/C/backend')
++  assert.equal(process.env.FAMS_RESEARCH_SANDBOX,'platform-candidate-v1')
++  assert.equal(process.env.DATABASE_URL,'file:/work/C/test.db')
++  const {PositionAdviceService} = await import('../src/services/position/positionAdviceService.js')
++  const {positionService} = await import('../src/services/position/positionService.js')
++  const {valueAssessmentService} = await import('../src/services/valuation/valueAssessmentService.js')
++  const {marketFeatureDailyService} = await import('../src/services/market-data/marketFeatureDailyService.js')
++  const {prisma} = await import('../src/db/prisma.js')
++  t.after(()=>prisma.$disconnect())
++  const f = r5dFixture('spread')
++  const {subject,decisionAt} = f.explain.request
++  const now = new Date(decisionAt)
++  t.mock.timers.enable({apis:['Date'],now:+now})
++  const account = structuredClone(f.live.current.account)
++  const position = {id:'model-cache',userId:account.userId,tags:['alipay'],labels:[],marketValue:100,currentPrice:10,
++    asset:{id:subject.instrumentId,symbol:subject.symbol,exchange:subject.market,name:'synthetic',type:'etf',lastPriceSource:'fixture'}}
++  t.mock.method(positionService,'getPosition',async()=>position)
++  const valuation = t.mock.method(valueAssessmentService,'assessPosition',async()=>null)
++  const market = t.mock.method(marketFeatureDailyService,'getLatestFeatures',async()=>new Map())
++  const calls:string[]=[]
++  const cache = {id:'model-cache-row',status:'fresh',generatedAt:now,staleAt:new Date(+now+60000),
++    nextRefreshAfter:new Date(+now+60000),factsJson:'',adviceJson:'{"action":"ADD"}',warningsJson:'[]'}
++  prisma.$use(async p=>{
++    const key=p.model+'.'+p.action
++    calls.push(key)
++    if (key==='Position.findUnique') return position
++    if (key==='Position.findMany') return [position]
++    if (key==='PositionAdviceCache.findUnique') return cache
++    throw Error('UNEXPECTED:'+key)
++  })
++  const baseline = new PositionAdviceService()
++  const {factSet} = await baseline.getPositionAdvice(position.id,{useCache:false})
++  cache.factsJson=JSON.stringify(factSet)
++  const original = structuredClone({position,cache})
++  const options = {cacheOnly:true,useCache:true,externalAnalysisMode:'cached'} as const
++  const control = await baseline.getPositionAdvice(position.id,options)
++  assert.equal(control.advice.action,'OBSERVE')
++  calls.length=0
++  let checks=0
++  let current:typeof f.live.current | undefined = structuredClone(f.live.current)
++  const service = new PositionAdviceService({explanation:()=>({
++    kind:f.kind,account,shadow:true,input:f.explain,sources:[f.source],model:f.model,
++    access:(use,_request,at)=>{
++      checks++
++      assert.equal(+at,+now)
++      return {grant:f.grants[use],promotion:f.promotion,current}
++    },
++  })})
++  async function read(expected:boolean) {
++    const {modelExplanation,...actual} = await service.getPositionAdvice(position.id,options)
++    assert.deepEqual(actual,control)
++    assert.equal(modelExplanation?.participated,expected)
++    assert.equal(modelExplanation?.decisionUsed,false)
++    if (expected) assert.ok(Number(modelExplanation?.value)>0)
++    else assert.equal(modelExplanation?.value,null)
++  }
++  await read(true)
++  current.status.publication='revoked'
++  await read(false)
++  current=undefined
++  await read(false)
++  current=structuredClone(f.live.current)
++  current.activation.version++
++  await read(false)
++  current=structuredClone(f.live.current)
++  current.subject.data='new@2'
++  await read(false)
++  assert.equal(checks,5)
++  assert.deepEqual({position,cache},original)
++  assert.equal(market.mock.callCount(),1)
++  assert.equal(valuation.mock.callCount(),1)
++  assert.deepEqual(calls,Array(5).fill(['Position.findUnique','Position.findMany','PositionAdviceCache.findUnique']).flat())
++})
+diff --git a/C/backend/tests/r5dFixture.ts b/C/backend/tests/r5dFixture.ts
+new file mode 100644
+index 0000000..9d8828f
+--- /dev/null
++++ b/C/backend/tests/r5dFixture.ts
+@@ -0,0 +1,73 @@
++import { syntheticPromotion } from './r5bFixture.js'
++import { hash } from '../src/platform/account-context/contracts.js'
++import { strategySpecDigest, strategySpecSchema } from '../src/platform/strategy-spec/index.js'
++import { syntheticSpec } from '../src/platform/strategy-spec/research.js'
++import type { ExperimentSpec } from '../src/services/portfolio-backtest/portfolioExperiment.js'
++import { createModelRegistry } from '../src/services/analysis/modelConsumer.js'
++import { algorithmDigest, features, reference, type DataSourceSpec, type ModelKind,
++  type ModelSpec, type ModelInput, type ModelGrant, type ModelRow, type ModelUse } from '../src/services/analysis/modelSpec.js'
++
++const observedAt = '2026-01-02T06:00:00Z', availableAt = '2026-01-02T07:00:00Z'
++const decisionAt = '2026-01-02T08:00:00Z', validUntil = '2026-01-03T00:00:00Z'
++
++export function r5dFixture(kind:ModelKind='spread', experimentOnly=false) {
++  const market = experimentOnly ? 'synthetic' : kind === 'index' ? 'US' : 'CN'
++  const symbol = kind === 'index' ? 'NDX' : '000007'
++  const source:DataSourceSpec = {spec:'DataSourceSpec',id:kind+'Data',version:1,provider:'exchange_public',
++    dataset:kind+'Rows@1',market,currency:market==='US'?'USD':'CNY',calendar:'session@1',
++    timezone:market==='US'?'America/New_York':'Asia/Shanghai',unit:features[kind][1],
++    adjustment:kind==='index'?'price':kind==='market'?'raw':'none',revision:'r1',previous:null,
++    license:'synthetic@1',uses:['backtest','explain']}
++  const model:ModelSpec = {spec:'ModelSpec',id:kind,version:1,kind,feature:features[kind][0],
++    algorithmSha256:algorithmDigest(kind),parameters:{maxAgeMs:86400000},source:reference(source),
++    sourceSha256:hash(source),unit:features[kind][2],uses:['backtest','explain'],missing:'unknown',
++    validFrom:'2026-01-01T00:00:00Z',validUntil}
++  const values:Record<ModelKind,ModelRow['fields']> = {market:{close:10},exposure:{equity:30,bond:50,cash:15,gold:5},
++    valuation:{pe:12,pb:2,industryPe:13,quality:60,risk:10},index:{level:1000},
++    fivd:{score:72,valuationLower:8,valuationUpper:12},rrg:{relativeTrend:102,relativeMomentum:98},spread:{return:0.025}}
++  function row(symbol:string, fields:ModelRow['fields']):ModelRow {
++    const raw = {symbol,key:'row-'+symbol,market,currency:source.currency,unit:source.unit,observedAt,
++      publishedAt:'2026-01-02T06:30:00Z',availableAt,status:'ready' as const,fields,
++      ...(kind==='market'?{tradeability:{provider:source.provider,listed:true,suspended:false,validationStatus:'valid',
++        limitUp:11,limitDown:9,sourceRefsJson:JSON.stringify({categoryStatus:{listing:true,suspend:true,limit:true}})}}:{})}
++    return {...raw,rawSha256:hash(raw)}
++  }
++  const rows = [row(symbol,values[kind])]
++  if (kind==='rrg') rows.push(row('benchmark',{benchmarkLevel:300}))
++  if (kind==='spread') rows.push(row('peer1',{return:0.01}),row('peer2',{return:0.02}))
++  const subject = {symbol,market,instrumentId:'asset',universe:'pool@1',poolSha256:hash(rows.map(r=>r.symbol).sort())}
++  const snapshot = {source:reference(source),sourceSha256:hash(source),revision:source.revision,subject,
++    coverage:'complete' as const,rows}
++  function inputFor(use:ModelUse):ModelInput {
++    const strategy = experimentOnly && kind==='spread' ? syntheticSpec() : strategySpecSchema.parse({spec:'StrategySpec',id:'sample-'+use,version:1,market,
++      strategyKey:experimentOnly?'fixture':'dividend_low_vol_cn',ruleVersion:'rule@1',ruleSha256:hash('rule'),
++      inputSchema:'frozen@1',outputSchema:'ranked@1',purpose:use==='backtest'||experimentOnly?'researchOnly':'assessmentOnly',
++      requires:[reference(model),'bench@1','cost@1'],effect:'compute',implementationKey:'fixture@1',
++      implementationSha256:hash('fixture'),model:reference(model),benchmark:'bench@1',cost:'cost@1',parameters:[]})
++    return {request:{subject,strategy,decisionAt,inputSha256:hash(snapshot),sampleRef:'sample@1',benchmarkSymbol:'benchmark'},snapshot}
++  }
++  const backtest = inputFor('backtest'), explain = inputFor('explain')
++  function grant(use:ModelUse,input:ModelInput):ModelGrant {
++    return {permissionRef:use+'-license',use,strategySha256:strategySpecDigest(input.request.strategy),
++      requestSha256:hash(input.request),modelSha256:hash(model),license:source.license,validFrom:availableAt,validUntil,
++      revoked:false,releaseRef:'publication@1',qualificationRef:'research@1'}
++  }
++  const grants = {backtest:grant('backtest',backtest),explain:grant('explain',explain)}
++  const {packet:promotion,current} = syntheticPromotion('dividend_low_vol_cn',{strategy:explain.request.strategy,
++    now:new Date(decisionAt),subject:{symbol,instrumentId:subject.instrumentId,universe:subject.universe,
++      data:source.dataset,inputSha256:explain.request.inputSha256}})
++  const live = {current,now:new Date(decisionAt)}
++  const registry = createModelRegistry(use=>({grant:grants[use],promotion,current:live.current}),
++    {account:structuredClone(current.account),shadow:true,shadowClock:()=>live.now})
++  const withdrawSource = registry.registerSource(source)
++  const withdrawModel = registry.registerModel(model)
++  const strategy = backtest.request.strategy
++  const experiment:ExperimentSpec = {spec:'ExperimentSpec',id:'paired',version:1,strategy,
++    strategyDigest:strategySpecDigest(strategy),backtest:'paired@1',taskId:'fixture',hypothesis:'synthetic',
++    exposure:'synthetic',arms:['off','on'],budget:1,trial:1,stopCondition:'fixed',from:'2026-01-02',through:'2026-01-02',
++    asOf:decisionAt,availableAt,inputDigest:hash(snapshot),poolDigest:subject.poolSha256,modelDigest:hash(model),
++    environmentDigest:hash('isolated'),benchmark:strategy.benchmark,cost:strategy.cost,currency:'CNY',adjustment:source.adjustment,
++    seed:1,parameters:Object.fromEntries(strategy.parameters.map(p=>[p.name,p.min])),parentRunId:null}
++  return {kind,source,model,backtest,explain,grants,promotion,registry,experiment,live,
++    context:{registry,input:explain},withdrawSource,withdrawModel}
++}
+diff --git a/C/backend/tests/r5dModels.test.ts b/C/backend/tests/r5dModels.test.ts
+new file mode 100644
+index 0000000..a123b45
+--- /dev/null
++++ b/C/backend/tests/r5dModels.test.ts
+@@ -0,0 +1,101 @@
++import assert from 'node:assert/strict'
++import test from 'node:test'
++import { hash } from '../src/platform/account-context/contracts.js'
++import { assessPromotion } from '../src/platform/strategy-release/promotion.js'
++import { createModelRegistry } from '../src/services/analysis/modelConsumer.js'
++import { modelKinds } from '../src/services/analysis/modelSpec.js'
++import { r5dFixture } from './r5dFixture.js'
++
++const expected = {market:10,exposure:30,valuation:12,index:1000,fivd:72,rrg:'weakening',spread:100}
++for (const kind of modelKinds) test(kind+' 同一输入、模型及算法，两种许可，均不进入决策',()=>{
++  const f = r5dFixture(kind)
++  const auth = assessPromotion(f.promotion,'position_advice',new Date(f.explain.request.decisionAt))
++  assert.equal(auth.reason,'SYNTHETIC_ONLY')
++  assert.equal(auth.eligible,false)
++  assert.ok(auth.layers.activation)
++  const left = f.registry.backtestFeature(kind,f.backtest)
++  const right = f.registry.explain(kind,f.explain)
++  assert.ok(left.participated,JSON.stringify(left))
++  assert.ok(right.participated,JSON.stringify(right))
++  assert.equal(left.role,'isolated_feature')
++  assert.equal(right.role,'shadow_explanation')
++  assert.deepEqual(right.evidence,left.evidence)
++  assert.equal(left.modelSha256,right.modelSha256)
++  assert.equal(left.inputSha256,right.inputSha256)
++  assert.equal(left.algorithmSha256,right.algorithmSha256)
++  assert.notEqual(left.permissionRef,right.permissionRef)
++  assert.equal(left.value,right.value)
++  assert.equal(typeof right.value==='number'?Number(right.value.toFixed(6)):right.value,expected[kind])
++  assert.equal(left.executionAllowed,false)
++  assert.equal(right.decisionUsed,false)
++  const wrong = structuredClone(f.explain)
++  wrong.snapshot!.rows[0].availableAt='2026-01-02T08:00:01Z'
++  assert.deepEqual(f.registry.explain(kind,wrong),{kind,reason:'FUTURE_DATA',value:null,participated:false,decisionUsed:false,executionAllowed:false})
++  f.withdrawModel()
++  assert.equal(f.registry.explain(kind,f.explain).value,null)
++  assert.equal(f.registry.backtestFeature(kind,f.backtest).value,null)
++})
++
++type Fixture = ReturnType<typeof r5dFixture>
++const faults: [string,string,(f:Fixture)=>void][] = [
++  ['future publication','FUTURE_DATA',f=>{f.explain.snapshot!.rows[0].publishedAt='2026-01-03T00:00:00Z'}],
++  ['expired','STALE',f=>{f.explain.request.decisionAt=f.model.validUntil}],
++  ['old observation','STALE',f=>{f.explain.snapshot!.rows[0].observedAt='2025-12-30T00:00:00Z'}],
++  ['wrong symbol','SUBJECT_MISMATCH',f=>{f.explain.snapshot!.subject={...f.explain.request.subject,symbol:'7'}}],
++  ['market','SOURCE_MISMATCH',f=>{f.explain.snapshot!.rows[0].market='HK'}],
++  ['currency','SOURCE_MISMATCH',f=>{f.explain.snapshot!.rows[0].currency='USD'}],
++  ['wrong unit','SOURCE_MISMATCH',f=>{f.explain.snapshot!.rows[0].unit='percent'}],
++  ['wrong model','MODEL_MISMATCH',f=>{f.explain.request.strategy.model='spread@2'}],
++  ['revision','SOURCE_MISMATCH',f=>{f.explain.snapshot!.revision='r2'}],
++  ['missing source','SOURCE_MISSING',f=>{f.withdrawSource()}],
++  ['missing row','INSUFFICIENT',f=>{f.explain.snapshot=null}],
++  ['truncated','INSUFFICIENT',f=>{f.explain.snapshot!.coverage='truncated'}],
++  ['suspended','SUSPENDED',f=>{f.explain.snapshot!.rows[0].status='suspended'}],
++  ['not applicable','NOT_APPLICABLE',f=>{f.explain.snapshot!.rows[0].status='not_applicable'}],
++  ['duplicate','CONFLICT',f=>{f.explain.snapshot!.rows.push(f.explain.snapshot!.rows[0])}],
++  ['digest','DIGEST_MISMATCH',f=>{f.explain.snapshot!.rows[0].fields.return=0}],
++  ['wrong purpose','PURPOSE_DENIED',f=>{f.explain.request.strategy.purpose='researchOnly'}],
++  ['revoked','PERMISSION_DENIED',f=>{f.grants.explain.revoked=true}],
++  ['missing publication','NOT_QUALIFIED',f=>{delete f.promotion.receipts.publication}],
++  ['missing activation','NOT_QUALIFIED',f=>{delete f.promotion.receipts.activation}],
++  ['wrong account','NOT_QUALIFIED',f=>{f.promotion.anchor.account.userId='other'}],
++]
++for (const [name,reason,mutate] of faults) test(name,()=>{
++  const f = r5dFixture()
++  mutate(f)
++  const result = f.registry.explain(f.kind,f.explain)
++  assert.ok(!result.participated)
++  assert.equal(result.value,null)
++  assert.equal(result.reason,reason)
++})
++
++test('同版拒绝覆盖，修订须接原摘要，撤权不借另一路权限',()=>{
++  const f = r5dFixture()
++  assert.throws(()=>f.registry.registerModel(f.model),/CONFLICT/)
++  assert.throws(()=>f.registry.registerSource({...f.source,revision:'r2'}),/CONFLICT/)
++  assert.throws(()=>f.registry.registerSource({...f.source,version:2,revision:'r2'}),/SOURCE_MISMATCH/)
++  f.registry.registerSource({...f.source,version:2,revision:'r2',previous:hash(f.source)})
++  f.grants.explain.revoked=true
++  assert.equal(f.registry.explain(f.kind,f.explain).value,null)
++  assert.ok(f.registry.backtestFeature(f.kind,f.backtest).participated)
++  const other = createModelRegistry(()=>({grant:f.grants.explain,promotion:f.promotion,current:f.live.current}),
++    {account:f.promotion.anchor.account,shadow:false})
++  other.registerSource(f.source)
++  other.registerModel(f.model)
++  f.grants.explain.revoked=false
++  assert.equal(other.explain(f.kind,f.explain).value,null)
++})
++
++test('R5c 固定输入 off/on 只读差分，错摘要阻断',()=>{
++  const f = r5dFixture('spread',true)
++  const before = hash(f.experiment)
++  const read = (arm:'on'|'off')=>f.registry.experimentFeature('spread',f.backtest,f.experiment,arm)
++  assert.equal(read('off').value,null)
++  const result = read('on')
++  assert.ok(result.participated,JSON.stringify(result))
++  assert.equal(typeof result.value,'number')
++  assert.equal(Math.round(Number(result.value)),100)
++  assert.equal(hash(f.experiment),before)
++  f.experiment.inputDigest=hash('wrong')
++  assert.equal(read('on').value,null)
++})
+diff --git a/C/backend/tests/r5integration.test.ts b/C/backend/tests/r5integration.test.ts
+new file mode 100644
+index 0000000..0c8beca
+--- /dev/null
++++ b/C/backend/tests/r5integration.test.ts
+@@ -0,0 +1,113 @@
++import { test } from 'node:test'
++import assert from 'node:assert/strict'
++import { execFileSync } from 'node:child_process'
++import Fastify from 'fastify'
++import { readArchive } from '../../frontend/src/research/archiveReader.js'
++import { prisma } from '../src/db/prisma.js'
++import { PrismaClient } from '@prisma/client'
++import { hash } from '../src/platform/account-context/contracts.js'
++import { SyntheticCatalog, type SyntheticSnapshot } from '../src/platform/strategy-spec/research.js'
++import { createModelRegistry } from '../src/services/analysis/modelConsumer.js'
++import { algorithmDigest, type DataSourceSpec, type ModelSpec } from '../src/services/analysis/modelSpec.js'
++import { pairedRun, pairedSpec, type PairedSession } from '../src/services/portfolio-backtest/pairedRun.js'
++import { readPortfolioArchive } from '../src/services/portfolio-backtest/portfolioArchive.js'
++import { sealPortfolioArchive, retirePortfolioCandidate } from '../src/services/portfolio-backtest/portfolioArchiveWriter.js'
++import { r5cFixture } from './r5cFixture.js'
++
++test('X2-X5: versioned spread -> ranked -> paired gap -> sealed history after withdrawal',async t=>{
++  assert.equal(process.cwd(),'/work/C/backend')
++  assert.equal(process.env.DATABASE_URL,'file:/work/C/test.db')
++  const req=r5cFixture('pair-test')
++  const e=req.experiment
++  const userId='default', workspace='isolated', account='fixture-account'
++  const market='synthetic',currency='CNY',unit='fraction'
++  const validFrom='2025-12-01T00:00:00Z',validUntil='2026-02-01T00:00:00Z'
++  const observedAt='2026-01-01T09:00:00Z',decisionAt='2026-01-01T10:00:00Z'
++  const source:DataSourceSpec={spec:'DataSourceSpec',id:'bars',version:1,provider:'fixture',dataset:'fixed@1',
++    market,currency,calendar:'test@1',timezone:'UTC',unit,adjustment:'none',revision:'a',previous:null,
++    license:'test@1',uses:['backtest']}
++  const model:ModelSpec={spec:'ModelSpec',id:'spread',kind:'spread',feature:'peerMedianSpread',version:1,
++    algorithmSha256:algorithmDigest('spread'),parameters:{maxAgeMs:7200000},source:'bars@1',sourceSha256:hash(source),
++    unit:'bp',uses:['backtest'],missing:'unknown',validFrom,validUntil}
++  const registry=createModelRegistry((use,request)=>({grant:{use,strategySha256:e.strategyDigest,
++    modelSha256:hash(model),requestSha256:hash(request),permissionRef:'research',license:'test@1',
++    releaseRef:'test@1',qualificationRef:'test@1',validFrom,validUntil,revoked:false}}))
++  registry.registerSource(source)
++  const revoke=registry.registerModel(model)
++  const catalog=new SyntheticCatalog(userId,workspace,[e.strategy])
++  const instrument='A',basket='T',industry='demo'
++  const policy={version:1,account,threshold:5,specDigest:e.strategyDigest,validUntil,
++    limits:(['account','basket','industry','instrument','currency'] as const).map(dimension=>({
++      dimension,key:({account,basket,industry,instrument,currency})[dimension],limit:20000}))}
++  catalog.policies.confirm(policy,userId,catalog.policies.preview(policy).digest)
++  const symbols=['A','B']
++  const subject={symbol:'A',instrumentId:'A',market,universe:'pair@1',poolSha256:hash(symbols)}
++  const snapshot={source:'bars@1',sourceSha256:hash(source),revision:'a',subject,coverage:'complete' as const,
++    rows:symbols.map((symbol,i)=>{
++      const raw={key:symbol,symbol,market,currency,unit,observedAt,publishedAt:observedAt,availableAt:observedAt,
++        status:'ready' as const,fields:{return:i===0?0.002:0.001}}
++      return {...raw,rawSha256:hash(raw)}
++    })}
++  const sessions:PairedSession[]=[{
++    model:{snapshot,request:{subject,decisionAt,strategy:e.strategy,inputSha256:hash(snapshot),sampleRef:'sample',benchmarkSymbol:'B'}},
++    snapshot:{kind:'synthetic',account,workspace,snapshotId:'t1',observedAt,availableAt:observedAt,asOf:decisionAt,
++      reservations:[],rows:[{value:0,reference:0,candidate:{id:'a',account,basket,industry,instrument,currency,
++        role:'swing',amount:10000,fee:1,exclusiveGroup:null,direction:'increase'}}]},
++    outcome:{at:'2026-01-02T10:00:00Z',tradeable:true,gross:-8},
++  }]
++  const authorize=(input:SyntheticSnapshot)=>({principal:userId,workspace,account,authorizationRef:'fixture',
++    purpose:'researchOnly' as const,specDigest:e.strategyDigest,snapshotDigest:hash(input),
++    policyVersion:1,asOf:decisionAt,validUntil})
++  e.parameters.threshold=5
++  e.poolDigest=subject.poolSha256
++  e.inputDigest=hash(sessions)
++  e.environmentDigest=hash(pairedSpec)
++  e.modelDigest=hash(model)
++  const run=()=>pairedRun(e,sessions,catalog,registry,authorize)
++  const first=run()
++  assert.deepEqual(first.pairs,[{date:'2026-01-02',off:0,on:-0.001}])
++  assert.equal(run().traceDigest,first.traceDigest)
++  assert.equal(first.executionAllowed,false)
++  sessions[0].outcome.gross=8
++  assert.throws(run,/INPUT_MISMATCH/)
++  sessions[0].outcome.gross=-8
++  assert.throws(()=>pairedRun({...e,parameters:{threshold:6}},sessions,catalog,registry,authorize),/POLICY_MISMATCH/)
++  const invalid=structuredClone(sessions)
++  const runInvalid=()=>pairedRun({...e,inputDigest:hash(invalid)},invalid,catalog,registry,authorize)
++  invalid[0].outcome.at=decisionAt
++  assert.throws(runInvalid,/SESSION_MISMATCH/)
++  invalid[0].outcome.at='2026-01-03T11:00:01Z'
++  assert.throws(runInvalid,/SESSION_MISMATCH/)
++  invalid[0].outcome.at=sessions[0].outcome.at
++  invalid[0].snapshot.rows[0].candidate.fee=0
++  assert.throws(runInvalid,/CANDIDATE_MISMATCH/)
++  assert.throws(()=>pairedRun({...e,modelDigest:hash('old')},sessions,catalog,registry,authorize),/FEATURE_MISMATCH/)
++  const missing=structuredClone(sessions)
++  missing[0].outcome.tradeable=false
++  assert.equal(pairedRun({...e,inputDigest:hash(missing)},missing,catalog,registry,authorize).pairs[0].on,null)
++  execFileSync(process.execPath,['node_modules/prisma/build/index.js','db','push','--skip-generate'],{timeout:20000})
++  const db=new PrismaClient()
++  t.after(()=>db.$disconnect())
++  await db.user.create({data:{id:userId,email:'test@example.invalid',name:'fixture',passwordHash:'disabled'}})
++  const access={userId,scopes:new Set(['archive.read','archive.seal','experiment.run','strategy.retire'])}
++  req.pairs=first.pairs
++  const receipt=await sealPortfolioArchive(db,access,req)
++  assert.deepEqual(await sealPortfolioArchive(db,access,req),receipt)
++  const before=await readPortfolioArchive(db,access,req.operationId)
++  assert.equal(before.charts[0].points[0].value,-10)
++  assert.equal(before.canRecompute,false)
++  await retirePortfolioCandidate(db,access,req.operationId,'fixture end')
++  catalog.withdraw(1)
++  assert.throws(run,/STRATEGY_WITHDRAWN/)
++  revoke()
++  assert.deepEqual(await readPortfolioArchive(db,access,req.operationId),before)
++  const {portfolioBacktestRoutes}=await import('../src/routes/portfolioBacktest.js')
++  const app=Fastify()
++  t.after(async()=>{await app.close(); await prisma.$disconnect()})
++  await app.register(portfolioBacktestRoutes,{prefix:'/api/v1/portfolio-backtest'})
++  const base=await app.listen({host:'127.0.0.1',port:0})
++  const view=await readArchive(base,req.operationId,receipt.digest,AbortSignal.timeout(5000))
++  assert.equal(view.detail?.charts[0].unit,'bp')
++  assert.equal(view.detail?.charts[0].points[0].value,-10)
++  assert.equal(view.detail?.canRecompute,false)
++})
+diff --git a/C/backend/tests/r5web.test.ts b/C/backend/tests/r5web.test.ts
+new file mode 100644
+index 0000000..3f0ef19
+--- /dev/null
++++ b/C/backend/tests/r5web.test.ts
+@@ -0,0 +1,147 @@
++import test from 'node:test'
++import assert from 'node:assert/strict'
++import { createRequire } from 'node:module'
++import { GapLine, gapOption } from '../../frontend/src/research/GapLine.tsx'
++import { ArchiveEvidence, archivePage } from '../../frontend/src/research/ArchiveEvidence.tsx'
++import { ArchivePanel } from '../../frontend/src/research/ArchivePanel.tsx'
++import { readArchive, decodeArchive } from '../../frontend/src/research/archiveReader.ts'
++import { canonical, hash } from '../src/platform/account-context/contracts.js'
++import { readPortfolioArchive, archiveType, detailSha256, type ArchiveReader } from '../src/services/portfolio-backtest/portfolioArchive.js'
++import { gapResultSpec } from '../src/services/portfolio-backtest/portfolioExperiment.js'
++import { r5cFixture } from './r5cFixture.js'
++
++const root = '/work/C/frontend'
++assert.equal(process.cwd(), '/work/C/backend')
++const ui = createRequire(root + '/package.json')
++const render = (component: unknown, props: unknown) =>
++  ui('react-dom/server').renderToStaticMarkup(ui('react').createElement(component, props))
++const points = [0, null, -2].map((value, i) => ({
++  date: '2026-01-0' + (i + 1), value, reason: value === null ? 'ARM_MISSING' : null, rowKey: 'row-' + i,
++}))
++
++test('gapLine@1: real ECharts SVG, nullable series, tooltip and accessible fallback table agree', () => {
++  const option = gapOption(points)
++  const chart = ui('echarts').init(null, undefined, { renderer: 'svg', ssr: true, width: 320, height: 240 })
++  try {
++    chart.setOption(option)
++    assert.match(chart.renderToSVGString(), /<path/)
++    const [line] = chart.getOption().series
++    assert.equal(line.connectNulls, false)
++    assert.deepEqual(line.data, [0, null, -2])
++    assert.match(chart.getOption().tooltip[0].formatter([{ dataIndex: 1 }]), /ARM_MISSING\nrow-1/)
++  } finally { chart.dispose() }
++  const table = render(GapLine, { points, chart: false })
++  for (const s of ['tabindex="0"', '0 bp', '-2 bp', 'ARM_MISSING', 'row-1']) assert.ok(table.includes(s), s)
++  assert.match(render(GapLine, { points: [], chart: true }), /没有封存数据点/)
++})
++
++test('strict noEmit: research readers, components and workspace', () => {
++  const ts = ui('typescript')
++  const files = ['pages/ResearchHistoryWorkspace.tsx', 'research/GapLine.tsx', 'research/ArchivePanel.tsx',
++    'research/ArchiveEvidence.tsx', 'research/archiveReader.ts']
++    .map(path => root + '/src/' + path)
++  const program = ts.createProgram([...files, root + '/node_modules/vite/client.d.ts'], {
++    strict: true, noUnusedLocals: true, noUnusedParameters: true, noEmit: true, skipLibCheck: true,
++    isolatedModules: true, esModuleInterop: true, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2020,
++    moduleResolution: ts.ModuleResolutionKind.Bundler, module: ts.ModuleKind.ESNext,
++    typeRoots: [root + '/node_modules/@types'], baseUrl: root, paths: { '@/*': ['src/*'] },
++  })
++  const errors = files.flatMap(path => {
++    const file = program.getSourceFile(path)
++    assert.ok(file)
++    return [...program.getSyntacticDiagnostics(file), ...program.getSemanticDiagnostics(file)]
++  })
++  assert.equal(ts.formatDiagnostics(errors, ts.createCompilerHost(program.getCompilerOptions())), '')
++})
++
++const fixture = r5cFixture()
++const { operationId, experiment, status, limitations, failureCode } = fixture
++const stored = [0, null, -5].map((value, i) => ({
++  date: points[i].date, rowKey: 'paired-' + points[i].date, value, reason: value === null ? 'MISSING_ARM' : null,
++}))
++const raw = canonical({ experiment, resultSpec: gapResultSpec, points: stored,
++  pairs: fixture.pairs.slice().sort((a, b) => a.date.localeCompare(b.date)), count: stored.length, pointsDigest: hash(stored) })
++const meta = { source: archiveType, operationId, userId: 'fixture-user', kind: 'gap', schemaVersion: 2,
++  strategyId: experiment.strategy.strategyKey, strategyVersion: experiment.strategy.ruleVersion,
++  trial: experiment.trial, budget: experiment.budget, status, parentRunId: null, failureCode, limitations,
++  bytes: Buffer.byteLength(raw), detailDigest: detailSha256(raw) }
++
++function projection(version = 2, resultJson = raw, budget = experiment.budget) {
++  const manifest = { ...meta, schemaVersion: version, budget }
++  const reader = { operation: { findFirst: async () => ({
++    status, completedAt: new Date(), inputJson: canonical(manifest), resultJson,
++    artifactRefsJson: canonical(['sha256:' + hash(manifest)]),
++  }) } } as unknown as ArchiveReader
++  return readPortfolioArchive(reader, { userId: meta.userId, scopes: new Set(['archive.read']) }, operationId)
++}
++
++test('real archive projection → exact-ID GET → React evidence; no raw inputs or recompute', async t => {
++  const payload = await projection()
++  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json(payload))
++  const view = await readArchive('', operationId, hash(meta), new AbortController().signal)
++  assert.equal(fetch.mock.callCount(), 1)
++  const [url, options] = fetch.mock.calls[0].arguments
++  assert.equal(url, '/api/v1/portfolio-backtest/archive/' + operationId)
++  assert.equal(options.method, 'GET')
++  assert.equal(options.cache, 'no-store')
++  const html = render(ArchiveEvidence, { view })
++  assert.match(html, /echarts-for-react/)
++  for (const text of ['SYNTHETIC_ONLY', hash(meta), 'negative', '0 bp', '-5 bp', 'MISSING_ARM', '晋级：未授权', '复算：未证明'])
++    assert.ok(html.includes(text), text)
++  assert.ok(!html.includes(meta.userId))
++  assert.match(render(ArchivePanel, { id: '', base: '', open() {} }), /查看封存/)
++  assert.deepEqual(archivePage(view, 0).points, stored)
++  assert.ok(!JSON.stringify(archivePage(view, 0)).includes('pairs'))
++})
++
++test('old and unknown versions are metadata-only; digest, identity and corruption fail closed', async t => {
++  for (const version of [1, 99]) {
++    const payload = await projection(version)
++    const view = decodeArchive({ ...payload, charts: ['secret'] }, operationId)
++    const html = render(ArchiveEvidence, { view })
++    assert.match(html, /仅元数据/)
++    assert.doesNotMatch(html, /secret|<table|下载|导出/)
++  }
++  await assert.rejects(projection(2, raw + ' '), /CORRUPT/)
++  const changed = raw.replace('"value":-5', '"value":-6')
++  assert.notEqual(changed, raw)
++  assert.equal(Buffer.byteLength(changed), meta.bytes)
++  await assert.rejects(projection(2, changed), /CORRUPT/)
++  await assert.rejects(projection(2, raw, experiment.budget + 1), /CORRUPT/)
++  const payload = await projection()
++  assert.throws(() => decodeArchive(payload, 'another'))
++  assert.throws(() => decodeArchive(payload, operationId, 'f'.repeat(64)))
++  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 409 }))
++  const signal = new AbortController().signal
++  await assert.rejects(readArchive('', '..', undefined, signal))
++  await assert.rejects(readArchive('', operationId, undefined, signal), /拒绝展示/)
++  assert.equal(fetch.mock.callCount(), 1)
++})
++
++test('wrong unit, duplicate or missing point evidence rejected; unsupported chart falls back to table', async () => {
++  const payload = await projection()
++  const project = (points: unknown[], unit = 'bp', key = 'gapLine@1') =>
++    decodeArchive({ ...payload, charts: [{ key, unit, points }] }, operationId)
++  assert.throws(() => project(stored, '%'))
++  assert.throws(() => project([stored[0], ...stored]))
++  assert.throws(() => project([stored[2], stored[0], stored[2]]))
++  assert.throws(() => project([{ ...stored[1], reason: null }, stored[2]]))
++  assert.throws(() => project([{ ...stored[2], value: 0 }]))
++  const html = render(ArchiveEvidence, { view: project(stored, 'bp', 'unknown') })
++  assert.match(html, /无可显示曲线/)
++  assert.match(html, /<table/)
++})
++
++test('long series: page edges preserve exact source rows and bind digest/scenario', async () => {
++  const payload = await projection()
++  const rows = Array.from({ length: 10000 }, (_, i) => {
++    const date = new Date(Date.UTC(1990, 0, i + 1)).toISOString().slice(0, 10)
++    return { date, value: -5, rowKey: 'paired-' + date, reason: null }
++  })
++  const view = decodeArchive({ ...payload, charts: [{ key: 'gapLine@1', unit: 'bp', points: rows }] }, operationId)
++  const last = archivePage(view, 199)
++  assert.equal(last.digest, payload.digest)
++  assert.equal(last.scenario, experiment.id)
++  assert.deepEqual(last.points, rows.slice(-50))
++  assert.deepEqual(archivePage(view, 0).points, rows.slice(0, 50))
++})
