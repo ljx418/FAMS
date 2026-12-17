@@ -68,6 +68,20 @@ run-u272：从固定 C→R 清单投影首项替换、首项撤下、首项新�
 
 下次将每轮的完整正常、失败及恢复放在各自限时单元，串行传递同一批账本、意向摘要和请求凭据。不可重新播种，跨单元必须验证数据库身份、业务效果、已退出进程与锁，以及上一轮已成功的不可变记录；任何中断整组三轮均不得验收。
 
+### 控制器接单互斥（独立通过，不是完整接管）
+
+将 [探针](r6controller32.mjs) 独占放到隔离 W 的 C/backend/tests 同名文件。仅在上述资源上限、独立网络和临时文件系统中执行 `flock -n .serial bash isolate6.sh node tests/r6controller32.mjs`。单元 fams-r6-ctrl32-1797512448.service，调用 690ce9cc963142258479f4ba0bc08951，退出 0：
+
+```json
+{"lock":409,"lease":409,"sameCommand":true,"reacquired":true}
+```
+
+候选 createServiceController 和 normalRuntime 的同步 fence、实际 flock、真实 HTTP 会话。首次因持锁拒绝，随后释放锁但维护租约仍在，第二次同 ID 因租约拒绝。两次均 busy、可重试。清除合成租约后重新持锁并验证 fence。没有发送可执行的重启，未提供服务变更方法；不证明原生维护程序自主取得租约、业务任务为零或前后端切换。原 M4 草稿的异步 fence 不符合控制器同步调用，已替换为原生实现。
+
+- fams-service-controller.mjs SHA256 78052917e5d09495cec6fa71d7cfe5e8451eb417863bb2007566968036a3eddc
+- fams-lifecycle-coordination.mjs SHA256 bd09f46ddef4bc661e59a76193cde145138335589f9ce8e06838cda22feabbcb
+- isolate6.sh SHA256 ad924e78724de41035bda8ca59657d8366546dd65cb2a55dc5891b3d4679270c
+
 ## 复现
 
 使用已验的 WSL 隔离工作根 W、UI 根 U、工程根 G。准备脚本仅接受全新测试目录及脚本名，新增清单与工具约 4 MiB，三套构建只读挂载；128 MiB tmpfs 逐次释放。总控结束后将测试目录移出测试树保留，勿覆盖已有证据。
