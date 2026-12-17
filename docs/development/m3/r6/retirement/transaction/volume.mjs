@@ -66,6 +66,10 @@ try {
       const leaf=path.basename(p);
       if(acl(name+'\\'+leaf)!==leaf)throw Error('file ACL drift');
     }
+    const script=execFileSync('wslpath',['-w',fileURLToPath(new URL('./tree.ps1',import.meta.url))],{encoding:'utf8'}).trim();
+    const counts=JSON.parse(execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-File',script,'-Name',name],{encoding:'utf8'}));
+    if(counts.files!==own.size || counts.dirs!==1)throw Error('private tree mismatch');
+    out.checks.tree=counts;
     out.checks.nativePrivate=true;
   }
   if (!f.ok || (!native&&mode!==0o644)) throw Error('directory sync or mode unsupported');
