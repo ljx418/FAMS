@@ -1,0 +1,56 @@
+export function transactionFixture() {
+  const fixture = mixedFixture();
+  async function install(context, plan, next, hooks, tools, effects) {
+    const { target, recoveryRoot, planSha } = context;
+    assert.equal(target, '/tmp/target');
+    assert.equal(recoveryRoot, '/tmp/recovery');
+    assert.equal(plan.rows.at(-1).path, index);
+    const stop = await quiescent(hooks, context, 'install');
+    const owner = await writer(hooks, context, 'install');
+    await stopIfNeeded(hooks, context, 'install', stop);
+    const verify = () => fence(hooks, context, owner, 'install');
+    verify();
+    for (const row of plan.rows) readTarget(target, row);
+    fs.mkdirSync(recoveryRoot, { mode: 0o700 });
+    fs.mkdirSync(location(recoveryRoot, 'events'), { mode: 0o700 });
+    const payload = prepareMixedRecovery(context, plan, planSha, next, tools);
+    const verifyApplied = row => {
+      const {current} = readTarget(target, row, true);
+      if (row.next === null) {
+        const slot = location(recoveryRoot, 'retired/' + hash(row.path));
+        const saved = read(slot);
+        assert(saved && sameInode(saved.identity, row.original) && samePin(saved.pin, row.previous) &&
+          saved.mode === row.mode && fs.lstatSync(slot).nlink === 1);
+      } else {
+        assert(sameInode(current.identity, effects.get(row.path).identity));
+      }
+    };
+    for (const row of plan.rows) {
+      verify();
+      tools.durableNew(location(recoveryRoot, trackName(row, 'intent')), json({planSha, path:row.path}));
+      const {filename} = readTarget(target, row);
+      if (row.next === null) {
+        moveRetired(context, row, row.original, false, verify);
+      } else {
+        tools.commitTracked(filename, payload.get(row.path).next, row.previous?.sha256 ?? null,
+          row.mode, ({ownership,sha256,identity,mode}) => {
+            effects.set(row.path,{planSha,path:row.path,ownership,sha256,identity,mode});
+          }, () => {
+            if (row.path === index) {
+              for (const peer of plan.rows.slice(0,-1)) verifyApplied(peer);
+              hooks.verifyPeers();
+            }
+            verify();
+            readTarget(target,row);
+          });
+        const effect = effects.get(row.path);
+        assert.equal(effect.ownership, 'committed');
+        tools.durableNew(location(recoveryRoot, trackName(row, 'effect')), json(effect));
+      }
+      verifyApplied(row);
+    }
+    verify();
+    for (const row of plan.rows) verifyApplied(row);
+  }
+  return {...fixture, install, restoreMixed, privateJournal};
+}

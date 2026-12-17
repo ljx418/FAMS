@@ -1,0 +1,68 @@
+[
+  {
+    "interrupt": false,
+    "from": "N",
+    "to": "C",
+    "before": 2759,
+    "installed": 2144,
+    "restored": 2802,
+    "changes": 1961,
+    "kept": 43,
+    "fences": 11446
+  },
+  {
+    "interrupt": false,
+    "from": "C",
+    "to": "R",
+    "before": 2144,
+    "installed": 2804,
+    "restored": 2144,
+    "changes": 1919,
+    "kept": 0,
+    "fences": 7983
+  },
+  {
+    "interrupt": false,
+    "from": "R",
+    "to": "C",
+    "before": 2804,
+    "installed": 2144,
+    "restored": 2804,
+    "changes": 1919,
+    "kept": 0,
+    "fences": 11283
+  },
+  {
+    "interrupt": true,
+    "from": "N",
+    "to": "C",
+    "before": 2759,
+    "installed": null,
+    "restored": 2802,
+    "changes": 1961,
+    "kept": 43,
+    "fences": 11443
+  },
+  {
+    "interrupt": true,
+    "from": "C",
+    "to": "R",
+    "before": 2144,
+    "installed": null,
+    "restored": 2144,
+    "changes": 1919,
+    "kept": 0,
+    "fences": 7980
+  },
+  {
+    "interrupt": true,
+    "from": "R",
+    "to": "C",
+    "before": 2804,
+    "installed": null,
+    "restored": 2804,
+    "changes": 1919,
+    "kept": 0,
+    "fences": 11280
+  }
+]

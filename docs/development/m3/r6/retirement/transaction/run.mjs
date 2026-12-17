@@ -1,0 +1,104 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import assert from 'node:assert/strict'
+import {createHash,randomUUID} from 'node:crypto'
+import {fileURLToPath} from 'node:url'
+import {check} from './check.mjs'
+const base=fileURLToPath(new URL('.',import.meta.url))
+const sha=x=>createHash('sha256').update(x).digest('hex')
+const file=p=>fs.readFileSync(base+p)
+for(const [name,digest] of Object.entries({
+  'scripts/mainline-publication-safety.mjs':'6b317c92f43aa57275438bd5555284305af0bda1463f89648d9cdca33b8c29ce',
+  'scripts/prepare-mainline-publication.mjs':'99f80f6095420a92f5f8fdb33cef873c97e60a4b30cd50bc76e5480ba6616467',
+  'scripts/execute-mainline-publication.mjs':'7bfe95205c35aefca553702434cdc503c8eead2d67e3febcd2f9558412b1653c',
+  'lib.mjs':'595f6d9db8cefd88bf67bc980e28256737c47300002d64eb3ceb7e61fb1d187a',
+  'rows.json':'2f17d527c92f0b7299e856349af491d127bb2f6eabbb885c8534c2ca72999401'
+}))assert.equal(sha(file(name)),digest,name)
+const tools={...await import('./lib.mjs'),...await import('./scripts/execute-mainline-publication.mjs')}
+const {transactionFixture}=await import('./scripts/mainline-native-publication.mjs')
+const {install,restoreMixed,privateJournal,json,read,location}=transactionFixture()
+const rows=JSON.parse(file('rows.json'))
+const i=Number(process.argv[2])
+const leg=JSON.parse(file('plans.json'))[i]
+const scope=sha(JSON.stringify(leg))
+assert.equal(scope,[
+  'ae1af98e9e7d84aee00baf1b36088a8d57a057133fbf0da07a61fcc51ebcdf79',
+  'bc00cf47145d33f9857e3a7eec42817aef3bd038b1c4aa86d748e04c165dcab8',
+  '3dc873406947c2914b400215d1a884f065e4a25435d0495ba6f9d1dcc64b48a9'
+][i])
+const {from,to,changes,reuse,retain}=leg
+const target='/tmp/target',recoveryRoot='/tmp/recovery'
+function source(v,p){
+  if(p.startsWith('scripts/'))return base+(v==='C'?'new':'old')+'.mjs'
+  if(v==='C' && p==='backend/dist/phase-read-manifest.json')return base+'manifest.json'
+  if(p.startsWith('backend/dist/'))return '/work/inputs/'+v+'/'+p.slice(13)
+  return '/work/inputs/'+(v==='C'?'new':'old')+'/'+p.slice(14)
+}
+fs.mkdirSync(target)
+const extra=new Set(reuse)
+for(const row of rows){
+  if(!row[from]&&!extra.has(row.path))continue
+  const dst=target+'/'+row.path
+  fs.mkdirSync(path.dirname(dst),{recursive:true})
+  fs.copyFileSync(source(row[from]?from:to,row.path),dst,fs.constants.COPYFILE_EXCL)
+  fs.chmodSync(dst,0o644)
+}
+const before=check(target,rows,from,reuse)
+const next=new Map()
+const plan={target,scope,rows:changes.map(({path:p,before:previous,after})=>{
+  if(after)next.set(p,fs.readFileSync(source(to,p)))
+  return {path:p,side:p.startsWith('scripts/')?'lifecycle':p.split('/')[0],previous,next:after,
+    mode:0o644,...(!after&&{original:read(location(target,p)).identity})}
+})}
+const context={target,recoveryRoot,planSha:sha(json(plan)),synthetic:true}
+const id=randomUUID(),lock='/tmp/writer'
+tools.durableNew(lock,Buffer.from(id))
+const lease=fs.statSync(lock)
+const interrupt=process.argv[3]==='interrupt'
+let fences=0,atIndex=false
+function guard(){
+  const st=fs.lstatSync(lock)
+  assert(st.ino===lease.ino&&st.dev===lease.dev&&st.nlink===1&&fs.readFileSync(lock,'utf8')===id)
+  fences++
+  return {...context,receiptId:id,exclusive:true,identityVerified:true,privateRecoveryVerified:true,
+    activeTasks:0,quiescent:true,stopRequired:false,stopped:true}
+}
+const hooks={checkQuiescence:guard,verifyMaintenanceWriter:guard,
+  assertCommitFence(ctx,phase){
+    const state=guard()
+    if(interrupt&&atIndex&&phase==='install')state.activeTasks=1
+    return state
+  },
+  verifyPeers(){
+    atIndex=true
+    for(const r of rows){
+      if(!r[to]||r.path==='frontend/dist/index.html')continue
+      assert.deepEqual(read(location(target,r.path))?.pin,r[to],r.path)
+    }
+  }}
+const effects=new Map()
+let installed=null
+if(interrupt){
+  await assert.rejects(install(context,plan,next,hooks,tools,effects),{code:'WAIT_QUIESCENCE'})
+  assert(atIndex)
+  const index=plan.rows.at(-1)
+  assert.deepEqual(read(location(target,index.path)).pin,index.previous)
+}else{
+  await install(context,plan,next,hooks,tools,effects)
+  installed=check(target,rows,to,retain)
+}
+const log=privateJournal(recoveryRoot,tools)
+const rollback=async()=>{
+  const result=await restoreMixed({target},plan,context,hooks,tools,new Map(),log)
+  assert.deepEqual(result.pending.slice(0,2),[])
+  assert.deepEqual(result.secondary,[])
+  return result
+}
+const result=await rollback()
+const kept=changes.filter(x=>!x.before&&x.path.startsWith('frontend/dist/assets/')).map(x=>x.path)
+assert.deepEqual(result.retainedAssets.sort(),kept.sort())
+assert.equal(result.restored.length+kept.length,changes.length-Number(interrupt))
+const restored=check(target,rows,from,[...reuse,...kept])
+assert.equal((await rollback()).restored.length,0)
+assert.equal(check(target,rows,from,[...reuse,...kept]),restored)
+console.log(JSON.stringify({from,to,before,installed,restored,changes:changes.length,kept:kept.length,fences,interrupt}))
