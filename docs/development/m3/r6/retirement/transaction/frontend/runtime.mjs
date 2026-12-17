@@ -12,6 +12,11 @@ export async function launchPreview(base){
   assert.equal(process.cwd(),'/work/C/backend')
   assert.equal(process.env.FAMS_RESEARCH_SANDBOX,'platform-candidate-v1')
   assert.deepEqual(fs.readFileSync('/proc/net/dev','utf8').trim().split('\n').slice(2).map(s=>s.split(':')[0].trim()),['lo'])
+  if(process.env.R6_B_PARTITION==='1'){
+    // 包 B：两个分区必须是独立 tmpfs 且容量与裁决方案一致
+    const {assertPartition}=await import('./b-monitor.mjs')
+    assertPartition({exact:true})
+  }
   const read=name=>fs.readFileSync(new URL(name,import.meta.url))
   const sha=data=>createHash('sha256').update(data).digest('hex')
   const root=fs.mkdtempSync('/work/web-')

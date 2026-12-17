@@ -32,7 +32,17 @@ assert.equal(scope,[
 ][i])
 const kind=process.argv[3]
 let overlay
-if(process.env.R6_COMPILED==='1'){
+// 包 B：真实浏览器 + 正式重编（leaseFix）。精确匹配，不得落到 healthFix 临时产物。
+if(process.env.R6_B_PARTITION==='1'){
+  assert.deepEqual([i,kind,process.env.R6_JOINT,process.env.R6_BROWSER,process.env.R6_LAUNCH_URL,process.env.R6_LIST,process.env.R6_COMPILED,process.env.R6_HEALTH_FIXED,process.env.R6_B_PARTITION],
+    [1,'drain','1','1','1',undefined,'1','1','1'])
+  const {rebuild}=await import('./frontend/rebuild.mjs')
+  const built=rebuild()
+  rows=built.rows
+  leg=built.plans[i]
+  scope=built.pins.legs[i]
+  overlay=built.files
+}else if(process.env.R6_COMPILED==='1'){
   assert.deepEqual([i,kind,process.env.R6_JOINT,process.env.R6_LIST,process.env.R6_BROWSER,process.env.R6_HEALTH_FIXED],
     [1,'drain','1','1',undefined,'1'])
   const {rebuild}=await import('./frontend/rebuild.mjs')

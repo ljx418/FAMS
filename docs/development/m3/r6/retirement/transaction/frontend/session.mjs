@@ -4,6 +4,11 @@ import {launchPreview} from './runtime.mjs'
 import {verifyOutage} from './outage.mjs'
 
 const ui=process.env.R6_BROWSER==='1'?await import('./browser.mjs'):null
+// 包 B：独立监控（两个临时盘分区 + 真实浏览器进程）；首次风险即以退出码 70 退出
+const monitor=process.env.R6_B_PARTITION==='1'
+  ?(await import('./b-monitor.mjs')).createMonitor({reportPath:'/work/b-monitor.json'})
+  :null
+monitor?.start()
 let server,origin,index
 const sequence=[]
 async function free(){
@@ -32,6 +37,9 @@ export async function offline(){
 export async function close(){
   try{await ui?.closeBrowser()}
   finally{
+    monitor?.stop()
+    monitor?.writeReport()
+    if(monitor)console.log(JSON.stringify({bMonitor:'summary',...monitor.report().summary}))
     await server?.stop()
     await free()
   }

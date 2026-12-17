@@ -48,6 +48,11 @@ export async function exercise(version){
     const {chromium}=createRequire(import.meta.url)('/work/pw/playwright-core')
     process.env.TMPDIR='/work/profile'
     process.env.HOME='/work/profile'
+    if(process.env.R6_B_PARTITION==='1'){
+      // 启动前同步守卫：分区或守卫带不通过即以 70 退出，不进入浏览器崩溃路径
+      const {assertGuard}=await import('./b-monitor.mjs')
+      assertGuard({reportPath:'/work/b-monitor.json'})
+    }
     browser=await chromium.launch({executablePath:'/work/chrome/chrome-headless-shell',headless:true})
     held=await open(version)
     return
