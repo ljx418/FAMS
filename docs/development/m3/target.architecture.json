@@ -1,0 +1,331 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "FAMS · R1 候选架构",
+    "subtitle": "2026-12-17  /  R1 第二稿  /  待审",
+    "locale": "zh-CN",
+    "animation": "none",
+    "quality_profile": "showcase",
+    "visual_preset": "signal-flow",
+    "views": [
+      {
+        "id": "review",
+        "label": "双路复盘",
+        "focus": [
+          "client",
+          "command",
+          "workflow",
+          "ledger",
+          "market",
+          "decision"
+        ]
+      },
+      {
+        "id": "research",
+        "label": "研究与晋级",
+        "focus": [
+          "market",
+          "models",
+          "lab",
+          "promotion",
+          "release",
+          "decision"
+        ]
+      },
+      {
+        "id": "history",
+        "label": "历史只读",
+        "focus": [
+          "client",
+          "command",
+          "workflow",
+          "data"
+        ]
+      },
+      {
+        "id": "continuity",
+        "label": "切换与隔离",
+        "focus": [
+          "release",
+          "runtime",
+          "command",
+          "workflow",
+          "ledger",
+          "data"
+        ]
+      }
+    ]
+  },
+  "components": [
+    {
+      "id": "client",
+      "type": "frontend",
+      "label": "用户与 Agent",
+      "sublabel": "Web · Skill · CLI · MCP",
+      "pos": [
+        50,
+        55
+      ],
+      "size": [
+        202,
+        82
+      ]
+    },
+    {
+      "id": "command",
+      "type": "security",
+      "label": "单户业务入口",
+      "sublabel": "能力目录 · 渠道绑定",
+      "pos": [
+        372,
+        55
+      ],
+      "size": [
+        202,
+        82
+      ]
+    },
+    {
+      "id": "runtime",
+      "type": "messagebus",
+      "label": "任务生命周期",
+      "sublabel": "分域就绪 · 故障隔离",
+      "pos": [
+        694,
+        55
+      ],
+      "size": [
+        202,
+        82
+      ]
+    },
+    {
+      "id": "release",
+      "type": "security",
+      "label": "版本发布",
+      "sublabel": "逐包切换 · 旧版续办",
+      "pos": [
+        1016,
+        55
+      ],
+      "size": [
+        202,
+        82
+      ]
+    },
+    {
+      "id": "ledger",
+      "type": "database",
+      "label": "账户事实",
+      "sublabel": "持仓 · 分仓 · 流水",
+      "pos": [
+        50,
+        240
+      ],
+      "size": [
+        202,
+        82
+      ]
+    },
+    {
+      "id": "workflow",
+      "type": "backend",
+      "label": "双工作流",
+      "sublabel": "流程注册 · 双路复盘",
+      "pos": [
+        372,
+        240
+      ],
+      "size": [
+        202,
+        82
+      ]
+    },
+    {
+      "id": "decision",
+      "type": "backend",
+      "label": "策略决策",
+      "sublabel": "候选注册 · 风险裁决",
+      "pos": [
+        694,
+        240
+      ],
+      "size": [
+        202,
+        82
+      ]
+    },
+    {
+      "id": "promotion",
+      "type": "security",
+      "label": "策略晋级",
+      "sublabel": "研究裁决 · 账户适用",
+      "pos": [
+        1016,
+        240
+      ],
+      "size": [
+        202,
+        82
+      ]
+    },
+    {
+      "id": "data",
+      "type": "database",
+      "label": "统一数据访问",
+      "sublabel": "事务仓储 · 历史读器",
+      "pos": [
+        50,
+        425
+      ],
+      "size": [
+        202,
+        82
+      ]
+    },
+    {
+      "id": "market",
+      "type": "external",
+      "label": "行情与穿透",
+      "sublabel": "时点 · 质量 · 口径",
+      "pos": [
+        372,
+        425
+      ],
+      "size": [
+        202,
+        82
+      ]
+    },
+    {
+      "id": "models",
+      "type": "backend",
+      "label": "模型证据",
+      "sublabel": "模型版本 · 适用范围",
+      "pos": [
+        694,
+        425
+      ],
+      "size": [
+        202,
+        82
+      ]
+    },
+    {
+      "id": "lab",
+      "type": "database",
+      "label": "隔离研究",
+      "sublabel": "回测封存 · 格式版本",
+      "pos": [
+        1016,
+        425
+      ],
+      "size": [
+        202,
+        82
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "client-command",
+      "from": "client",
+      "to": "command",
+      "label": "请求"
+    },
+    {
+      "id": "command-runtime",
+      "from": "command",
+      "to": "runtime",
+      "label": "派发"
+    },
+    {
+      "id": "release-runtime",
+      "from": "release",
+      "to": "runtime",
+      "label": "切换"
+    },
+    {
+      "id": "command-workflow",
+      "from": "command",
+      "to": "workflow",
+      "label": "业务用例",
+      "labelDy": 64
+    },
+    {
+      "id": "runtime-decision",
+      "from": "runtime",
+      "to": "decision",
+      "label": "运行上下文",
+      "labelDy": 64
+    },
+    {
+      "id": "promotion-release",
+      "from": "promotion",
+      "to": "release",
+      "label": "版本包"
+    },
+    {
+      "id": "ledger-workflow",
+      "from": "ledger",
+      "to": "workflow",
+      "label": "快照"
+    },
+    {
+      "id": "workflow-decision",
+      "from": "workflow",
+      "to": "decision",
+      "label": "计算"
+    },
+    {
+      "id": "promotion-decision",
+      "from": "promotion",
+      "to": "decision",
+      "label": "策略版本"
+    },
+    {
+      "id": "ledger-data",
+      "from": "ledger",
+      "to": "data",
+      "label": "读写",
+      "labelDy": 64
+    },
+    {
+      "id": "market-workflow",
+      "from": "market",
+      "to": "workflow",
+      "label": "价格"
+    },
+    {
+      "id": "models-decision",
+      "from": "models",
+      "to": "decision",
+      "label": "适用证据"
+    },
+    {
+      "id": "lab-promotion",
+      "from": "lab",
+      "to": "promotion",
+      "label": "样本外验证"
+    },
+    {
+      "id": "market-models",
+      "from": "market",
+      "to": "models",
+      "label": "因子"
+    },
+    {
+      "id": "models-lab",
+      "from": "models",
+      "to": "lab",
+      "label": "回放"
+    },
+    {
+      "id": "workflow-data",
+      "from": "workflow",
+      "to": "data",
+      "label": "只读封存"
+    }
+  ]
+}

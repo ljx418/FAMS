@@ -1,3 +1,6 @@
+import {build} from './build-development-overview.mjs'
+import {steps as stages} from './evolution.mjs'
+import {assemble} from './assemble-r1.mjs'
 import { readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -18,50 +21,46 @@ const parseCheckpoint = source => {
 
 const checkpointText = await readFile(checkpointPath, 'utf8')
 const status = parseCheckpoint(checkpointText)
+build(undefined,true)
+const {delivery} = status
+const milestones = [...new Set(delivery.rows.map(row=>row[0]))]
+const plans = delivery.rows.map(([phase,lane,title,outcome,components,dependency,owner,scope,accept,ref,trace],index,rows) =>
+  ({phase,lane,title,outcome,nodes:components.split(' '),dependency,owner,scope,accept,ref,trace,
+    number:phase+'.'+(1+rows.slice(0,index).filter(r=>r[0]===phase).length)}))
+// Keep historical M3.1–6 references stable and present the prerequisites first.
+const preparation = plans.filter(p=>['m3-r0','m3-r1'].includes(p.ref))
+for (const p of preparation) {
+  p.number = 'M3'
+  plans.splice(plans.indexOf(p),1)
+}
+if (preparation.length) plans.splice(plans.findIndex(p=>p.phase==='M3'),0,...preparation)
 const panoramaHtml = await readFile(panoramaPath, 'utf8')
 if (!panoramaHtml.includes('FAMS 全景详细架构') || !panoramaHtml.includes('fivd')) throw new Error('Frozen Archify panorama is missing or incomplete')
 
 const domains = {
-  ops: { label:'生产运维', color:'red', short:'运维', entities:['workflow','ledger','tasks','account','api','incident'], owners:['ops-lead','position','volatility'] },
+  ops: { label:'生产运维', color:'red', short:'运维', entities:['workflow','ledger','tasks','account','api','incident'], owners:['ops-recovery-codex','position','volatility'] },
   engineering: { label:'平台工程', color:'teal', short:'工程', entities:['api','tasks','verification','publication','incident','account','history','archive'], owners:['eng-lead'] },
-  research: { label:'策略研究', color:'blue', short:'研究', entities:['research','rrg','strategy','policy','release','history','fivd','pilot'], owners:['research-lead','pp','etf','dividend','leader','qqq'] }
+  research: { label:'策略研究', color:'blue', short:'研究', entities:['research','rrg','strategy','policy','release','history','fivd','pilot'], owners:['research-lead','pp','etf','dividend','leader','qqq','vol-study'] }
 }
-const l0Map = {
-  user:['user'], frontend:['ui','history','review'], api:['api','tasks','routine'], account:['account','ledger','actual'],
-  strategy:['policy','release','rrg','fivd','research','pilot'], workflow:['workflow','tasks','review','ledger'],
-  advice:['market','advice','review','fivd'], market:['market','rrg'], research:['research','rrg','archive','history'],
-  history:['archive','history','actual'], verification:['routine','verification','publication','incident','release']
-}
-const l1Map = {
-  user:['user','ui','api'], frontend:['ui','workflow','history','review'], api:['api','tasks','routine','verification','publication'],
-  account:['account','ledger','actual','policy'], strategy:['policy','rrg','fivd','release','research','pilot'],
-  workflow:['workflow','tasks','account','policy','advice','review','ledger'], advice:['market','fivd','advice','review','account'],
-  market:['market','rrg','account','advice'], research:['research','rrg','strategy','archive','history','release'],
-  history:['archive','history','research','actual','release'], verification:['routine','verification','publication','incident','tasks','api']
-}
-const entityById = Object.fromEntries(entities.map(e => [e.id, e]))
-const taskStatusRank = { blocked:5, review:4, sent:3, active:3, planned:2, verified:1 }
 const statusLabel = { blocked:'阻塞', review:'待复核', sent:'已派发', active:'执行中', planned:'待启动', verified:'已核实' }
-const statusColor = { blocked:'red', review:'amber', sent:'blue', active:'blue', planned:'gray', verified:'green' }
 const agentById = Object.fromEntries(status.agents.map(a => [a.id, a]))
 const tasks = status.tasks.map(t => ({ ...t, owner: t.owner || domains[t.lane]?.label || '未指定', statusLabel:statusLabel[t.state] || t.state }))
 const blockers = status.blockers
 const knownEntityIds = new Set(entities.map(e => e.id))
 const unmappedTasks = tasks.filter(t => !(t.nodes || []).some(n => knownEntityIds.has(n)))
-
-function relatedTasks(entityIds, lane) {
-  return tasks.filter(t => (!lane || t.lane === lane) && (t.nodes || []).some(n => entityIds.includes(n)))
-}
-function relatedBlockers(entityIds) {
-  return blockers.filter(b => {
-    const t = tasks.find(x => x.blocker === b.id)
-    return (t?.nodes || []).some(n => entityIds.includes(n)) ||
-      (b.id === 'legacy' && entityIds.some(n => ['incident','verification','publication','tasks','api','workflow'].includes(n))) ||
-      (b.id === 'samples' && entityIds.some(n => ['research','rrg'].includes(n)))
-  })
-}
-
-const data = {
+const model=assemble(agentById,blockers)
+import {reference} from './reference.mjs'
+const matrixFile=path.join(here,'../m3/CONTRACTS.md')
+if(process.argv.includes('--check')){
+  if(await readFile(matrixFile,'utf8')!==reference(model))throw Error('R1 reference drift')
+}else await writeFile(matrixFile,reference(model))
+const steps=stages.map(([key,name,,scope,gate])=>[key,name,model.components.filter(c=>key==='R1'||c.phases.includes(key)||(['M1','M2','R0'].includes(key)&&c.old.length)).map(c=>c.id),key==='R1'?'八域建模、接口追踪和迁移评审；不切换生产。':scope,gate])
+const view=await readFile(path.join(here,'r1-view.js'),'utf8')
+const css=await readFile(path.join(here,'r1.css'),'utf8')
+const targetPage=await readFile(path.join(here,'../m3/domains.html'),'utf8')
+const targetSvg=targetPage.match(/<svg viewBox=[\s\S]*?<\/svg>/)?.[0]
+if(!targetSvg)throw Error('Missing Archify SVG')
+const data={model,steps,delivery,plans,milestones,domains,
   checkedAt: status.checkedAt || '未声明',
   stopReason: status.stopReason,
   stages: status.stages,
@@ -69,12 +68,10 @@ const data = {
   tasks,
   unmappedTasks,
   blockers,
-  agents: status.agents.map(a => ({ ...a, sessionStatus:'未知：无当前会话活动回执', lastKnown:a.date || '未记录' })),
-  panoramaHtml,
+  agents: status.agents.map(a => ({ ...a, sessionStatus:delivery.sessions[a.id] || '未知', lastKnown:a.date || '未记录' })),
   entities: entities.map(e => ({ ...e, sources:(sources[e.id] || []).map(p => ({ path:p, href:`../../../${p}` })) })),
   connections,
   journeys,
-  l0Map, l1Map, domains,
   currentIds: [...new Set(tasks.filter(t => ['blocked','review','sent','active'].includes(t.state)).flatMap(t => t.nodes || []))]
 }
 
@@ -100,65 +97,129 @@ button,select{font:inherit;color:inherit}button{cursor:pointer}a{color:#145f8f;t
 @media(max-width:1050px){.canvas-layout{grid-template-columns:1fr}.detail{min-height:0}.lane-grid{grid-template-columns:1fr}.scenarios{grid-template-columns:repeat(2,minmax(0,1fr))}.queue-item{grid-template-columns:90px minmax(0,1fr)}}
 @media(max-width:650px){.shell{padding:12px}.top{display:block}.snapshot{justify-content:flex-start;margin-top:10px}.title{font-size:22px}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.section-body{padding:10px}.canvas{min-height:0;overflow:hidden}.panorama-frame{height:1050px}.queue-item{grid-template-columns:1fr}.scenarios{grid-template-columns:1fr}.roadmap-table{min-width:1000px}}
 .panorama-frame{display:block;width:100%;height:1180px;border:0;background:#f5f7f8}.delivery-status-icon{cursor:pointer}.delivery-status-icon:focus{outline:none;filter:drop-shadow(0 0 4px #17242b)}
+.shell{max-width:1800px}.canvas-layout{grid-template-columns:minmax(0,1fr) 340px}.canvas,.detail{min-width:0;min-height:0}.detail{max-height:78vh;overflow:auto;overflow-wrap:anywhere}.panorama-frame{height:max(620px,78vh)}.section-head p,.subtitle{max-width:85ch}.phasebar{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}.phasebar button[aria-pressed=true]{background:#115953;color:white}.arch-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.roadmap-table td{width:20%;overflow-wrap:anywhere}.roadmap-table tr.now td:first-child{border-left:4px solid #087e70}.roadmap-table summary,summary{cursor:pointer;color:#15605d}.lane-body,.lane,.agent{overflow-wrap:anywhere;min-width:0}.agent small{display:block}.section-head,.control{flex-wrap:wrap}select{max-width:100%}.hidden{display:none!important}
+@media(max-width:1100px){.canvas-layout,.lane-grid{grid-template-columns:minmax(0,1fr)}.detail{max-height:440px}.roadmap-table,.roadmap-table tbody,.roadmap-table tr,.roadmap-table td{display:block;width:100%;min-width:0}.roadmap-table thead{display:none}.roadmap-table tr{border-top:2px solid #c6d8d8}.roadmap-table td{padding:9px}.roadmap-table td:before{display:block;font-weight:bold;color:#47726e;content:attr(data-label)}.panorama-frame{height:740px}}
+#roadmapRows tr[hidden]{display:none!important}
+#stepInfo{display:grid;grid-template-columns:1fr 1fr;background:#edf6f5;gap:8px 22px;padding:12px 16px;margin:0 0 12px;border-left:3px solid var(--teal)}
+#stepInfo b,.delta b{color:#126969;margin-right:8px}
+#moduleView{padding:18px;overflow-wrap:anywhere}
+.modHead,.modList{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.modHead{justify-content:space-between;color:var(--muted)}
+.modHead h3{color:var(--ink);font-size:20px;margin:20px 0 12px}
+.modList .btn{font-size:13px}.modList .inScope{background:#e1f2f0;border-color:#84bdb5}
+.modList .btn[aria-pressed=true]{background:#106b68;border-color:#106b68;color:white}
+.modList span{margin-right:10px}.delta{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.delta div{border-top:2px solid #a3afb7;padding:9px 0}.delta div+div{border-color:var(--teal)}
+.flowEnd{text-align:center;color:#285687;padding:8px;background:#eaf1f8}
+
+
+
+
+#moduleView h4{margin:18px 0 8px}#moduleView details{border-bottom:1px solid var(--line);padding:7px 0}
+.network{display:grid;grid-template-columns:1fr .65fr 1fr .65fr 1fr;align-items:center;gap:5px;padding:22px 0}
+.network:not(.chain){grid-template-columns:1fr .7fr 1fr}
+.stack{display:grid;gap:16px;grid-template-rows:88px 88px;align-items:center}
+.vertex{padding:10px 7px;background:white;color:#14364b;border:1px solid #7aa7ae;border-radius:6px;min-height:88px;font-weight:600;cursor:pointer;overflow-wrap:anywhere}
+.vertex:is(:hover,:focus-visible,[aria-pressed=true]){background:#def5ee;border-color:#0e766d}
+.vertex small{display:block;color:#126d6c;margin-bottom:7px}
+.wire{display:block;position:relative;text-align:center;color:#256868;font-size:12px;padding-bottom:8px;border-bottom:2px solid #528588}
+.wire:after{content:'';position:absolute;bottom:-5px;right:0;border:4px solid transparent;border-left:7px solid #528588;border-right:0}
+.network:not(.chain)>.vertex{height:100%;max-height:192px}
+.bypass{padding:8px 10px;border-left:3px solid #c98c40;background:#fff8eb}
+#crumb{display:flex;gap:6px;align-items:center;flex-wrap:wrap;color:#305664}
+#crumb[hidden]{display:none}
+@media(max-width:850px){#stepInfo,.delta{grid-template-columns:1fr}#moduleView{padding:10px}.modList{gap:5px}
+.chain{grid-template-columns:1fr;padding:10px 0}.chain .vertex{min-height:54px}.chain small{display:inline;margin-right:10px}
+.chain .wire{border:0;padding:2px 0}.chain .wire:after{content:' ↓';position:static;border:0}.network:not(.chain){grid-template-columns:1fr .8fr 1fr}.vertex{font-size:13px}}
+.stageLine{display:grid;grid-template-columns:145px 1fr 1fr;gap:16px;border-bottom:1px solid var(--line);padding:14px 8px;align-items:start}
+.stageLine b{color:#126969;display:block}.stageLine.current{background:#edf6f5}.stageLine small{display:block;margin-top:6px}
+@media(max-width:850px){.stageLine{grid-template-columns:1fr;gap:8px}}
+#layers{margin:0}#layers button{font-weight:600}#mapScroll{overflow:auto;max-height:72vh;cursor:grab;user-select:none;background:#fbfdfd}
+#mapScroll svg{max-height:none}
+#mapScroll [data-legend],#architecture:has(#proposal:not([hidden])) .legend,#architecture:has(#moduleView:not([hidden])) .legend{display:none}
+#mapScroll text.t-muted{font-size:14px}
+#stageStrip{display:flex;gap:5px;flex-wrap:wrap;padding:8px 12px;border-top:1px solid var(--line)}
+#stageStrip[hidden]{display:none}#stageStrip button[aria-pressed=true]{background:#115953;color:white}
+#mapScroll .c-grid{stroke:#dce7eb;fill:none}#mapScroll .c-mask{fill:white}
+#mapScroll path[data-edge-from]{stroke:#8da2ae;fill:none}#mapScroll .m-default{fill:#728893}
+#mapScroll path.linked{stroke:#087973;stroke-width:2.5}
+#mapScroll text{font-size:13px;fill:#526675}
+#mapScroll .semantic-sigil{display:none}
+.expandNode{color:#086f67}.expandNode rect{fill:#e7f4f1}.expandNode:hover rect{fill:#c2e6db}
+#nodeContract{display:none}
+@media(max-width:1100px){#nodeContract:not(:empty){display:block;padding:10px;margin-bottom:12px;border-left:3px solid #087973;background:#fff}#nodeContract p{margin:4px 0}}
+#mapScroll g[data-node-id]{cursor:pointer;outline:none}
+#mapScroll g[data-node-id]>rect+rect{fill:white;stroke:#adbfcb}
+#mapScroll g:is(.chosen,:hover,:focus-visible)[data-node-id]>rect+rect{stroke:#077871;stroke-width:2.5;fill:#e4f6f0}
+#mapScroll .t-primary{fill:#193751;font-size:17px;font-weight:700}
+#mapScroll .extra{fill:#006a5b;font-size:14px;font-weight:600}
+#mapScroll .muted:not(.chosen):not(:hover){opacity:.33}
+.mapTools{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;padding:10px 14px;color:#506276;font-size:13px;background:white}
+#zoomTools{white-space:nowrap}#detailPanel button{margin:2px 0}
+.canvas-layout:has(#proposal:not([hidden])) :is(.canvas,.detail){min-height:0}
+.canvas-layout:has(#proposal:not([hidden])) .detail{max-height:540px}
+@media(max-width:700px){#layers button{font-size:12px;padding:5px 7px}#layers{gap:3px}#mapScroll{max-height:410px}}
+${css}
 </style>
 </head>
 <body><main class="shell">
-<header class="top"><div><div class="brand">FAMS · 工程交付地图</div><h1 class="title">研发总览</h1><p class="subtitle">架构底图保持原样；本页是交付态势覆盖层。源码接线、隔离验收与生产实跑分别标注。</p></div><div class="snapshot"><span class="pill">状态快照 <strong>${escapeHtml(data.checkedAt)}</strong></span><span class="pill">最后刷新 <strong>${new Date().toISOString().slice(0,16).replace('T',' ')}</strong></span><a class="pill" href="../../FAMS_PLATFORM_COORDINATION_CHECKPOINT.md">检查点</a></div></header>
-<div class="metrics"><div class="metric"><b>3 个并行域</b><span>生产运维 · 平台工程 · 策略研究</span></div><div class="metric"><b>${data.blockers.length} 项检查点阻塞</b><span>按影响范围显示，不跨域冻结</span></div><div class="metric"><b>S-E 当前主阶段</b><span>Agent 接入、生产恢复与独立验证</span></div><div class="metric"><b>${tasks.filter(t=>t.state==='verified').length} / ${tasks.length} 条回执已核</b><span>不等于所有领域任务完成</span></div></div>
-<section class="section" id="architecture"><div class="section-head"><div><h2>系统架构与交付态势</h2><p>直接使用原始 Archify 全景图；图层、交互路径、缩放、平移和全屏沿用原图。图中红色叹号表示阻塞，蓝色人物表示 Agent 职责映射；点击图标或实体查看右侧详情。</p></div><button class="btn" id="resetGraph">回到 L0</button></div><div class="section-body">
-<div class="arch-toolbar"><div class="control"><label for="stageFilter">架构阶段</label><select id="stageFilter"><option value="all">全部阶段</option>${data.stages.map(s=>`<option value="${escapeHtml(s.id)}">${escapeHtml(s.id)} · ${escapeHtml(s.goal)}</option>`).join('')}</select><span class="note">阶段高亮只改变图中实体聚焦；原图的图层和流程保持可用，放大后可拖拽平移。</span></div></div>
-<div class="canvas-layout"><div class="canvas" id="canvas"><iframe id="panoramaFrame" class="panorama-frame" title="原始 Archify 全景图：缩放后可拖拽平移并下钻"></iframe></div><aside class="detail" id="detailPanel" aria-live="polite"><h3>选择架构实体</h3><p>点击图中节点或叠加图标，查看当前阻塞、Agent 职责、队列及证据。Agent 图标只表示职责映射，不代表会话活跃。</p><h4>当前焦点</h4><p>尚未选择节点</p></aside></div>
-<div class="legend"><span><i class="red"></i>阻塞图标：点击查看根因与解阻条件</span><span><i class="blue"></i>Agent图标：职责映射，不代表会话活跃</span><span><i class="green"></i>已核实/已实现证据</span><span><i class="amber"></i>待复核/拟建</span><span><i class="gray"></i>未验证或未知</span><span>外框只表示架构边界，不表示部署通过。</span></div>
-</div></section>
-<section class="section"><div class="section-head"><div><h2>领域 Agent 与实际队列</h2><p>负责人会话状态必须有最新回执；仅有历史终端 ID 不代表当前活跃。</p></div></div><div class="section-body"><div class="lane-grid" id="agentLanes"></div><div class="footnote">生产执行链：UNKNOWN 不重试 apply；真实新运行与同 ID 读回未通过前不撤保护。工程 Z-delta 最新回执为只读测量、未写文件；用户批准的工程局部 50,000,000B 上限不等同当前任务帽实际可用空间。研究不得新增未批准取数或容量。</div></div></section>
-<section class="section" id="roadmap"><div class="section-head"><div><h2>开发与验收路线</h2><p>每项显示用户结果、架构落点、依赖、写入范围、责任人和验收证据。</p></div></div><div class="section-body"><div class="roadmap-tools"><label for="roadmapVersion">路线版本筛选</label><select id="roadmapVersion"><option value="all">全部路线</option><option value="current">当前检查点 · ${escapeHtml(data.checkedAt)}</option></select><span class="note">检查点只保留当前一版路线；没有历史路线版本，因此不伪造多版本。此筛选只控制下方路线表。</span></div><div class="table-wrap"><table class="roadmap-table"><thead><tr><th>阶段 / 域</th><th>任务与用户可见结果</th><th>组件与依赖</th><th>负责人 / 写入范围</th><th>剩余缺口与验收出门条件</th></tr></thead><tbody id="roadmapRows"></tbody></table></div><div class="unmapped"><b>未映射检查点任务（${data.unmappedTasks.length}）：</b>${data.unmappedTasks.length?data.unmappedTasks.map(t=>escapeHtml(t.title)+' ['+escapeHtml(t.id)+']').join('；'):'无。检查点任务均至少关联一个架构实体。'}<p>Agent 收件、运行 ID 与现场回执是执行证据，不等同架构实体；未登记的新事件不会显示为已完成。</p></div></div></section>
-<section class="section"><div class="section-head"><div><h2>用户典型交互路径</h2><p>路径描述系统联动，不代表当前每条生产路径已验收。</p></div></div><div class="section-body"><div class="scenarios">${journeys.map(j=>`<article class="scenario"><b>${escapeHtml(j.label)}</b><p>${j.steps.map(s=>escapeHtml(s[1])).join(' → ')}</p></article>`).join('')}</div></div></section>
-<section class="section"><div class="section-head"><div><h2>设计、计划与验收依据</h2><p>新页面复用原始架构底图；旧研发总览留存，待用户体验确认后才退役。</p></div></div><div class="section-body"><div class="ref-links"><a href="../../FAMS_INVESTMENT_PLATFORM_PRD.md">PRD</a><a href="../../FAMS_PLATFORM_TARGET_ARCHITECTURE.md">目标架构</a><a href="../../ARCHITECTURE_CURRENT_TARGET.md">当前实现与目标</a><a href="../../FAMS_PLATFORM_DEVELOPMENT_ACCEPTANCE_PLAN.md">实施与验收计划</a><a href="../../DEVELOPMENT_AND_ACCEPTANCE_WORKFLOW.md">开发流程</a><a href="../../PRD_COMPLETION_TRACEABILITY_MATRIX.md">PRD 追踪矩阵</a><a href="../../FAMS_PLATFORM_COORDINATION_CHECKPOINT.md">当前检查点</a><a href="fams-architecture-panorama.html">冻结架构全景图</a><a href="fams-development-overview.html">旧版研发总览（待确认后退役）</a><a href="panorama-spec.mjs">Archify 图源</a></div><p class="footnote">检查点核对日期：${escapeHtml(data.checkedAt)}。本页构建时读取原始 Archify 架构页面及图源。未检查到当前 Agent 会话回执者显示“未知”。图源路径：${escapeHtml(path.relative(root, panoramaPath))}，结构源：${escapeHtml(path.relative(root, path.join(here,'panorama-spec.mjs')))}。</p></div></section>
+<header class="top"><div><h1 class="title">FAMS · 研发总览</h1><p class="subtitle">${escapeHtml(status.stopReason)}</p></div><div class="snapshot"><span class="pill">${escapeHtml(delivery.observed)} 快照</span><a class="pill" href="../m3/PRD_REVIEW.md">重构复审</a><a class="pill" href="#timeline">阶段对照</a><a class="pill" href="#changes">R1 差异</a><a class="pill" href="#roadmap">开发与验收</a><a class="pill" href="#agents">分工</a><a class="pill" href="../../FAMS_PLATFORM_COORDINATION_CHECKPOINT.md">证据</a></div></header>
+<section class="section" id="architecture">
+<div class="section-head"><h2 id="target">系统架构</h2><div class="control" id="layers"></div></div>
+<div class="mapTools"><div class="control"><select id="phase" aria-label="架构阶段"></select><select id="seat" aria-label="负责人"></select><select id="flow" aria-label="交互流"></select><select id="kind" aria-label="关系类型"></select></div>
+<div class="control"><button id="back">返回</button><button id="minus" aria-label="缩小">−</button><button id="fit">适配</button><button id="plus" aria-label="放大">+</button><button id="full">全屏</button><button id="fold">详情</button></div></div>
+<div id="pathbar"><nav id="bread"></nav><div id="trail"></div></div>
+<div id="workspace"><div><div id="mapScroll" tabindex="0"><div id="sheet"></div></div><div id="ports"></div></div>
+<aside id="info" hidden></aside></div><template id="base">${targetSvg}</template></section>
+<section class="section" id="changes"><div class="section-head"><h2>R1 第三稿 · 已批准</h2><div class="ref-links"><a href="../m3/R6.md">R6 进展</a><a href="../m3/R5.md">R5 验收</a><a href="../m3/R4.md">R4 验收</a><a href="../m3/R3.md">R3 验收</a><a href="../m3/R2.md">R2 验收</a><a href="../m3/README.md">设计与裁决</a><a href="../m3/domains.html">Archify</a><a href="../m3/CONTINUITY.md">连续性</a><a href="../m3/EXTENSIONS.md">扩展</a><a href="../m3/ROLLOUT.md">实施</a><a href="../m3/CONTRACTS.md">合同与矩阵</a></div></div><div id="matrix" class="section-body"></div></section>
+<section class="section" id="timeline"><div class="section-head"><h2>架构迭代与出门条件</h2><p>M3 分为 R0 至 R6，R2 隔离功能 73/73 通过 · c05adce2。R3 隔离专项 70/70 通过，R4 隔离通过：旧决策 19/19、R0 24/24、新增 64/64。未上线，R5 88/88 · 5221309d。R6a 集成中，生产切换另审。</p></div><div class="section-body" id="phaseRows"></div></section>
+<section class="section" id="agents"><div class="section-head"><h2>职责与接续</h2><p>角色不等于在岗。仅展示快照时可核实的活动。</p></div><div class="section-body"><div class="lane-grid" id="agentLanes"></div></div></section>
+<section class="section" id="roadmap"><div class="section-head"><h2>开发与验收</h2><p>恢复 → 稳定基线 → 重构与研究并行 → 平台。M 为交付顺序，原 S 编号保留在检查点。</p></div><div class="section-body">
+<p><a href="../../FAMS_INVESTMENT_PLATFORM_PRD.md">PRD 28 项 · 10 个场景</a> / <a href="../../FAMS_COORDINATED_RESEARCH_ENGINEERING_PLAN_2026-11-22.md">原 S-A 至 S-F</a> / <a href="../STRATEGY-OUTCOMES-AND-DELEGATION.md">研究口径</a>。共 ${plans.length} 个工作包，映射不等于验收。未来负责人为计划职责。</p><div>路线版本筛选</div><div class="phasebar" id="roadmapVersion"></div>
+<div class="table-wrap"><table class="roadmap-table"><thead><tr><th>阶段 / 交付</th><th>用户结果</th><th>组件 / 依赖</th><th>责任 / 范围</th><th>验收步骤 / 证据</th></tr></thead><tbody id="roadmapRows"></tbody></table></div>
+<p>未映射任务：${data.unmappedTasks.map(t=>escapeHtml(t.title)).join('、')||'无'}</p></div></section>
+<section class="section"><div class="section-head"><div><h2>设计、计划与验收依据</h2><p>目标采用八域图，原始架构底图保持冻结；旧研发总览留存，待用户体验确认后才退役。</p></div></div><div class="section-body"><div class="ref-links"><a href="../../FAMS_INVESTMENT_PLATFORM_PRD.md">PRD</a><a href="../../FAMS_PLATFORM_TARGET_ARCHITECTURE.md">目标架构</a><a href="CURRENT_IMPLEMENTATION.md">当前实现与目标</a><a href="../../FAMS_COORDINATED_RESEARCH_ENGINEERING_PLAN_2026-11-22.md">实施与验收计划</a><a href="../../DEVELOPMENT_AND_ACCEPTANCE_WORKFLOW.md">开发流程</a><a href="../../PRD_COMPLETION_TRACEABILITY_MATRIX.md">PRD 追踪矩阵</a><a href="../../FAMS_PLATFORM_COORDINATION_CHECKPOINT.md">当前检查点</a><a href="fams-architecture-panorama.html">冻结架构全景图</a><a href="fams-development-overview.html">旧版研发总览（待确认后退役）</a><a href="panorama-spec.mjs">Archify 图源</a></div><p class="footnote">检查点核对日期：${escapeHtml(data.checkedAt)}。本页构建时读取原始 Archify 架构页面及图源。未检查到当前 Agent 会话回执者显示“未知”。图源路径：${escapeHtml(path.relative(root, panoramaPath))}，结构源：${escapeHtml(path.relative(root, path.join(here,'panorama-spec.mjs')))}。</p></div></section>
 </main><script>window.FAMS_OVERVIEW=${JSON.stringify(data).replace(/</g,'\\u003c')};</script>
 <script>
-(()=>{const D=window.FAMS_OVERVIEW, svgNS='http://www.w3.org/2000/svg';let level=0,selected=null,trail=[],stage='all';
+(()=>{
+const D=window.FAMS_OVERVIEW
+const entity=id=>D.entities.find(e=>e.id===id)
+const task=p=>D.tasks.find(t=>t.id===p.ref)
+const labels=nodes=>nodes.map(id=>esc(entity(id)?.label||id)).join('、')
 const $=s=>document.querySelector(s), esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const taskRanks={blocked:5,review:4,sent:3,active:3,planned:2,verified:1};
-function entitiesFor(id,lvl=1){const ids=lvl===1?(D.l1Map[id]||[id]):(D.l1Map[id]||[id]);return ids.map(x=>D.entities.find(e=>e.id===x)).filter(Boolean)}
-function selectedL0(){return selected?.level===0?selected.id:trail[0]?.id}
-function currentModule(){return selected?.level===1?selected.id:null}
-function idsAtL0(id){return D.l0Map[id]||[id]}
-function tasksFor(ids){return D.tasks.filter(t=>(t.nodes||[]).some(n=>ids.includes(n)))}
-function blockersFor(ids){return D.blockers.filter(b=>{const ts=D.tasks.filter(t=>t.blocker===b.id);return ts.some(t=>(t.nodes||[]).some(n=>ids.includes(n)))||(b.id==='legacy'&&ids.some(n=>['incident','verification','publication','tasks','api','workflow'].includes(n)))||(b.id==='samples'&&ids.some(n=>['research','rrg'].includes(n)))})}
-function stateFor(ts){return ts.slice().sort((a,b)=>(taskRanks[b.state]||0)-(taskRanks[a.state]||0))[0]?.state||'unknown'}
-function textLink(s){if(!s)return '<span class="footnote">无回执链接</span>';return esc(s).replace(/task_[a-z0-9]+/g,m=>'<a href="#roadmap" title="任务回执：'+m+'">'+m+'</a>').replace(/msg_[a-z0-9]+/g,m=>'<a href="#roadmap" title="Orca消息：'+m+'">'+m+'</a>')}
-function renderBreadcrumb(){const el=$('#breadcrumbs');if(!el)return;const parts=[{id:null,label:'L0 系统'}];if(trail[0])parts.push({id:trail[0].id,label:'L1 '+(D.l0Label[trail[0].id]||trail[0].id)});if(level===2&&selected){const ent=D.entities.find(e=>e.id===selected.id);parts.push({id:selected.id,label:'L2 '+(ent?.label||selected.id)})}el.innerHTML=parts.map((p,i)=>i===parts.length-1?'<b>'+esc(p.label)+'</b>':'<button data-back="'+i+'">'+esc(p.label)+'</button><span>›</span>').join('');el.querySelectorAll('[data-back]').forEach(b=>b.onclick=()=>backTo(Number(b.dataset.back)))}
-function fillL0States(){const root=$('#l0Canvas svg');if(!root)return;for(const node of root.querySelectorAll('[data-node-id]')){const id=node.dataset.nodeId,ids=idsAtL0(id),ts=tasksFor(ids),bs=blockersFor(ids),state=stateFor(ts);node.classList.remove('node-blocked','node-focus','node-filtered','node-stage');node.dataset.overviewStatus=state;node.dataset.overviewBlockers=bs.map(b=>b.id).join(',');if(bs.length)node.classList.add('node-blocked');if(selectedL0()===id)node.classList.add('node-focus');if(stage!=='all'){const stageTasks=D.tasks.filter(t=>t.stage===stage);const relevant=stageTasks.some(t=>(t.nodes||[]).some(n=>ids.includes(n)));if(relevant)node.classList.add('node-stage');else node.classList.add('node-filtered')}
-let badge=node.querySelector('.node-status');if(!badge){badge=document.createElementNS(svgNS,'g');badge.setAttribute('class','node-status');node.appendChild(badge)}const bb=node.getBBox(),lab=bs.length?bs.map(x=>x.id.toUpperCase()).join('+'):({verified:'已核',sent:'派发',review:'复核',active:'执行',planned:'待启',blocked:'阻塞'}[state]||'未知');const col=bs.length?'#b33a36':state==='verified'?'#287652':state==='blocked'?'#b33a36':state==='review'?'#9a6510':state==='unknown'?'#66757a':'#315f9c';const width=Math.min(bb.width-10,Math.max(38,lab.length*7+12));badge.innerHTML='<rect x="'+(bb.x+bb.width-width-5)+'" y="'+(bb.y+4)+'" width="'+width+'" height="15" rx="4" fill="'+col+'"/><text class="tag" x="'+(bb.x+bb.width-width/2-5)+'" y="'+(bb.y+14)+'" text-anchor="middle">'+esc(lab)+'</text>';
-node.setAttribute('aria-label',(node.dataset.nodeLabel||id)+'；状态 '+lab+'；双击或回车下钻');node.onclick=()=>selectNode(id,0);node.ondblclick=()=>drill(id,0);node.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();drill(id,0)}else if(e.key===' '){e.preventDefault();selectNode(id,0)}}}
-for(const edge of root.querySelectorAll('[data-edge-id]')){const from=edge.dataset.edgeFrom,to=edge.dataset.edgeTo;edge.classList.toggle('node-stage',stage!=='all'&&D.tasks.some(t=>t.stage===stage&&(t.edges||[]).includes(edge.dataset.edgeId)));edge.classList.toggle('node-filtered',stage!=='all'&&!D.tasks.some(t=>t.stage===stage&&(t.edges||[]).includes(edge.dataset.edgeId)))} }
-function selectNode(id,lvl){selected={id,level:lvl};renderBreadcrumb();fillL0States();renderDetails(id,lvl);if(lvl>0)renderDetailGraph(id,lvl)}
-function selectEntity(id){selected={id,level:1};renderDetails(id,1);renderDetailGraph(id,1);fillL0States()}
-function drill(id,lvl){if(lvl===0){trail=[{id,label:D.l0Label[id]||id}];level=1;selected={id,level:0};renderBreadcrumb();renderDetailGraph(id,1);renderDetails(id,1);$('#l0Canvas').classList.add('hidden');$('#detailGraph').classList.remove('hidden');return}const ent=D.entities.find(e=>e.id===id);if(!ent)return;trail=[{id:selectedL0()||id,label:D.l0Label[selectedL0()]||id}];level=2;selected={id,level:1};renderBreadcrumb();renderDetails(id,2);renderDetailGraph(id,2);$('#l0Canvas').classList.add('hidden');$('#detailGraph').classList.remove('hidden')}
-function backTo(index){if(index===0){level=0;trail=[];selected=null;$('#detailGraph').classList.add('hidden');$('#l0Canvas').classList.remove('hidden');renderBreadcrumb();fillL0States();$('#detailPanel').innerHTML='<h3>选择架构实体</h3><p>单击查看源码、状态、责任人、阶段和相关阻塞。双击或按 Enter 进入模块细节。</p><h4>当前焦点</h4><p>尚未选择节点</p>';return}level=1;selected={id:trail[0].id,level:0};$('#l0Canvas').classList.add('hidden');$('#detailGraph').classList.remove('hidden');renderBreadcrumb();renderDetailGraph(trail[0].id,1);renderDetails(trail[0].id,1)}
-function renderDetails(id,lvl){const panel=$('#detailPanel');let e=lvl===0?null:D.entities.find(x=>x.id===id);let ids=lvl===0?idsAtL0(id):[id];const ts=tasksFor(ids),bs=blockersFor(ids);const agents=D.agents.filter(a=>{const lane=D.domains[a.lane];return lane&&(lane.entities||[]).some(n=>ids.includes(n))});const activeStages=[...new Set(ts.map(t=>t.stage).filter(Boolean))];if(lvl===0){const label=D.l0Label[id]||id;panel.innerHTML='<h3>'+esc(label)+'</h3><span class="state '+(bs.length?'red':stateColor(stateFor(ts)))+'">'+esc(bs.length?'存在阻塞':statusName(stateFor(ts)))+'</span><h4>架构落点</h4><p>'+ids.map(x=>'<code>'+esc(x)+'</code>').join(' · ')+'</p><h4>涉及阶段</h4><p>'+esc(activeStages.join('、')||'检查点未关联阶段')+'</p><h4>Agent 职责 / 会话</h4>'+ownerRows(ts,agents)+'<h4>当前阻塞及影响</h4>'+blockerHtml(bs)+'<h4>相关任务与证据</h4>'+taskHtml(ts)+'<button class="btn primary" id="detailOpen">打开模块</button>';$('#detailOpen').onclick=()=>drill(id,0);return}
-const label=e?.label||id;panel.innerHTML='<h3>'+esc(label)+'</h3><span class="state '+(bs.length?'red':stateColor(stateFor(ts)))+'">'+esc(bs.length?'存在阻塞':statusName(stateFor(ts)))+'</span><h4>实体与接口职责</h4><p>'+esc(e?.detail||'该实体是现有架构分区，部署及运行状态以检查点证据为准。')+'</p><h4>源码入口与依赖</h4><ul>'+(e?.sources||[]).map(s=>'<li><a href="'+esc(s.href)+'">'+esc(s.path)+'</a></li>').join('')+'</ul><h4>涉及阶段 / 工作范围</h4><p>'+esc([...new Set(ts.map(t=>t.stage).filter(Boolean))].join('、')||'检查点未关联阶段')+'</p><h4>负责人 / 会话状态</h4>'+ownerRows(ts,agents)+'<h4>阻塞原因与解阻条件</h4>'+blockerHtml(bs)+'<h4>任务证据</h4>'+taskHtml(ts)+'<button class="btn" id="detailBack">返回上层</button>';$('#detailBack').onclick=()=>backTo(lvl===2?1:0)}
-function stateColor(s){return ({verified:'green',blocked:'red',review:'amber',sent:'blue',active:'blue',planned:'gray'})[s]||'gray'}function statusName(s){return ({verified:'已核实',blocked:'阻塞',review:'待复核',sent:'已派发',active:'执行中',planned:'待启动'})[s]||'未验证 / 未知'}
-function ownerRows(ts,agents){const owners=[...new Set(ts.map(t=>t.owner).filter(Boolean))];const names=[...new Set(agents.map(a=>a.name))];return '<p>'+(owners.length?owners.map(x=>'<b>'+esc(x)+'</b>').join('<br>'):'未关联负责人')+'</p><p class="footnote">常驻角色：'+esc(names.join('、')||'未映射')+'。会话活性：'+esc(agents.map(a=>a.sessionStatus).join('；')||'未知：未发现当前回执')+'</p>'}
-function blockerHtml(bs){return bs.length?bs.map(b=>'<div class="unmapped"><b>'+esc(b.id)+' · '+esc(b.action)+'</b><p><b>根因：</b>'+esc(b.root)+'</p><p><b>影响：</b>'+esc(b.impact)+'</p><p><b>解阻条件：</b>'+esc(b.resume)+'</p><p><b>负责人：</b>'+esc(b.owner)+'</p></div>').join(''):'<p>该节点在当前检查点没有直接阻塞关联；这不是部署或运行通过的证明。</p>'}
-function taskHtml(ts){return ts.length?'<ul>'+ts.slice(0,8).map(t=>'<li><b>'+esc(t.title)+'</b> · '+esc(t.statusLabel)+'<br><span class="footnote">'+textLink(t.ref||t.evidence||'')+'</span></li>').join('')+(ts.length>8?'<li>另有 '+(ts.length-8)+' 项，见路线表</li>':'')+'</ul>':'<p>当前检查点无映射任务。</p>'}
-function renderDetailGraph(id,lvl){const host=$('#detailGraph');const group=lvl===1?(D.l1Map[id]||[id]):[id];const items=group.map(x=>D.entities.find(e=>e.id===x)).filter(Boolean);if(lvl===2){const e=items[0];if(!e){host.innerHTML='';return}const nodes=[{label:'入口 / 组件',sub:e.label,kind:e.plane||'架构域'},{label:'职责合同',sub:e.detail||'以当前检查点为准',kind:'业务'},{label:'源码锚点',sub:(e.sources||[]).map(s=>s.path).join(' · ')||'未映射',kind:'代码'},{label:'上下游关系',sub:D.connections.filter(c=>c.from===id||c.to===id).map(c=>c.label).join(' · ')||'无已列依赖',kind:'依赖'}];host.innerHTML=miniSvg(nodes,[]);return}
-const edges=D.connections.filter(c=>group.includes(c.from)&&group.includes(c.to));host.innerHTML=miniSvg(items.map(e=>({id:e.id,label:e.label,sub:e.sublabel,kind:e.plane,detail:e.detail})),edges);host.querySelectorAll('[data-mini-node]').forEach(n=>{n.onclick=()=>selectEntity(n.dataset.miniNode);n.ondblclick=()=>drill(n.dataset.miniNode,1);n.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();drill(n.dataset.miniNode,1)}else if(e.key===' '){e.preventDefault();selectEntity(n.dataset.miniNode)}}})}
-function miniSvg(items,edges){const w=1120,cardW=300,cardH=124,gapX=70,gapY=55,cols=3,rows=Math.max(1,Math.ceil(items.length/cols)),h=Math.max(430,rows*(cardH+gapY)+60);const pos=items.map((n,i)=>({x:40+(i%cols)*(cardW+gapX),y:30+Math.floor(i/cols)*(cardH+gapY)}));const edgeLines=edges.map(e=>{const a=items.findIndex(n=>n.id===e.from),b=items.findIndex(n=>n.id===e.to);if(a<0||b<0)return '';const p=pos[a],q=pos[b];return '<path class="edge" d="M '+(p.x+cardW/2)+' '+(p.y+cardH/2)+' L '+(q.x+cardW/2)+' '+(q.y+cardH/2)+'"/><text x="'+((p.x+q.x+cardW)/2)+'" y="'+((p.y+q.y+cardH)/2-5)+'" class="sub">'+esc(e.label)+'</text>'}).join('');return '<svg class="lgraph" viewBox="0 0 '+w+' '+h+'" role="group" aria-label="模块架构细节"><defs><marker id="overview-arrow" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto"><path d="M0 0L10 3.5L0 7z" fill="#97aab2"/></marker></defs>'+edgeLines+items.map((n,i)=>{const p=pos[i],ts=tasksFor([n.id]),bs=blockersFor([n.id]),state=stateFor(ts),klass=bs.length?'blocked':state==='verified'?'verified':'';return '<g '+(n.id?'data-mini-node="'+esc(n.id)+'" tabindex="0" role="button"':'')+'><rect x="'+p.x+'" y="'+p.y+'" width="'+cardW+'" height="'+cardH+'" rx="7" class="card '+klass+'"/><text x="'+(p.x+16)+'" y="'+(p.y+26)+'" font-size="11" class="kind">'+esc(n.kind||'L2 实体')+'</text><text x="'+(p.x+16)+'" y="'+(p.y+51)+'" font-size="15" font-weight="700">'+esc(n.label)+'</text><text x="'+(p.x+16)+'" y="'+(p.y+74)+'" class="sub">'+esc(String(n.sub||'').slice(0,54))+'</text><text x="'+(p.x+16)+'" y="'+(p.y+101)+'" class="status" fill="'+(bs.length?'#b33a36':state==='verified'?'#287652':'#315f9c')+'">'+esc(bs.length?bs.map(x=>x.id).join(', '):statusName(state))+'</text></g>'}).join('')+'</svg>'}
-function deliveryAgentsFor(id){return Object.entries(D.domains).filter(([,d])=>(d.entities||[]).includes(id)).flatMap(([lane,d])=>(d.owners||[]).map(ownerId=>D.agents.find(a=>a.id===ownerId)).filter(Boolean).map(a=>({...a,lane}))) }
-function showDeliveryDetails(id){if(!D.entities.some(e=>e.id===id))return;selected={id,level:1};renderDetails(id,2);const e=D.entities.find(x=>x.id===id);$('#detailPanel').scrollTop=0;$('#detailPanel').setAttribute('aria-label',e.label+' 的交付状态与架构详情')}
-function overlaySvgNode(node,doc){const id=node.dataset.nodeId,bs=blockersFor([id]),ts=tasksFor([id]),agents=deliveryAgentsFor(id);if(!bs.length&&!agents.length&&!ts.length)return;node.querySelector(':scope > .fams-delivery-icons')?.remove();const box=node.getBBox(),group=doc.createElementNS('http://www.w3.org/2000/svg','g');group.setAttribute('class','fams-delivery-icons');const icons=[];if(bs.length)icons.push({kind:'blocker',title:bs.map(b=>b.id+'：'+b.action).join('；'),color:'#b33a36'});if(agents.length||ts.length)icons.push({kind:'agent',title:'Agent职责映射：'+(agents.map(a=>a.name+'（会话'+a.sessionStatus+'）').join('；')||[...new Set(ts.map(t=>t.owner))].join('；')),color:'#315f9c'});const y=box.y+box.height-2;icons.forEach((it,index)=>{const x=box.x+box.width-18*(icons.length-index)-3,chip=doc.createElementNS('http://www.w3.org/2000/svg','g');chip.setAttribute('class','delivery-status-icon');chip.setAttribute('transform','translate('+x+' '+y+')');chip.setAttribute('tabindex','0');chip.setAttribute('role','button');chip.setAttribute('aria-label',it.kind==='blocker'?'阻塞：'+it.title:'Agent职责：'+it.title);chip.dataset.deliveryNode=id;const title=doc.createElementNS('http://www.w3.org/2000/svg','title');title.textContent=it.title;chip.appendChild(title);const rect=doc.createElementNS('http://www.w3.org/2000/svg','rect');rect.setAttribute('width','16');rect.setAttribute('height','16');rect.setAttribute('rx',it.kind==='blocker'?'8':'4');rect.setAttribute('fill',it.color);rect.setAttribute('stroke','#fff');rect.setAttribute('stroke-width','1.5');chip.appendChild(rect);if(it.kind==='blocker'){const mark=doc.createElementNS('http://www.w3.org/2000/svg','text');mark.setAttribute('x','8');mark.setAttribute('y','11.7');mark.setAttribute('text-anchor','middle');mark.setAttribute('font-size','11');mark.setAttribute('font-weight','800');mark.setAttribute('fill','#fff');mark.textContent='!';chip.appendChild(mark)}else{const head=doc.createElementNS('http://www.w3.org/2000/svg','circle');head.setAttribute('cx','8');head.setAttribute('cy','5.5');head.setAttribute('r','2.2');head.setAttribute('fill','#fff');chip.appendChild(head);const body=doc.createElementNS('http://www.w3.org/2000/svg','path');body.setAttribute('d','M3.2 13.5c.2-3 1.8-4.8 4.8-4.8s4.6 1.8 4.8 4.8z');body.setAttribute('fill','#fff');chip.appendChild(body)}group.appendChild(chip)});node.appendChild(group)}
-function applyPanoramaStage(){const host=$('#panoramaFrame')?.contentDocument,graph=host?.getElementById('canvas'),doc=graph?.contentDocument;if(!doc)return;const selectedStage=$('#stageFilter').value,ids=new Set(D.tasks.filter(t=>t.stage===selectedStage).flatMap(t=>t.nodes||[]));for(const node of doc.querySelectorAll('svg [data-node-id]')){node.classList.toggle('fams-stage-focus',selectedStage!=='all'&&ids.has(node.dataset.nodeId));node.classList.toggle('fams-stage-dim',selectedStage!=='all'&&!ids.has(node.dataset.nodeId))}}
-function attachPanoramaGraph(){const host=$('#panoramaFrame')?.contentDocument,graph=host?.getElementById('canvas'),doc=graph?.contentDocument;if(!doc)return false;if(doc.documentElement.dataset.deliveryOverlayAttached){applyPanoramaStage();return true}doc.documentElement.dataset.deliveryOverlayAttached='true';const style=doc.createElement('style');style.textContent='.fams-stage-dim{opacity:.13!important}.fams-stage-focus{opacity:1!important;filter:drop-shadow(0 0 4px rgba(8,127,140,.7))}.fams-delivery-icons{overflow:visible}.delivery-status-icon{cursor:pointer}.delivery-status-icon:focus rect{stroke:#17242b;stroke-width:2}';doc.head.appendChild(style);for(const node of doc.querySelectorAll('svg [data-node-id]'))overlaySvgNode(node,doc);doc.addEventListener('click',event=>{const marker=event.target.closest?.('[data-delivery-node]'),node=marker||event.target.closest?.('[data-node-id]');if(node){showDeliveryDetails(node.dataset.deliveryNode||node.dataset.nodeId);applyPanoramaStage()}},false);doc.addEventListener('keydown',event=>{const marker=event.target.closest?.('[data-delivery-node]');if(marker&&(event.key==='Enter'||event.key===' ')){event.preventDefault();showDeliveryDetails(marker.dataset.deliveryNode);applyPanoramaStage()}},false);host.querySelector('#details')?.setAttribute('hidden','');host.querySelector('#details-toggle')?.setAttribute('hidden','');host.querySelector('.workspace')?.style.setProperty('grid-template-columns','minmax(0,1fr)');applyPanoramaStage();return true}
-function renderAgents(){const root=$('#agentLanes');root.innerHTML=Object.entries(D.domains).map(([lane,meta])=>{const agents=D.agents.filter(a=>a.lane===lane),queue=D.tasks.filter(t=>t.lane===lane&&['blocked','sent','review','active','planned'].includes(t.state));return '<section class="lane"><h3>'+esc(meta.label)+' · '+queue.length+' 项待续</h3><div class="lane-body">'+agents.map(a=>'<div class="agent"><b>'+esc(a.name)+' <span class="state gray">'+esc(a.sessionStatus)+'</span></b><small>'+esc(a.scope)+' · 最近登记 '+esc(a.lastKnown)+'</small></div>').join('')+'<div class="agent"><b>负责人队列</b><small>'+queue.map(t=>esc(t.title)+' ['+esc(t.statusLabel)+']').join('；')+'</small></div></div></section>'}).join('')}
-function renderRoadmap(){const rows=D.roadmap.map(r=>{const laneTasks=D.tasks.filter(t=>t.lane===r.lane&&t.stage&&r.stages.includes(t.stage));const nodes=[...new Set(laneTasks.flatMap(t=>t.nodes||[]))];const deps=[...new Set(laneTasks.flatMap(t=>t.blocker?[t.blocker]:[]))];const owner=r.owner||D.domains[r.lane]?.label||'未指定';const write=laneTasks.map(t=>t.write).filter(Boolean).slice(0,2).join('；')||'见已批准域边界';return '<tr data-version="current" data-lane="'+esc(r.lane)+'"><td><b>'+esc(r.stages.join(' / '))+'</b><br><span class="domain-label">'+esc(r.laneLabel)+'</span></td><td><b>'+esc(r.title)+'</b><p>'+esc(r.deliver)+'</p><span class="evidence">阶段状态：'+(r.current?'<span class="state blue">当前</span>':'路线项')+'</span></td><td>'+nodes.map(n=>'<code>'+esc(n)+'</code>').join(' · ')+'<p>依赖：'+esc(deps.join('、')||'各域内前置')+'</p></td><td>'+esc(owner)+'<p class="footnote">写入：'+esc(write)+'</p></td><td><b>缺口：</b>'+esc(r.gap)+'<p><b>验收：</b>'+esc(r.accept)+'</p>'+laneTasks.slice(0,2).map(t=>'<span class="evidence">'+esc(t.title)+' · '+esc(t.statusLabel)+' · '+textLink(t.ref||t.evidence||'')+'</span>').join('')+'</td></tr>'}).join('');$('#roadmapRows').innerHTML=rows;const filter=$('#roadmapVersion');filter.onchange=()=>{document.querySelectorAll('#roadmapRows tr').forEach(tr=>tr.classList.toggle('hidden',filter.value!=='all'&&tr.dataset.version!==filter.value))}}
-function backToRoot(){backTo(0)}
-function stageChange(){stage=$('#stageFilter').value;fillL0States();applyPanoramaStage();if(selected?.id)showDeliveryDetails(selected.id)}
-$('#stageFilter').onchange=stageChange;$('#resetGraph').onclick=()=>{const levels=$('#panoramaFrame')?.contentDocument?.querySelectorAll('#levels button');levels?.[0]?.click()};
-const panoramaFrame=$('#panoramaFrame');panoramaFrame.addEventListener('load',()=>{const host=panoramaFrame.contentDocument;if(!host)return;const polish=host.createElement('style');polish.textContent='header{display:none!important}.workspace{grid-template-columns:minmax(0,1fr)!important}#details,#details-toggle{display:none!important}';host.head.appendChild(polish);const graph=host.getElementById('canvas');if(!graph)return;const openL0=()=>host.querySelector('#levels button')?.click();graph.addEventListener('load',()=>{attachPanoramaGraph();openL0()});if(!attachPanoramaGraph())setTimeout(()=>{attachPanoramaGraph();openL0()},80);else openL0()});panoramaFrame.srcdoc=D.panoramaHtml;
-renderAgents();renderRoadmap();renderBreadcrumb();fillL0States();
+${view}
+function renderAgents(){
+  $('#agentLanes').innerHTML=Object.entries(D.domains).map(([lane,m])=>{
+    const seats=D.agents.filter(a=>a.lane===lane)
+    const rows=D.tasks.filter(t=>t.lane===lane && ['blocked','review','active','accepted','sent','ready'].includes(t.state))
+    return '<section class="lane"><h3>'+esc(m.label)+'</h3><div class="lane-body">'+
+      (rows.map(t=>'<details class="agent"><summary>'+esc(t.title+' · '+t.statusLabel)+'</summary><p>'+esc(t.owner+' · '+t.next)+'</p><small>'+esc(t.evidence)+'</small></details>').join('')||'<p>无已核实在办项</p>')+
+      seats.map(a=>'<div class="agent"><b>'+esc(a.name)+'</b><small>'+esc(a.sessionStatus)+'</small><p>'+esc(a.scope)+'</p><button class="btn" data-locate="'+a.id+'">定位工作域</button>').join('')+'</div></section>'
+  }).join('')
+}
+function renderRoadmap(){
+  const cols=[...document.querySelectorAll('.roadmap-table th')]
+  $('#roadmapRows').innerHTML=D.plans.map(p=>{
+    const t=task(p), now=p.phase===D.delivery.current && (p.phase!=='M3'||['m3-r2a','m3-r2b'].includes(p.ref))
+    const cells=['<b>'+esc(p.number+' · '+p.title)+'</b><p>'+esc(p.lane)+(now?' · 当前':p.ref==='m3-r1'?' · 已批准':p.ref==='m3-r0'?' · 已交基线':p.phase<'M3'?' · 历史':p.phase==='M3'?' · 未启动':' · 计划')+'</p><small>'+esc(p.trace.replace(' ',' · FIP ').replace(/ (E[0-9])/,' · $1'))+'</small>',esc(p.outcome),labels(p.nodes)+'<p>依赖：'+esc(p.dependency)+'</p>',esc(p.owner)+'<p>'+esc(p.scope)+'</p>',esc(p.accept)+(t?'<details><summary>关联证据（非本包验收）</summary>'+esc(t.evidence)+'<p>'+esc(t.ref)+'</p><a href="../../FAMS_PLATFORM_COORDINATION_CHECKPOINT.md">查看检查点</a></details>':'<p>待交付 · 未验收</p>')]
+    return '<tr class="'+(now?'now':'')+'" data-version="'+p.phase+'">'+cells.map((c,i)=>'<td data-label="'+esc(cols[i].textContent)+'">'+c+'</td>').join('')+'</tr>'
+  }).join('')
+  for(const v of ['全部',...D.milestones]){
+    const b=document.createElement('button')
+    b.className='btn';b.textContent=v;b.setAttribute('aria-pressed',String(v==='全部'))
+    b.onclick=()=>{
+      for(const x of b.parentNode.children)x.setAttribute('aria-pressed',String(x===b))
+      for(const row of $('#roadmapRows').children)row.hidden=v!=='全部'&&row.dataset.version!==v
+    }
+    $('#roadmapVersion').append(b)
+  }
+}
+renderAgents()
+renderRoadmap()
 })();
 </script></body></html>`
 
-await writeFile(outputPath, html)
+if (process.argv.includes('--check')) {
+  if (await readFile(outputPath,'utf8')!==html) throw Error('Overview v2 is stale')
+} else await writeFile(outputPath, html)
 console.log(JSON.stringify({ output:outputPath, checkedAt:data.checkedAt, tasks:tasks.length, blockers:blockers.length, agents:data.agents.length, panoramaEntities:entities.length, panoramaConnections:connections.length, bytes:Buffer.byteLength(html) }, null, 2))

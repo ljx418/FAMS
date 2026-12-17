@@ -1,0 +1,175 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "FAMS · R1 第三稿 / 八域主链",
+    "quality_profile": "showcase",
+    "locale": "zh-CN",
+    "animation": "none"
+  },
+  "components": [
+    {
+      "id": "ux",
+      "type": "frontend",
+      "label": "用户交互",
+      "sublabel": "Web·CLI·MCP·Skill",
+      "pos": [
+        40,
+        66
+      ],
+      "size": [
+        190,
+        110
+      ]
+    },
+    {
+      "id": "flow",
+      "type": "backend",
+      "label": "工作流",
+      "sublabel": "对账·复盘·草案",
+      "pos": [
+        340,
+        66
+      ],
+      "size": [
+        190,
+        110
+      ]
+    },
+    {
+      "id": "strategy",
+      "type": "backend",
+      "label": "策略管理",
+      "sublabel": "政策·执行·风险",
+      "pos": [
+        640,
+        66
+      ],
+      "size": [
+        190,
+        110
+      ]
+    },
+    {
+      "id": "research",
+      "type": "database",
+      "label": "研究回测",
+      "sublabel": "实验·封存·晋级",
+      "pos": [
+        940,
+        66
+      ],
+      "size": [
+        190,
+        110
+      ]
+    },
+    {
+      "id": "infra",
+      "type": "messagebus",
+      "label": "基础设施",
+      "sublabel": "事务·任务·缓存",
+      "pos": [
+        40,
+        334
+      ],
+      "size": [
+        190,
+        110
+      ]
+    },
+    {
+      "id": "asset",
+      "type": "database",
+      "label": "账户资产",
+      "sublabel": "份额·流水·绩效",
+      "pos": [
+        340,
+        334
+      ],
+      "size": [
+        190,
+        110
+      ]
+    },
+    {
+      "id": "model",
+      "type": "backend",
+      "label": "模型与数据",
+      "sublabel": "行情·估值·轮动",
+      "pos": [
+        640,
+        334
+      ],
+      "size": [
+        190,
+        110
+      ]
+    },
+    {
+      "id": "ops",
+      "type": "security",
+      "label": "质量与运维",
+      "sublabel": "授权·验证·发布",
+      "pos": [
+        940,
+        334
+      ],
+      "size": [
+        190,
+        110
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "ux-flow",
+      "from": "ux",
+      "to": "flow",
+      "label": "请求"
+    },
+    {
+      "id": "flow-strategy",
+      "from": "flow",
+      "to": "strategy",
+      "label": "计算"
+    },
+    {
+      "id": "research-strategy",
+      "from": "research",
+      "to": "strategy",
+      "label": "资格"
+    },
+    {
+      "id": "asset-flow",
+      "from": "asset",
+      "to": "flow",
+      "label": "快照"
+    },
+    {
+      "id": "model-strategy",
+      "from": "model",
+      "to": "strategy",
+      "label": "特征"
+    },
+    {
+      "id": "model-asset",
+      "from": "model",
+      "to": "asset",
+      "label": "估值"
+    },
+    {
+      "id": "asset-infra",
+      "from": "asset",
+      "to": "infra",
+      "label": "事务"
+    },
+    {
+      "id": "research-ops",
+      "from": "research",
+      "to": "ops",
+      "label": "送验",
+      "labelDy": 96
+    }
+  ]
+}

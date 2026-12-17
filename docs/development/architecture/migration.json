@@ -1,0 +1,715 @@
+{
+  "nodes": [
+    {
+      "id": "user",
+      "targets": [
+        "web",
+        "skill"
+      ],
+      "action": "保留",
+      "reason": "使用者是系统外决策人，不是内部服务",
+      "impact": "网页和受信助手承接录入与确认，外部执行权不迁入",
+      "stage": "R4",
+      "owner": "ops-lead",
+      "test": "只读复盘不弹生效确认，用户接受建议不产生订单",
+      "source": "docs/workflows/REGISTRY.md"
+    },
+    {
+      "id": "ui",
+      "targets": [
+        "web",
+        "cli",
+        "mcp",
+        "skill"
+      ],
+      "action": "拆分",
+      "reason": "页面路由、令牌工具、协议客户端和操作指引职责不同",
+      "impact": "保留资产、仓位、分析、策略与历史深链；CLI 现有授权工具不等于业务全覆盖",
+      "stage": "R4",
+      "owner": "eng-lead",
+      "test": "旧链接直达原对象，工具与页面同户同权限，未接入命令明确拒绝",
+      "source": "frontend/src/App.tsx"
+    },
+    {
+      "id": "api",
+      "targets": [
+        "auth",
+        "registry",
+        "runner",
+        "mcp"
+      ],
+      "action": "拆分",
+      "reason": "Fastify 组合根按配置绑定主体和用途，不能把路由存在当授权",
+      "impact": "拟分离入口鉴权、工作流发现与派发；兼容 REST、MCP 及可选扩展",
+      "stage": "R2",
+      "owner": "eng-lead",
+      "test": "关闭可选宿主不影响基础查询；未配置账户拒绝写入，旧工具名仍可识别",
+      "source": "backend/src/services/investment-workflow/platformWorkflowComposition.ts"
+    },
+    {
+      "id": "tasks",
+      "targets": [
+        "tasks",
+        "monitor",
+        "publish",
+        "transaction"
+      ],
+      "action": "拆分",
+      "reason": "Operation 长任务、调度和宿主维护共用进程但恢复条件不同",
+      "impact": "独立管理租约、进度、取消、告警及单写者交接；备份不随普通查询启动",
+      "stage": "R2",
+      "owner": "eng-lead",
+      "test": "模拟进程中断，按原 ID 读终态；未知提交不重放，持锁时第二写者失败",
+      "source": "backend/src/services/operation/operationService.ts"
+    },
+    {
+      "id": "market",
+      "targets": [
+        "market",
+        "exposure",
+        "valuation",
+        "quality",
+        "cache"
+      ],
+      "action": "拆分",
+      "reason": "报价、复权序列、基本面和基金穿透时点不同",
+      "impact": "保留多市场行情、技术筛选及估值来源，缓存按用途和数据版本隔离",
+      "stage": "R5",
+      "owner": "eng-lead",
+      "test": "跨市场同码不串价，缺汇率不合计，过期行情不能标为新鲜",
+      "source": "backend/src/services/market-data/marketDataService.ts"
+    },
+    {
+      "id": "account",
+      "targets": [
+        "account",
+        "holdings",
+        "cash",
+        "dal",
+        "transaction"
+      ],
+      "action": "拆分",
+      "reason": "现有账户上下文同时承载主体、份额和资金，部分证据覆盖不全",
+      "impact": "统一同户快照及事务入口；保留固定渠道、真实子户与核心波动份额，不默认开通新市场",
+      "stage": "R3",
+      "owner": "eng-lead",
+      "test": "同码跨户互不可见，份额和现金守恒；事务失败不留下半条事实",
+      "source": "backend/src/platform/account-context/repository.ts"
+    },
+    {
+      "id": "policy",
+      "targets": [
+        "policy",
+        "catalog",
+        "engine",
+        "risk"
+      ],
+      "action": "拆分",
+      "reason": "投资政策有草案、覆盖、生效版本与买入容量，不能混作执行算法",
+      "impact": "独立管理版本、适用策略及组合风险，沿用已确认过渡条件",
+      "stage": "R5",
+      "owner": "eng-lead",
+      "test": "同版重读决策一致；冲突版本不激活，旧政策仍可查",
+      "source": "backend/src/services/investment-policy/investmentPolicyService.ts"
+    },
+    {
+      "id": "workflow",
+      "targets": [
+        "registry",
+        "runner",
+        "position",
+        "volatility",
+        "draft",
+        "review"
+      ],
+      "action": "拆分",
+      "reason": "仓位按计划版本读回，波动按对账和运行身份出报告",
+      "impact": "共用注册与运行合同，分开仓位过渡和波动草案，保留不同确认及失效门",
+      "stage": "R4",
+      "owner": "ops-lead",
+      "test": "隔离对照两路成功和拒绝；单路失败另一条可读，历史成交不重放",
+      "source": "docs/workflows/REGISTRY.md"
+    },
+    {
+      "id": "rrg",
+      "targets": [
+        "rrg",
+        "market",
+        "backtest"
+      ],
+      "action": "拆分",
+      "reason": "持仓、自选轮动和行业拥挤查询不同于 ETF 历史计算",
+      "impact": "保留基准、市场和区间选择；专题回测由研究侧消费，不自动改变核心仓",
+      "stage": "R5",
+      "owner": "research-lead",
+      "test": "同截面复核轮动象限和基准，缺基准显示缺口，浏览不新建回测",
+      "source": "backend/src/routes/relativeRotation.ts"
+    },
+    {
+      "id": "fivd",
+      "targets": [
+        "fivd",
+        "valuation",
+        "quality"
+      ],
+      "action": "拆分",
+      "reason": "FiveD-R 评分、估值区间、纪律和干预复验依赖不同证据",
+      "impact": "保留分析入口和回放解释，缺证据限制建议，不设为全部工作流前置",
+      "stage": "R5",
+      "owner": "eng-lead",
+      "test": "同版输入复核评分、区间和限制；估值缺失不授交易资格",
+      "source": "backend/src/services/analysis/analysisService.ts"
+    },
+    {
+      "id": "release",
+      "targets": [
+        "promotion",
+        "catalog",
+        "risk"
+      ],
+      "action": "拆分",
+      "reason": "现有 P1 读回即使研究结论有效仍限定只读",
+      "impact": "分离研究资格、独立验证、前向影子、人工计划资格、版本发布和账户激活",
+      "stage": "R5",
+      "owner": "research-lead",
+      "test": "已封存但无资格或过期时可查限制，不得激活；撤回不删原版本",
+      "source": "backend/src/platform/strategy-release/readiness.ts"
+    },
+    {
+      "id": "ledger",
+      "targets": [
+        "fills",
+        "cash",
+        "transaction"
+      ],
+      "action": "拆分",
+      "reason": "观察委托、待确认成交和实际到账有不同事实身份",
+      "impact": "成交、费用、部分履约、撤单及净到账分记，按来源去重并原子入账",
+      "stage": "R3",
+      "owner": "eng-lead",
+      "test": "同凭据重送只入账一次；价量金额不符和错户拒绝，冲突不改余额",
+      "source": "backend/src/services/trade-ledger/tradeLedgerService.ts"
+    },
+    {
+      "id": "pilot",
+      "targets": [
+        "catalog",
+        "valuation"
+      ],
+      "action": "适配",
+      "reason": "红利低波适配器仅输出候选证据格式，非通用评分调用",
+      "impact": "保留观察、提示和草案限制；产品候选留档与本期研究队列分开",
+      "stage": "R5",
+      "owner": "research-lead",
+      "test": "候选输出保留来源和限制，无增减仓权限，不因登记启动试验",
+      "source": "backend/src/services/dividend-low-vol/dividendLowVolFivdRAdapter.ts"
+    },
+    {
+      "id": "advice",
+      "targets": [
+        "engine",
+        "risk"
+      ],
+      "action": "替换",
+      "reason": "现有建议引用最近扫描或锦标赛，不能证明当前标的和版本通过",
+      "impact": "拟用同标的、策略版本、时点及用途的证据替换全局判据，等价前保留观察保护",
+      "stage": "R5",
+      "owner": "eng-lead",
+      "test": "他标的成功或旧版成功均只观察；匹配证据仍受风险门限制",
+      "source": "backend/src/services/position/positionAdviceService.ts"
+    },
+    {
+      "id": "review",
+      "targets": [
+        "review",
+        "draft",
+        "cache"
+      ],
+      "action": "拆分",
+      "reason": "每日复盘兼做证据刷新、建议解释和人工清单投影",
+      "impact": "报告保留缓存来源、降级与历史，草案独立校验父单、预算、重锚及互斥",
+      "stage": "R4",
+      "owner": "volatility",
+      "test": "合成双向新增两笔，保留同档后仅余一笔，过期报价零新增；顶层禁止时不得泄露执行精度",
+      "source": "backend/src/services/review/dailyReviewService.ts"
+    },
+    {
+      "id": "research",
+      "targets": [
+        "experiment",
+        "backtest",
+        "index"
+      ],
+      "action": "拆分",
+      "reason": "通用研究与独立股指工具的运行、资料和准入边界不同",
+      "impact": "隔离试验身份和计算；保留股指固定历史、六图、入场模型和纸上记录，不把研究队列当产品资格",
+      "stage": "R5",
+      "owner": "research-lead",
+      "test": "产品五策略与本期队列分别对表；旧股指制品可定位，缺样本仅禁复算",
+      "source": "docs/development/m3/RESEARCH.md"
+    },
+    {
+      "id": "archive",
+      "targets": [
+        "archive",
+        "dal"
+      ],
+      "action": "归并",
+      "reason": "BacktestResult、Operation 和专题封存并非同一存储",
+      "impact": "归并只读索引而非搬迁载荷；按类型、版本和制品身份保留旧读器",
+      "stage": "R5",
+      "owner": "research-lead",
+      "test": "旧运行与固定制品分别按原身份读回，摘要不符显式失败，不重签历史",
+      "source": "backend/prisma/schema.prisma"
+    },
+    {
+      "id": "history",
+      "targets": [
+        "web"
+      ],
+      "action": "归并",
+      "reason": "回测页与研究历史工作台存在多种定位入口",
+      "impact": "统一网页历史导航，保留旧 URL、原参数、基准、局限和不可复算提示",
+      "stage": "R5",
+      "owner": "eng-lead",
+      "test": "深链刷新仍为指定运行；不存在的 ID 不回落到最新结果或新建任务",
+      "source": "frontend/src/pages/ResearchHistoryWorkspace.tsx"
+    },
+    {
+      "id": "routine",
+      "targets": [
+        "auth",
+        "risk",
+        "transaction"
+      ],
+      "action": "拆分",
+      "reason": "查询、派生写和事实生效按实际副作用区分，不能按 HTTP 动词判断",
+      "impact": "只读与未生效草稿不加审批；真实变更绑定一次确认、版本和同户事务",
+      "stage": "R3",
+      "owner": "eng-lead",
+      "test": "只读零写；确认过期、错户或版本变化拒绝；相同请求无重复副作用",
+      "source": "docs/FAMS_LOCAL_CONFIRMATION_POLICY.md"
+    },
+    {
+      "id": "verification",
+      "targets": [
+        "verify"
+      ],
+      "action": "保留",
+      "reason": "变更影响范围决定应重验的不变量",
+      "impact": "复用有效证据，区分合成通过、缺陷复现和现场验收",
+      "stage": "R2",
+      "owner": "eng-lead",
+      "test": "已知错误被接受记作缺陷；修正后须由同一反例证明拒绝，未测能力不标通过",
+      "source": "docs/development/m3/BASELINE.md"
+    },
+    {
+      "id": "publication",
+      "targets": [
+        "publish",
+        "monitor"
+      ],
+      "action": "适配",
+      "reason": "生产安装身份、代码回退与账本恢复不能混用",
+      "impact": "按渠道和用例分包切换，先排空写者再接续，失败保留已确认事实",
+      "stage": "R6",
+      "owner": "ops-recovery-codex",
+      "test": "正常与失败各三轮隔离计时，目标分别不超过120秒和含回退300秒；旧版可续办新写入",
+      "source": "docs/development/m3/ROLLOUT.md"
+    },
+    {
+      "id": "incident",
+      "targets": [
+        "monitor",
+        "publish"
+      ],
+      "action": "退役",
+      "reason": "检查点已记录撤销全局 B，历史受限对象仍需追溯",
+      "impact": "退役常态全局阻断假设，保留定域隔离、证据及回退能力，不删除历史对象",
+      "stage": "R2",
+      "owner": "ops-lead",
+      "test": "旧对象及关联不变，新任务可完成且同 ID 可读；局部故障不阻断无关查询",
+      "source": "docs/FAMS_PLATFORM_COORDINATION_CHECKPOINT.md"
+    },
+    {
+      "id": "actual",
+      "targets": [
+        "performance",
+        "web"
+      ],
+      "action": "拆分",
+      "reason": "实仓读模型与展示需要区分确认序列和模拟曲线",
+      "impact": "按账户、区间、币种展示真实净值、贡献和缺口，不用预算或研究收益补值",
+      "stage": "R3",
+      "owner": "eng-lead",
+      "test": "缺期初净值或汇率时明确不可算；影子记录不计入同户真实收益",
+      "source": "backend/src/services/strategy/actualPerformanceReadModel.ts"
+    }
+  ],
+  "edges": [
+    {
+      "id": "user>ui",
+      "targets": [
+        "skill",
+        "mcp"
+      ],
+      "action": "适配",
+      "reason": "外部用户从页面或助手发起，入口之间不是自动调用",
+      "impact": "使用者意图经技能到受信工具，网页保留并行入口；历史询问与新运行分流",
+      "stage": "R4",
+      "owner": "ops-lead",
+      "test": "历史询问无新运行，明确发起才返回可追踪任务，助手不代用户确认",
+      "source": "skills/fams-daily-portfolio-review/SKILL.md"
+    },
+    {
+      "id": "ui>api",
+      "targets": [
+        "web",
+        "auth"
+      ],
+      "action": "适配",
+      "reason": "Web 会话和 MCP 授权各有身份来源，CLI 令牌只赋指定作用域",
+      "impact": "入口到服务端统一核主体和渠道，保留原协议与受限工具",
+      "stage": "R4",
+      "owner": "eng-lead",
+      "test": "同一主体在页面及工具读取一致，撤销令牌或只读凭据写入被拒",
+      "source": "backend/src/services/investment-workflow/platformWorkflowComposition.ts"
+    },
+    {
+      "id": "api>tasks",
+      "targets": [
+        "runner",
+        "tasks"
+      ],
+      "action": "适配",
+      "reason": "显式执行和进度查询共用业务入口但副作用不同",
+      "impact": "派发附任务类型、归属和幂等键，查询只读原操作",
+      "stage": "R2",
+      "owner": "eng-lead",
+      "test": "重复提交复用原 ID，轮询和重启不重复执行已完成任务",
+      "source": "backend/src/services/operation/operationService.ts"
+    },
+    {
+      "id": "ui>account",
+      "targets": [
+        "web",
+        "account"
+      ],
+      "action": "适配",
+      "reason": "页面选择账户不构成服务端授权",
+      "impact": "经授权用例按主体及账户读取持仓、现金与时点，不允许网页直连账本",
+      "stage": "R3",
+      "owner": "eng-lead",
+      "test": "切户后迟到响应不覆盖新户，伪造账户参数读不到他户事实",
+      "source": "frontend/src/pages/Positions.tsx"
+    },
+    {
+      "id": "api>policy",
+      "targets": [
+        "auth",
+        "policy"
+      ],
+      "action": "适配",
+      "reason": "查看政策、编辑草案和激活需要不同权限",
+      "impact": "向政策用例传递已核身份与授权范围；变更须绑定目标版本",
+      "stage": "R3",
+      "owner": "eng-lead",
+      "test": "只读能查不能激活，跨户版本拒绝，同一确认不重复生效",
+      "source": "backend/src/services/investment-policy/investmentPolicyService.ts"
+    },
+    {
+      "id": "tasks>workflow",
+      "targets": [
+        "tasks",
+        "runner"
+      ],
+      "action": "保留",
+      "reason": "操作与业务运行各有 ID，恢复不能等于重新派发",
+      "impact": "持续关联原运行、进度、取消和失败原因，仓位读回不隐式执行波动",
+      "stage": "R2",
+      "owner": "ops-recovery-codex",
+      "test": "取消后原 ID 可读终态，未知提交进入核对而非重试，另一流程仍可用",
+      "source": "backend/src/services/review/volatilityWorkflowService.ts"
+    },
+    {
+      "id": "market>account",
+      "targets": [
+        "valuation",
+        "holdings"
+      ],
+      "action": "适配",
+      "reason": "价格及穿透估值是派生事实而非持仓确认",
+      "impact": "按市场、币种、来源和时点附估值及缺口，不覆盖数量和成本",
+      "stage": "R3",
+      "owner": "eng-lead",
+      "test": "陈旧报价标记过期，缺穿透不视作零风险，重估前后原份额一致",
+      "source": "backend/src/services/valuation/valueAssessmentService.ts"
+    },
+    {
+      "id": "account>policy",
+      "targets": [
+        "holdings",
+        "policy"
+      ],
+      "action": "适配",
+      "reason": "持仓、现金、份额和预留必须来自同一账本版本",
+      "impact": "同事务供应可用额与批次，合并核心和波动风险，未结卖款不充现金",
+      "stage": "R3",
+      "owner": "eng-lead",
+      "test": "并发争用仅合法金额通过，重复预留只扣一次，过期快照拒绝生效",
+      "source": "backend/src/platform/account-context/transitionPlanning.ts"
+    },
+    {
+      "id": "policy>workflow",
+      "targets": [
+        "policy",
+        "position"
+      ],
+      "action": "拆分",
+      "reason": "当期过渡计划与波动网格的触发、版本和计算单位不同",
+      "impact": "仓位按10/30/30/30长期目标及实际净到账重算；波动另按锚点、核心和预算编译",
+      "stage": "R4",
+      "owner": "position",
+      "test": "赎回按份额、申购按金额，未到账不预支；波动回补等父成交，旧版不替代当期计划",
+      "source": "docs/development/m3/PRD_REVIEW.md"
+    },
+    {
+      "id": "market>rrg",
+      "targets": [
+        "market",
+        "rrg"
+      ],
+      "action": "保留",
+      "reason": "轮动强弱依赖同期价格、样本池和基准",
+      "impact": "固定交易日、复权、市场和可用截面，保持自选与持仓视图分离",
+      "stage": "R5",
+      "owner": "eng-lead",
+      "test": "错位基准不生成有效象限，未来行情不改变既有历史截面",
+      "source": "backend/src/routes/relativeRotation.ts"
+    },
+    {
+      "id": "account>fivd",
+      "targets": [
+        "holdings",
+        "fivd"
+      ],
+      "action": "适配",
+      "reason": "分析依赖同户持仓和风险暴露，不应反向改账",
+      "impact": "将可用范围与事实时点送入评分，缺项保留限制",
+      "stage": "R5",
+      "owner": "eng-lead",
+      "test": "相同证券跨户缓存不串用；缺持仓证据不输出无条件增仓，分析零账本写入",
+      "source": "backend/src/services/analysis/analysisService.ts"
+    },
+    {
+      "id": "release>policy",
+      "targets": [
+        "promotion",
+        "policy"
+      ],
+      "action": "适配",
+      "reason": "研究读回有只读限制，不能直接视为正式政策输入",
+      "impact": "拟仅传递适用版本、用途和有效期，账户另行激活；旧结果仅供解释",
+      "stage": "R5",
+      "owner": "eng-lead",
+      "test": "P1 只读、过期及撤回版本均不得激活；合格版本也不能自动切换账户",
+      "source": "backend/src/platform/strategy-release/readiness.ts"
+    },
+    {
+      "id": "workflow>ledger",
+      "targets": [
+        "runner",
+        "fills"
+      ],
+      "action": "适配",
+      "reason": "工作流产出计划不等于外部成交",
+      "impact": "只接收经核实的外部凭据，按计划、账户和来源版本绑定费用与实际到账",
+      "stage": "R4",
+      "owner": "ops-lead",
+      "test": "仅采纳草案不记账，部分成交按实计，快照已含成交不重复增减仓",
+      "source": "docs/workflows/WORKFLOW-portfolio-execution-fact-state-machine.md"
+    },
+    {
+      "id": "fivd>advice",
+      "targets": [
+        "fivd",
+        "engine"
+      ],
+      "action": "替换",
+      "reason": "这是估值与验证证据流，不代表评分服务直接批准动作",
+      "impact": "替换最近全局扫描的资格推断，按标的、策略版本、用途与时点核验",
+      "stage": "R5",
+      "owner": "eng-lead",
+      "test": "不匹配的锦标赛通过结果不能解除观察限制；缺估值明确降级",
+      "source": "backend/src/services/position/positionAdviceService.ts"
+    },
+    {
+      "id": "advice>review",
+      "targets": [
+        "engine",
+        "review"
+      ],
+      "action": "适配",
+      "reason": "复盘可由隔离刷新或缓存取得建议，建议不等于网格指令",
+      "impact": "报告展示证据年龄与降级原因，新增草案另过对账、风险及权限门",
+      "stage": "R4",
+      "owner": "volatility",
+      "test": "单标的刷新超时仅该项降级；有正向建议但无父成交不生成活动回补",
+      "source": "backend/src/services/review/dailyReviewService.ts"
+    },
+    {
+      "id": "pilot>fivd",
+      "targets": [
+        "valuation",
+        "fivd"
+      ],
+      "action": "保留",
+      "reason": "现状仅兼容 FIVD-R 候选证据格式，并无评分调用",
+      "impact": "维持字段、来源和允许动作边界，不引入同步评分依赖",
+      "stage": "R5",
+      "owner": "research-lead",
+      "test": "不用通用评分服务也能解析候选；返回动作不含直接加仓或减仓",
+      "source": "backend/src/services/dividend-low-vol/dividendLowVolFivdRAdapter.ts"
+    },
+    {
+      "id": "pilot>research",
+      "targets": [
+        "catalog",
+        "experiment"
+      ],
+      "action": "待确认",
+      "reason": "原图标为目标接线，尚无获准研究执行或正式晋级证明",
+      "impact": "拟仅向隔离试点提供已授权候选证据，不自动发起试验或获取数据",
+      "stage": "R5",
+      "owner": "research-lead",
+      "test": "仅以合成证据核标的、版本、时点和用途，任一不符拒收且不创建经济试验",
+      "source": "docs/development/m3/RESEARCH.md"
+    },
+    {
+      "id": "rrg>research",
+      "targets": [
+        "rrg",
+        "backtest"
+      ],
+      "action": "适配",
+      "reason": "专题 ETF 研究依赖轮动指标及历史可得样本而非当前看板",
+      "impact": "拟冻结指标版本、基准、池和费用，结果只供隔离研究",
+      "stage": "R5",
+      "owner": "research-lead",
+      "test": "合成截面排除未来成员，缺池版本拒绝比较，研究结果不改账户分配",
+      "source": "backend/src/services/relative-rotation/industryEtfGuardedRrgBacktest.ts"
+    },
+    {
+      "id": "research>archive",
+      "targets": [
+        "backtest",
+        "archive"
+      ],
+      "action": "适配",
+      "reason": "运行完成与可复核封存是两个状态",
+      "impact": "按运行身份封存输入版本、参数、指标、限制和制品摘要；复算另建关联 ID",
+      "stage": "R5",
+      "owner": "research-lead",
+      "test": "缺明细或摘要不一致不得发布清单；复算不覆盖原结果和失败记录",
+      "source": "docs/development/m3/RESEARCH.md"
+    },
+    {
+      "id": "archive>history",
+      "targets": [
+        "archive",
+        "web"
+      ],
+      "action": "保留",
+      "reason": "旧回测按运行 ID、股指固定结果按制品身份读取",
+      "impact": "保留历史深链及只读预览，网页区分可查看、可复算和缺件",
+      "stage": "R5",
+      "owner": "eng-lead",
+      "test": "断开行情仍可查原封存；缺件明确报错，读取不触发下载、回测或写库",
+      "source": "frontend/qqq-sealed-preview.mjs"
+    },
+    {
+      "id": "archive>release",
+      "targets": [
+        "archive",
+        "promotion"
+      ],
+      "action": "适配",
+      "reason": "封存只证明结果身份，不证明适用性或获准发布",
+      "impact": "读取清单摘要、验收凭据、研究结论和限制，逐项审查资格",
+      "stage": "R5",
+      "owner": "research-lead",
+      "test": "篡改摘要拒收，缺资格期限标未证明，合法只读回执不得转成激活许可",
+      "source": "backend/src/platform/strategy-release/readiness.ts"
+    },
+    {
+      "id": "ledger>actual",
+      "targets": [
+        "fills",
+        "performance"
+      ],
+      "action": "适配",
+      "reason": "只有经核对的实仓事实可进入实际区间绩效",
+      "impact": "结合费用、净到账和外部现金流归因，研究与影子净值分离",
+      "stage": "R3",
+      "owner": "eng-lead",
+      "test": "未确认成交不计收益，重复凭据只算一次，缺期初或期末证据不伪造收益率",
+      "source": "backend/src/services/strategy/actualPerformanceReadModel.ts"
+    },
+    {
+      "id": "routine>verification",
+      "targets": [
+        "auth",
+        "verify"
+      ],
+      "action": "保留",
+      "reason": "研发依赖：业务不变量决定正反例，不是线上请求触发测试",
+      "impact": "将同户、确认时效、版本、资金守恒映射到隔离回归条件",
+      "stage": "R3",
+      "owner": "eng-lead",
+      "test": "合法变更恰一次，错户、过期和价量矛盾均拒绝且事实不变",
+      "source": "docs/development/m3/RECOVERY.md"
+    },
+    {
+      "id": "verification>publication",
+      "targets": [
+        "verify",
+        "publish"
+      ],
+      "action": "适配",
+      "reason": "研发依赖：隔离测试只能支持对应候选，不能授权安装",
+      "impact": "将前后像、差分、兼容及回退证据绑定到精确发布包",
+      "stage": "R6",
+      "owner": "eng-lead",
+      "test": "候选摘要变化使对应证据失效；旧版不能续办新事实则阻止切换",
+      "source": "docs/development/m3/ROLLOUT.md"
+    },
+    {
+      "id": "incident>tasks",
+      "targets": [
+        "monitor",
+        "tasks"
+      ],
+      "action": "退役",
+      "reason": "研发依赖：全局事故恢复模式已撤销，不能作为普通任务前提",
+      "impact": "去除全局拦截依赖，保留已识别对象及关联写域隔离和审计",
+      "stage": "R2",
+      "owner": "ops-lead",
+      "test": "模拟局部故障，受影响任务停派且旧队列不重放，无关任务和历史读取可用",
+      "source": "docs/FAMS_PLATFORM_COORDINATION_CHECKPOINT.md"
+    },
+    {
+      "id": "publication>api",
+      "targets": [
+        "publish",
+        "auth"
+      ],
+      "action": "适配",
+      "reason": "研发依赖：源码接线不能证明当前安装身份或权限配置",
+      "impact": "拟按发布清单核组合根、监听、账户作用域及旧 API 和 MCP 兼容性",
+      "stage": "R6",
+      "owner": "ops-recovery-codex",
+      "test": "目标不符不切换；隔离冒烟验证旧入口、越权拒绝及失败退版后原 ID 可读",
+      "source": "docs/development/m3/ROLLOUT.md"
+    }
+  ]
+}

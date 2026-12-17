@@ -1,0 +1,367 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FAMS 研发态势总览</title>
+<style>
+  *{box-sizing:border-box}body{margin:0;font:15px/1.55 system-ui,sans-serif;color:#203039;background:#f4f6f7}
+  main{padding:10px clamp(8px,1.4vw,24px);background:#f4f6f7} h1,h2,h3,p{margin:0 0 .4rem}
+  h1{font-size:23px}h2{font-size:17px}h3{font-size:15px}a{color:#16605a}
+  .bar,.top{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  .top{justify-content:space-between}.top h1,.top p{margin:0}
+  .bar{padding:8px 0}
+  button,select,summary{font:inherit;color:inherit;cursor:pointer}button,select{border:1px solid #8a9aa1;border-radius:4px;background:white;padding:4px 8px}
+  button:focus-visible,a:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid #126863;outline-offset:2px}
+  .layout{display:grid;grid-template-columns:minmax(0,1fr) clamp(270px,23vw,340px);gap:12px}
+  iframe{display:block;width:100%;height:max(720px,calc(100dvh - 100px));border:1px solid #a8b8bd;background:white}
+  main.wide .layout{grid-template-columns:minmax(0,1fr)} main:fullscreen{overflow:auto}
+  aside{min-width:0;overflow-wrap:anywhere;background:white;border:1px solid #c6d0d3;border-radius:5px;padding:10px;max-height:max(720px,calc(100dvh - 100px));overflow:auto}
+  details{border-top:1px solid #c6d0d3;padding:6px 0}
+  .bar details{position:relative;border:0;padding:0}.popover{position:absolute;z-index:2;top:100%;left:0;background:white;border:1px solid #a8b8bd;border-radius:4px;padding:10px;min-width:190px}
+  .popover label,.popover a{display:block;margin:4px 0}
+  #stop{max-width:24ch}
+  .tabs{display:flex;gap:4px;margin-bottom:12px;border-bottom:1px solid #c6d0d3}
+  .tabs button{flex:1;border:0;border-bottom:2px solid transparent;border-radius:0}
+  .tabs [aria-pressed=true]{border-color:#126863;color:#126863;font-weight:700}
+  .current-milestone{border-left:3px solid #126863;background:#eef6f4;padding:6px 8px}
+  #counts{margin:0 0 8px}.task{display:block;width:100%;border:0;border-bottom:1px solid #e2e8e9;border-radius:0}
+  .task:hover{background:#f0f5f5} [hidden]{display:none!important}
+  ul{margin:.2rem 0 .7rem;padding-left:1.3rem} li{margin:.25rem 0}
+  .meta{color:#425660} .status{font-weight:700} .blocked{color:#a52323}.review{color:#775000}.active{color:#155d9d}.verified{color:#19613e}
+  .task{margin:5px 0;text-align:left;max-width:100%}
+  @media(max-width:920px){.layout{grid-template-columns:minmax(0,1fr)}iframe{height:65dvh;min-height:420px}aside{max-height:none}}
+</style>
+<main id="page">
+  <div class="top"><h1>FAMS 研发态势总览</h1><p id="stamp" class="meta"></p></div>
+  <div class="bar" aria-label="筛选和显示">
+    <details><summary id="filter-summary">筛选</summary><div class="popover">
+      <label>领域 <select id="lane"></select></label>
+      <label>阶段 <select id="stage"></select></label>
+      <label>状态 <select id="state"></select></label>
+      <button id="reset-filters" type="button">重置筛选</button>
+    </div></details>
+    <label><input type="checkbox" id="overlay" checked> 研发图层</label>
+    <button id="side-toggle" type="button" aria-expanded="true" aria-controls="side">隐藏详情</button>
+    <button id="fullscreen" type="button">全屏</button>
+    <details><summary>来源</summary><div class="popover">
+      <p id="stop"></p>
+      <a href="fams-architecture-panorama.html">原架构</a>
+      <a href="../../FAMS_PLATFORM_COORDINATION_CHECKPOINT.md#研发态势发布快照">检查点与回执</a>
+    </div></details>
+  </div>
+  <p id="layer-status" role="status" hidden></p>
+  <div class="layout">
+    <iframe id="base" title="冻结的 FAMS 架构底图" allowfullscreen></iframe>
+    <aside id="side" aria-label="阶段、队列和详情">
+      <details id="entity-drawer" hidden><summary>在总图上选择实体</summary></details>
+      <nav class="tabs" aria-label="详情视图">
+        <button type="button" data-pane="attention">阻塞</button>
+        <button type="button" data-pane="queues">队列</button>
+        <button type="button" data-pane="stages">阶段</button>
+      </nav>
+    <p id="counts" class="meta" aria-live="polite"></p>
+    <button id="current-roadmap" type="button">当前交付批次</button>
+      <section id="focus" aria-label="选中工作" hidden>
+        <button id="clear" type="button">返回列表</button><div id="task-detail"></div>
+      </section>
+      <section id="attention" aria-label="阻塞与待决策"></section>
+      <section id="stages" aria-label="阶段落地 S-A～S-F" hidden></section>
+      <section id="queues" aria-label="三域任务队列" hidden></section>
+    </aside>
+  </div>
+</main>
+<script>
+const {snapshot,graph,base} = /*__OVERVIEW_DATA__*/;
+const mounted = new Map();
+const by = id => mounted.get(id) ?? document.getElementById(id);
+const frame = by('base'), page = by('page');
+const statuses = {
+  blocked:['阻塞','#b92b2b'], review:['待验','#8a6200'], active:['执行中','#1968ad'],
+  verified:['已验','#26754c'], ready:['可启动','#435865'], accepted:['已接单','#435865'],
+  sent:['已送达，接单未核','#59656e'], planned:['计划／未核','#59656e']
+};
+const order = Object.keys(statuses);
+const nodes = new Set(graph.nodes), edges = new Map(graph.edges.map(edge=>[edge.id,edge]));
+const blockers = new Map(snapshot.blockers.map(row=>[row.id,row]));
+const lanes = new Map(snapshot.lanes.map(row=>[row.id,row]));
+const el = (tag,text,cls) => {
+  const node = document.createElement(tag);
+  if (text) node.textContent=text;
+  if (cls) node.className=cls;
+  return node;
+};
+const options = (id,rows) => {
+  for (const [value,label] of [['','全部'],...rows]) {
+    const item=el('option',label); item.value=value; by(id).append(item);
+  }
+};
+options('lane',snapshot.lanes.map(x=>[x.id,x.title]));
+options('stage',snapshot.stages.map(x=>[x.id,x.id]));
+options('state',order.map(x=>[x,statuses[x][0]]));
+by('stamp').textContent='非实时快照 · '+snapshot.checkedAt;
+by('stop').textContent='停止原因：'+snapshot.stopReason;
+let selected=[], pane='attention', canvas=null, layer=null, observer=null, boundInner=null, pending=0;
+const openedLanes=new Set(snapshot.lanes.slice(0,1).map(lane=>lane.id));
+const openedAgents=new Set(['position','volatility']);
+const paneButtons=[...document.querySelectorAll('[data-pane]')];
+for(const button of paneButtons) button.addEventListener('click',()=>{
+  pane=button.dataset.pane;selected=[];render();
+});
+const visible = () => snapshot.tasks.filter(t=>['lane','stage','state'].every(k=>!by(k).value||t[k]===by(k).value));
+const mapped = t => t.nodes.some(id=>nodes.has(id)) || t.edges.some(id=>edges.has(id));
+const paragraph = (host,label,value) => {if(value) host.append(el('p',label+value));};
+const taskButton = (task) => {
+  const item=el('button',statuses[task.state][0]+' · '+task.title,'task '+task.state); item.type='button';
+  item.addEventListener('click',()=>selectTasks([task.id])); return item;
+};
+function selectTasks(ids) {
+  selected=ids;
+  if (ids.length && by('side').hidden) by('side-toggle').click();
+  render();
+  if (ids.length) by('clear').focus({preventScroll:true});
+}
+const stagesPane=by('stages');
+for (const lane of snapshot.lanes) {
+  stagesPane.append(el('h2',lane.title));
+  for (const milestone of snapshot.roadmap[lane.id]) {
+    const section=el('details',null,milestone.current?'current-milestone':null);
+    section.open=milestone.current;
+    section.append(el('summary',(milestone.current?'当前批次｜':'')+milestone.stages.join('／')+' · '+milestone.title));
+    paragraph(section,'交付：',milestone.deliver);
+    paragraph(section,'缺口：',milestone.gap);
+    paragraph(section,'验收：',milestone.accept);
+    stagesPane.append(section);
+  }
+}
+const stageIndex=el('details');
+stageIndex.append(el('summary','S-A～S-F 与 PRD 追踪'));
+for (const s of snapshot.stages) {
+  const section=el('details'); section.append(el('summary',s.id+' · '+s.goal));
+  paragraph(section,'PRD：',s.prd); paragraph(section,'剩余：',s.gap); paragraph(section,'下一步：',s.next); stageIndex.append(section);
+}
+stagesPane.append(stageIndex);
+function render() {
+  const tasks=visible(), focus=by('task-detail'), attention=by('attention'), queues=by('queues');
+  const inDetail=tasks.some(t=>selected.includes(t.id));
+  by('focus').hidden=!inDetail;
+  by('current-roadmap').hidden=inDetail || pane==='stages';
+  for(const button of paneButtons) {
+    const active=button.dataset.pane===pane;
+    button.setAttribute('aria-pressed',String(active));
+    by(button.dataset.pane).hidden=inDetail || !active;
+  }
+  focus.replaceChildren(); attention.replaceChildren(); queues.replaceChildren();
+  const distinct=[...new Set(tasks.filter(x=>x.blocker).map(x=>x.blocker))];
+  by('counts').textContent=distinct.length+' 项阻塞 · '+tasks.length+' 项工作';
+  const activeFilters=['lane','stage','state'].filter(key=>by(key).value).length;
+  by('filter-summary').textContent=activeFilters?'筛选（'+activeFilters+'）':'筛选';
+  if (!distinct.length) attention.append(el('p','此范围无已记录阻塞。','meta'));
+  for (const id of distinct) {
+    const b=blockers.get(id), button=el('button',b.action,'task blocked');
+    button.addEventListener('click',()=>selectTasks(tasks.filter(t=>t.blocker===id).map(t=>t.id)));
+    attention.append(button);
+  }
+  for (const t of tasks.filter(x=>selected.includes(x.id))) {
+    const detail=el('section');detail.append(el('h2',t.title));
+    paragraph(detail,'核实状态：',statuses[t.state][0]+' · '+t.date);
+    paragraph(detail,'负责人：',t.owner);
+    paragraph(detail,'下一步：',t.next);
+    const more=el('details');more.append(el('summary','证据、范围与验收'));
+    paragraph(more,'工作范围：',t.scope+' · '+t.write);
+    paragraph(more,'回执：',t.ref); paragraph(more,'证据：',t.evidence);
+    paragraph(more,'验收：',t.accept);
+    if (t.blocker) {
+      const b=blockers.get(t.blocker);
+      paragraph(detail,'影响：',b.impact);
+      paragraph(detail,b.certainty+'：',b.root);
+      const decision=el('details');decision.append(el('summary','恢复条件与备选'));
+      for (const [label,key] of [['解除人','owner'],['恢复条件','resume'],['授权边界','authority'],['可独立继续','independent']]) paragraph(decision,label+'：',b[key]);
+      for (const option of b.options) paragraph(decision,'备选：',option.name+'；代价：'+option.cost+'；风险：'+option.risk);
+      detail.append(decision);
+    }
+    detail.append(more);
+    focus.append(detail);
+  }
+  for (const lane of snapshot.lanes) {
+    if (by('lane').value && by('lane').value!==lane.id) continue;
+    const box=el('details');box.open=openedLanes.has(lane.id) || by('lane').value===lane.id;
+    box.append(el('summary',lane.title+'（'+tasks.filter(t=>t.lane===lane.id).length+'）'));
+    box.addEventListener('toggle',()=>{if(box.isConnected){if(box.open)openedLanes.add(lane.id);else openedLanes.delete(lane.id);}});
+    paragraph(box,'负责人：',lane.owner);
+    paragraph(box,lane.reverified?'最近核实：':'未重新核实；最后已知：',lane.checkedAt);
+    const bucket={active:'在做',accepted:'在做',ready:'可启动',review:'待验',blocked:'等待事件',sent:'等待事件',planned:'计划／未核',verified:'新近已验'};
+    function queue(host, agentTasks) {
+      for (const label of [...new Set(Object.values(bucket))]) {
+        const list=agentTasks.filter(t=>bucket[t.state]===label);
+        if (list.length) host.append(el('h3',label),...list.map(taskButton));
+      }
+    }
+    for (const seat of snapshot.agents.filter(a=>a.lane===lane.id)) {
+      const items=tasks.filter(t=>snapshot.assignments[t.id]===seat.id);
+      const group=el('details');group.open=openedAgents.has(seat.id);
+      group.append(el('summary',seat.name+'（'+items.length+'）'));
+      group.addEventListener('toggle',()=>{if(group.isConnected){if(group.open)openedAgents.add(seat.id);else openedAgents.delete(seat.id);}});
+      paragraph(group,'范围：',seat.scope);
+      paragraph(group,'席位在线未复核；归属记录：',seat.date);
+      if(seat.terminal)paragraph(group,'终端回执：',seat.terminal);
+      if(items.length)queue(group,items);
+      else paragraph(group,'','当前快照无独立任务回执；不推断空闲或执行中。');
+      box.append(group);
+    }
+    const unassigned=tasks.filter(t=>t.lane===lane.id&&!snapshot.assignments[t.id]);
+    if(unassigned.length){box.append(el('h3','未绑定席位'));queue(box,unassigned);}
+    queues.append(box);
+  }
+  const unmapped=tasks.filter(t=>!mapped(t));
+  if (unmapped.length) queues.append(el('h2','未映射'),...unmapped.map(taskButton));
+  schedule();
+}
+const NS='http://www.w3.org/2000/svg';
+function add(tag,attrs,host) {
+  const item=canvas.ownerDocument.createElementNS(NS,tag);
+  for (const [key,value] of Object.entries(attrs)) item.setAttribute(key,value);
+  host.append(item);return item;
+}
+function rectFor(node) {
+  const matrix=node.getScreenCTM(), root=canvas.getScreenCTM();
+  if (!matrix||!root) return null;
+  const {x,y,width,height}=node.getBBox(), map=root.inverse().multiply(matrix);
+  const point=(x,y)=>{const p=canvas.createSVGPoint();p.x=x;p.y=y;return p.matrixTransform(map);};
+  const a=point(x,y), b=point(x+width,y+height);
+  return {x:Math.min(a.x,b.x),y:Math.min(a.y,b.y),width:Math.abs(b.x-a.x),height:Math.abs(b.y-a.y),map};
+}
+function paint() {
+  pending=0;
+  if (!canvas || !by('overlay').checked) {layer?.remove();layer=null;return;}
+  layer ??= add('g',{'data-fams-status-layer':'', 'aria-hidden':'true','pointer-events':'none'},canvas);
+  layer.replaceChildren();
+  const tasks=visible(), observed=tasks.filter(t=>selected.includes(t.id));
+  const marked=observed.length?observed:pane==='queues'?tasks:pane==='attention'?tasks.filter(t=>t.blocker):[];
+  for (const id of new Set(observed.flatMap(t=>t.edges))) {
+    const edge=edges.get(id);if(!edge) continue;
+    const path=canvas.querySelector('path[data-edge-id="'+CSS.escape(id)+'"],polyline[data-edge-id="'+CSS.escape(id)+'"]');
+    const r=path && rectFor(path);if(!r)continue;
+    const status=order.find(s=>observed.some(t=>t.state===s&&t.edges.includes(id)));
+    const copy=add(path.localName,{[path.localName==='path'?'d':'points']:path.getAttribute(path.localName==='path'?'d':'points'),transform:r.map.toString(),fill:'none',stroke:statuses[status][1],'stroke-width':4,'stroke-dasharray':'6 4','vector-effect':'non-scaling-stroke'},layer);
+    copy.setAttribute('opacity','.8');
+  }
+  for (const node of canvas.querySelectorAll('[data-node-id]')) {
+    const id=node.dataset.nodeId;
+    const tasksHere=marked.filter(t=>observed.length||pane==='queues'?t.nodes.includes(id):t.nodes.find(n=>nodes.has(n))===id);
+    if(!tasksHere.length) continue;
+    const status=order.find(s=>tasksHere.some(t=>t.state===s)), [label,color]=statuses[status];
+    const shape=node.querySelector('rect') || node;
+    const r=rectFor(shape);if(!r)continue;
+    const isSelected=tasksHere.some(t=>selected.includes(t.id));
+    add('rect',{x:r.x-4,y:r.y-4,width:r.width+8,height:r.height+8,rx:8,fill:'none',stroke:color,
+      'stroke-width':isSelected?4:2,'vector-effect':'non-scaling-stroke'},layer);
+    const text=add('text',{x:r.x,y:r.y-8,fill:color,'font-size':14,'font-weight':'700',stroke:'#fff','stroke-width':3,'paint-order':'stroke'},layer);
+    text.textContent=label+' '+tasksHere.length;
+  }
+}
+function schedule(){if(!pending)pending=requestAnimationFrame(paint);}
+function mountArchitectureSidebar(doc) {
+  const original=doc.getElementById('details'), host=original?.parentElement;
+  const side=by('side'), drawer=by('entity-drawer');
+  if (!host || side.ownerDocument===doc) return;
+  const style=doc.createElement('style');
+  style.textContent=`
+    #fams-architecture-header{margin:0 0 8px;padding:5px 8px;border-bottom:1px solid #c6d0d3}
+    #fams-architecture-header>summary{cursor:pointer;font-weight:600}
+    #fams-architecture-header>header{padding:6px 0}
+    #viewer .workspace.fams-integrated{grid-template-columns:minmax(0,1fr) clamp(250px,24vw,340px)!important}
+    #viewer .workspace.fams-integrated:has(>#side[hidden]){grid-template-columns:minmax(0,1fr)!important}
+    #side[hidden], #side [hidden], #details-toggle{display:none!important}
+    #side{align-self:start;min-width:0;padding:10px;max-height:84dvh;overflow:auto;background:#fff;color:#203039;border:1px solid #c6d0d3;border-radius:5px;font:14px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}
+    #side :is(h2,h3,p){margin:.25rem 0;font-size:inherit}
+    #side details{border-bottom:1px solid #dce4e6;padding:6px 0} #side summary{cursor:pointer}
+    #side button{font:inherit;color:inherit;background:#fff;border:0;padding:5px;cursor:pointer}
+    #side button:focus-visible,#side summary:focus-visible{outline:2px solid #126863}
+    #side .tabs{display:flex;margin:6px 0;border-bottom:1px solid #c6d0d3}
+    #side .tabs button{flex:1;border-bottom:2px solid transparent}
+    #side .tabs [aria-pressed=true]{border-color:#126863;color:#126863;font-weight:700}
+    #side .task{display:block;width:100%;text-align:left;border-bottom:1px solid #e2e8e9}
+    #side .task:hover{background:#f0f5f5} #side .blocked{color:#a52323}
+    #side #current-roadmap{color:#126863;font-weight:700}
+    #side .current-milestone{border-left:3px solid #126863;background:#eef6f4;padding:6px 8px}
+    #side .current-milestone>summary{font-weight:700}
+    #side #details{margin:0;border:0;padding:6px 0 0;color:#203039}
+    #side #details .nav{display:flex;flex-wrap:wrap;gap:4px}
+    #side #details button{border:1px solid #a8b8bd;border-radius:4px}
+    @media(max-width:900px){#viewer .workspace.fams-integrated{grid-template-columns:minmax(0,1fr)!important}#side{max-height:none}}
+  `;
+  doc.head.append(style);
+  for(const item of [side,...side.querySelectorAll('[id]')])mounted.set(item.id,item);
+  host.classList.add('fams-integrated');
+  drawer.append(original);
+  drawer.hidden=false;
+  host.append(side);
+  const nativeViewer=doc.getElementById('viewer');
+  const nativeHeader=doc.querySelector('body > header');
+  if (nativeViewer && nativeHeader && !doc.getElementById('fams-architecture-header')) {
+    const fold=doc.createElement('details'), summary=doc.createElement('summary');
+    fold.id='fams-architecture-header';
+    summary.textContent='FAMS 全景详细架构';
+    fold.append(summary,nativeHeader);
+    for(const control of nativeViewer.querySelectorAll(':scope > .viewer-bar, :scope > #tracks, :scope > #journeys, :scope > #summary')) {
+      fold.append(control);
+    }
+    nativeViewer.prepend(fold);
+  }
+  page.classList.add('wide');
+}
+function bind() {
+  try {
+    const shell=frame.contentDocument;
+    mountArchitectureSidebar(shell);
+    const inner=shell?.getElementById('canvas');
+    if(!inner) throw Error('No architecture frame');
+    if(boundInner!==inner){boundInner=inner;inner.addEventListener('load',bind);}
+    const doc=inner.contentDocument;
+    const svg=doc?.querySelector('.diagram-container > svg');
+    if(!svg?.querySelector('[data-node-id]')) throw Error('No diagram anchors');
+    if(canvas!==svg) {
+      observer?.disconnect();layer?.remove();layer=null;canvas=svg;
+      observer=new MutationObserver(records=>{if(records.some(x=>!layer?.contains(x.target)))schedule();});
+      observer.observe(canvas,{subtree:true,attributes:true,attributeFilter:['transform','viewBox','style','class']});
+      inner.contentWindow.addEventListener('resize',schedule);
+      canvas.addEventListener('click',event=>{
+        if(!by('overlay').checked)return;
+        const id=event.target.closest?.('[data-node-id]')?.dataset.nodeId;
+        if(id)selectTasks(visible().filter(t=>t.nodes.includes(id)).map(t=>t.id));
+      });
+    }
+    by('layer-status').hidden=true;
+    schedule();
+  } catch {
+    by('layer-status').textContent='架构图层暂不可用；可查看队列或独立打开原架构。';
+    by('layer-status').hidden=false;
+  }
+}
+for(const id of ['lane','stage','state','overlay']) by(id).addEventListener('change',render);
+by('clear').addEventListener('click',()=>{selected=[];render();});
+by('current-roadmap').addEventListener('click',()=>{
+  paneButtons.find(button=>button.dataset.pane==='stages').click();
+  paneButtons.find(button=>button.dataset.pane==='stages').focus();
+});
+by('reset-filters').addEventListener('click',()=>{
+  for(const id of ['lane','stage','state']) by(id).value='';
+  selected=[];render();
+});
+by('side-toggle').addEventListener('click',()=>{
+  const aside=by('side');aside.hidden=!aside.hidden;page.classList.toggle('wide',aside.hidden||mounted.has('side'));
+  by('side-toggle').setAttribute('aria-expanded',String(!aside.hidden));
+  by('side-toggle').textContent=aside.hidden?'显示详情':'隐藏详情';
+});
+by('fullscreen').addEventListener('click',async()=>{
+  try {if(document.fullscreenElement===page)await document.exitFullscreen();else await page.requestFullscreen();}
+  catch {by('layer-status').hidden=false;by('layer-status').textContent='浏览器未允许全屏，可使用浏览器全屏快捷键。';}
+});
+document.addEventListener('fullscreenchange',()=>{
+  by('fullscreen').textContent=document.fullscreenElement===page?'退出全屏':'全屏';schedule();
+});
+frame.addEventListener('load',bind);
+frame.srcdoc=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(Uint8Array.from(atob(base),ch=>ch.charCodeAt(0)));
+render();
+</script>
+</html>

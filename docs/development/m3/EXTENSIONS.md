@@ -1,0 +1,256 @@
+# M3-R1 第三稿｜扩展开发与历史兼容指南
+
+- **候选实际路径**见 [R4](R4.md)：`src/workflow/registry.ts` 登记，`src/services/review/historicalReviewDiff.ts` 比较，`scripts/workflow-client.ts` 为业务 CLI。下列路径保留为原设计对照。
+2026-12-17 · 目标第七项，**设计待审，未进入 R2**。下文“现状”只表示工作树源码可见，不证明安装或授权。新增文件、接口、拒绝码和推演结果均为候选。状态以[检查点](../../FAMS_PLATFORM_COORDINATION_CHECKPOINT.md)为准（本次读取 12/17 11:06:51 CST 条目），不把任务或负责人登记当作接单。本文不改变[产品口径](../../FAMS_INVESTMENT_PLATFORM_PRD.md)、[研究结论](RESEARCH.md)或[阶段门](ROLLOUT.md)。
+
+## 1. 从用例找到改动边界
+
+单体内按域静态装配，研究仍在隔离进程和独立库。L0 是域，表中 `域:组件` 为 L1，后文文件中的处理步骤为 L2。X1–X5 是本文验收索引，EX-* 是候选合同键，不是新阶段、路由或另一套组件 ID。沿任一行可反查用户动作、责任和证据。
+
+| 用例与需求 | 调用方 → 提供方（目标） | 实施责任、阶段与验收件 |
+|---|---|---|
+| X1 对比两次复盘，FIP-019、021–024，E7/E9 | ux:web/cli/mcp/skill → flow:registry → flow:runner → flow:review；ops:auth 校验 | 工作流负责人 R4d；工程复核四端字段、拒绝和零写对照 |
+| X2 登记仅研究候选，FIP-005、008、027–028，E3/E10 | research:experiment → strategy:catalog；research:backtest → strategy:engine → strategy:risk；结果交 research:archive | 策略工程 R5a、研究负责人核用途；版本清单、资格隔离与撤包读回 |
+| X3 新回测、结果和图，FIP-008、019–020、026，E3/E8/E9 | research:backtest → research:archive ← ux:web；历史读取依赖 infra:dal | 研究工程和前端 R5c，M5 复核展示；封存摘要、图表点及分页对照 |
+| X4 模型供回测与解释，FIP-014、026，E3/E8 | model:market → model:quality → model:valuation → model:fivd；分别供 research:backtest、flow:review | 模型负责人 R5d，生产负责人核解释无决策副作用；时点反例及草案差分 |
+| X5 退役后打开旧结果，FIP-005、019、027，E9/E10 | strategy:catalog 停新用；ux:web → research:archive → infra:dal，不经活动策略 | 工程 R3b 建读器，R5c 撤包，运维 R6a 验回退；旧链接与引用守恒表 |
+
+X1–X5 均须经 ops:verify，实际切换归 ops:publish；ops:monitor 只记脱敏版本、延迟、拒绝类别及关联号。本文不负责发布总图。第二稿的 lab 拆为实验、回测、封存，promotion 单列；不是把研发组织建成运行服务。
+
+### 现状约束与一次性接线
+
+路径前缀 B = `backend/src/`，F = `frontend/src/`，T = `backend/tests/`。下表左栏是现物，右栏是**首次建设成本**，不能假定今天放入一个文件就能自动发现。
+
+| 现物与缺口 | 建议首次增改文件 |
+|---|---|
+| [平台路由](../../../backend/src/routes/platformWorkflow.ts)按路径声明；[MCP](../../../backend/src/platform/account-context/mcpServer.ts)显式注册工具，平台 V2 经 [用例端口](../../../backend/src/platform/account-context/platformUseCases.ts)；[Skill](../../../skills/fams-daily-portfolio-review/SKILL.md)区分历史与新运行。没有据此证明通用第三流程或 CLI 已可用。 | R4 新增 B/flow/{registry,runner,reviewReader}.ts、B/cli/workflow.ts；一次修改上述路由、端口、MCP、F/services/platformWorkflowService.ts 和原 Skill 的发现入口。四端只投影同一受限描述与结果，既有工具继续工作；Skill 不自行计算。 |
+| [组合预设表](../../../backend/src/services/portfolio-backtest/portfolioStrategyRegistry.ts)的 getPresetStrategy 是固定分支；[历史客户端](../../../frontend/src/services/researchHistoryService.ts)的 ResearchHistoryStrategyKey 是五键联合类型。客户端声明 /api/v1/research-history 不能证明当前根已挂载相应服务。 | R5 新增 B/strategy/{catalog,engine}.ts、B/research/{experiments,backtests,results,promotions}.ts、B/model/{sources,models}.ts 及各域 spec.ts。旧预设经显式映射接入，不改经典列表。F/services/researchHistoryService.ts 保留旧 DTO，新增独立的版本化描述解码；F/pages/ResearchHistoryWorkspace.tsx 一次接 F/research/charts.ts 的受信渲染表。先核工程候选路由再决定复用，不重复挂载。 |
+| [历史 Operation](../../../backend/prisma/schema.prisma)含 resultJson 和工件引用，另有 PortfolioBacktestDefaultRun、InvestmentResearchSnapshot；它们不是同一个 ID 空间。 | R3b 新增 B/research/archive/{index,readers,readOnly}.ts，按来源适配，R5 再加写侧 seal.ts；读器只收限定查询端口，不接 Prisma 写客户端或在线研究。新旧实体不批量迁表。 |
+
+每域只在本域目录显式导入本域包。描述与实现分离，先校验静态元数据和受信实现键，再按能力懒加载；生产构建不导入研究计算器。构建时拒绝重键、断引用、依赖环、缺执行器及未知权限；可选包运行时不可用只关闭依赖能力。不得扫描用户路径、执行结果中的脚本、让包自注册后台任务或在各端复制名单。下列“改”是完成首次接线后的增量；若还须动启动器、公共表或其他策略，先回报缺哪个公共合同。
+
+## 2. 版本合同与副作用
+
+统一信封 `{spec,id,version,inputSchema,outputSchema,purpose,requires,effect,implementationKey}`。主键为三元组 (spec,id,version)，不可变；规则版、结果格式版、实现摘要、数据版与资格版分开。只允许显式声明的可选展示字段向后兼容，单位、经济含义、权限或必填项变化必须新版本。旧读器不得忽略未知限制。实现键绑定构建时白名单函数而非输入文件名。样例中的 @ 表示精确版本，不支持 latest。
+
+调用上下文由服务端注入主体、固定渠道与账户或隔离研究空间、用途授权引用、请求键、载荷摘要、asOf 与 observedAt（带时区）；逐项核范围和有效期。业务日、数据可得时点 availableAt、信号时点、成交时点分开。纯读/纯计算不认领任务，不刷新缓存、行情或资格。写命令由所属域经 infra:transaction 在本库单写，按主体、作用域、操作与键去重，同摘要返回原回执，异摘要拒绝 KEY_CONFLICT；未知提交查原键，不自动重放。长任务由 infra:tasks 记录固定版本、租约与取消终态；不跨库事务。可选 infra:cache 只缓存已校验投影，键含授权域、版本、摘要和时点，命中仍复核权限。
+
+| 合同 ID / 类型 | 提供方持有的专用字段与输入 → 输出 | 权限、失败与验收 |
+|---|---|---|
+| EX-W WorkflowSpec | flow:registry 登记模式、步骤、恢复策略；flow:runner 收有序历史引用 → 差异与限制 | X1 history.read；只读，缺处理器 UNSUPPORTED，错户 SCOPE_DENIED |
+| EX-S StrategySpec | strategy:catalog 持 strategyKey、规则版、市场、用途、参数约束、依赖、成本及基准；engine 收冻结快照 → 候选与风险说明 | X2 researchOnly 仅限研究计算，禁止草案和激活；PURPOSE_DENIED |
+| EX-D SourceSpec | model:market 持提供方、数据集版、日历、时区、单位、复权、修订与许可；model:quality 核来源行键、发布时间、覆盖 → 只读快照、缺口与摘要 | X4 研究读取或解释引用分别授权；未来值 FUTURE_DATA，冲突 CONFLICT，缺口 INSUFFICIENT。采集写不在读取合同内 |
+| EX-M ModelSpec | model:valuation 持特征定义、参数、输入版本、单位、有效窗、缺失策略；标的池与快照 → 数值、状态、证据引用 | X4 纯计算；错版 MODEL_MISMATCH，过期 STALE，解释用途不可进入决策 |
+| EX-E ExperimentSpec | research:experiment 持假设、试验账、预算、曝光、窗口、规则与模型锁、基准及停止条件 → 不可变实验版和任务引用 | X2/X3 须独立 experiment.run 授权；越界或已曝光冒充未见拒绝，不重置预算 |
+| EX-B BacktestSpec | research:backtest 持引擎版、信号与成交顺序、费用、滑点、可交易规则、种子及输出类型；实验版 → 路径或失败件 | X3 隔离任务只交工件，输入摘要不符 INPUT_MISMATCH；不能写账户或封存完成位 |
+| EX-R ResultSpec | research:archive 持 kind、schemaVersion、校验器、读器、指标字典、单位、图表键；结果 → 封存引用或只读投影 | X3/X5 archive.seal 与 archive.read 分权；坏件 CORRUPT，未知版 METADATA_ONLY |
+| EX-P PromotionSpec | research:promotion 持适配目标、所需门、允许市场与用途、有效期、撤销引用；封存摘要 → 资格建议与理由 | X2/X5 promotion.assess 只评估；缺证 NOT_QUALIFIED，不发布或激活 |
+
+### 可复核的合成样例
+
+以下为八个信封的**专用字段片段**，省略统一上下文及真实摘要，不是可提交请求。结果类型的 version 指格式版；生产解释只消费另行批准的投影。示例键不占真实注册表。
+
+```json
+[
+  {"spec":"WorkflowSpec","id":"reviewDiff","version":1,"purpose":"history.read","effect":"read","inputs":["r1","r2"],"handler":"diff","resume":"sameRefs"},
+  {"spec":"StrategySpec","id":"fixture","version":1,"purpose":"researchOnly","market":"synthetic","model":"spread@1","benchmark":"hold@1","cost":"fixed@1"},
+  {"spec":"SourceSpec","id":"fixtureBars","version":1,"calendar":"test@1","zone":"UTC","adjustment":"none","revision":"a","availableAt":"2026-01-02T09:00:00Z"},
+  {"spec":"ModelSpec","id":"spread","version":1,"source":"fixtureBars@1","unit":"bp","uses":["backtest","explain"],"missing":"unknown"},
+  {"spec":"ExperimentSpec","id":"pair","version":1,"strategy":"fixture@1","backtest":"paired@1","asOf":"2026-01-02T10:00:00Z","exposure":"synthetic","arms":["off","on"]},
+  {"spec":"BacktestSpec","id":"paired","version":1,"output":"gap@2","timing":"nextSession","seed":7},
+  {"spec":"ResultSpec","id":"gap","version":2,"kind":"gap","schemaVersion":2,"metric":"netGap","unit":"bp","nullable":true,"chart":"gapLine@1"},
+  {"spec":"PromotionSpec","id":"pairReview","version":1,"accepts":"gap@2","gates":["data","technical","economic","forward","manual"],"target":"assessmentOnly"}
+]
+```
+
+
+## 3. 五个文件级推演
+
+以下均为**预期行为**；测试文件是待增清单。每包由对应目录维护者提交增改清单、版本差分、故障前后写集合、撤回读回证据，另一责任人复核。R2–R5 只隔离验证；“启用”指未来 R6 获批后按用例放行，不是本轮操作。
+
+### X1 新增第三条工作流：历史复盘差异
+
+- **新增** B/flow/reviewDiff/{spec,compare}.ts、T/reviewDiff.contract.test.ts；**改** B/flow/registry.ts 一处挂 EX-W。输入限定同一主体、渠道、账户和实例下的两个已封存 runId，输出仅有日期、状态、变化字段、原值单位及证据引用，无新建议。
+- **推演**：发现 → 服务端核两份归属 → reviewReader 按固定版本取两份 → compare 按稳定字段键和单位对齐 → 原顺序返回差异。复用 [getRunV2 的归属校验](../../../backend/src/services/investment-workflow/twoStrategyApplicationService.ts)，不照搬其中的当前规划求值；第二份越权时不返回第一份内容。缺一项给 unknown，不合并不同币种。断线按原二元引用重读，不生成第三个 run。
+- **验收及撤回**：同一夹具 Web、CLI、MCP 输出字段一致，Skill 引用同一证据；倒序差异方向反转，跨户、缺执行器、过期授权拒绝。断网断研究进程仍可读本机封存；任务数、业务写、行情请求均为零。按只读能力启用，撤下发现和新请求，已接请求按原实现结束；flow:position、flow:volatility 及旧历史工具不变。
+
+### X2 新增仅研究候选并接晋级适配器
+
+- **新增** B/strategy/fixture/{spec,compute}.ts、B/research/experiments/pair.ts、T/fixture.contract.test.ts；**改** B/strategy/catalog.ts、B/research/experiments.ts 各登记本域一项。只增加候选、复用已有实验时省去实验文件和登记。冻结参数范围、市场、模型、数据版、对照及成本；缺 X3/X4 依赖时可展示描述，不得运行。
+- **推演**：EX-E 校验预算、未见窗与授权 → EX-S 只接合成快照 → 风险输出附原因 → EX-B/EX-R 留存正负结果。合成或 researchOnly 包即使指标全好也不能进入生产可执行目录；不借经典预设、旧 C4、历史农业池或同名策略资格。验证同键异实现构建失败、生产目的拒绝、同名不同版并存、撤包后历史仍可读。
+- **新晋级适配器**：另增 B/research/promotion/pairReview.ts、T/pairReview.contract.test.ts，改 B/research/promotions.ts 注册 EX-P。适配器只将认可格式映射到五项门和证据引用；按策略版、市场、样本、模型、用途、有效期和撤销状态核对，未知不算通过。合成、负面、截尾或资格过期均不给可发布结论。独立可发布版本还须经 [validateRelease](../../../backend/src/platform/strategy-release/validate.ts) 与 [readRelease](../../../backend/src/platform/strategy-release/reader.ts) 的适用格式、授权、摘要、期望投影和到期检查；不兼容时拒绝，不能调用 publishExclusive 冒充评审。ops:publish 交付后仍须 strategy:policy 对具体账户、原版本和确认单独生效，strategy:risk 仍可拒绝。研究资格、代码部署、策略发布、账户激活分别留据。
+- **启撤**：研究进程单独启用。撤候选先禁新实验，核在途终态；撤适配器停新评估，保留旧裁决并追加失效引用。不得自动恢复上版资格、改活动政策或补交易。
+
+### X3 新增配对回测、净差结果和图表
+
+- **新增** B/research/backtest/paired.ts、B/research/results/gapV2.ts、F/research/GapLine.tsx、T/gapV2.contract.test.ts、F/research/GapLine.test.tsx；**改** B/research/{backtests,results}.ts 和 F/research/charts.ts。只加结果时复用兼容引擎；只加指标时复用现有图形投影，不动回测。新引擎由 EX-B 声明支持的结果版本，禁止结果反向加载引擎。
+- **推演**：固定同一时钟、池、费用与成交假设，一臂开模型一臂关模型。按同一交易日及基准配对，净收益率差用小数差乘 10000 表示 bp；一臂缺失返回 null 和原因，禁止以 0 补齐。封存明细、核对点数与摘要，再由封存单写者提交不可变清单并原子暴露索引。中断残片不可见为完成；保留失败回执，恢复先核原键、清单和提交状态。
+- **展示与验收**：沿 [storedCurve 和 ECharts](../../../frontend/src/pages/ResearchHistoryWorkspace.tsx) 的展示方式，读器返回场景、按时间排序的点、单位、来源行键与限制。分页游标绑定清单摘要、场景和排序键；跨版混页拒绝，缺口断线，键盘和窄屏可读表格替代，图点、提示、脱敏导出同源。测试空序列、重复日、单位错配、超长分页、坏明细和未知版本。只展示实际存储的点，不用绩效线代替回测。
+- **启撤**：先读器及表格，再图表，最后允许新写。撤回反序，已发布 v2 保留解码器；图表失败退表格，旧 v1 缺新指标显示未知。不允许把 v2 强转成 v1。
+
+### X4 新模型同时接回测与生产解释
+
+- **新增** B/model/spread/{spec,compute,explain}.ts、T/spread.contract.test.ts；**改** B/model/models.ts。示例为相对同业中位数的收益差，单位 bp；按时点冻结同业分母，缺分母不计算。EX-M 明示只允许 backtest 和 explain；同一算法摘要，不同数据使用许可。model:exposure 的穿透、model:index 的价格/全收益口径、model:rrg 的排序均须独立版本，不能把同名指标当作已接入。
+- **换行情或研究源**：另增 B/model/sources/fixtureBars.ts、T/fixtureBars.contract.test.ts，改 B/model/sources.ts 注册 EX-D。线上行情适配与离线研究输入按用途分开；复用 [formalProviderPreflight 的上市、停牌、涨跌停检查](../../../backend/src/services/market-data/formalProviderPreflight.ts)，另核来源许可、修订链、复权、交易日历、时区、覆盖、标的身份和原始摘要。后续修订另成快照，不回填旧日；重复冲突、停牌与缺行分开，缺源不自动联网、扩库或降级到另一供应商。
+- **首次接线**：R5d 增 B/model/explanationReader.ts，改 B/services/position/positionAdviceService.ts 的解释投影边界一次。现有 [loadLatestFivdRValidationEvidence](../../../backend/src/services/position/positionAdviceService.ts) 取最近验证，不能代替精确匹配；[红利适配器](../../../backend/src/services/dividend-low-vol/dividendLowVolFivdRAdapter.ts) 仅作格式参考。后续模型只登记，不在建议服务逐个分支。
+- **推演与验收**：回测按各决策日取 availableAt ≤ asOf 的已准版本，记录是否参与和开关差分。生产只读经批准的同标的、池、策略、模型、用途和有效期匹配证据，展示数值、单位、依据与“仅解释”；不调用实验进程。错版、未来值、过期或权限撤回不显示数值，原风控降级不放宽。启用顺序为隔离回测、影子解释、获准解释；逐字段比对 flow:draft、限额、父腿、风险与资格零变化。异常撤解释绑定并停该版新计算，保留旧证据。要影响决策必须另立策略版获审。
+
+### X5 策略退役，原链接仍可查
+
+- **新增** B/research/archive/alipayV1.ts、B/strategy/retired.ts、T/archiveCompatibility.contract.test.ts；**改** B/research/archive/readers.ts、B/strategy/catalog.ts。已有适配器时只追加退役记录（策略键、规则版、时间、原因、前后引用）。支付宝仅示范读器，不表示永久组合已退役。
+- **定位**：[旧路由](../../../backend/src/routes/portfolioBacktest.ts)的 /alipay-comparison/runs/:operationId 和带 operationId 的 report 按原键解析；无 ID 的最新入口是另一语义，不能拿来恢复失效链接。实际 [loadStudy](../../../backend/src/services/review/alipayResearchWorkflowService.ts) 按 id、userId、类型取 Operation 并解码 resultJson；只投影获准字段，不能直接外发内部 tradeAdvice。runWindow 是另一次计算，历史查看不调用。旧来源参数只用于定位，不能代替主体校验。QQQ 固定预览、龙头独立结果桥与通用历史索引各留来源别名，不能默认同库或同一授权。
+- **索引与兼容**：唯一键为 (来源域, runId)，清单另存 parentRunId、主体范围、策略与代码/配置摘要、数据和有序池摘要、参数、时钟、曝光、基准、费用与滑点、币种、复权、种子、状态、失败原因、kind、schemaVersion、工件长度及摘要。旧记录缺项标 unknown，不篡改原件。读前限目录、大小、归属、完整性及解码版；授权失败不泄露存在性。断开研究库仍可看已授权本地摘要；原件离线、格式未知或摘要损坏分别提示，不展示未核明细。
+- **推演与验收**：查旧链接 → 查历史索引和封存读器 → 返回可查看、可复算、可晋级三个独立结论及原因。缺原始输入可保留查看；复算另需原代码和输入、可用环境及独立许可，新 ID 链接父记录；原负面、失败、截尾和试验次数不变。按来源比对 ID 集、数量、内容摘要、状态和引用闭合，覆盖同 ID 不同源、失联、权限撤回和旧 URL，确保不抓价、不建库、不派任务。
+- **启撤**：先部署读器并核对归属，再禁新选用；旧任务固定原版，未结事项、影子、政策或持仓引用未清时不卸运行实现。退役不自动迁仓。撤回仅恢复兼容读路由和目录数据；恢复可执行权需重新核准。读器按引用存续，不随部署包一起删除。
+
+
+## 4. 研究交接与兼容门
+
+[PRD 复审 §1、§4](PRD_REVIEW.md)要求产品清单按 FIP-009–013 保留永久组合、行业 ETF、红利低波、QQQ、政策龙头。本期研究清单另版，按策略键和版本连接，不按位置互填，不以本期五份报告置位 fiveStrategyManualGuidanceReady。下表是[原研究队列](RESEARCH.md)的接口依赖索引，不新增席位、分派或事实。工时为齐件后首检估计，不含补样和试验。
+
+| 原责任与接口 | 已知限制 → 首个恢复事件及交付 |
+|---|---|
+| 永久组合负责人，EX-W/EX-R，2–4 人时 | 风险依据不足；收同户阶段、实际净到账、估值和可用凭据后核过渡、批次去重及再平衡，不重开经典样本 |
+| 研究负责人统筹波动，工作流负责人核 EX-S/EX-R，4–6 人时 | V5 回溯只过 5/8；收到冻结版本、曝光及用途凭据后交八门差异。运行成功不能代验研究，不借红利席位 |
+| 行业 ETF 负责人，EX-D/EX-B，4–8 人时 | 旧收益未达标；原保管人交具名清单、规则与有序池、原序列化源行和许可后核 specificationHash 与 snapshotHash，不重搜参数 |
+| 龙头负责人，EX-D/EX-E，1–2 人日 | 医药尚缺点时母集、入退与发行人证券桥、基准及许可；首包核分母和排除表，不预选现仓 |
+| QQQ 负责人，EX-D/EX-M，4–8 人时 | 20 条回放非配置证明；收到 61 个共同月末同刻 ETF、在岸汇率、费用与授权后交对齐表，不重开 808 或 R-C |
+| 历史独立 M4.2 红利负责人，EX-M/EX-P，2–4 人时 | 原开发窗负面保留；同版 28 键、300 池、分派更正、完整分母及许可到件才查首件；不恢复已退役候选 |
+
+接件格式：策略键与版、来源保管人、可见时点、用途凭据、原件引用和 SHA-256、缺项、影响操作、恢复事件。缺项由原负责人补证或维持未知，研究负责人逐支汇总交审，用户可裁定后续范围但不能替代原始证据。M4.6 核有无模型及组合贡献，M4.7 独立保存支持、不支持、证据不足与准入限制；待件不算结案。新增数据另核许可、冷迁验收与容量配对，迁盘不抵新增。研究不在线不阻已证安全的历史读与双工作流。
+
+**统一出门条件**：按[实施设计](ROLLOUT.md)在隔离夹具验证 N 读旧、N+1 读旧、N+1 写后 N 可安全续办，故障注入包括封存中断、回执丢失、研究进程失联、旧 UI 与新 API；若旧端忽略新写约束则禁止切换。正常与失败各三轮，120/300 秒和热读 P95 预算为待测指标。失败停止相关接单、查提交状态、回退代码与配置；不还原整库、不删唯一证据、不重放未知任务。原双路保护、已知缺陷和未通过项继续见[基线](BASELINE.md)。
+
+## 5. 隔离合同样例
+
+下面是可独立复核的纯 JavaScript 断言，参数 rows 为第 2 节 JSON。只检查样例引用与最小分支，**不是**完整 schema、产品调用、运行授权或各场景验收。固定测试日期只用于同格式 UTC 时间。
+
+```js
+function check(rows) {
+  let count = 0
+  const expect = ok => { if (!ok) throw Error("case " + (count + 1)); count++ }
+  const [w, s, d, m, e, b, r, p] = rows
+  const key = x => x.id + "@" + x.version
+  const unique = xs => new Set(xs.map(x => x.spec + ":" + key(x))).size === xs.length
+  expect(unique(rows) && rows.length === 8)
+  expect(!unique([...rows, w]))
+  expect(s.model === key(m) && m.source === key(d))
+  expect(e.strategy === key(s) && e.backtest === key(b))
+  expect(b.output === key(r) && p.accepts === key(r))
+  const compare = (a, z) => a === z && w.effect === "read" && w.inputs.length === 2
+  expect(compare("A", "A"))
+  expect(!compare("A", "B"))
+  const allow = use => s.purpose === "researchOnly" && use === "research"
+  expect(allow("research") && !allow("production"))
+  const display = (v, valid) => !valid ? "corrupt" : v === r.schemaVersion ? "table" : "metadata"
+  expect(display(2, true) === "table" && r.unit === "bp")
+  expect(display(3, true) === "metadata")
+  expect(display(2, false) === "corrupt")
+  const evidence = (at, use, ref) => at <= e.asOf && m.uses.includes(use) && ref === s.model
+  expect(evidence(d.availableAt, "backtest", key(m)) && evidence(d.availableAt, "explain", key(m)))
+  expect(!evidence("2026-01-02T11:00:00Z", "backtest", key(m)))
+  expect(!evidence(d.availableAt, "decide", key(m)))
+  expect(!evidence(d.availableAt, "explain", "spread@2"))
+  const archive = new Map([["old:r1", "sealed"]])
+  const active = new Set([key(s)])
+  active.delete(key(s))
+  expect(!active.has(key(s)) && archive.get("old:r1") === "sealed" && !archive.has("other:r1"))
+  expect(p.target === "assessmentOnly" && p.gates.length === 5)
+  return count
+}
+```
+
+<details>
+<summary>X5 成功分支 · Archify 时序图源（候选，非运行记录）</summary>
+
+参与者使用固定组件短 ID，依次从属 ux、research、ops、infra。未获授权在 scope 处终止；仅持有历史索引时不返回明细。消息 ID 仅在 EX-R 内定位，不建立另一套架构节点。
+
+```json
+{
+ "schema_version": 1,
+ "diagram_type": "sequence",
+ "meta": {
+  "title": "旧策略退役后按原编号查证",
+  "locale": "zh-CN",
+  "viewBox": [
+   1040,
+   530
+  ],
+  "column_fit": "spread",
+  "quality_profile": "showcase"
+ },
+ "participants": [
+  {
+   "id": "web",
+   "type": "frontend",
+   "label": "旧链接"
+  },
+  {
+   "id": "archive",
+   "type": "backend",
+   "label": "封存读器"
+  },
+  {
+   "id": "auth",
+   "type": "security",
+   "label": "权限校验"
+  },
+  {
+   "id": "dal",
+   "type": "database",
+   "label": "只读仓储"
+  }
+ ],
+ "messages": [
+  {
+   "id": "open",
+   "from": "web",
+   "to": "archive",
+   "y": 165,
+   "label": "来源与原编号",
+   "variant": "emphasis"
+  },
+  {
+   "id": "scope",
+   "from": "archive",
+   "to": "auth",
+   "y": 213,
+   "label": "核主体与用途",
+   "variant": "security"
+  },
+  {
+   "id": "allowed",
+   "from": "auth",
+   "to": "archive",
+   "y": 261,
+   "label": "授权范围",
+   "variant": "return"
+  },
+  {
+   "id": "lookup",
+   "from": "archive",
+   "to": "dal",
+   "y": 309,
+   "label": "按原版本定位"
+  },
+  {
+   "id": "stored",
+   "from": "dal",
+   "to": "archive",
+   "y": 357,
+   "label": "清单与明细",
+   "variant": "return"
+  },
+  {
+   "id": "render",
+   "from": "archive",
+   "to": "web",
+   "y": 405,
+   "label": "核验后展示",
+   "variant": "return"
+  }
+ ]
+}
+```
+
+</details>

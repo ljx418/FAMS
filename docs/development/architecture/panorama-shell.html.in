@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FAMS 全景详细架构</title>
+<style>
+  :root{color-scheme:light;font:15px/1.6 system-ui,sans-serif;background:#f5f7f8;color:#17242b}
+  body{margin:0}
+  header,main{margin:auto;padding:10px clamp(8px,1vw,20px)}
+  header{padding-bottom:0}
+  h1{font-size:24px;margin:0}
+  a{color:#14615d}
+  .nav{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+  button{padding:6px 10px;border:1px solid #8a9aa1;border-radius:4px;background:white;color:#26353d;font:inherit;cursor:pointer}
+  button[aria-pressed=true]{background:#165e5a;color:white;border-color:#165e5a}
+  button:focus-visible,a:focus-visible{outline:2px solid #a33b17;outline-offset:2px}
+  #summary{margin:0;min-height:2em}
+  #viewer{background:#f5f7f8;box-sizing:border-box}
+  .viewer-bar{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 12px}
+  .workspace{display:grid;grid-template-columns:minmax(0,1fr) minmax(220px,15vw);gap:12px;align-items:start}
+  iframe{display:block;width:100%;height:max(820px,calc(100dvh - 180px),calc((100vw - 20vw) * .82));border:1px solid #a6b1b6;background:white;box-sizing:border-box;border-radius:5px}
+  aside{padding:0 0 0 12px;border-left:1px solid #a6b1b6;overflow-wrap:anywhere}
+  #viewer.canvas-only .workspace{grid-template-columns:minmax(0,1fr)}
+  #viewer.canvas-only iframe{height:max(820px,calc(100dvh - 180px),82vw)}
+  #viewer:fullscreen,#viewer.viewport-mode{display:flex;flex-direction:column;width:100%;height:100%;overflow:auto;overscroll-behavior:contain}
+  #viewer.viewport-mode{position:fixed;inset:0;z-index:10}
+  body.viewport-mode{overflow:hidden}
+  #viewer:is(:fullscreen,.viewport-mode) .workspace{flex:1;min-height:260px;align-items:stretch}
+  #viewer:is(:fullscreen,.viewport-mode) iframe{height:100%;min-height:260px}
+  #viewer:is(:fullscreen,.viewport-mode) aside{min-height:0;overflow:auto}
+  aside h2{font-size:17px;margin:0}
+  aside p{margin:5px 0 10px}
+  ol{padding-left:24px}
+  li{margin:8px 0}
+  .step{text-align:left;width:100%}
+  .refs{margin:6px 0;color:#40515a}
+  @media(max-width:900px){
+    .workspace{grid-template-columns:minmax(0,1fr)}
+    aside{border-left:0;padding:0}
+    iframe,#viewer.canvas-only iframe{height:max(660px,80dvh)}
+    #viewer:is(:fullscreen,.viewport-mode) .workspace{grid-template-rows:minmax(260px,1fr) minmax(0,26dvh)}
+    #viewer.canvas-only:is(:fullscreen,.viewport-mode) .workspace{grid-template-rows:minmax(260px,1fr)}
+  }
+</style>
+<header>
+  <h1>FAMS 全景详细架构</h1>
+  <div class="refs"><a href="../../FAMS_PLATFORM_TARGET_ARCHITECTURE.md">顶层设计</a> · <a href="CURRENT_IMPLEMENTATION.md">分域说明</a> · <a href="CURRENT_SOURCE_MAP.md">代码与数据模型清册</a></div>
+</header>
+<main id="viewer">
+  <div class="viewer-bar">
+    <nav id="levels" class="nav" aria-label="架构层级"></nav>
+    <div class="nav" role="group" aria-label="画布显示">
+      <button id="details-toggle" type="button" aria-controls="details" aria-expanded="true">隐藏详情</button>
+      <button id="fullscreen-toggle" type="button" aria-pressed="false">全屏</button>
+    </div>
+  </div>
+  <nav id="tracks" class="nav" aria-label="同级视图"></nav>
+  <nav id="journeys" class="nav" aria-label="视图路径"></nav>
+  <p id="summary" aria-live="polite"></p>
+  <div class="workspace">
+    <iframe id="canvas" title="可缩放的 FAMS 架构总图"></iframe>
+    <aside aria-label="实体或流程详情" id="details" tabindex="-1"></aside>
+  </div>
+</main>
+<script>
+const data = /*__PANORAMA_DATA__*/;
+const lookup = new Map(data.entities.map(entity => [entity.id, entity]));
+const lines = new Map(data.connections.map(edge => [edge.id, edge]));
+const by = id => document.getElementById(id);
+const frame = by('canvas');
+const viewer = by('viewer');
+const fullscreenButton = by('fullscreen-toggle');
+const detailsButton = by('details-toggle');
+let viewportMode = false;
+function syncFullscreen() {
+  const expanded = viewportMode || document.fullscreenElement === viewer;
+  fullscreenButton.textContent = expanded ? '退出全屏' : '全屏';
+  fullscreenButton.setAttribute('aria-pressed', String(expanded));
+}
+function setViewportMode(expanded) {
+  viewportMode = expanded;
+  viewer.classList.toggle('viewport-mode', expanded);
+  document.body.classList.toggle('viewport-mode', expanded);
+  syncFullscreen();
+}
+fullscreenButton.addEventListener('click', async () => {
+  if (viewportMode) return setViewportMode(false);
+  if (document.fullscreenElement === viewer) return document.exitFullscreen();
+  try {
+    if (typeof viewer.requestFullscreen !== 'function') return setViewportMode(true);
+    await viewer.requestFullscreen();
+  } catch {
+    setViewportMode(true);
+  }
+  syncFullscreen();
+});
+document.addEventListener('fullscreenchange', syncFullscreen);
+function handleEscape(event) {
+  if (viewportMode && event.key === 'Escape') setViewportMode(false);
+}
+document.addEventListener('keydown', handleEscape);
+function setDetailsVisible(visible) {
+  by('details').hidden = !visible;
+  viewer.classList.toggle('canvas-only', !visible);
+  detailsButton.setAttribute('aria-expanded', String(visible));
+  detailsButton.textContent = visible ? '隐藏详情' : '显示详情';
+}
+detailsButton.addEventListener('click', () => setDetailsVisible(by('details').hidden));
+let level = 1, track = 0, activeJourney = null, activeStep = -1, selected = null, full = false;
+const make = (tag, label) => Object.assign(document.createElement(tag), {textContent:label});
+function button(label, callback, pressed) {
+  const control = make('button', label);
+  control.type = 'button';
+  control.setAttribute('aria-pressed', String(pressed));
+  control.addEventListener('click', callback);
+  return control;
+}
+function paint() {
+  const chapter = data.layers[level];
+  const edge = activeJourney && activeStep >= 0 ? lines.get(activeJourney.steps[activeStep][0]) : null;
+  const focus = new Set(edge ? [edge.from,edge.to] : selected ? [selected] : chapter.nodes);
+  const inner = frame.contentDocument;
+  if (!inner) return;
+  for (const svg of inner.querySelectorAll('svg')) {
+    if (!svg.querySelector('[data-node-id]')) continue;
+    for (const node of svg.querySelectorAll('[data-node-id]')) {
+      node.style.opacity = full || focus.has(node.dataset.nodeId) ? '1' : '.27';
+    }
+    for (const item of svg.querySelectorAll('[data-edge-from][data-edge-to]')) {
+      const from = item.dataset.edgeFrom, to = item.dataset.edgeTo;
+      const hot = edge ? from === edge.from && to === edge.to : focus.has(from) && focus.has(to);
+      item.style.opacity = full || hot ? '1' : '.25';
+      if (edge && hot) item.style.filter = 'drop-shadow(0 0 2px #e97737)';
+      else item.style.removeProperty('filter');
+    }
+  }
+}
+function render() {
+  by('levels').replaceChildren(...data.layers.map(({label}, i) => button(label, () => {
+    level = i; activeJourney = null; activeStep = -1; selected = null; full = false; render();
+  }, i === level && !activeJourney && !full)), button('全图', () => {
+    full = true; activeJourney = null; activeStep = -1; selected = null; render();
+  }, full));
+  by('tracks').replaceChildren(...data.tracks.map(({label,paths}, i) => button(label, () => {
+    track = i; activeJourney = paths[0]; activeStep = 0; selected = null; full = false; setDetailsVisible(true); render();
+    by('tracks').children[i].focus();
+  }, i === track)));
+  by('journeys').replaceChildren(...data.tracks[track].paths.map(journey => button(journey.label, () => {
+    activeJourney = journey; activeStep = 0; selected = null; full = false; setDetailsVisible(true); render();
+  }, activeJourney === journey)));
+  const details = by('details');
+  details.replaceChildren();
+  by('summary').textContent = activeJourney ? '当前图上流程：' + activeJourney.label :
+    full ? '显示全部实体和连线。选择节点可展开实体详情。' : data.layers[level].hint;
+  if (activeJourney) {
+    details.append(make('h2', activeJourney.label));
+    if (track === 1) details.append(make('p','检查点快照：2026-12-09。非实时队列。'));
+    if (activeJourney.owner) details.append(make('p','责任：' + activeJourney.owner));
+    if (activeJourney.source) {
+      const link = make('a','查看权威依据与复核条件');
+      link.href = '../../../' + activeJourney.source;
+      details.append(link);
+    }
+    const list = make('ol', '');
+    activeJourney.steps.forEach(([key, text, status], i) => {
+      const item = make('li', '');
+      const edge = lines.get(key);
+      const label = lookup.get(edge.from).label + ' → ' + lookup.get(edge.to).label;
+      item.append(button(label, () => {activeStep = i; render(); details.querySelectorAll('.step')[i].focus()}, i === activeStep));
+      item.firstElementChild.classList.add('step');
+      if (i === activeStep) item.append(make('p', [edge.kind ?? '现有关系',status,edge.label].filter(Boolean).join(' · ') + '。' + text));
+      list.append(item);
+    });
+    details.append(list);
+  } else if (selected) {
+    const entity = lookup.get(selected);
+    details.append(make('h2', entity.label), make('p', entity.plane + ' · ' + entity.sublabel), make('p', entity.detail));
+    const refs = make('ul', '');
+    for (const path of data.sources[selected]) {
+      const item = make('li','');
+      const link = make('a', path.split('/').at(-1));
+      link.href = '../../../' + path;
+      item.append(link);
+      refs.append(item);
+    }
+    details.append(refs);
+    const list = make('ol', '');
+    data.connections.filter(({from,to}) => from === selected || to === selected).forEach(({from,to,label,kind}) => {
+      list.append(make('li', lookup.get(from).label + ' → ' + lookup.get(to).label + '：' + (kind ? kind + ' · ' : '') + label));
+    });
+    details.append(list);
+  } else {
+    details.append(make('h2','在总图上选择实体'), make('p','点击节点查看实体证据与相邻数据流。画布内可缩放及平移。'));
+    const choices = make('div','');
+    choices.className = 'nav';
+    for (const id of (full ? data.layers[2] : data.layers[level]).nodes) {
+      choices.append(button(lookup.get(id).label, () => select(id), false));
+    }
+    details.append(choices);
+  }
+  paint();
+}
+function select(id) {
+  if (!lookup.has(id)) return;
+  level = 2; activeJourney = null; activeStep = -1; selected = id; full = false; setDetailsVisible(true); render();
+}
+frame.addEventListener('load', () => {
+  const layout = frame.contentDocument.createElement('style');
+  layout.textContent = '.container { max-width: none; }';
+  frame.contentDocument.head.append(layout);
+  frame.contentDocument.addEventListener('keydown', handleEscape);
+  frame.contentDocument.addEventListener('click', event => {
+    const node = event.target.closest?.('[data-node-id]');
+    if (node) select(node.dataset.nodeId);
+  }, true);
+  paint();
+});
+frame.srcdoc = data.view;
+render();
+</script>
+</html>
