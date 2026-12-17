@@ -9,6 +9,19 @@ const allow = (m, u) => assert.equal(allowed(m, u), true, `应允许 ${m} ${u}`)
 const deny = (m, u) => assert.equal(allowed(m, u), false, `应拒绝 ${String(m)} ${String(u)}`);
 const get = (p) => deny('GET', O + p);
 
+test('正式启动主机仅替换页面来源，不允许第二个来源或额外请求', () => {
+  const origin = 'http://localhost:3000';
+  const api = 'http://localhost:4000/api/v1/daily-reviews?userId=default&limit=50';
+  for (const url of [origin+'/user-guide', origin+'/assets/chunk.js', api]) {
+    assert.equal(allowed('GET', url, origin), true);
+    assert.equal(allowed('POST', url, origin), false);
+  }
+  for (const url of [O+'/user-guide', origin+'.evil/user-guide', origin+'/admin', api+'&limit=1']) {
+    assert.equal(allowed('GET', url, origin), false);
+  }
+  assert.equal(allowed('GET', 'https://evil.com/user-guide', 'https://evil.com'), false);
+});
+
 test('静态白名单路径（无查询参数）', () => {
   for (const p of ['/', '/user-guide', '/daily-reviews/buy', '/daily-reviews/vol', '/favicon.ico', '/health']) {
     allow('GET', O + p);

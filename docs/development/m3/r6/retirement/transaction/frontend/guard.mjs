@@ -45,16 +45,17 @@ function queryOk(query) {
   return true;
 }
 
-export function allowed(method, url) {
+export function allowed(method, url, origin = ORIGIN) {
+  if (origin !== ORIGIN && origin !== 'http://localhost:3000') return false;
   if (method !== 'GET' || typeof url !== 'string') return false;
   const direct = 'http://localhost:4000';
   if (url.startsWith(direct+'/')) {
     const path = url.slice(direct.length);
     return (path === '/health' || path.startsWith('/api/v1/')) && allowed(method, ORIGIN+path);
   }
-  if (!url.startsWith(ORIGIN)) return false;
+  if (!url.startsWith(origin)) return false;
 
-  const rest = url.slice(ORIGIN.length);
+  const rest = url.slice(origin.length);
   if (!rest.startsWith('/') || rest.includes('#')) return false;  // 必须带路径；禁止片段
 
   const mark = rest.indexOf('?');

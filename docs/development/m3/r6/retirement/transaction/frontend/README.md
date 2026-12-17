@@ -1,5 +1,16 @@
 # R6a · 前端预览入口及资产
 
+## 第 41 批：健康修复与浏览器双向续办
+
+第 38 批隔离命令的末尾改为 `joint.mjs launcher 1 drain`（保留原路径）。先核原 C→R 计划 bc00cf47 和全量行，再由 compose 对两端各三份 JS 校验、重算；目标计划 a2f321a2、全量行 62d3e16e（完整 SHA 在 run.mjs）。不改原输入、声明、映射或生产。前端目录 `node --test *.test.mjs` 48 项通过，含清单负例及来源互斥。正式出包仍需从源码构建全部产物，不能以此临时叠加代替。
+
+- e07421b6：首次将 fixed 放在 drain 后，宿主未装排空夹具，启动前失败。参数移至 1 前，不改宿主。
+- d978225f：`joint.mjs fixed 1 drain` 保留原 127.0.0.1 页面。C 页读 R 两份记录不再漂移；R 页直连 localhost:4000 的列表 403，详情未发出，12 秒后超时。混用主机名与 localIdentity 的跨站拒绝相符，未捕获具体拒绝分支。不得把该地址组合标成通过。
+- launcher 按 scripts/start-fams.ps1 的 localhost:3000 访问，前端静态请求只允许这个主机，API 仍直连 localhost:4000。没有改服务端、注入请求头或放宽登录条件。
+- c26fe646：正式地址不再出现原 403；C 页读 R 两项与四次摘要均通过。R 页读 C 列表变为 HTTP 400，Prisma $queryRaw 返回 SQLite 13（database or disk is full），未读取详情。没有原失败瞬间的 tmpfs 余量记录。
+- 41d73b49：修复 browser-host.mjs 中误置的挂载行，balanced 生成 browser41.sh，与现场 browser38.sh 比较仅改两处容量（128+96 → 176+48 MiB）。C/R 页面检查前安装区可用 127811584 / 59789312 字节。C 页读 R 的 buy 通过，vol 页面崩溃。22:03:23 CST 内核 chrome-headless-shell Compositor trap int3、信号 5、WSL CaptureCrash；22:03:24 Windows Temp 新见 838705152 字节 dmp，时间相关未核归属，仅查元数据，不读不删。单元已退出，无控制组残留，内存峰值 1039200256 字节，交换 0。未证明浏览器区耗尽或 OOM。
+- **现场暂停浏览器复跑**，以上参数仅供审计。先在无浏览器隔离路径按旧页面真实参数验证列表、详情及 workflow，记录临时区、查询计划和账本摘要；另行评估 Chromium 独立资源和捕获风险，解决前不得重试或更改浏览器参数。未通过双向验收，不准发布。
+
 ## 第 40 批：只读健康查询隔离验证
 
 保留第 39 批失败。原隔离环境分别运行 `health.mjs R fixed` 和 `health.mjs C fixed`，只对已核哈希的临时副本应用 health-fix.mjs，正式配置入口保留原行为。两次空状态读取均无写入，含停用、异常配置等八例各通过，重启后可读，13 表摘要未变。R / C 运行标识分别为 b04f42abdab94632b6c2359dc77ab472 / 7730c36e0c3c4c54a3048eed838b6907。早期 C 检查在八例后因测试变量 config 作用域错误失败，修复后整轮通过。

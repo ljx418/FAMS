@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {allowed} from './guard.mjs'
 
-const origin='http://127.0.0.1:3000'
+const origin=process.env.R6_LAUNCH_URL==='1'?'http://localhost:3000':'http://127.0.0.1:3000'
+console.log({browserOrigin:origin})
 const failures=[]
 let browser,held
 
@@ -11,7 +12,7 @@ async function open(version){
   const context=await browser.newContext({serviceWorkers:'block',viewport:{width:1440,height:900}})
   await context.route('**/*',route=>{
     const req=route.request()
-    if(allowed(req.method(),req.url()))return route.continue()
+    if(allowed(req.method(),req.url(),origin))return route.continue()
     failures.push('blocked '+req.method()+' '+req.url())
     return route.abort()
   })
@@ -41,6 +42,8 @@ async function navigate(page,path){
 }
 
 export async function exercise(version){
+  const tmp=statfsSync('/tmp')
+  console.log({version,tmpAvailable:tmp.bavail*tmp.bsize,tmpCapacity:tmp.blocks*tmp.bsize})
   if(!browser){
     const {chromium}=createRequire(import.meta.url)('/work/pw/playwright-core')
     process.env.TMPDIR='/work/profile'

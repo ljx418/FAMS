@@ -23,14 +23,27 @@ const {transactionFixture}=await import('./scripts/mainline-native-publication.m
 const {install,restoreMixed,privateJournal,json,read,location}=transactionFixture()
 let rows=JSON.parse(file('rows.json'))
 const i=Number(process.argv[2])
-const leg=JSON.parse(file('plans.json'))[i]
-const scope=sha(JSON.stringify(leg))
+let leg=JSON.parse(file('plans.json'))[i]
+let scope=sha(JSON.stringify(leg))
 assert.equal(scope,[
   'ae1af98e9e7d84aee00baf1b36088a8d57a057133fbf0da07a61fcc51ebcdf79',
   'bc00cf47145d33f9857e3a7eec42817aef3bd038b1c4aa86d748e04c165dcab8',
   '3dc873406947c2914b400215d1a884f065e4a25435d0495ba6f9d1dcc64b48a9'
 ][i])
 const kind=process.argv[3]
+let overlay
+if(process.env.R6_HEALTH_FIXED==='1'){
+  assert.deepEqual([i,kind,process.env.R6_JOINT,process.env.R6_BROWSER],[1,'drain','1','1'])
+  const {compose}=await import('./frontend/compose.mjs')
+  const fixed=compose(rows,leg,(v,p)=>fs.readFileSync(source(v,p)))
+  assert.equal(fixed.scope,'a2f321a2df65a078643589f140187a38a37be2429c877350f3848f6c530e98e2')
+  assert.equal(fixed.rowsSha,'62d3e16ecbae7f538a3ca01391d29af28c8fa7a0c3fb60fbf6b2d594cb147072')
+  console.log({original:scope,fixed:fixed.scope,rowsSha:fixed.rowsSha})
+  rows=fixed.rows
+  leg=fixed.leg
+  scope=fixed.scope
+  overlay=fixed.files
+}
 const volume=kind==='volume'
 if(volume||['stage','swap','restart','candidate','round1','round2','round3','readback'].includes(kind)){
   assert.equal(i,1)
@@ -79,7 +92,10 @@ for(const row of rows){
   if(child||(!row[from]&&!extra.has(row.path)))continue
   const dst=target+'/'+row.path
   fs.mkdirSync(path.dirname(dst),{recursive:true})
-  fs.copyFileSync(source(row[from]?from:to,row.path),dst,fs.constants.COPYFILE_EXCL)
+  const v=row[from]?from:to
+  const bytes=overlay?.get(v+'/'+row.path)
+  if(bytes)fs.writeFileSync(dst,bytes,{flag:'wx'})
+  else fs.copyFileSync(source(v,row.path),dst,fs.constants.COPYFILE_EXCL)
   fs.chmodSync(dst,0o644)
 }
 const before=check(target,rows,from,reuse)
@@ -98,7 +114,7 @@ if(life){
 }
 const next=new Map()
 const plan={target,scope,rows:changes.map(({path:p,before:previous,after})=>{
-  if(after)next.set(p,fs.readFileSync(source(to,p)))
+  if(after)next.set(p,overlay?.get(to+'/'+p)??fs.readFileSync(source(to,p)))
   return {path:p,side:p.startsWith('scripts/')?'lifecycle':p.split('/')[0],previous,next:after,
     mode:volume?0o777:0o644,...(!after&&{original:read(location(target,p)).identity})}
 })}

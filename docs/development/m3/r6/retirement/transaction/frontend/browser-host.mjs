@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import fs from 'node:fs'
 import {homedir} from 'node:os'
-  'mount -t tmpfs -o size=96m tmpfs "$r/work/profile"',
 const work=process.argv[2]
 assert.match(work,/^\/home\/administrator\/\.local\/state\/fams\/r2-replay\.[a-zA-Z0-9]{8}$/)
 assert.equal(fs.realpathSync(work),work)
@@ -19,8 +18,12 @@ for(const path of Object.values(libs)){
 }
 const anchor='mount -t proc proc "$r/proc"'
 const mounts=Object.entries(libs).map(([key,path])=>'mount_ro "'+path+'" '+key)
-fs.writeFileSync(work+'/browser38.sh',src.replace(anchor,[anchor,...mounts,
+const balanced=process.argv[3]==='balanced'
+assert.equal(src.split('size=128m tmpfs /tmp').length,2)
+const script=balanced?src.replace('size=128m tmpfs /tmp','size=176m tmpfs /tmp'):src
+fs.writeFileSync(work+(balanced?'/browser41.sh':'/browser38.sh'),script.replace(anchor,[anchor,...mounts,
   'mkdir "$r/dev/shm" "$r/work/profile"',
   'ln -s /work/fonts "$r/etc/fonts"',
+  'mount -t tmpfs -o size='+(balanced?48:96)+'m tmpfs "$r/work/profile"',
   'export R6_BROWSER=1'
 ].join('\n')),{flag:'wx',mode:0o700})
