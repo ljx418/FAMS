@@ -1,5 +1,21 @@
 # R6a · 前端预览入口及资产
 
+## 第 42 批：无浏览器复盘列表联验
+
+按第 37 批准备独立 W。仓库根运行 `flock -n "$W/.serial" node docs/development/m3/r6/retirement/transaction/frontend/list-host.mjs "$W"`，仅调整原 transaction34 的单块 tmpfs 至 176 MiB，不装载浏览器或其 96 MiB 区。沿用两核、4 GiB、无交换、192 任务、330 秒上限；W 内执行 `flock -n .serial taskset -c 0,1 bash list42.sh node --import tsx tests/retire19/frontend/joint.mjs list 1 drain`。不分配 Windows 数据，不改原清单。
+
+list 模式独占，按第 41 批相同哈希合成 C/R。合成库中 buy 的 dataQualityJson 长度 6291470。服务真实读取旧页面列表参数，校验本户完整次序、无重复或跨户项、固定两条详情与工作流归属，新增回执另由原续办断言核验。单独用 node:sqlite 对安装后 C 的原 SQL 做 EXPLAIN QUERY PLAN，仅作诊断，不把其引擎当成 Prisma 内嵌引擎。2 ms 采样为整个读序列的可用空间观测，不是精确峰值或单条 SQL 的分配量。
+
+2026-12-17 22:08 CST，f0da9f22d8254d40809f68e1c2cda713 正常退出，峰值 927.6 MiB、交换 0。前端演练单测 50/50。往返 C→R→C 检查文件 2144→2804→2144，应用 1919 项；排空 12593271 字节；切至 R 30900 ms、回 C 47162 ms，重复均同回执，异约束均 409，13 表读前后不漂移。以下为字节：
+
+| 版本 | 列表条数 | 读取前 | 观测最低 | 读取后 |
+|---|---:|---:|---:|---:|
+| C | 2 | 127799296 | 116953088 | 127799296 |
+| R | 3 | 59777024 | 55238656 | 59777024 |
+| C | 3 | 60141568 | 49299456 | 60141568 |
+
+C 诊断计划命中 userId/generatedAt 索引，末项排序仍使用临时 B 树。回切读期间至少占用 135249920 字节，超过原 128 MiB 1032192 字节，支持 SQLite 13 的容量解释；未证明原运行唯一根因。只证明合成 HTTP 接口，非旧页面渲染或正式三轮。WSL core_pattern 指向 wsl-capture-crash，保留浏览器暂停，不更改全局设置。下一步分离浏览器和切换宿主的资源预算，先完成静态接管设计与非浏览器回归。
+
 ## 第 41 批：健康修复与浏览器双向续办
 
 第 38 批隔离命令的末尾改为 `joint.mjs launcher 1 drain`（保留原路径）。先核原 C→R 计划 bc00cf47 和全量行，再由 compose 对两端各三份 JS 校验、重算；目标计划 a2f321a2、全量行 62d3e16e（完整 SHA 在 run.mjs）。不改原输入、声明、映射或生产。前端目录 `node --test *.test.mjs` 48 项通过，含清单负例及来源互斥。正式出包仍需从源码构建全部产物，不能以此临时叠加代替。

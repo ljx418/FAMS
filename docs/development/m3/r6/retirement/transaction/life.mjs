@@ -57,6 +57,11 @@ export async function lifecycle(overlap=false,prior=null) {
         await web.inspect(version,active.base,api=>routes({tree,api}))
         check()
       }
+      if(process.env.R6_LIST==='1'){
+        const {probeList}=await import('./frontend/list-probe.mjs')
+        await probeList(version,active.api)
+        check()
+      }
       if(receipt){
         await duplicate(active,receipt)
         const conflict=await changedPayload(active,receipt)

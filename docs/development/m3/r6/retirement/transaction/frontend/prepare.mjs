@@ -10,7 +10,7 @@ assert.match(work,/^\/home\/administrator\/\.local\/state\/fams\/r2-replay\.[a-z
 const dest=work+'/C/backend/tests/retire19/frontend'
 const here=dirname(fileURLToPath(import.meta.url))
 assert.equal(fs.realpathSync(dirname(dest)),dirname(dest))
-const files=['preview.mjs','runtime.mjs','joint.mjs','session.mjs','browser.mjs','drift.mjs','health.mjs','cases.mjs','compose.mjs','health-fix.mjs','health-build.mjs','guard.mjs','outage.mjs','proxy.mjs','served.mjs','inputs.sha256'].map(f=>[here+'/'+f,f])
+const files=['preview.mjs','runtime.mjs','joint.mjs','session.mjs','browser.mjs','drift.mjs','health.mjs','cases.mjs','list-probe.mjs','list-check.mjs','compose.mjs','health-fix.mjs','health-build.mjs','guard.mjs','outage.mjs','proxy.mjs','served.mjs','inputs.sha256'].map(f=>[here+'/'+f,f])
 for(const row of fs.readFileSync(here+'/inputs.sha256','utf8').trim().split('\n')){
   const [hash,file]=row.split('  ')
   assert.match(file,/^(frontend|backend)\/[\w./-]+$/)

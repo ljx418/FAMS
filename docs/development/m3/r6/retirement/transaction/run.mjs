@@ -33,7 +33,9 @@ assert.equal(scope,[
 const kind=process.argv[3]
 let overlay
 if(process.env.R6_HEALTH_FIXED==='1'){
-  assert.deepEqual([i,kind,process.env.R6_JOINT,process.env.R6_BROWSER],[1,'drain','1','1'])
+  assert.deepEqual([i,kind,process.env.R6_JOINT],[1,'drain','1'])
+  assert.deepEqual([process.env.R6_BROWSER,process.env.R6_LIST],
+    process.env.R6_LIST==='1'?[undefined,'1']:['1',undefined])
   const {compose}=await import('./frontend/compose.mjs')
   const fixed=compose(rows,leg,(v,p)=>fs.readFileSync(source(v,p)))
   assert.equal(fixed.scope,'a2f321a2df65a078643589f140187a38a37be2429c877350f3848f6c530e98e2')
