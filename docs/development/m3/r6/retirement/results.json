@@ -1,0 +1,61 @@
+{
+  "baseline": "6a22182e",
+  "scope": "isolated tmpfs, copied retirement rows only",
+  "publisher": "40e73c29aba082825bec1fc8c3cbc511f4863a3251bcc37db024da78a37e4ca1",
+  "reports": [
+    {
+      "passed": [
+        "hardlink",
+        "symlink",
+        "same-bytes-new-inode",
+        "verify-swap",
+        "restore-foreign"
+      ]
+    },
+    {
+      "leg": 0,
+      "count": 978,
+      "results": {
+        "removeInterrupt": "exit73",
+        "restoreDirect": 490,
+        "restoreNoop": 0,
+        "removeInterruptAgain": "exit73",
+        "removeResume": 489,
+        "removeRepeat": 0,
+        "restoreInterrupt": "exit73",
+        "restoreResume": 489,
+        "restoreRepeat": 0
+      }
+    },
+    {
+      "leg": 1,
+      "count": 319,
+      "results": {
+        "removeInterrupt": "exit73",
+        "restoreDirect": 160,
+        "restoreNoop": 0,
+        "removeInterruptAgain": "exit73",
+        "removeResume": 160,
+        "removeRepeat": 0,
+        "restoreInterrupt": "exit73",
+        "restoreResume": 160,
+        "restoreRepeat": 0
+      }
+    },
+    {
+      "leg": 2,
+      "count": 979,
+      "results": {
+        "removeInterrupt": "exit73",
+        "restoreDirect": 490,
+        "restoreNoop": 0,
+        "removeInterruptAgain": "exit73",
+        "removeResume": 490,
+        "removeRepeat": 0,
+        "restoreInterrupt": "exit73",
+        "restoreResume": 490,
+        "restoreRepeat": 0
+      }
+    }
+  ]
+}

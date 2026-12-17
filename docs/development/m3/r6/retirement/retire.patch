@@ -1,0 +1,69 @@
+--- a/scripts/mainline-native-publication.mjs
++++ b/scripts/mainline-native-publication.mjs
+@@ -1578,4 +1578,65 @@
+   }
+
+-  return Object.freeze({ status: 'PRIVATE_PROFILE_ONLY', executable: false, prepare: () => ({ plan: structuredClone(plan), planSha }), authorize });
++return Object.freeze({ status: 'PRIVATE_PROFILE_ONLY', executable: false, prepare: () => ({ plan: structuredClone(plan), planSha }), authorize });
++}
++
++// Sync fragment for the existing publisher: retire a published file into
++// recoveryRoot/retired/<hash(row.path)>, or restore it when `restore` is truthy.
++function moveRetired(ctx, row, original, restore, verify) {
++  const slot = 'retired/' + hash(row.path);
++  const fromRoot = restore ? ctx.recoveryRoot : ctx.target;
++  const toRoot = restore ? ctx.target : ctx.recoveryRoot;
++  const from = location(fromRoot, restore ? slot : row.path);
++  const to = location(toRoot, restore ? row.path : slot);
++  const within = (file, root) => file.startsWith(root + path.sep);
++  assert(row.next === null && typeof verify === 'function' && (row.path.startsWith('backend/dist/') ||
++    (row.path.startsWith('frontend/dist/') && row.path.endsWith('.html') && row.path !== index)) &&
++    from !== to && within(from, fromRoot) && within(to, toRoot), 'UNSAFE_MOVE_PATH:' + row.path);
++  const correct = entry => entry !== null && samePin(entry.pin, row.previous) &&
++    sameInode(entry.identity, original) && entry.mode === row.mode;
++  const state = () => {
++    assert.equal(location(fromRoot, restore ? slot : row.path), from);
++    assert.equal(location(toRoot, restore ? row.path : slot), to);
++    const source = read(from), dest = read(to);
++    const held = source === null ? 0 : Number(fs.lstatSync(from, { bigint: true }).nlink);
++    const links = dest === null ? 0 : Number(fs.lstatSync(to, { bigint: true }).nlink);
++    if (source !== null && dest !== null && sameInode(source.identity, dest.identity) &&
++      correct(source) && correct(dest) && held === 2 && links === 2) return 'resume';
++    if (source === null && correct(dest) && links === 1) return 'done';
++    if (source !== null && dest === null && correct(source) && held === 1) return 'move';
++    return 'reject';
++  };
++  const before = wanted => {
++    verify();
++    const kind = state();
++    assert(kind === wanted, 'RETIRE_STATE_' + kind.toUpperCase() + ':' + row.path);
++  };
++  const action = restore ? 'restore' : 'retire';
++  const kind = state();
++  assert(kind !== 'reject', 'RETIRE_REJECTED:' + row.path);
++  if (kind === 'done') {
++    before('done');
++    syncDirectory(path.dirname(from));
++    return { action, path: row.path, changed: false };
++  }
++  if (kind === 'move') {
++    before('move');
++    fs.linkSync(from, to);
++  }
++  syncDirectory(path.dirname(to));
++  before('resume');
++  fs.unlinkSync(from);
++  syncDirectory(path.dirname(from));
++  before('done');
++  return { action, path: row.path, changed: true };
++}
++
++// Only the private replay fixture exposes these functions; no CLI or production grant.
++export function retirementFixture() {
++  assert.equal(process.env.FAMS_RESEARCH_SANDBOX, 'platform-candidate-v1');
++  assert.equal(process.env.FAMS_SQLITE_DATABASE_PATH, '/work/C/test.db');
++  assert.equal(local, '/work/C/backend/tests/retire19/scripts');
++  assert.equal(fs.statfsSync('/').type, 0x01021994);
++  assert.match(fs.readFileSync('/proc/self/uid_map', 'utf8').trim(), /^0\s+[1-9]\d*\s+1$/);
++  return { moveRetired, location, read, syncDirectory };
+ }
