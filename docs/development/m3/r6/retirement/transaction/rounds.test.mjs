@@ -102,6 +102,17 @@ test('rounds: 三轮用 drain 代替停 C，最后落回 C 并停止', async () 
   assert.equal(result.length, 3);
 });
 
+test('later units keep the round number and never submit a second lost request', async () => {
+  for (const offset of [1, 2]) {
+    const { life, move, verify, log } = makeHarness();
+    const result = await rounds(life, move, verify, 1, true, offset);
+    assert.deepEqual(result.map(r => r.round), [offset + 1]);
+    assert(!log.includes('loseResponse'));
+    assert.deepEqual(log.filter(x => x.startsWith('move:')), ['move:R', 'move:C', 'move:R', 'move:C']);
+    assert.deepEqual(log.slice(-2), ['stop:start', 'stop:end']);
+  }
+});
+
 test('rounds: drain 抛错时原错向上传播，且不移动、不验证、不启动其他服务', async () => {
   const boom = new Error('drain failed');
   const { life, move, verify, log } = makeHarness({ drainError: boom });

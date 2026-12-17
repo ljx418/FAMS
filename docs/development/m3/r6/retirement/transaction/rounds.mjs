@@ -1,7 +1,7 @@
 // FAMS R6a — rounds.mjs
 const NORMAL = 120000, FAIL = 300000;
 
-export async function rounds(life, move, verify, roundsCount, overlap = false) {
+export async function rounds(life, move, verify, roundsCount, overlap = false, offset = 0) {
   const log = [];
   let cur = null;
   const start = async (v) => { await life.boot(v); cur = v; };
@@ -16,8 +16,8 @@ export async function rounds(life, move, verify, roundsCount, overlap = false) {
   };
   try {
     await start('C');
-    await life.loseResponse();
-    for (let i = 1; i <= roundsCount; i++) {
+    if (!offset) await life.loseResponse();
+    for (let i = offset + 1; i <= offset + roundsCount; i++) {
       const toR = () => { move('R'); verify('R'); };
       const toC = () => { move('C'); verify('C'); };
       const roll = await seg(`r${i} 正常:C→R`, NORMAL, async () => {

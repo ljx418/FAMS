@@ -32,7 +32,7 @@ assert.equal(scope,[
 ][i])
 const kind=process.argv[3]
 const volume=kind==='volume'
-if(volume||['stage','swap','restart','rounds','readback'].includes(kind)){
+if(volume||['stage','swap','restart','candidate','round1','round2','round3','readback'].includes(kind)){
   assert.equal(i,1)
   const name=process.env.R6_PRIVATE_ROOT
   assert.match(name,/^fams-r6-[a-f0-9]{8}$/)
@@ -40,10 +40,12 @@ if(volume||['stage','swap','restart','rounds','readback'].includes(kind)){
   assert.equal(mounts.length,1)
   assert.equal(mounts[0][3],'/Users/Administrator/AppData/Local/Temp/'+name)
   assert.equal(fs.statfsSync('/tmp').type,0x01021997)
-  if(kind==='rounds'||kind==='readback'){
+  if(kind.startsWith('round')||kind==='readback'){
     const contents=fs.readdirSync('/tmp').sort()
     assert.match(contents[0],/^ledger-[a-zA-Z0-9]{8}$/)
-    assert.deepEqual(contents.slice(1),kind==='rounds'?['stage','target']:['stage','swap-intent.json','target','undo'])
+    const n=kind==='readback'?4:Number(kind.at(-1))
+    const files=Array.from({length:n-1},(_,i)=>'round-'+(i+1)+'.json')
+    assert.deepEqual(contents.slice(1),n===1?['target']:[...files,'stage','swap-intent.json','target','undo'])
   }else assert.deepEqual(fs.readdirSync('/tmp').sort(),['swap','restart'].includes(kind)?['stage','target']:[])
   if(!volume){
     const {run}=await import('./staged.mjs')

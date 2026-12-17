@@ -4,6 +4,7 @@ import path from 'node:path'
 import assert from 'node:assert/strict'
 import {check} from './check.mjs'
 import {prepareSwap,sealSwap,reopenSwap} from './swap.mjs'
+import {save,load} from './chain.mjs'
 import {rounds} from './rounds.mjs'
 import {restart} from './restart.mjs'
 
@@ -34,17 +35,27 @@ export async function run(kind,{from,to,changes,reuse,retain},rows,source){
     assert.equal(check(a,rows,from,reuse),2144)
     assert.equal(check(b,rows,to,retain),2804)
   }
-  if(kind==='stage'){
+  if(kind==='candidate'){
+    populate(target,from,to,reuse)
+    assert.equal(check(target,rows,from,reuse),2144)
+    mark('candidate')
+  }else if(kind==='stage'){
     populate(target,from,to,reuse)
     populate(stage,to,from,retain)
     mark('populate')
     verify(target,stage)
     mark('readback')
-  }else if(kind==='rounds'){
-    verify(target,stage)
+  }else if(kind.startsWith('round')){
+    const n=Number(kind.at(-1))
+    const previous=n>1?load('/tmp',n-1,process.env.R6_PREVIOUS):null
+    if(previous)assert.equal(previous.name,process.env.R6_PRIVATE_ROOT)
+    assert.equal(check(target,rows,from,reuse),2144)
+    const life=await (await import('./life.mjs')).lifecycle(true,previous?.snapshot)
+    if(n===1)populate(stage,to,from,retain)
+    assert.equal(check(stage,rows,to,retain),2804)
     const scope='bc00cf47145d33f9857e3a7eec42817aef3bd038b1c4aa86d748e04c165dcab8'
-    const digest=sealSwap(scope)
-    const life=await (await import('./life.mjs')).lifecycle(true)
+    const digest=previous?previous.digest:sealSwap(scope)
+    assert.equal(reopenSwap(digest,scope).depth,0)
     mark('preflight')
     const move=v=>{
       life.vacantCheck()
@@ -74,13 +85,23 @@ export async function run(kind,{from,to,changes,reuse,retain},rows,source){
     const results=await rounds(life,move,v=>{
       assert.equal(check(target,rows,v,v==='C'?reuse:retain),v==='C'?2144:2804)
       serving(v)
-    },3,true)
+    },1,true,n-1)
     life.vacantCheck()
-    assert.equal(life.resumed.length,9)
+    assert.equal(life.resumed.length,n===1?3:4)
     assert(life.resumed.every(r=>r.changed===409))
     mark('rounds')
-    fs.writeSync(1,JSON.stringify({digest,results,resumed:life.resumed})+'\n')
+    const state={name:process.env.R6_PRIVATE_ROOT,digest,snapshot:life.snapshot(),
+      results:[...(previous?.results??[]),...results]}
+    assert.equal(state.results.length,n)
+    const cutoff=Math.min(120000,270000-Math.max(...state.results.map(r=>r.fail.reverseMs)))
+    assert(cutoff>0 && state.results.every(r=>r.fail.ms-r.fail.reverseMs<=cutoff))
+    const handoff=save('/tmp',n,state)
+    fs.writeSync(1,JSON.stringify({digest,results,resumed:life.resumed,handoff,cutoff})+'\n')
   }else if(kind==='readback'){
+    const final=load('/tmp',3,process.env.R6_PREVIOUS)
+    assert.equal(final.name,process.env.R6_PRIVATE_ROOT)
+    assert.equal(final.results.length,3)
+    assert.equal(reopenSwap(final.digest,'bc00cf47145d33f9857e3a7eec42817aef3bd038b1c4aa86d748e04c165dcab8').depth,0)
     verify(target,stage)
     mark('finalCheck')
   }else if(kind==='restart'){

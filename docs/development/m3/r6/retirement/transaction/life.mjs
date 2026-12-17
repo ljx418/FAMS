@@ -1,16 +1,33 @@
+import {lstatSync,readFileSync} from 'node:fs'
+import {createHash} from 'node:crypto'
 import assert from 'node:assert/strict'
 import { isolation, reserve, start, vacant, refused } from '../r6switchServer.ts'
 import { drained, effects, identity, routes, seed, submit, duplicate, changedPayload } from '../r6switchEvidence.ts'
 
 // R6a lifecycle: isolation('installed') -> seed -> capture identity+effects -> reserve, then release the port.
-export async function lifecycle(overlap=false) {
+export async function lifecycle(overlap=false,prior=null) {
   const wire=overlap?await import('../r6transactionDrain.ts'):null
   isolation('installed')
-  await seed()
-  if(wire)await wire.pad()
+  vacant()
+  if(!prior){
+    await seed()
+    if(wire)await wire.pad()
+  }
   const ledger = identity()
   let baseline = effects()
-  let receipt
+  let receipt=prior?.receipt
+  function snapshot(){
+    vacant()
+    drained()
+    const file='/work/C/test.db'
+    const st=lstatSync(file,{bigint:true})
+    assert(st.isFile()&&st.nlink===1n)
+    assert.deepEqual(identity(),ledger)
+    assert.equal(effects(),baseline)
+    assert(receipt?.key && receipt.id && receipt.operationId)
+    return {ledger,baseline,receipt,ino:String(st.ino),sha:createHash('sha256').update(readFileSync(file)).digest('hex')}
+  }
+  if(prior)assert.deepEqual(snapshot(),prior,'previous ledger or request changed')
   const resumed=[]
   const slot = await reserve()
   const port = slot.port
@@ -94,5 +111,5 @@ export async function lifecycle(overlap=false) {
       check()
     }finally{await busy.release()}
   }
-  return { boot, stop, vacantCheck, loseResponse, resumed, drain, rejectC }
+  return { snapshot, boot, stop, vacantCheck, loseResponse, resumed, drain, rejectC }
 }
