@@ -1,0 +1,56 @@
+// Appended to the pinned publisher in the private replay only.
+function splitRecovery(plan) {
+  uniqueMap(plan.rows);
+  const changes = recoveryRows(plan);
+  const retired = changes.filter(row => row.next === null);
+  for (const row of retired) {
+    normalizePin(row.previous);
+    assert(row.original && Number.isInteger(row.mode) && row.mode >= 0 && row.mode <= 0o777);
+    assert(row.path.startsWith('backend/dist/') ||
+      (row.path.startsWith('frontend/dist/') && row.path.endsWith('.html') && row.path !== index));
+  }
+  return { retired, writes: changes.filter(row => row.next !== null) };
+}
+
+function mixedPayload(root, plan, planSha) {
+  const bytes = pinned(location(root, 'plan.json'), planSha, 'RECOVERY_PLAN_DRIFT');
+  assert.deepEqual(JSON.parse(bytes), plan);
+  const { retired, writes } = splitRecovery(plan);
+  // Keep the existing code manifest and its reader unchanged for replacements.
+  const payload = recoveryPayload(root, { rows: writes }, planSha);
+  for (const row of retired) {
+    const filename = location(root, 'code/prev-retired/' + hash(row.path));
+    const saved = read(filename);
+    assert(saved && samePin(saved.pin, row.previous) && !sameInode(saved.identity, row.original) &&
+      fs.lstatSync(filename).nlink === 1, 'RETIRED_PREIMAGE_DRIFT:' + row.path);
+    payload.set(row.path, { previous: saved.bytes, next: null });
+  }
+  return payload;
+}
+
+function prepareMixedRecovery(ctx, plan, planSha, next, tools) {
+  const root = ctx.recoveryRoot;
+  assert.equal(hash(json(plan)), planSha);
+  assert.equal(plan.target, ctx.target);
+  const { retired, writes } = splitRecovery(plan);
+  assert.deepEqual([...next.keys()].sort(), writes.map(row => row.path).sort());
+  tools.durableNew(location(root, 'plan.json'), json(plan));
+  tools.createRecovery(ctx.target, location(root, 'code'), writes, planSha, next);
+  if (retired.length) {
+    fs.mkdirSync(location(root, 'retired'), { mode: 0o700 });
+    fs.mkdirSync(location(root, 'code/prev-retired'), { mode: 0o700 });
+    for (const row of retired) {
+      const { filename, current } = readTarget(ctx.target, row);
+      assert(sameInode(current.identity, row.original) && fs.lstatSync(filename).nlink === 1,
+        'RETIRE_SOURCE_DRIFT:' + row.path);
+      tools.durableNew(location(root, 'code/prev-retired/' + hash(row.path)), current.bytes);
+    }
+  }
+  syncRecoveryDirectories(root);
+  syncDirectory(path.dirname(root));
+  return mixedPayload(root, plan, planSha);
+}
+
+export function mixedFixture() {
+  return { ...retirementFixture(), prepareMixedRecovery, mixedPayload, json, pinOf };
+}

@@ -29,4 +29,17 @@ flock .serial bash isolate6.sh node tests/retire19/exercise.mjs
 
 ## 仍需集成
 
-此处仅测试清单中 after=null 的路径，非整个安装。使用同卷硬链接保留原 inode，不是独立备份，也不保证断电恢复。身份记录摘要由父测试进程持有，测试回调不是实际维护写者；未证明 Windows 卷链接、同步、真实性能和外部并发排他。原 createRecovery、recoveryPayload、restore 仍假设 next 非空。下一步要把撤下记录和独立前像绑定至同一恢复计划，在真实写者围栏内执行，合并替换、新增、索引最后发布、服务排空及恢复联验。不授权生产。
+文件撤下以同卷硬链接保留原 inode，本身不是独立备份。父进程摘要与测试回调不是实际维护围栏。以下补上独立前像，但仍需接入真实安装、restore、写者排他、索引最后发布和服务排空，验证 Windows 同类卷性能及中断恢复。禁止生产切换。
+
+## 独立前像与混合计划
+
+[实测结果](mixed-results.json)：三段真实撤下清单各加一条合成替换记录。原 createRecovery / recoveryPayload 只接替换，完整 plan.json 由同一摘要约束，撤下项另存独立字节，验证与原 inode 不同、单链接、长度和哈希。撤下后从备份读取全部内容，正常逆向仍使用原 inode。未验证丢失保留槽时的自动重建或断电恢复。
+
+Orca MiniMax M4 初稿以测试自建读者拒绝故障，未作为验收。改为每段抽第一项直接调用 mixedPayload；内容变化、缺失、额外硬链接、软链接及计划遗漏均拒绝。首轮硬链接清理因同 inode 重命名无效而失败，改为移除测试链接再复位，逐次正例读回通过。
+
+复用上方已暂存的隔离输入（WSL 新增约 20 MiB，128 MiB tmpfs 内串行，结束后由总控移出测试树），在 W 根执行：
+
+```bash
+cp "$pkg"/{preimage.fragment,mixed.mjs,tamper.mjs} ~/.local/share/fams-platform/sb-account-candidate-20261130-v1/frontend-publication-v2.mjs "$dst/"
+flock .serial bash isolate6.sh node tests/retire19/mixed.mjs
+```

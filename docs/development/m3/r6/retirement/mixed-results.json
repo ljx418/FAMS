@@ -1,0 +1,23 @@
+[
+  {
+    "leg": 0,
+    "retired": 978,
+    "syntheticReplacement": 1,
+    "faults": 4,
+    "planMismatchRejected": true
+  },
+  {
+    "leg": 1,
+    "retired": 319,
+    "syntheticReplacement": 1,
+    "faults": 4,
+    "planMismatchRejected": true
+  },
+  {
+    "leg": 2,
+    "retired": 979,
+    "syntheticReplacement": 1,
+    "faults": 4,
+    "planMismatchRejected": true
+  }
+]
