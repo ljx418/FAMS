@@ -41,7 +41,9 @@ function source(v,p){
 const kind=process.argv[3]
 const crash=['index','add','foreign'].includes(kind)
 const child=process.argv[4]==='child'
-if(!child&&kind!=='service')fs.mkdirSync(target)
+const service=kind==='service'||kind==='drain'
+if(kind==='drain')assert.equal(from,'C')
+if(!child&&!service)fs.mkdirSync(target)
 const extra=new Set(reuse)
 for(const row of rows){
   if(child||(!row[from]&&!extra.has(row.path)))continue
@@ -51,7 +53,7 @@ for(const row of rows){
   fs.chmodSync(dst,0o644)
 }
 const before=check(target,rows,from,reuse)
-const life=kind==='service'?await (await import('./life.mjs')).lifecycle():null
+const life=service?await (await import('./life.mjs')).lifecycle(kind==='drain'):null
 const mark=step=>{
   if(life)console.error(JSON.stringify({step,ms:Math.ceil(performance.now()),rss:process.memoryUsage().rss}))
 }
@@ -61,7 +63,8 @@ if(life){
   if(from==='C')await life.loseResponse()
   mark('original-ready')
   cut=performance.now()
-  await life.stop()
+  if(kind==='drain')await life.drain()
+  else await life.stop()
 }
 const next=new Map()
 const plan={target,scope,rows:changes.map(({path:p,before:previous,after})=>{

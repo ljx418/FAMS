@@ -70,8 +70,19 @@ write('server.fixture',test.slice(0,begin)+`    const origin='/root/tmp/target/b
     assert(installed.dev===serving.dev && installed.ino===serving.ino)
 `+test.slice(end))
 copy(pkg+'life.mjs','life.mjs')
-fs.writeFileSync(work+'/transaction23.sh',shell.replace(anchor,anchor+`
-if [[ "$*" = *" service" ]]; then
+// Reuse the pinned wire and socket assertions; only replace the test runner.
+const drain=fs.readFileSync(work+'/C/backend/tests/r6roundDrain.test.ts','utf8')
+assert.equal(createHash('sha256').update(drain).digest('hex'),'e1108e7a22f85a006a6b66ee2e3af737cac8704bfa9b4660992cf312e652f4be')
+const setup=drain.indexOf('    const {prisma}')
+const wire=drain.indexOf('  const owner = r.ownership()')
+const endWire=drain.indexOf('  const target = process.env')
+assert(setup>0 && wire>setup && endWire>wire)
+write('drain.fixture',drain.slice(0,drain.indexOf("test('drain:"))+
+  'export {lost}\nexport async function pad(){\n'+drain.slice(setup,drain.indexOf('  })\n  const live'))+
+  '}\nexport async function drain(r:any,live:any,receipt:Receipt){\n'+drain.slice(wire,endWire)+'}\n')
+fs.writeFileSync(work+'/transaction24.sh',shell.replace(anchor,anchor+`
+if [[ "$*" = *" service" || "$*" = *" drain" ]]; then
+  cp "$r/work/C/backend/tests/retire19/drain.fixture" "$r/work/C/backend/tests/r6transactionDrain.ts"
   mkdir -p "$r/tmp/target/backend/dist"
   for tree in N C; do
     umount "$r/work/$tree/backend/dist"

@@ -3,9 +3,11 @@ import { isolation, reserve, start, vacant } from '../r6switchServer.ts'
 import { drained, effects, identity, routes, seed, submit, duplicate, changedPayload } from '../r6switchEvidence.ts'
 
 // R6a lifecycle: isolation('installed') -> seed -> capture identity+effects -> reserve, then release the port.
-export async function lifecycle() {
+export async function lifecycle(overlap=false) {
+  const wire=overlap?await import('../r6transactionDrain.ts'):null
   isolation('installed')
   await seed()
+  if(wire)await wire.pad()
   const ledger = identity()
   let baseline = effects()
   let receipt
@@ -65,11 +67,22 @@ export async function lifecycle() {
   async function loseResponse(){
     assert.equal(active.tree,'C')
     assert(!receipt)
-    receipt=await submit(active,'r6-installed-discard',true)
+    receipt=wire?await wire.lost(port):await submit(active,'r6-installed-discard',true)
     const updated=effects()
     assert.notEqual(updated,baseline)
     baseline=updated
     check()
   }
-  return { boot, stop, vacantCheck, loseResponse, resumed }
+  async function drain(){
+    assert(wire&&receipt&&active.tree==='C')
+    const {readFileSync}=await import('node:fs')
+    const ownership=()=>{
+      const {pid,nonce,databasePath}=JSON.parse(readFileSync('/work/C/test.db.writer.lock','utf8'))
+      assert(databasePath==='/work/C/test.db'&&nonce&&Number.isInteger(pid))
+      return {pid,nonce}
+    }
+    await wire.drain({port,stop,ownership,log:event=>console.error(JSON.stringify(event))},active,receipt)
+    vacantCheck()
+  }
+  return { boot, stop, vacantCheck, loseResponse, resumed, drain }
 }

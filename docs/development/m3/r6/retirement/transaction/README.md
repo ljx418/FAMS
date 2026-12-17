@@ -46,6 +46,12 @@ done
 
 ```bash
 for leg in 0 1 2; do
-  systemd-run --user --wait --pipe --collect -p CPUQuota=200% -p MemoryMax=4G -p MemorySwapMax=0 -p TasksMax=192 -p RuntimeMaxSec=330 -p WorkingDirectory="$W" flock -n .serial bash transaction23.sh node --import tsx tests/retire19/run.mjs "$leg" service
+  systemd-run --user --wait --pipe --collect -p CPUQuota=200% -p MemoryMax=4G -p MemorySwapMax=0 -p TasksMax=192 -p RuntimeMaxSec=330 -p WorkingDirectory="$W" flock -n .serial bash transaction24.sh node --import tsx tests/retire19/run.mjs "$leg" service
 done
 ```
+
+## 在途排空与部署卷差异
+
+[联验记录](drain-results.json)。准备时从固定哈希的 r6roundDrain.test.ts 提取原网络断言。运行 transaction24.sh node --import tsx tests/retire19/run.mjs 1 drain（沿用上方资源边界，独立 systemd 单元留 journal）。候选丢弃合成复盘响应，先让历史 GET 响应产生背压、同一连接第二条请求欠最后一个字节，再触发 SIGTERM。监听关闭时仍有 2190336 字节待发送，原写锁未易主。完整读完历史及跨账户拒绝，释放锁后安装兼容基线，随后反向恢复。两次启动均复用原记录且异约束返回 409。隔离 tmpfs 单次切换 33000 ms、反向 52696 ms，非 Windows 连续演练。
+
+部署卷探针仅在 Windows Temp 新建合成对象，峰值低于 1 MiB，无生产访问。用 node volume.mjs 检验 POSIX 模式；原挂载无法保存 0644，失败样本留存。用 node volume.mjs --native 在新建目录验证原生访问控制，不更改现有目录。仅当前用户、SYSTEM、管理员组，检查目录和替换及硬链接后文件；样本已回收。两次均显示 0777。原生探针不替代原发布器模式校验；须将卷身份、原生 ACL 及文件身份绑定到隔离适配器，验证权限漂移拒绝与性能，再做同类卷演练。禁止把旧版 POSIX 验收标为通过。

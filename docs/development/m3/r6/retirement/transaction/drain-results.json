@@ -1,0 +1,149 @@
+{
+  "unit": "fams-r6-drain24-1797509154",
+  "events": [
+    {
+      "step": "original-ready",
+      "ms": 20665,
+      "rss": 321998848
+    },
+    {
+      "phase": "readback",
+      "paddingBytes": 6291456,
+      "responseBytes": 12592840,
+      "node": "v22.22.1"
+    },
+    {
+      "phase": "before-SIGTERM",
+      "ms": 220,
+      "listening": true,
+      "server": {
+        "state": "ESTABLISHED",
+        "tx": 2190336,
+        "rx": 0,
+        "inode": "11302849"
+      },
+      "client": {
+        "state": "ESTABLISHED",
+        "tx": 0,
+        "rx": 360448,
+        "inode": "11337297"
+      },
+      "sameOwner": true,
+      "read": 131072,
+      "buffered": 65536,
+      "ended": false,
+      "destroyed": false
+    },
+    {
+      "phase": "listener-closed",
+      "ms": 271,
+      "listening": false,
+      "server": {
+        "state": "ESTABLISHED",
+        "tx": 2190336,
+        "rx": 0,
+        "inode": "11302849"
+      },
+      "client": {
+        "state": "ESTABLISHED",
+        "tx": 0,
+        "rx": 360448,
+        "inode": "11337297"
+      },
+      "sameOwner": true,
+      "read": 131072,
+      "buffered": 65536,
+      "ended": false,
+      "destroyed": false
+    },
+    {
+      "pendingBytes": 2190336,
+      "drainedBytes": 12593271,
+      "ackConsumed": false,
+      "denied": 403
+    },
+    {
+      "step": "installed",
+      "ms": 34620,
+      "rss": 361926656
+    },
+    {
+      "step": "candidate-ready",
+      "ms": 53665,
+      "rss": 407220224
+    },
+    {
+      "step": "rollback",
+      "ms": 71064,
+      "rss": 426323968
+    },
+    {
+      "step": "restored-ready",
+      "ms": 106360,
+      "rss": 405585920
+    },
+    {
+      "from": "C",
+      "to": "R",
+      "before": 2144,
+      "installed": 2804,
+      "restored": 2144,
+      "changes": 1919,
+      "applied": 1919,
+      "kept": 0,
+      "fences": 14383,
+      "interrupt": false,
+      "kind": "drain",
+      "cutMs": 33000,
+      "backMs": 52696,
+      "resumed": [
+        {
+          "version": "R",
+          "duplicate": "same receipt",
+          "changed": 409
+        },
+        {
+          "version": "C",
+          "duplicate": "same receipt",
+          "changed": 409
+        }
+      ]
+    }
+  ],
+  "probes": [
+    {
+      "native": false,
+      "exit": 1,
+      "fsType": 16914839,
+      "dirFsync": {
+        "ok": true,
+        "code": null
+      },
+      "hardlink": true,
+      "rename": true,
+      "chmod": {
+        "modeOctal": "777",
+        "ok": false
+      },
+      "privateVerified": false,
+      "cleaned": false
+    },
+    {
+      "native": true,
+      "exit": 0,
+      "fsType": 16914839,
+      "dirFsync": {
+        "ok": true,
+        "code": null
+      },
+      "hardlink": true,
+      "rename": true,
+      "chmod": {
+        "modeOctal": "777",
+        "ok": false
+      },
+      "privateVerified": true,
+      "cleaned": true
+    }
+  ]
+}
