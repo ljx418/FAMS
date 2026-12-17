@@ -32,7 +32,7 @@ assert.equal(scope,[
 ][i])
 const kind=process.argv[3]
 const volume=kind==='volume'
-if(volume||kind==='stage'||kind==='swap'){
+if(volume||kind==='stage'||['swap','restart'].includes(kind)){
   assert.equal(i,1)
   const name=process.env.R6_PRIVATE_ROOT
   assert.match(name,/^fams-r6-[a-f0-9]{8}$/)
@@ -40,7 +40,7 @@ if(volume||kind==='stage'||kind==='swap'){
   assert.equal(mounts.length,1)
   assert.equal(mounts[0][3],'/Users/Administrator/AppData/Local/Temp/'+name)
   assert.equal(fs.statfsSync('/tmp').type,0x01021997)
-  assert.deepEqual(fs.readdirSync('/tmp').sort(),kind==='swap'?['stage','target']:[])
+  assert.deepEqual(fs.readdirSync('/tmp').sort(),['swap','restart'].includes(kind)?['stage','target']:[])
   if(!volume){
     const {run}=await import('./staged.mjs')
     run(kind,leg,rows,source)

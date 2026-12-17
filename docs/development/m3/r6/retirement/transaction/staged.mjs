@@ -3,6 +3,7 @@ import path from 'node:path'
 import assert from 'node:assert/strict'
 import {check} from './check.mjs'
 import {prepareSwap} from './swap.mjs'
+import {restart} from './restart.mjs'
 
 const target='/tmp/target',stage='/tmp/stage'
 export function run(kind,{from,to,changes,reuse,retain},rows,source){
@@ -37,6 +38,14 @@ export function run(kind,{from,to,changes,reuse,retain},rows,source){
     mark('populate')
     verify(target,stage)
     mark('readback')
+  }else if(kind==='restart'){
+    verify(target,stage)
+    mark('preflight')
+    const result=restart()
+    mark('restartCases')
+    verify(target,stage)
+    mark('restoredCheck')
+    fs.writeSync(1,JSON.stringify(result)+'\n')
   }else{
     assert.equal(kind,'swap')
     verify(target,stage)

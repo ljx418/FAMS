@@ -1,0 +1,86 @@
+{
+  "date": "2026-12-17",
+  "baseline": "ec51d98b13ba8a105fe7d590faf90070a54e235f",
+  "scope": "synthetic private 9p C to R, worker exit after rename; coordinator alive; no service",
+  "units": [
+    "c63a904c3a4247e889d79407915e31bb",
+    "f2bc5c38c1b645c9a0267094e8d6756c"
+  ],
+  "exit": [
+    0,
+    0
+  ],
+  "receipts": [
+    {
+      "name": "fams-r6-f60e779a",
+      "id": [
+        "73",
+        "355502895585566858"
+      ],
+      "counts": {
+        "files": 0,
+        "dirs": 1
+      }
+    },
+    {
+      "name": "fams-r6-f60e779a",
+      "id": [
+        "73",
+        "355502895585566858"
+      ],
+      "counts": {
+        "files": 4948,
+        "dirs": 231
+      }
+    },
+    {
+      "phase": "stage",
+      "unitMs": 29183,
+      "auditMs": 1114
+    },
+    {
+      "kind": "stage",
+      "from": "C",
+      "to": "R",
+      "changed": 1919,
+      "times": {
+        "populate": 14342,
+        "readback": 14595
+      }
+    },
+    {
+      "name": "fams-r6-f60e779a",
+      "id": [
+        "73",
+        "355502895585566858"
+      ],
+      "counts": {
+        "files": 4949,
+        "dirs": 235
+      }
+    },
+    {
+      "phase": "restart",
+      "unitMs": 35200,
+      "auditMs": 1099
+    },
+    {
+      "hash": "e9939e83ad4776d719519d9318c1cbe7f55b51b2eb076198d8ef9bddd0d483e3",
+      "forward": 6,
+      "reverse": 6,
+      "foreignRejected": true,
+      "badHashRejected": true
+    },
+    {
+      "kind": "restart",
+      "from": "C",
+      "to": "R",
+      "changed": 1919,
+      "times": {
+        "preflight": 16130,
+        "restartCases": 4455,
+        "restoredCheck": 14345
+      }
+    }
+  ]
+}

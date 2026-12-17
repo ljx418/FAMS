@@ -27,7 +27,7 @@ copy(process.env.HOME+'/.local/share/fams-platform/sb-account-candidate-20261130
 copy(fs.realpathSync(pkg+'../../../../../../scripts/fams-task-recovery-lifecycle.mjs'),'old.mjs')
 copy(work+'/phase18/scripts/fams-task-recovery-lifecycle.mjs','new.mjs')
 copy(fs.realpathSync(pkg+'../../scope/candidate-manifest.json'),'manifest.json')
-for(const f of ['check.mjs','run.mjs','crash.mjs','staged.mjs','swap.mjs'])copy(pkg+f,f)
+for(const f of ['check.mjs','run.mjs','crash.mjs','staged.mjs','swap.mjs','intent.mjs','restart.mjs'])copy(pkg+f,f)
 // Pass the already checked staged inode to the precommit hook in this copy only.
 const executor=fs.readFileSync(root+'/scripts/execute-mainline-publication.mjs','utf8')
 assert.equal(createHash('sha256').update(executor).digest('hex'),'7bfe95205c35aefca553702434cdc503c8eead2d67e3febcd2f9558412b1653c')
@@ -80,10 +80,10 @@ assert(setup>0 && wire>setup && endWire>wire)
 write('drain.fixture',drain.slice(0,drain.indexOf("test('drain:"))+
   'export {lost}\nexport async function pad(){\n'+drain.slice(setup,drain.indexOf('  })\n  const live'))+
   '}\nexport async function drain(r:any,live:any,receipt:Receipt){\n'+drain.slice(wire,endWire)+'}\n')
-fs.writeFileSync(work+'/transaction27.sh',shell.replace(anchor,anchor+`
+fs.writeFileSync(work+'/transaction28.sh',shell.replace(anchor,anchor+`
 if [[ $1 = --private ]]; then
   [[ $# = 8 && $2 =~ ^fams-r6-[0-9a-f]{8}$ && $3 =~ ^[0-9]+$ && $4 =~ ^[0-9]+$ ]]
-  [[ $5 = node && $6 = tests/retire19/run.mjs && $7 = 1 && $8 =~ ^(volume|stage|swap)$ ]]
+  [[ $5 = node && $6 = tests/retire19/run.mjs && $7 = 1 && $8 =~ ^(volume|stage|swap|restart)$ ]]
   private=/mnt/c/Users/Administrator/AppData/Local/Temp/$2
   [[ "$(realpath "$private")" = "$private" ]]
   mount --bind "$private" "$r/tmp"

@@ -1,5 +1,7 @@
 // swap.mjs — FAMS R6a：固定三路径 target→undo、stage→target 换装助手（Node ESM，仅 node:fs / node:path）
-// 前提：/tmp/target、/tmp/stage 为已备好的独立树，/tmp/undo 初始不存在。状态只在内存，无持久日志。
+// The durable fixture keeps empty undo directories for repeat recovery.
+import assert from 'node:assert/strict';
+import { saveIntent, loadIntent } from './intent.mjs';
 import { closeSync, fsyncSync, lstatSync, mkdirSync, openSync, renameSync, rmdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
@@ -40,11 +42,60 @@ export function prepareSwap(...args) { // 不接受外部路径；纯只读校�
   if (stat(U)) fail(`${U} 已存在`);
   const made = new Map();
   const parents = new Map([T,S,...plan.flatMap(i=>[dirname(i.old.p),dirname(i.neu.p)])].map(p=>[p,snap(stat(p))]));
+  return bind(plan,dev,made,parents,false);
+}
+
+const roots = [T,S,U];
+const dirs = roots.flatMap(root=>[root,...ITEMS.map(([rel])=>dirname(join(root,rel)))]);
+function pin(p,kind){
+  const s=stat(p);
+  if(!s)return null;
+  assert.equal(kindOf(s),kind);
+  if(kind==='file')assert.equal(s.nlink,1n);
+  return [String(s.dev),String(s.ino)];
+}
+
+export function sealSwap(scope){
+  prepareSwap();
+  for(const d of dirs.slice(-4))mkdirSync(d);
+  for(const d of [...dirs].reverse())syncDir(d);
+  const parents=dirs.map(d=>pin(d,'dir'));
+  const pairs=ITEMS.map(([rel,kind])=>[pin(join(T,rel),kind),pin(join(S,rel),kind)]);
+  const ids=[...parents,...pairs.flat()];
+  assert(ids.every(x=>x&&x[0]===parents[0][0]));
+  assert.equal(new Set(ids.map(x=>x[1])).size,ids.length);
+  return saveIntent({scope,root:pin('/tmp','dir'),parents,pairs});
+}
+
+// A forward move or its inverse always leaves exactly one prefix of the six
+// moves present. Reject any other layout before touching even the first path.
+export function reopenSwap(hash,scope){
+  const saved=loadIntent(hash);
+  assert.equal(saved.scope,scope);
+  assert.deepEqual(saved.root,pin('/tmp','dir'));
+  assert.deepEqual(saved.parents,dirs.map(d=>pin(d,'dir')));
+  const parents=new Map(dirs.map(p=>[p,snap(stat(p))]));
+  const bits=[];
+  const plan=ITEMS.map(([rel,kind],i)=>{
+    const [old,neu]=saved.pairs[i];
+    const [a,b,c]=roots.map(r=>pin(join(r,rel),kind));
+    const out=c!==null,inside=b===null;
+    assert.deepEqual([a,b,c],inside?[neu,null,old]:out?[null,neu,old]:[old,neu,null],'layout drift');
+    bits.push(+out,+inside);
+    const item=(root,[dev,ino])=>({p:join(root,rel),id:{dev:BigInt(dev),ino:BigInt(ino),kind}});
+    return {rel,old:item(T,old),neu:item(S,neu),out,in:inside};
+  });
+  assert.match(bits.join(''),/^1*0*$/);
+  return {depth:bits.filter(Boolean).length,...bind(plan,BigInt(saved.root[0]),new Map(),parents,true)};
+}
+
+function bind(plan,dev,made,parents,sealed){
   const guard = () => {
     for (const [p,id] of [...parents,...made]) if (!same(p,id)) fail('directory drift: '+p);
   };
   const mk = d => {
     guard();
+    if (sealed) { assert(parents.has(d)); return; }
     if (!made.has(d)) {
       mkdirSync(d);
       realDir(d,dev);
