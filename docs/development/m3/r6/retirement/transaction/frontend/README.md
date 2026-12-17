@@ -1,5 +1,15 @@
 # R6a · 前端预览入口及资产
 
+## 第 43 批：完整编译与清单重算
+
+在第 42 批独立 W 中先运行 `flock -n .serial node C/backend/scripts/platform/r6-project-binding.cjs --check`，再按第 42 批限制用 `joint.mjs compiled 1 drain` 替代 list。无浏览器、无生产访问，不落第二份产物树。compile.mjs 在 TypeScript 编译器读取时应用受哈希保护的源码变换，严格检查并发出整个程序；只把差异通过受限子进程管道交给安装测试，未变文件逐个核对。rebuild.mjs 用原 compare 和 steps 校验旧三段摘要、重算三段并锁定新摘要。C 仅可修改指定三模块的 JS、声明和映射，R 仅可修改对应 JS，N 禁改。历史读取两份 manifest 的依赖均复核。
+
+首次 a1ec8bde 把派生的 currentAdviceReadKernel.js 误当原样保留而拒绝。按原 binding 规则复核源码和转换器：N aaa23f9d → C 9f9a6830，68330 字节，不跳过任何一端。3ef2ea43 独立编译：404 输入，1700 个输出，341 个复用或按绑定派生；另核阶段清单。C 10 项变化，R 3 项，N 0。完整行摘要 2da2c8d0，N→C 1963 项、C→R 与 R→C 各 1921 项，比临时 JS 方案各增两项。完整摘要见 rebuild.mjs。该构建仍依赖冻结文件，不是全新机器可独立安装包。
+
+95d523a1d98d44249c79304158a91a62：重编复核同摘要后 C→R→C 通过。文件数 2144→2804→2144，应用 1921 项；切换 34715 ms、回切 46812 ms。两端同请求读原回执，异约束均 409。单测 52/52。未加载浏览器，隔离副本 guard.mjs 首行注释与仓库不同，不涉及代码差异。
+
+**不可将该摘要放行。** 第 40 批在空配置下把整个调度状态置空，与控制器 normalizeHealth 必须检查租约和本地运行状态的合同冲突。独立探针按第 40 批命令将 fixed 换为 lease，保留无配置时 config、snapshotAuthorization 为空，但真实查询租约和任务状态。C 883af46d817441428be4bf7aefa75fe2、R 1c57fe9944cb48deab74d926a2270317 均正常退出：空闲、有效租约 busy、状态缺失拒绝三项通过，八项配置及重启检查通过。只改临时副本，尚须将 lease-fix 纳入源码编译并重算清单，再接控制器实测。
+
 ## 第 42 批：无浏览器复盘列表联验
 
 按第 37 批准备独立 W。仓库根运行 `flock -n "$W/.serial" node docs/development/m3/r6/retirement/transaction/frontend/list-host.mjs "$W"`，仅调整原 transaction34 的单块 tmpfs 至 176 MiB，不装载浏览器或其 96 MiB 区。沿用两核、4 GiB、无交换、192 任务、330 秒上限；W 内执行 `flock -n .serial taskset -c 0,1 bash list42.sh node --import tsx tests/retire19/frontend/joint.mjs list 1 drain`。不分配 Windows 数据，不改原清单。

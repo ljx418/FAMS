@@ -5,8 +5,9 @@ import {isolation,start,vacant} from '../../r6switchServer.ts'
 import {effects,seed,routes,drained} from '../../r6switchEvidence.ts'
 import {watch} from './drift.mjs'
 
-const fixed=process.argv[3]==='fixed'
-const {healthFix}=await import('./health-fix.mjs')
+const lease=process.argv[3]==='lease'
+const fixed=lease||process.argv[3]==='fixed'
+const healthFix=lease?(await import('./lease-fix.mjs')).leaseFix:(await import('./health-fix.mjs')).healthFix
 const version=process.argv[2]
 assert(['C','R'].includes(version))
 assert.equal(process.argv[fixed?4:3],'service')
@@ -38,7 +39,18 @@ try{
     const health=await live.api('/health')
     assert.equal(health.schemaVersion,'fams.health.v1')
     diff(version+' health '+i)
-    if(fixed)assert.equal(health.schedulers.alipayResearchWorkflow,null)
+    if(lease){
+      const {normalizeHealth}=await import('/work/C/scripts/fams-lifecycle-coordination.mjs')
+      const status=health.schedulers.alipayResearchWorkflow
+      assert.equal(status.config,null)
+      assert.equal(status.snapshotAuthorization,null)
+      assert.equal(status.lease,null)
+      const normalized=normalizeHealth(health,'/work/C/test.db')
+      assert.equal(normalized.busy,false)
+      const missing=structuredClone(health)
+      missing.schedulers.alipayResearchWorkflow=null
+      assert.throws(()=>normalizeHealth(missing,'/work/C/test.db'),/Scheduler status unknown: alipayResearchWorkflow/)
+    }else if(fixed)assert.equal(health.schedulers.alipayResearchWorkflow,null)
   }
   drained()
   check()
@@ -50,6 +62,25 @@ if(fixed){
   const root='/work/'+(version==='C'?'C':'N')+'/backend/dist/'
   const {alipayResearchWorkflowService:service}=await import(root+'services/review/alipayResearchWorkflowService.js')
   const {prisma}=await import(root+'db/prisma.js')
+  if(lease){
+    const {normalizeHealth}=await import('/work/C/scripts/fams-lifecycle-coordination.mjs')
+    const name='alipay_complete_research:default'
+    const store=prisma.schedulerLease
+    const active=await store.create({data:{name,leaseOwner:'synthetic',leaseExpiresAt:new Date(Date.now()+120000)}})
+    const hash=effects()
+    const server=await start(version==='C'?'C':'N',4000,()=>assert.equal(effects(),hash))
+    try{
+      const health=await server.api('/health')
+      const row=health.schedulers.alipayResearchWorkflow
+      assert.equal(row.config,null)
+      assert.equal(row.lease.leaseOwner,'synthetic')
+      assert.equal(normalizeHealth(health,'/work/C/test.db').busy,true)
+      assert.equal(effects(),hash)
+    }finally{await server.stop()}
+    assert.deepEqual(await store.findUnique({where:{name}}),active)
+    await store.delete({where:{name}})
+    console.log({version,idle:true,busy:true,missingRejected:true})
+  }
   let config
   try{
     const table=prisma.analysisWorkflowProfile

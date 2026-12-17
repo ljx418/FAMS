@@ -32,7 +32,16 @@ assert.equal(scope,[
 ][i])
 const kind=process.argv[3]
 let overlay
-if(process.env.R6_HEALTH_FIXED==='1'){
+if(process.env.R6_COMPILED==='1'){
+  assert.deepEqual([i,kind,process.env.R6_JOINT,process.env.R6_LIST,process.env.R6_BROWSER,process.env.R6_HEALTH_FIXED],
+    [1,'drain','1','1',undefined,'1'])
+  const {rebuild}=await import('./frontend/rebuild.mjs')
+  const built=rebuild()
+  rows=built.rows
+  leg=built.plans[i]
+  scope=built.pins.legs[i]
+  overlay=built.files
+}else if(process.env.R6_HEALTH_FIXED==='1'){
   assert.deepEqual([i,kind,process.env.R6_JOINT],[1,'drain','1'])
   assert.deepEqual([process.env.R6_BROWSER,process.env.R6_LIST],
     process.env.R6_LIST==='1'?[undefined,'1']:['1',undefined])
