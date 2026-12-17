@@ -1,0 +1,157 @@
+{
+  "volume": "isolated tmpfs",
+  "attempts": [
+    {
+      "exit": 0,
+      "events": [
+        {
+          "from": "N",
+          "to": "C",
+          "before": 2759,
+          "installed": 2144,
+          "restored": 2802,
+          "changes": 1961,
+          "applied": 1961,
+          "kept": 43,
+          "fences": 15378,
+          "interrupt": false,
+          "kind": "service",
+          "cutMs": 26997,
+          "backMs": 34307
+        }
+      ]
+    },
+    {
+      "exit": 143,
+      "leg": 1,
+      "events": []
+    },
+    {
+      "exit": 0,
+      "events": [
+        {
+          "step": "original-ready",
+          "ms": 22025,
+          "rss": 204349440
+        },
+        {
+          "step": "installed",
+          "ms": 35268,
+          "rss": 292593664
+        },
+        {
+          "step": "candidate-ready",
+          "ms": 52053,
+          "rss": 314261504
+        },
+        {
+          "step": "rollback",
+          "ms": 68149,
+          "rss": 316538880
+        },
+        {
+          "step": "restored-ready",
+          "ms": 100412,
+          "rss": 319410176
+        },
+        {
+          "from": "C",
+          "to": "R",
+          "before": 2144,
+          "installed": 2804,
+          "restored": 2144,
+          "changes": 1919,
+          "applied": 1919,
+          "kept": 0,
+          "fences": 14383,
+          "interrupt": false,
+          "kind": "service",
+          "cutMs": 30028,
+          "backMs": 48359,
+          "resumed": [
+            {
+              "version": "R",
+              "duplicate": "same receipt",
+              "changed": 409
+            },
+            {
+              "version": "C",
+              "duplicate": "same receipt",
+              "changed": 409
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "exit": 143,
+      "unitExit": 1,
+      "leg": 2,
+      "events": [
+        {
+          "step": "original-ready",
+          "ms": 18108,
+          "rss": 218521600
+        },
+        {
+          "step": "installed",
+          "ms": 28170,
+          "rss": 289628160
+        }
+      ]
+    },
+    {
+      "unit": "fams-r6-installed-1797508944",
+      "result": "success",
+      "events": [
+        {
+          "step": "original-ready",
+          "ms": 27177,
+          "rss": 219303936
+        },
+        {
+          "step": "installed",
+          "ms": 37229,
+          "rss": 282763264
+        },
+        {
+          "step": "candidate-ready",
+          "ms": 55299,
+          "rss": 309391360
+        },
+        {
+          "step": "rollback",
+          "ms": 65359,
+          "rss": 309981184
+        },
+        {
+          "step": "restored-ready",
+          "ms": 91529,
+          "rss": 311607296
+        },
+        {
+          "from": "R",
+          "to": "C",
+          "before": 2804,
+          "installed": 2144,
+          "restored": 2804,
+          "changes": 1919,
+          "applied": 1919,
+          "kept": 0,
+          "fences": 15043,
+          "interrupt": false,
+          "kind": "service",
+          "cutMs": 28122,
+          "backMs": 36190,
+          "resumed": [
+            {
+              "version": "R",
+              "duplicate": "same receipt",
+              "changed": 409
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

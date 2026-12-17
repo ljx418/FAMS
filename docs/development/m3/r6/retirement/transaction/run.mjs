@@ -41,7 +41,7 @@ function source(v,p){
 const kind=process.argv[3]
 const crash=['index','add','foreign'].includes(kind)
 const child=process.argv[4]==='child'
-if(!child)fs.mkdirSync(target)
+if(!child&&kind!=='service')fs.mkdirSync(target)
 const extra=new Set(reuse)
 for(const row of rows){
   if(child||(!row[from]&&!extra.has(row.path)))continue
@@ -51,6 +51,18 @@ for(const row of rows){
   fs.chmodSync(dst,0o644)
 }
 const before=check(target,rows,from,reuse)
+const life=kind==='service'?await (await import('./life.mjs')).lifecycle():null
+const mark=step=>{
+  if(life)console.error(JSON.stringify({step,ms:Math.ceil(performance.now()),rss:process.memoryUsage().rss}))
+}
+let cut,back,cutMs,backMs
+if(life){
+  await life.boot(from)
+  if(from==='C')await life.loseResponse()
+  mark('original-ready')
+  cut=performance.now()
+  await life.stop()
+}
 const next=new Map()
 const plan={target,scope,rows:changes.map(({path:p,before:previous,after})=>{
   if(after)next.set(p,fs.readFileSync(source(to,p)))
@@ -65,6 +77,7 @@ const lease=fs.statSync(lock)
 const interrupt=process.argv[3]==='interrupt'
 let fences=0,atIndex=false
 function guard(){
+  life?.vacantCheck()
   const st=fs.lstatSync(lock)
   assert(st.ino===lease.ino&&st.dev===lease.dev&&st.nlink===1&&fs.readFileSync(lock,'utf8')===id)
   fences++
@@ -123,7 +136,16 @@ if(crash){
   assert.deepEqual(read(location(target,index.path)).pin,index.previous)
 }else{
   await install(context,plan,next,hooks,tools,effects)
+  mark('installed')
   installed=check(target,rows,to,retain)
+  if(life){
+    await life.boot(to)
+    mark('candidate-ready')
+    cutMs=Math.ceil(performance.now()-cut)
+    if(from==='R')await life.loseResponse()
+    back=performance.now()
+    await life.stop()
+  }
 }
 const log=privateJournal(recoveryRoot,tools)
 const rollback=async()=>{
@@ -133,6 +155,7 @@ const rollback=async()=>{
   return result
 }
 const result=await rollback()
+mark('rollback')
 const kept=changes.slice(0,applied).filter(x=>!x.before&&x.path.startsWith('frontend/dist/assets/')).map(x=>x.path)
 assert.deepEqual(result.retainedAssets.sort(),kept.sort())
 assert.equal(result.restored.length+kept.length,applied)
@@ -140,4 +163,12 @@ assert(!fs.readdirSync(recoveryRoot+'/events').some(n=>n.endsWith('.witness.json
 const restored=check(target,rows,from,[...reuse,...kept])
 assert.equal((await rollback()).restored.length,0)
 assert.equal(check(target,rows,from,[...reuse,...kept]),restored)
-console.log(JSON.stringify({from,to,before,installed,restored,changes:changes.length,applied,kept:kept.length,fences,interrupt,kind}))
+if(life){
+  await life.boot(from)
+  mark('restored-ready')
+  backMs=Math.ceil(performance.now()-back)
+  await life.stop()
+  life.vacantCheck()
+}
+if(life)assert.equal(life.resumed.length,[0,2,1][i])
+console.log(JSON.stringify({from,to,before,installed,restored,changes:changes.length,applied,kept:kept.length,fences,interrupt,kind,cutMs,backMs,resumed:life?.resumed}))

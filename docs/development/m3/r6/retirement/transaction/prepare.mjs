@@ -57,7 +57,28 @@ assert.match(ui,/^\/home\/administrator\/\.local\/state\/fams\/r2-replay\.[A-Za-
 const shell=fs.readFileSync(work+'/isolate6.sh','utf8')
 const anchor='cp -r tests scripts "$r/work/C/backend/"'
 assert.equal(shell.split(anchor).length,2)
-fs.writeFileSync(work+'/transaction22.sh',shell.replace(anchor,anchor+`
+// Alter only the isolated test's origin assertion, never the service launcher.
+const test=fs.readFileSync(work+'/C/backend/tests/r6switchServer.ts','utf8')
+assert.equal(createHash('sha256').update(test).digest('hex'),'252fb2c90ff44e662843dd4247239a4f0800bfa308af261a30e5a5bde7a0c94b')
+const begin=test.indexOf('    const isRollback =')
+const end=test.indexOf('    const file = cwd',begin)
+assert(begin>0&&end>begin)
+write('server.fixture',test.slice(0,begin)+`    const origin='/root/tmp/target/backend/dist'
+    assert.equal(mount[3],origin)
+    const installed=lstatSync('/tmp/target/backend/dist')
+    const serving=lstatSync(cwd+'/dist')
+    assert(installed.dev===serving.dev && installed.ino===serving.ino)
+`+test.slice(end))
+copy(pkg+'life.mjs','life.mjs')
+fs.writeFileSync(work+'/transaction23.sh',shell.replace(anchor,anchor+`
+if [[ "$*" = *" service" ]]; then
+  mkdir -p "$r/tmp/target/backend/dist"
+  for tree in N C; do
+    umount "$r/work/$tree/backend/dist"
+    mount_ro "$r/tmp/target/backend/dist" "$tree/backend/dist"
+  done
+  cp "$r/work/C/backend/tests/retire19/server.fixture" "$r/work/C/backend/tests/r6switchServer.ts"
+fi
 mount_ro "$base/N/backend/dist" inputs/N
 mount_ro "$base/build.ready" inputs/C
 mount_ro "$base/check13/rollback/N/backend/dist" inputs/R

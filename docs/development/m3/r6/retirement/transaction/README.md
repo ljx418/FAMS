@@ -22,12 +22,30 @@
 flock -n "$W/.serial" node docs/development/m3/r6/retirement/transaction/prepare.mjs "$W" "$U" "$G"
 cd "$W"
 for leg in 0 1 2; do
-  flock .serial bash transaction22.sh node tests/retire19/run.mjs "$leg"
-  flock .serial bash transaction22.sh node tests/retire19/run.mjs "$leg" interrupt
+  flock .serial bash transaction23.sh node tests/retire19/run.mjs "$leg"
+  flock .serial bash transaction23.sh node tests/retire19/run.mjs "$leg" interrupt
 done
-flock .serial bash transaction22.sh node tests/retire19/run.mjs 0 add
-flock .serial bash transaction22.sh node tests/retire19/run.mjs 0 foreign
+flock .serial bash transaction23.sh node tests/retire19/run.mjs 0 add
+flock .serial bash transaction23.sh node tests/retire19/run.mjs 0 foreign
 for leg in 1 2; do
-  flock .serial bash transaction22.sh node tests/retire19/run.mjs "$leg" index
+  flock .serial bash transaction23.sh node tests/retire19/run.mjs "$leg" index
+done
+```
+
+## 实际安装树服务联验
+
+[隔离回执](service-results.json)。服务模式使用原 wrapper、只读共享依赖和配置。N/C 的 backend/dist 只读绑定至同一个可写安装树的 dist，启动前核 mountinfo、设备号和 inode，禁止从预编译输入目录直接启动。提交时 writer 锁必须已释放。MiniMax M4 在 Orca 工程区交付启停与合成账本检查，总控增加挂载身份、分段观测和跨版本丢响应验证。
+
+- 每段独立创建合成 SQLite 和已完成的两路历史，核同 ID、业务表摘要及库身份。C 还核两路只读合同、拒绝跨账户和串路读取。先查排空，再优雅停止并核端口及锁释放；首个服务已可用后开始切换计时，到下一服务读回结束。反向包含重复回退零改写验证。
+- C 与兼容基线 R 之间，在 C 通过 HTTP 发起合成复盘，收到 200 后丢弃响应正文，凭持久化关联和公开回读确认，再在后续启动的服务上核同请求复用及不同约束 409。原 N 不承担该续办义务。回执中的 installed 是安装后文件数量，不是正式安装授权。
+- 首次 C→R 进程 143 无最终证据，原因未定。内核既有 OOM 条目发生在测试之前，不能解释本次中止。确认进程退出、锁空闲后以独立 systemd 单元记录退出和峰值，增加分段观测及业务续办，未扩大时限。首段 N→C 在加入分段观测前完成。
+- 首次 R→C 安装后外层 143，内部 run-u269 退出 1，无异常正文；未判定根因。确认单元退出后改用独立 journal 而非终端管道（去掉 --wait --pipe --collect，指定唯一 --unit，查 journalctl 与服务终态）。未改被测代码、时限或资源，完成全段。两次中止均不计成功。
+- 这不是 Windows 部署卷，也未包含在途请求排空、完整控制器接单开关、前端服务及启动失败计时。每段合成数据独立，不能拼接为连续三轮。保持禁止切换。
+
+在上述准备完成后的 W 执行，每次新命名空间只写 128 MiB tmpfs：
+
+```bash
+for leg in 0 1 2; do
+  systemd-run --user --wait --pipe --collect -p CPUQuota=200% -p MemoryMax=4G -p MemorySwapMax=0 -p TasksMax=192 -p RuntimeMaxSec=330 -p WorkingDirectory="$W" flock -n .serial bash transaction23.sh node --import tsx tests/retire19/run.mjs "$leg" service
 done
 ```
