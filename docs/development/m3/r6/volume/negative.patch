@@ -1,0 +1,213 @@
+diff --git a/C/backend/tests/r6rollbackAnchorNegative.test.ts b/C/backend/tests/r6rollbackAnchorNegative.test.ts
+new file mode 100644
+index 0000000..36c8885
+--- /dev/null
++++ b/C/backend/tests/r6rollbackAnchorNegative.test.ts
+@@ -0,0 +1,207 @@
++import assert from 'node:assert/strict'
++import { existsSync, readFileSync, statfsSync } from 'node:fs'
++import { DatabaseSync } from 'node:sqlite'
++import test from 'node:test'
++import { Prisma, type PrismaClient } from '@prisma/client'
++import Fastify from 'fastify'
++
++test('回退重锚反例：改决定、错摘要、未决冲突拒绝，原档零写且零派发', async t => {
++  const file = '/work/C/test.db'
++  assert.equal(process.cwd(), '/work/C/backend')
++  assert.equal(process.env.FAMS_TEST_ROLLBACK, '1')
++  assert.equal(process.env.FAMS_RESEARCH_SANDBOX, 'platform-candidate-v1')
++  assert.equal(process.env.FAMS_PLATFORM_CANDIDATE, '1')
++  assert.equal(process.env.DATABASE_URL, 'file:' + file)
++  assert.equal(process.env.FAMS_SQLITE_DATABASE_PATH, file)
++  assert.equal(statfsSync('/work/C').type, 0x01021994)
++  assert(!existsSync(file))
++  const mounts = readFileSync('/proc/self/mountinfo', 'utf8').split('\n').map(line => line.split(' '))
++  for (const [tree, suffix] of [['C', '/build.ready'], ['N', '/rollback/N/backend/dist']]) {
++    assert(mounts.some(row => row[4] === '/work/' + tree + '/backend/dist'
++      && row[3].endsWith(suffix) && row[5].split(',').includes('ro')))
++  }
++
++  const prefix = '/api/v1/daily-reviews'
++  const userId = 'default'
++  const load = (tree: 'C' | 'N', path: string) => import('/work/' + tree + '/backend/dist/' + path + '.js')
++  async function open(tree: 'C' | 'N') {
++    const db: PrismaClient = (await load(tree, 'db/prisma')).prisma
++    const { dailyReviewService } = await load(tree, 'services/review/dailyReviewService')
++    // 保留真实路由、决定、激活、预算和入队，仅隔离派发后的行情与整轮复盘。
++    const dispatch = t.mock.method(dailyReviewService, 'executeReview', async () => null)
++    const app = Fastify()
++    t.after(async () => { await app.close(); await db.$disconnect() })
++    app.setErrorHandler((await load(tree, 'middleware/errorHandler')).errorHandler)
++    await app.register((await load(tree, 'routes/dailyReview')).dailyReviewRoutes, { prefix })
++    const [main] = await db.$queryRawUnsafe<Array<{file:string}>>('PRAGMA database_list')
++    assert.equal(main.file, file)
++    const decide = async (reviewId: string, payload: Record<string, unknown>) => {
++      const res = await app.inject({ method:'POST', url:prefix + '/' + reviewId + '/reanchor-decisions', payload })
++      return { status:res.statusCode, body:res.json() }
++    }
++    return { db, decide, dispatch }
++  }
++
++  const c = await open('C')
++  const db = c.db
++  const types: Record<string,string> = { Boolean:'BOOLEAN', Int:'INTEGER', Float:'REAL', DateTime:'DATETIME' }
++  for (const name of ['User','Operation','DailyReviewRun','Advice','GridPlan','Strategy','StrategyVersion',
++    'MarketBarCanonical','ScreenshotCapture','ScreenshotCaptureRow']) {
++    const model = Prisma.dmmf.datamodel.models.find(m => m.name === name)!
++    const columns = model.fields.filter(f => f.kind === 'scalar').map(f =>
++      '"' + f.name + '" ' + (types[f.type] ?? 'TEXT') + (f.isId ? ' PRIMARY KEY' : ''))
++    for (const fields of model.uniqueFields) columns.push('UNIQUE (' + fields.join(',') + ')')
++    await db.$executeRawUnsafe('CREATE TABLE "' + name + '" (' + columns.join(',') + ')')
++  }
++  const { input, now, syntheticVolatilityReport } = await import('./r4volFixture.js')
++  const { downtrendReanchorService: strategy } = await load('C','services/strategy/downtrendReanchorService')
++  const { volatilityWorkflowService: workflow, VOLATILITY_WORKFLOW_SCHEMA_VERSION } =
++    await load('C','services/review/volatilityWorkflowService')
++  const { bindVolatilityEvidence } = await load('C','services/review/r4VolReport')
++  const { prepareVolatilityReport } = await load('C','services/review/dailyReviewService')
++  const { assertReviewBudgetAvailable } = await load('C','services/runtime/reviewBudgetFence')
++  t.mock.timers.enable({ apis:['Date'], now:+now })
++
++  async function begin(reviewId: string, symbols: string[]) {
++    const operationId = 'op-' + reviewId
++    const context = { volatilityWorkflowSchemaVersion:VOLATILITY_WORKFLOW_SCHEMA_VERSION,
++      singleConfirmationMode:true, hostVisionOnly:true, executionBoundary:workflow.getExecutionBoundary(),
++      singleConfirmation:{ checkHash:'a'.repeat(64), confirmedBy:userId, confirmedAt:now.toISOString() } }
++    const candidates = []
++    for (const symbol of symbols) {
++      const common = { symbol, assetType:'stock', market:'CN', config:input.config }
++      const evaluation = strategy.evaluate({ ...common, latestCompletedDate:'2030-06-12', latestCompletedClose:24,
++        livePrice:24, atr14:1, chart:[{ date:'2030-06-12', close:24, ma5:22 }], completedFillCycle:true })
++      assert.equal(evaluation.required,true)
++      const built = strategy.buildCandidate({ ...common, evaluation })
++      const candidate = await strategy.createCandidate({ ...common, userId, reviewId, name:symbol,
++        source:'legacy_strategy_state', sourceStrategyVersionId:null, sourceConfig:input.config, candidateConfig:built.config,
++        evaluation, levelDiffs:built.levelDiffs, formula:built.formula, suggestionOnly:true })
++      candidates.push(candidate)
++    }
++    const report = { schemaVersion:'fams.daily-portfolio-review.v3', reviewId, oneClickWorkflow:context,
++      reanchorGate:{ schemaVersion:'fams.reanchor-gate.v1', state:'suggestions_only', ordersActionable:false,
++        candidates } }
++    await db.operation.create({ data:{ id:operationId, userId, type:'daily_portfolio_review', status:'completed',
++      completedAt:now, inputJson:JSON.stringify({ brokerWorkflow:true, oneClickContext:context }),
++      resultJson:JSON.stringify({ reviewId, status:'completed' }) } })
++    await db.dailyReviewRun.create({ data:{ id:reviewId, userId, operationId, triggerSource:'agent',
++      sessionType:'manual', status:'completed', completedAt:now, reportJson:JSON.stringify(report) } })
++    return candidates.map(candidate => ({
++      userId, confirmedBy:userId, acknowledgedNoBrokerExecution:true, decision:'confirm',
++      versionId:candidate.candidateStrategyVersionId, candidateHash:candidate.candidateHash,
++    }))
++  }
++
++  // 先由 C 真实创建一对已决父子，另一组只决定第一项。
++  const reviewId = 'anchor-resolved'
++  const [yes, second] = await begin(reviewId,['510001','510002'])
++  const no = {...second, decision:'reject'}
++  assert.equal((await c.decide(reviewId,yes)).body.decision.status,'awaiting_other_decisions')
++  const first = await c.decide(reviewId,no)
++  assert.equal(first.status,200)
++  assert.equal(first.body.decision.status,'resolved')
++  assert.deepEqual(first.body.decision.confirmedVersionIds,[yes.versionId])
++  assert.deepEqual(first.body.decision.rejectedSymbols,['510002'])
++  const child = first.body.continuation
++  assert.equal(child.reused,false)
++  const op = await db.operation.findUniqueOrThrow({ where:{ id:child.operationId } })
++  assert.equal(op.idempotencyKey,'reanchor-continuation:' + reviewId)
++  assert.equal(op.status,'queued')
++  const childInput = JSON.parse(op.inputJson)
++  assert.equal(childInput.previousRunId,reviewId)
++
++  // 仅取合成事实，按真实子任务上下文用 C 产物重新封存，不能直接套用其他报告的摘要。
++  const fixture = await syntheticVolatilityReport(child.reviewId,userId)
++  const facts = structuredClone(fixture.reconciliation)
++  bindVolatilityEvidence(facts,async () => fixture.evidence)
++  const gate = { ...fixture.report.reanchorGate, schemaVersion:'fams.reanchor-gate.v1',
++    candidates:[], requiresAdditionalConfirmation:false }
++  const llmGate = { required:false, passed:false }
++  const sealed = await prepareVolatilityReport({ ...fixture.report, reconciliation:facts, sessionType:'manual',
++    triggerSource:'agent', errors:[], llmGate, reanchorGate:gate,
++    oneClickWorkflow:{ ...fixture.report.oneClickWorkflow, ...childInput.oneClickContext } },fixture.owner,facts)
++  assert.ok(sealed.volatilityAudit.digest,sealed.volatilityAudit.denied)
++  const advice = await db.advice.create({ data:{ userId, generatedAt:now, schemaVersion:'daily-portfolio-review.v3',
++    inputSnapshotJson:JSON.stringify({ reviewId:child.reviewId, previousRunId:reviewId }) } })
++  await db.$transaction([
++    db.operation.update({ where:{ id:op.id }, data:{ status:'completed', startedAt:now, completedAt:now,
++      progressPct:100, errorJson:JSON.stringify({ assetErrors:[], llmGate }),
++      resultJson:JSON.stringify({ reviewId:child.reviewId, adviceId:advice.id, status:'completed', llmGate, reanchorGate:gate }) } }),
++    db.dailyReviewRun.update({ where:{ id:child.reviewId, previousRunId:reviewId, operationId:op.id },
++      data:{ status:'completed', generatedAt:now, completedAt:now, reportJson:JSON.stringify(sealed), adviceId:advice.id,
++        dataQualityJson:JSON.stringify({ status:'completed', deterministicStatus:'completed', errors:[], llmGate }) } }),
++  ])
++  await db.$transaction(tx=>assertReviewBudgetAvailable(tx,userId,'broker'))
++
++  const pending = 'anchor-pending'
++  const [decided, waiting] = await begin(pending,['510003','510004'])
++  const partial = await c.decide(pending,decided)
++  assert.equal(partial.body.decision.status,'awaiting_other_decisions')
++  assert.equal(partial.body.continuation,null)
++
++  // 模拟父决定已提交、子任务尚未入队的真实中断点。首次决定是夹具准备，不是被测重试。
++  const held = 'anchor-budget-held'
++  const [confirmed] = await begin(held,['510005'])
++  await db.operation.create({data:{id:'other-budget',userId,type:'daily_portfolio_review',status:'running',
++    inputJson:JSON.stringify({brokerWorkflow:true,oneClickContext:{volatilityWorkflowSchemaVersion:VOLATILITY_WORKFLOW_SCHEMA_VERSION}})}})
++  const interrupted = await c.decide(held,confirmed)
++  assert.equal(interrupted.status,409)
++  assert.equal(interrupted.body.message,'REVIEW_BUDGET_UNRESOLVED')
++  const parent = await db.dailyReviewRun.findUniqueOrThrow({where:{id:held}})
++  assert.equal(parent.status,'reanchor_resolved')
++  assert.deepEqual(JSON.parse(parent.reportJson).reanchorGate.confirmedVersionIds,[confirmed.versionId])
++  assert.equal(await db.dailyReviewRun.count({where:{previousRunId:held}}),0)
++  assert.equal(c.dispatch.mock.callCount(),1)
++  // 重试使用不同时间，防止同毫秒覆盖误判为复用。
++  t.mock.timers.setTime(+now+60000)
++  const r = await open('N')
++  assert.notEqual(r.db,db)
++  const observer = new DatabaseSync(file,{readOnly:true})
++  t.after(() => observer.close())
++  const version = () => observer.prepare('PRAGMA data_version').get()!.data_version
++  const snapshot = async () => ({
++    operations:await db.operation.findMany({orderBy:{id:'asc'}}),
++    reviews:await db.dailyReviewRun.findMany({orderBy:{id:'asc'}}),
++    strategies:await db.strategy.findMany({orderBy:{id:'asc'}}),
++    versions:await db.strategyVersion.findMany({orderBy:{id:'asc'}}),
++  })
++
++  const wrongHash = (hash:string) => (hash.startsWith('0') ? '1' : '0') + hash.slice(1)
++  const cases = [
++    ['已同意改拒绝',reviewId,{...yes,decision:'reject'},'REANCHOR_DECISION_CONFLICT'],
++    ['已拒绝改同意',reviewId,{...no,decision:'confirm'},'REANCHOR_DECISION_CONFLICT'],
++    ['已决摘要错一位',reviewId,{...yes,candidateHash:wrongHash(yes.candidateHash)},'REANCHOR_CANDIDATE_HASH_MISMATCH'],
++    ['已决更换确认人',reviewId,{...yes,confirmedBy:'other'},'REANCHOR_DECISION_CONFLICT'],
++    ['未决整批反改已录决定',pending,{...decided,decision:'reject'},'REANCHOR_DECISION_CONFLICT'],
++    ['待决定项错摘要',pending,{...waiting,candidateHash:wrongHash(waiting.candidateHash)},'REANCHOR_CANDIDATE_HASH_MISMATCH'],
++    ['待决定项无明确确认',pending,{...waiting,acknowledgedNoBrokerExecution:false},'HUMAN_CONFIRMATION_REQUIRED'],
++    ['未决预算阻止已决父任务续办',held,confirmed,'REVIEW_BUDGET_UNRESOLVED'],
++  ] as const
++
++  async function rejectWithoutEffects(tree: typeof c, item: typeof cases[number]) {
++    const [,id,payload,code] = item
++    const before = await snapshot()
++    const calls = tree.dispatch.mock.callCount()
++    const epoch = version()
++    const res = await tree.decide(id,payload)
++    const after = await snapshot()
++    const budget = code === 'REVIEW_BUDGET_UNRESOLVED'
++    assert.deepEqual({
++      http:res.status,
++      reason:budget ? res.body.message : res.body.decision?.code,
++      outcome:budget ? res.body.code : res.body.decision?.status,
++      continuation:res.body.continuation ?? null,
++      committed:version() !== epoch,
++      dispatches:tree.dispatch.mock.callCount() - calls,
++      operations:after.operations.length, reviews:after.reviews.length,
++    },{
++      http:409,reason:code,outcome:budget ? 'CONFLICT' : 'blocked',continuation:null,
++      committed:false,dispatches:0,operations:before.operations.length,reviews:before.reviews.length,
++    })
++    assert.deepEqual(after,before)
++  }
++  // 完成所有 C 对照后才请求 R，避免回退侧错误写入污染 C 的基准。
++  for (const item of cases) await rejectWithoutEffects(c,item)
++  for (const item of cases) await t.test('R：' + item[0],()=>rejectWithoutEffects(r,item))
++})

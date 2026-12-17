@@ -1,0 +1,503 @@
+diff --git a/isolatedUi13.sh b/isolatedUi13.sh
+new file mode 100644
+index 0000000..76a65e7
+--- /dev/null
++++ b/isolatedUi13.sh
+@@ -0,0 +1,79 @@
++#!/bin/bash
++set -euo pipefail
++umask 077
++cd "$(dirname "$0")"
++[[ $# = 0 && $(pwd -P) = @REPLAY_ROOT@ ]]
++
++# Fixed chroot payload, passed to the coordinator, never a host-side subcommand.
++inner='base=$PWD
++mount -t tmpfs -o size=128m tmpfs /tmp
++r=/tmp/root
++mkdir -p "$r"/{dev,proc,tmp,work/candidate/backend,etc}
++cd "$base"/C/backend
++for src in /usr /dev/null /dev/urandom /etc/os-release /etc/ld.so.cache src config tsconfig.json prisma ../../node_modules package.json; do
++  dst="$r$src"
++  [[ $src = /* ]] || dst="$r/work/C/backend/${src##*/}"
++  mkdir -p "$(dirname "$dst")"
++  if [[ -d $src ]]; then mkdir -p "$dst"; else touch "$dst"; fi
++  mount --rbind "$src" "$dst"
++  [[ $src = /* ]] && continue
++  mount -o remount,bind,ro,nosuid,nodev,relatime "$dst"
++done
++mount_ro(){
++  mkdir -p "$r/work/$2"
++  mount --bind "$1" "$r/work/$2"
++  mount -o remount,bind,ro "$r/work/$2"
++}
++for tree in C N; do
++  mount_ro "$base/$tree/scripts" "$tree/scripts"
++done
++mount_ro "$base/N/backend/dist" N/backend/dist
++for name in config prisma; do
++  mount_ro "$base/N/backend/$name" "N/backend/$name"
++done
++mount_ro "$base/build.ready" C/backend/dist
++vendor=$(realpath ../../node_modules/@earendil-works/pi-ai/../..)
++for item in packages/{ai,agent}/{package.json,dist,node_modules} node_modules; do
++  src="$vendor/$item"
++  [[ -e $src ]] || continue
++  dst="$r/work/interview_service/vendor/earendil_pi_source/$item"
++  mkdir -p "$(dirname "$dst")"
++  if [[ -d $src ]]; then mkdir -p "$dst"; else touch "$dst"; fi
++  mount --bind "$src" "$dst"
++  mount -o remount,bind,ro "$dst"
++done
++cp -r tests scripts "$r/work/C/backend/"
++for item in frontend/src frontend/package.json skills; do
++  dst="$r/work/C/$item"
++  mkdir -p "$(dirname "$dst")"
++  if [[ -d ../$item ]]; then mkdir -p "$dst"; else touch "$dst"; fi
++  mount --bind "../$item" "$dst"
++  mount -o remount,bind,ro "$dst"
++done
++mkdir -p "$r/work/C/frontend/node_modules"
++mount --bind "$base/frontend_modules" "$r/work/C/frontend/node_modules"
++mount -o remount,bind,ro "$r/work/C/frontend/node_modules"
++mkdir -p "$r/work/N/backend/src"
++mount --bind "$base/N/backend/src" "$r/work/N/backend/src"
++mount -o remount,bind,ro "$r/work/N/backend/src"
++cp "$base/N/backend/package.json" "$r/work/N/backend/"
++ln -s /work/C/backend/node_modules "$r/work/N/backend/node_modules"
++mkdir -p "$r/work/R2/backend"
++mount --bind "$base/R2/backend" "$r/work/R2/backend"
++mount -o remount,bind,ro "$r/work/R2/backend"
++ln -s /work/C/backend/node_modules "$r/work/R2/node_modules"
++ln -s usr/bin "$r/bin"
++ln -s usr/lib "$r/lib"
++ln -s usr/lib64 "$r/lib64"
++mount -t proc proc "$r/proc"
++export FAMS_RESEARCH_SANDBOX=platform-candidate-v1 FAMS_PLATFORM_CANDIDATE=1
++export DATABASE_URL=file:/work/C/test.db FAMS_SQLITE_DATABASE_PATH=/work/C/test.db HOME=/tmp
++exec /usr/sbin/chroot "$r" bash -eu -c "cd /work/C/backend; exec node --import tsx tests/r6direct13.ts"'
++exec flock .serial env -i PATH=/usr/bin:/bin HOME="$PWD/ui6" TMPDIR="$PWD/ui6" GOMAXPROCS=2 \
++  PLAYWRIGHT_MODULE="$HOME/.npm/_npx/9833c18b2d85bc59/node_modules/playwright" \
++  ARCHIFY_CHROME="$HOME/.cache/ms-playwright/chromium_headless_shell-1228/chrome-headless-shell-linux64/chrome-headless-shell" \
++  PARENT_NET="$(readlink /proc/self/ns/net)" timeout -k 10 300 unshare -Urn bash -eu -c '
++    [[ $(readlink /proc/self/ns/net) != "$PARENT_NET" ]]
++    ip link set lo up
++    exec node --max-old-space-size=2304 ui6/direct13.mjs "$1"
++  ' ui13 "$inner"
+diff --git a/C/backend/tests/r6direct13.ts b/C/backend/tests/r6direct13.ts
+new file mode 100644
+index 0000000..da095db
+--- /dev/null
++++ b/C/backend/tests/r6direct13.ts
+@@ -0,0 +1,139 @@
++import assert from 'node:assert/strict'
++import { execFileSync } from 'node:child_process'
++import { createHash } from 'node:crypto'
++import { readFileSync, readlinkSync } from 'node:fs'
++import { createInterface } from 'node:readline'
++import { DatabaseSync } from 'node:sqlite'
++import { PrismaClient } from '@prisma/client'
++import { db, isolation, reserve, start, vacant } from './r6switchServer.js'
++import { drained, identity } from './r6switchEvidence.js'
++import { hash } from '../src/platform/account-context/contracts.js'
++
++// Same synthetic inputs as r6ui-api; no response fixtures or injected routes.
++async function seed(prisma: PrismaClient) {
++  const completedAt = new Date('2026-01-06T08:00:00Z')
++  const status = 'completed'
++  for (const userId of ['default', 'other']) {
++    const id = 'ui-' + userId
++    const operationId = 'op-' + id
++    const currentAdvice = { planId: 'fixture', planHash: 'fixture', planVersion: 1 }
++    const report = {
++      schemaVersion: 'fams.daily-portfolio-review.v2', reviewId: id, status, completedAt,
++      strategy: { assessment: { status: 'needs_review', conclusion: 'R6-' + id } },
++      portfolio: { positions: 0, reviewedAssets: 0 }, assets: [], errors: [],
++      oneClickWorkflow: { currentAdvice, readyForHumanReview: false, tradeDrafts: [],
++        allocation: { plan: { planHash: 'fixture', priceAwareExecutionPolicy: { portfolioDrawdownGate: { state: 'frozen' } } } } },
++    }
++    await prisma.user.create({ data: { id: userId, email: userId + '@example.invalid', name: 'fixture', passwordHash: 'disabled' } })
++    await prisma.operation.create({ data: { id: operationId, userId, type: 'daily_portfolio_review', status, completedAt,
++      inputJson: JSON.stringify({ oneClickContext: { currentAdvice } }), resultJson: JSON.stringify({ reviewId: id, status }) } })
++    await prisma.dailyReviewRun.create({ data: { id, userId, operationId, sessionType: 'manual', triggerSource: 'user',
++      status, generatedAt: completedAt, completedAt, reportJson: JSON.stringify(report) } })
++  }
++  const older = new Date('2026-01-05T08:00:00Z')
++  await prisma.operation.create({ data: { id: 'op-ui-legacy', userId: 'default', type: 'daily_portfolio_review',
++    status, completedAt: older, inputJson: '{}', resultJson: JSON.stringify({ reviewId: 'ui-legacy', status }) } })
++  await prisma.dailyReviewRun.create({ data: {
++    id: 'ui-legacy', userId: 'default', operationId: 'op-ui-legacy', sessionType: 'manual', triggerSource: 'user',
++    status, generatedAt: older, completedAt: older, reportJson: JSON.stringify({
++      schemaVersion: 'fams.daily-portfolio-review.v2', reviewId: 'ui-legacy', status, completedAt: older,
++      strategy: { assessment: { status: 'needs_review', conclusion: 'R6-ui-legacy' } },
++      portfolio: { positions: 0, reviewedAssets: 0 }, assets: [], errors: [],
++    }),
++  } })
++  const asOf = older.toISOString()
++  const binding = {
++    type: 'saved_current_advice', status: 'no_action', executionEligible: false, manualReviewEligible: false,
++    planId: 'approved-plan', planVersion: 1, planHash: hash('approved-plan'),
++    decisionId: 'decision', decisionHash: hash('decision'), adviceDigest: hash('advice'),
++    exposureSnapshotId: 'snapshot', exposureInputHash: hash('exposure'), captureId: 'capture',
++    sourceOperationId: 'source', latestCompleteSession: asOf.slice(0,10), asOf, valuationAsOf: asOf,
++    materializedAt: asOf, validUntil: '2099-01-06T00:00:00.000Z',
++  }
++  const identity = hash([binding.planId, binding.planVersion, binding.planHash, binding.decisionId,
++    binding.decisionHash, binding.sourceOperationId, binding.adviceDigest, binding.captureId])
++  const passed = { required: true, passed: true, status: 'available', source: 'llm', attemptCount: 1, failureCode: null }
++  const confirmed = { ...binding, manualReviewEligible: true }
++  await prisma.operation.create({ data: { id: 'op-ui-ready', userId: 'default', type: 'daily_portfolio_review',
++    status, completedAt: older, inputJson: JSON.stringify({ currentAdviceIdentity: identity, oneClickContext: { currentAdvice: binding } }),
++    resultJson: JSON.stringify({ reviewId: 'ui-ready', status, currentAdvice: confirmed, llmGate: passed }) } })
++  await prisma.dailyReviewRun.create({ data: { id: 'ui-ready', userId: 'default', operationId: 'op-ui-ready',
++    sessionType: 'manual', triggerSource: 'user', status, generatedAt: older, completedAt: older,
++    reportJson: JSON.stringify({ completedAt: asOf, status, llmGate: passed, strategy: { assessment: { status: 'no_action' } },
++      assets: [], oneClickWorkflow: { currentAdvice: confirmed, readyForHumanReview: true, tradeDrafts: [],
++        draftAvailability: 'no_action', sourceSnapshot: { captureId: binding.captureId },
++        allocation: { plan: { portfolioExposureSnapshotId: binding.exposureSnapshotId, planHash: binding.planHash,
++          executionDecisionBindingValid: false } } } }) } })
++}
++
++// Hash every synthetic application table except the known /health materialization.
++function ledger() {
++  const s = new DatabaseSync(db, { readOnly:true })
++  try {
++    s.exec('BEGIN')
++    const results: Record<string,string> = {}
++    for (const { name } of s.prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name").all()) {
++      assert(typeof name === 'string' && /^\w+$/.test(name))
++      if (name === 'AnalysisWorkflowProfile' || name.startsWith('sqlite_')) continue
++      const q = s.prepare('SELECT * FROM "' + name + '"')
++      q.setReadBigInts(true)
++      results[name] = createHash('sha256').update(JSON.stringify(q.all(), (_,v) =>
++        typeof v === 'bigint' ? v.toString() : v)).digest('hex')
++    }
++    return results
++  } finally { s.close() }
++}
++
++async function main() {
++  const pin = isolation('installed')
++  const net = readlinkSync('/proc/self/ns/net')
++  assert.equal(process.pid,1)
++  vacant()
++  execFileSync(process.execPath, ['node_modules/prisma/build/index.js','db','push','--skip-generate'], {timeout:20000})
++  const prisma = new PrismaClient({ datasourceUrl:'file:' + db + '?connection_limit=1' })
++  try { await seed(prisma) } finally { await prisma.$disconnect() }
++  const { runVerifiedSqliteBackup } = await import('../src/services/runtime/sqliteBackupService.js')
++  const { manifest } = await runVerifiedSqliteBackup({databasePath:db,backupDir:'/work/C/backups',reason:'r6-isolated'})
++  assert.equal(manifest.integrityCheck,'ok')
++  assert.equal(manifest.foreignKeyViolationCount,0)
++  assert.equal(createHash('sha256').update(readFileSync(manifest.backupPath)).digest('hex'),manifest.sha256)
++  const original = identity()
++  const check = () => { assert.deepEqual(identity(),original); drained() }
++  const slot = await reserve(4000)
++  await slot.release()
++  const live = await start('C',slot.port,check)
++  try {
++    check()
++    const before = ledger()
++    const profile = () => prisma.analysisWorkflowProfile.findMany()
++    const prior = await profile()
++    assert.equal(prior.length,0)
++    const lines = createInterface({input:process.stdin})
++    try {
++      console.log('DIRECT13_READY '+JSON.stringify({net,pin,backup:manifest.sha256}))
++      const [command] = await new Promise<string[]>((resolve,reject)=>{
++        const timer = setTimeout(()=>reject(Error('UI deadline')),175000)
++        lines.once('line',line=>{clearTimeout(timer);resolve([line])})
++        lines.once('close',()=>{clearTimeout(timer);reject(Error('UI pipe closed'))})
++      })
++      assert.equal(command,'FINISH')
++    } finally { lines.close() }
++    check()
++    assert.deepEqual(ledger(),before)
++    const after = await profile()
++    assert.equal(after.length,1)
++    assert.equal(after[0].userId,'default')
++    assert.equal(after[0].isActive,true)
++    await prisma.$disconnect()
++    await live.stop()
++    check()
++    assert.deepEqual(ledger(),before)
++    console.log('DIRECT13_STOP '+JSON.stringify({net,healthProfiles:[prior.length,after.length],
++      unchangedTables:Object.keys(before).length,drained:true,writerReleased:true,portReleased:true}))
++  } finally {
++    await live.cleanup()
++    await prisma.$disconnect()
++  }
++}
++
++await main()
+diff --git a/ui6/direct13.mjs b/ui6/direct13.mjs
+new file mode 100644
+index 0000000..1ece5ad
+--- /dev/null
++++ b/ui6/direct13.mjs
+@@ -0,0 +1,76 @@
++import assert from 'node:assert/strict'
++import { spawn } from 'node:child_process'
++import { readFileSync, readlinkSync, realpathSync } from 'node:fs'
++import { createInterface } from 'node:readline'
++import { runBrowser } from './direct13Browser.mjs'
++
++const root = '@REPLAY_ROOT@'
++assert.equal(realpathSync('.'),root)
++assert.equal(process.env.HOME,root+'/ui6')
++assert.equal(process.env.TMPDIR,process.env.HOME)
++const net = readlinkSync('/proc/self/ns/net')
++assert.match(process.env.PARENT_NET ?? '',/^net:\[\d+\]$/)
++assert.notEqual(net,process.env.PARENT_NET)
++function loopbackOnly() {
++  assert.equal(readlinkSync('/proc/self/ns/net'),net)
++  const devices=readFileSync('/proc/net/dev','utf8').trim().split('\n').slice(2)
++  assert.deepEqual(devices.map(line=>line.split(':')[0].trim()),['lo'])
++}
++loopbackOnly()
++const payload = process.argv[2]
++const source = readFileSync('isolatedUi13.sh','utf8')
++assert(payload && payload===source.match(/^inner='([^']+)'$/m)?.[1])
++// Only share the outer, isolated network. Do not pass the browser environment into chroot.
++const child = spawn('/usr/bin/unshare',['-m','--fork','--pid','--kill-child','bash','-eu','-c',payload],{
++  env:{PATH:'/usr/bin:/bin'}, stdio:['pipe','pipe','inherit'],
++})
++const closed = new Promise(resolve=>{
++  child.once('error',e=>{console.error(e);resolve(-1)})
++  child.once('close',code=>resolve(code))
++})
++let ready, stopped
++const lines = createInterface({input:child.stdout})
++const startup = new Promise((resolve,reject)=>{
++  const timer=setTimeout(()=>reject(Error('backend startup deadline')),90000)
++  closed.then(code=>{
++    clearTimeout(timer)
++    reject(Error('backend exited before readiness: '+code))
++  })
++  lines.on('line',line=>{
++    console.log(line)
++    if (line.startsWith('DIRECT13_READY ')) {
++      clearTimeout(timer)
++      ready=line.slice('DIRECT13_READY '.length)
++      resolve()
++    }
++    if (line.startsWith('DIRECT13_STOP ')) stopped=line.slice('DIRECT13_STOP '.length)
++  })
++})
++child.stdin.on('error',err=>console.error('backend pipe:',err.code))
++let complete=false
++try {
++  await startup
++  const receipt=JSON.parse(ready)
++  assert.equal(receipt.net,net)
++  assert.equal(receipt.pin.mode,'installed')
++  assert.equal(receipt.pin.artifacts.find(a=>a.tree==='C').origin,'/build.ready')
++  loopbackOnly()
++  await runBrowser()
++  loopbackOnly()
++  complete=true
++} finally {
++  child.stdin.end(complete?'FINISH\n':'ABORT\n')
++  // Killing the unshare supervisor kills its private PID namespace, not a host service.
++  const timer=setTimeout(()=>child.kill('SIGKILL'),45000)
++  const code=await closed
++  clearTimeout(timer)
++  lines.close()
++  if (complete) {
++    assert.equal(code,0,'backend shutdown failed')
++    assert(stopped,'missing shutdown receipt')
++    const end=JSON.parse(stopped)
++    assert.equal(end.net,net)
++    assert(end.drained && end.writerReleased && end.portReleased)
++    console.log('DIRECT13_PASS installed C; two frozen UIs; direct HTTP; synthetic only')
++  } else console.error('DIRECT13_ABORT backend exit',code)
++}
+diff --git a/ui6/direct13Browser.mjs b/ui6/direct13Browser.mjs
+new file mode 100644
+index 0000000..a83d54a
+--- /dev/null
++++ b/ui6/direct13Browser.mjs
+@@ -0,0 +1,185 @@
++import assert from 'node:assert/strict'
++import { createHash } from 'node:crypto'
++import { once } from 'node:events'
++import { createServer } from 'node:http'
++import { createRequire } from 'node:module'
++import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
++import { extname } from 'node:path'
++
++const ui = 'http://localhost:3000'
++const api = 'http://localhost:4000'
++const archive = '/strategy-research/history?strategy=permanent_portfolio&version=legacy'
++const history = '/api/v1/research-history'
++const session = history+'/session'
++const detail = history+'/permanent_portfolio?version=legacy'
++const list = '/api/v1/daily-reviews?userId=default&limit=50'
++const alerts = '/api/v1/alerts/unread?userId=default&limit=30'
++const ids = ['ui-legacy','ui-default','ui-ready']
++const frozen = '@UI_ROOT@/ui6/'
++const pins = {
++  Nbaseline:'da2cf5363ab5539406b4ec62cbb7fba3f5b2978d7a19692cc914b1b28208bb09',
++  Cguard:'922964654c98fbef3ec20bab12479045d9764385b92effa8527239c5b58fc502',
++}
++const runtime = '72c8e8be220dbdcc9dcf29d78ebc50721e065513cea317525875a8fb4f9ad92c'
++const plugin = 'a5c5c28bacc129fa4fd9d162f84e4082e371e5443a895f46f6c4fd0d60571ab1'
++function verified(file,hash) {
++  assert.equal(realpathSync(file),file)
++  const bytes=readFileSync(file)
++  assert.equal(createHash('sha256').update(bytes).digest('hex'),hash,file)
++  return bytes
++}
++function assets(version) {
++  const dir=frozen+version+'/'
++  const receipt=JSON.parse(verified(dir+'receipt.json',pins[version]))
++  assert.equal(receipt.version,version)
++  const files=new Map()
++  for (const [name,hash] of Object.entries(receipt.hashes)) {
++    files.set('/'+name,verified(dir+'dist/'+name,hash))
++  }
++  assert(files.has('/index.html'))
++  return files
++}
++
++async function serve(files,tmp) {
++  // Never resolve the original repository: the plugin sees a fresh synthetic root.
++  const root=tmp+'/platform-readonly'
++  mkdirSync(root+'/repository/docs/g1-input',{recursive:true})
++  writeFileSync(root+'/repository/docs/g1-input/pp-history.json','{"synthetic":true}',{flag:'wx'})
++  const source=process.cwd()+'/ui6/liveHost/'
++  writeFileSync(root+'/runtime.mjs',verified(source+'platform-readonly/runtime.mjs',runtime),{flag:'wx'})
++  verified(source+'mainline-readonly-plugin.mjs',plugin)
++  const {mainlineReadonlyPlugin}=await import('./liveHost/mainline-readonly-plugin.mjs')
++  const pages=new Set([archive,...ids.map(id=>'/daily-reviews/'+id)])
++  const types={'.js':'text/javascript','.css':'text/css','.html':'text/html; charset=utf-8',
++    '.svg':'image/svg+xml','.png':'image/png','.woff2':'font/woff2','.ico':'image/x-icon'}
++  let handler
++  const server=createServer((req,res)=>{
++    if (req.headers.host!=='localhost:3000') return res.writeHead(403).end()
++    handler(req,res,()=>{
++      const file=pages.has(req.url)?'/index.html':req.url
++      if (req.method!=='GET' || !files.has(file)) return res.writeHead(404).end()
++      res.writeHead(200,{'Content-Type':types[extname(file)]||'application/octet-stream','Cache-Control':'no-store'})
++      res.end(files.get(file))
++    })
++  })
++  await mainlineReadonlyPlugin(tmp).configurePreviewServer({httpServer:server,middlewares:{use(fn){handler=fn}}})
++  server.listen(3000,'127.0.0.1')
++  await once(server,'listening')
++  return server
++}
++
++async function visit(browser,version,files,id) {
++  const research=id==='history'
++  const path=research?archive:'/daily-reviews/'+id
++  const item='/api/v1/daily-reviews/'+id
++  const record=item+'?userId=default'
++  const workflow=item+'/workflow?userId=default'
++  const required=research?[session,history,detail]:['/health',alerts,list,record,workflow]
++  const allowed=new Set(required.map(p=>(research?ui:api)+p))
++  const ctx=await browser.newContext({serviceWorkers:'block',viewport:{width:1440,height:900}})
++  const page=await ctx.newPage()
++  page.setDefaultTimeout(9000)
++  const errors=[], responses=[], seen=new Map()
++  page.on('pageerror',e=>errors.push(e.message))
++  page.on('crash',()=>errors.push('crash'))
++  page.on('requestfailed',req=>errors.push(req.url()+': '+req.failure()?.errorText))
++  // Allowlist only; no response substitution, URL rewriting or injected headers.
++  await ctx.route('**/*',route=>{
++    const req=route.request(), url=new URL(req.url())
++    const staticFile=url.origin===ui && (url.href===ui+path || files.has(url.pathname+url.search))
++    const expected=url.href===ui+session?'POST':'GET'
++    if ((allowed.has(url.href)||staticFile) && !req.postData() &&
++        (req.method()===expected || (req.method()==='OPTIONS' && url.origin===api && allowed.has(url.href)))) {
++      return route.continue()
++    }
++    errors.push('unexpected '+req.method()+' '+url.href)
++    return route.abort()
++  })
++  page.on('response',r=>responses.push(r))
++  try {
++    await page.goto(ui+path)
++    await page.waitForLoadState('networkidle')
++    assert.deepEqual(errors,[])
++    for (const r of responses) {
++      const url=new URL(r.url()), key=url.pathname+url.search
++      const peer=await r.serverAddr()
++      assert(peer && peer.ipAddress==='127.0.0.1' && peer.port===Number(url.port),'non-direct '+key)
++      assert(!r.fromServiceWorker())
++      if (r.request().method()==='OPTIONS') { assert(r.ok()); continue }
++      assert.equal(r.status(),key===detail?409:200,key)
++      if (!allowed.has(url.href)) continue
++      const json=await r.json()
++      seen.set(key,r.status())
++      if (research) assert.equal(r.headers()['x-fams-readonly-runtime-sha256'],runtime)
++      else assert.equal(r.headers()['access-control-allow-origin'],ui)
++      if (key==='/health') {
++        assert.equal(json.status,'ok')
++        assert.equal(json.writerLockValid,true)
++        assert.equal(json.database,'ok')
++      } else if (key===list) assert.deepEqual(json.items.map(row=>row.id).sort(),[...ids].sort())
++      else if (key===record) assert.equal(json.id,id)
++      else if (key===workflow) {
++        assert.equal(json.reviewId,id)
++        assert.equal(json.executionBoundary.canCreateOrder,false)
++      } else if (key===session) assert.deepEqual(json.scopes,['research-history:read'])
++      else if (key===history) {
++        assert.equal(json.consumptionMode,'read_only')
++        assert.equal(json.strategies.length,5)
++        assert(json.strategies.every(row=>row.executionEligible===false && row.versionCount===0))
++        assert.equal(json.strategies.find(row=>row.strategyKey==='permanent_portfolio').availabilityStatus,'invalid_integrity')
++      } else if (key===detail) assert.equal(json.code,'INPUT_INTEGRITY_INVALID')
++    }
++    assert.deepEqual(new Set(seen.keys()),new Set(required))
++    if (research) {
++      await page.getByTestId('research-history-error').first().waitFor()
++      assert.equal(await page.getByTestId('research-history-version').count(),0)
++      const cookies=await ctx.cookies(ui+history)
++      assert(cookies.some(c=>c.name==='fams_readonly' && c.httpOnly && c.path==='/api/v1/' && c.sameSite==='Strict'))
++      assert(!(await ctx.cookies(ui)).some(c=>c.name==='fams_readonly'))
++    } else if (id==='ui-legacy') {
++      await page.getByTestId('daily-review-workbench').getByText(/R6-ui-legacy/).first().waitFor()
++    } else {
++      const card=page.getByTestId('alipay-current-advice-result')
++      await card.waitFor()
++      const content=await card.innerText()
++      if (id==='ui-default') {
++        assert.match(content,/复盘状态待核/)
++        assert.doesNotMatch(content,/R6-ui-default/)
++      } else {
++        for (const label of ['当期无调整建议','严格 LLM 汇总已通过','有效至','2099']) assert(content.includes(label),label)
++        assert.doesNotMatch(content,/待核/)
++      }
++      assert.equal(await page.getByTestId('alipay-one-click-result').count(),0)
++    }
++    assert.deepEqual(errors,[])
++    console.log(JSON.stringify({version,id,mode:'DIRECT_HTTP',receipt:pins[version],responses:Object.fromEntries(seen),
++      result:research?'SESSION_CATALOG_OK_SYNTHETIC_DETAIL_REJECTED':'PASS'}))
++  } catch (e) {
++    console.error({version,id,errors,seen:[...seen]})
++    throw e
++  } finally { await ctx.close() }
++}
++
++export async function runBrowser() {
++  const { chromium }=createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE)
++  const browser=await chromium.launch({executablePath:process.env.ARCHIFY_CHROME,headless:true})
++  try {
++    for (const version of Object.keys(pins)) {
++      const files=assets(version)
++      const tmp=mkdtempSync(process.cwd()+'/ui6/direct13-')
++      let server
++      try {
++        server=await serve(files,tmp)
++        for (const id of [...ids,'history']) await visit(browser,version,files,id)
++      } finally {
++        if (server) {
++          const closed=once(server,'close')
++          server.close()
++          server.closeAllConnections()
++          await closed
++        }
++        rmSync(tmp,{recursive:true,force:true})
++      }
++    }
++  } finally { await browser.close() }
++}

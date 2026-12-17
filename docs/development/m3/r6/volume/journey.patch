@@ -1,0 +1,1945 @@
+diff --git a/isolate6.sh b/isolate6.sh
+index 411b3c0..49bb65a 100644
+--- a/isolate6.sh
++++ b/isolate6.sh
+@@ -10,6 +10,25 @@ shift
+ mount -t tmpfs -o size=128m tmpfs /tmp
+ r=/tmp/root
+ mkdir -p "$r"/{dev,proc,tmp,work/candidate/backend,etc}
++artifacts=$base
++if [[ ${1:-} = --volume ]]; then
++  shift
++  artifacts=$1
++  shift
++  [[ $artifacts =~ ^/mnt/c/Users/Administrator/AppData/Local/Temp/fams-r6-[a-zA-Z0-9]{8}$ ]]
++  [[ $artifacts == "$(realpath "$artifacts")" && $(stat -f -c %t "$artifacts") == 1021997 ]]
++  [[ $1 = --rollback || $1 = --original ]]
++  [[ $2 = node && $3 = --import && $4 = tsx && $5 = --test && $# = 6 && $6 =~ ^tests/r6(round|journey)[A-Za-z]+\.test\.ts$ ]]
++  if [[ $1 = --original ]]; then shift; fi
++  mkdir "$r/work/C"
++  ledger=$(mktemp -d "$artifacts/ledger-XXXXXXXX")
++  mount --bind "$ledger" "$r/work/C"
++  for part in backend scripts frontend skills; do
++    mkdir "$r/$part" "$r/work/C/$part"
++    mount --bind "$r/$part" "$r/work/C/$part"
++  done
++  export FAMS_TEST_VOLUME=${artifacts#/mnt/c}
++fi
+ ip link set lo up
+ cd "$base"/C/backend
+ for src in /usr /dev/null /dev/urandom /etc/os-release /etc/ld.so.cache src config tsconfig.json prisma ../../node_modules package.json; do
+@@ -36,9 +55,9 @@ if [[ ${1:-} = --rollback ]]; then
+   install -m 400 tests/r6rollbackControl.json "$r/work/control.json"
+   mount --bind "$r/work/control.json" "$r/work/control.json"
+   mount -o remount,bind,ro "$r/work/control.json"
+-  mount_ro "$base/rollback/N/backend/dist" N/backend/dist
++  mount_ro "$artifacts/rollback/N/backend/dist" N/backend/dist
+ else
+-  mount_ro "$base/N/backend/dist" N/backend/dist
++  mount_ro "$artifacts/N/backend/dist" N/backend/dist
+ fi
+ for name in config prisma; do
+   mount_ro "$base/N/backend/$name" "N/backend/$name"
+@@ -52,7 +71,7 @@ elif [[ ${1:-} = --source-check ]]; then
+   shift
+   mount_ro "$base/R5/backend/dist" C/backend/dist
+ else
+-  mount_ro "$base/build.ready" C/backend/dist
++  mount_ro "$artifacts/build.ready" C/backend/dist
+ fi
+ vendor=$(realpath ../../node_modules/@earendil-works/pi-ai/../..)
+ for item in packages/{ai,agent}/{package.json,dist,node_modules} node_modules; do
+diff --git a/C/backend/tests/r6switchServer.ts b/C/backend/tests/r6switchServer.ts
+index ddac960..7483294 100644
+--- a/C/backend/tests/r6switchServer.ts
++++ b/C/backend/tests/r6switchServer.ts
+@@ -31,7 +31,16 @@ export function isolation(mode: Mode) {
+   assert.equal(process.cwd(), root('C'))
+   for (const key of ['DATABASE_URL','FAMS_SQLITE_DATABASE_PATH','FAMS_PLATFORM_CANDIDATE','FAMS_RESEARCH_SANDBOX'] as const)
+     assert.equal(process.env[key], isolatedEnv[key])
+-  assert.equal(statfsSync('/work/C').type, 0x01021994)
++  const volume = process.env.FAMS_TEST_VOLUME
++  assert.equal(statfsSync('/work/C').type, volume ? 0x01021997 : 0x01021994)
++  if (volume) {
++    assert.match(volume, /^\/Users\/Administrator\/AppData\/Local\/Temp\/fams-r6-[a-zA-Z0-9]{8}$/)
++    assert.equal(mode,'installed')
++    assert([undefined,'1'].includes(process.env.FAMS_TEST_ROLLBACK))
++    const parent = readFileSync('/proc/self/mountinfo','utf8').split('\n').map(s=>s.split(' ')).find(row=>row[4]==='/work/C')
++    assert(parent && parent[3].startsWith(volume+'/'))
++    assert.match(parent[3].slice(volume.length), /^\/ledger-[a-zA-Z0-9]{8}$/)
++  }
+   assert.deepEqual(readFileSync('/proc/net/dev','utf8').trim().split('\n').slice(2).map(s => s.split(':')[0].trim()), [ 'lo' ])
+   assert(!readdirSync('/work/C').some(n => n.startsWith('test.db')))
+   for (const tree of ['N','C'] as const)
+@@ -47,6 +56,7 @@ export function isolation(mode: Mode) {
+     if (tree === 'N') assert.equal(mount[3].endsWith('/rollback/N/backend/dist'), isRollback)
+     const origin = tree === 'N' ? (isRollback ? '/rollback/N/backend/dist' : '/N/backend/dist') : mode === 'source' ? '/R5/backend/dist' : '/build.ready'
+     assert(mount[3].endsWith(origin), tree + ': wrong artifact for ' + mode)
++    if (volume) assert.equal(mount[3],volume+origin)
+     const file = cwd + '/' + (mode === 'source' ? 'src/index.ts' : entry)
+     assert.equal(realpathSync(file),file)
+     return {tree,origin,entrySha256:sha(file),wrapperSha256:sha(cwd + '/' + wrapper),
+diff --git a/volume.sh b/volume.sh
+new file mode 100644
+index 0000000..4cf234e
+--- /dev/null
++++ b/volume.sh
+@@ -0,0 +1,43 @@
++#!/bin/bash
++set -euo pipefail
++umask 077
++cd "$(dirname "$0")"
++[[ $PWD == "$HOME"/.local/state/fams/r2-replay.* && $PWD == "$(pwd -P)" ]]
++exec 9>.serial
++flock 9
++temp=/mnt/c/Users/Administrator/AppData/Local/Temp
++[[ $(realpath "$temp") == "$temp" && $(stat -f -c %t "$temp") == 1021997 ]]
++[[ $(df -B1 --output=avail "$temp" | tail -1) -gt 536870912 ]]
++echo '989c6b83f1e57211b9d7bcc49b28f997872f1cb265886009df939c033eeeb03f  compiled.sha256' | sha256sum --strict --quiet -c
++check(){
++  local dir=$1
++  [[ -z $(find "$dir/build.ready" "$dir/rollback" ! -type d ! -type f -print -quit) ]]
++  (cd "$dir/build.ready"; find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | cmp - "$OLDPWD/compiled.sha256")
++  (cd "$dir/rollback"; find N/backend/dist -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | grep -q '^0d16d81300f8c50f5dab7b72ee8ac7c321a544e97989c9346d4ff9971bff489f ')
++}
++check .
++original(){
++  (cd "$1"; [[ -z $(find N/backend/dist ! -type d ! -type f -print -quit) ]]
++   find N/backend/dist -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | grep -q '^21a02e41ca912571ab48834e250ccd0140be2790cc155132595997e08c16f364 ')
++}
++original .
++d=$(mktemp -d "$temp/fams-r6-XXXXXXXX")
++echo "Private job: $d"
++mkdir -p "$d/rollback/N/backend"
++mkdir -p "$d/N/backend"
++cp -R N/backend/dist "$d/N/backend/"
++original "$d"
++cp -R build.ready "$d/"
++cp -R rollback/N/backend/dist "$d/rollback/N/backend/"
++check "$d"
++for scene in "$@"; do
++  du -sk "$d"
++  [[ $(du -sk "$d" | cut -f1) -lt 196608 ]]
++  mode=--rollback
++  case "$scene" in journeySwitchCold|journeySwitchDrain|journeySwitchHot) mode=--original;; esac
++  bash isolate6.sh --volume "$d" "$mode" node --import tsx --test "tests/r6$scene.test.ts"
++done
++original "$d"
++check "$d"
++du -sk "$d"
++echo 'readonly artifacts rechecked'
+diff --git a/probe13.sh b/probe13.sh
+new file mode 100644
+index 0000000..382de2e
+--- /dev/null
++++ b/probe13.sh
+@@ -0,0 +1,29 @@
++#!/bin/bash
++set -euo pipefail
++umask 077
++temp=/mnt/c/Users/Administrator/AppData/Local/Temp
++[[ $(realpath "$temp") == "$temp" && $(stat -f -c %t "$temp") == 1021997 ]]
++d=$(mktemp -d "$temp/fams-r6-XXXXXXXX")
++env -i PATH=/usr/bin:/bin timeout 15 unshare -Urnm --fork --pid --kill-child bash -eu -c '
++mount -t tmpfs -o size=8m tmpfs /tmp
++mkdir /tmp/db
++mount --bind "$1" /tmp/db
++findmnt -no FSTYPE,FSROOT /tmp/db
++cd /tmp/db
++node --experimental-sqlite -e "
++const fs=require(\"node:fs\")
++const {DatabaseSync}=require(\"node:sqlite\")
++const lock=fs.openSync(\"exclusive\",\"wx\")
++fs.closeSync(lock)
++const a=new DatabaseSync(\"probe.db\")
++const b=new DatabaseSync(\"probe.db\")
++a.exec(\"CREATE TABLE sample(id integer); BEGIN IMMEDIATE; INSERT INTO sample VALUES(1)\")
++require(\"node:assert\").throws(()=>b.exec(\"BEGIN IMMEDIATE\"),/locked/)
++a.exec(\"COMMIT\")
++require(\"node:assert\").equal(b.prepare(\"select id from sample\").get().id,1)
++b.close()
++a.close()
++"
++' test "$d"
++rm -- "$d/exclusive" "$d/probe.db"
++rmdir "$d"
+diff --git a/C/backend/tests/r6journeyPosition.test.ts b/C/backend/tests/r6journeyPosition.test.ts
+new file mode 100644
+index 0000000..a86691e
+--- /dev/null
++++ b/C/backend/tests/r6journeyPosition.test.ts
+@@ -0,0 +1,221 @@
++import assert from 'node:assert/strict'
++import test from 'node:test'
++import { listInstances } from '../src/platform/account-context/instances.js'
++import Fastify from 'fastify'
++import { prisma } from './r6positionDb.js'
++import { account, factPin } from './r6positionProofSources.js'
++import { saveReference } from './r6positionProofReference.js'
++import { positionFixture, asOf } from './r4positionFixture.js'
++import { hash } from '../src/platform/account-context/contracts.js'
++import { createAccountApplicationHost } from '../src/platform/account-context/applicationHost.js'
++import { registerNormalAccountApplication } from '../src/platform/account-context/normalRegistration.js'
++import { loadNormalSources } from '../src/platform/account-context/normalSources.js'
++import { transitionPolicySchema } from '../src/platform/account-context/transitionContracts.js'
++import * as stages from '../src/platform/account-context/ppStageEvidence.js'
++import { hasCompleteFactCoverage } from '../src/platform/account-context/repository.js'
++import { readCurrentAdviceForReview } from '../src/platform/account-context/currentAdviceConsumer.js'
++import { portfolioAllocationPlanService as plans } from '../src/services/allocation/portfolioAllocationPlanService.js'
++
++import { fixedLocalChannels } from '../src/services/investment-workflow/platformWorkflowComposition.js'
++import { bindLocalIdentity } from '../src/platform/account-context/localIdentity.js'
++import { dailyReviewRoutes } from '../src/routes/dailyReview.js'
++import { alipayOneClickReviewService as review } from '../src/services/review/alipayOneClickReviewService.js'
++import { portfolioWorkflowFacade as mcp } from '../src/services/mcp/portfolioWorkflowFacade.js'
++import { assertReviewBudgetAvailable } from '../src/services/runtime/reviewBudgetFence.js'
++import { readWorkflow } from '../src/workflow/registry.js'
++
++const { principalId, accountId, legacyUserId:userId }=account
++const principal={principalId,accountIds:new Set([accountId]),scopes:new Set(['platform:read','platform:write'])}
++const clock=()=>new Date(asOf)
++// The R6 compatibility policy is confirmed here via V2, not supplied as a repository override.
++const s1=stages.ppTransitionStages.find(s=>s.stageId==='S1_CONSERVATIVE_REBUILD')!
++const template={ruleId:stages.ppTransitionTemplateId,sourceRef:'fixture-template',sourceSha256:stages.ppTransitionTemplateSha256}
++const policy=transitionPolicySchema.parse({
++  schemaVersion:'fams.transition-policy.v1',mode:'transition',selectedStage:s1.stageId,
++  templateRefs:[template],scope:[],releaseRules:[],fundingBatches:[],runFundingBindings:[],rules:[],
++  targets:[['implementation',s1.weights],['terminal',stages.ppTransitionTerminalWeights]].flatMap(([layer,weights])=>
++    Object.entries(weights).map(([bucket,weightPercent])=>({layer,bucket,budgetKey:'permanent_portfolio',
++      currency:'CNY',amount:null,priority:null,weightPercent}))),
++  asOf:s1.from,effectiveFrom:s1.from,validUntil:s1.until,cashBufferAmount:null,completionTolerance:null,
++  sourceRef:'fixture-policy',sourceSha256:hash('synthetic'),rowId:'synthetic',
++})
++
++test('Alipay: confirmed V2 facts and S1, denied advice, repeat requests, sealed history and unchanged budget',async t=>{
++  const host=await createAccountApplicationHost({database:prisma,closeDatabase:async()=>{},principals:[]})
++  await host.close()
++  const pin=factPin([
++    {ref:template.sourceRef,sha256:template.sourceSha256,purposes:['transition_template']},
++    {ref:policy.sourceRef,sha256:policy.sourceSha256,purposes:['transition_policy']},
++  ])
++  const app=Fastify()
++  t.after(async()=>{await app.close();await prisma.$disconnect()})
++  const runtime=await registerNormalAccountApplication(app,{mode:'attached',database:prisma,clock,
++    entryPolicy:{trustedOrigins:[],sessionCookieName:null},authenticatedGrants:new Map([['fixture',principal]]),
++    syntheticControl:true,load:()=>loadNormalSources({syntheticControl:true,facts:[pin]},clock())})
++  const service=runtime?.application
++  assert.ok(service && runtime)
++  const sources=runtime.sources.planning
++  assert.equal(sources.qualifications.size,0)
++  assert.equal(sources.verifiedPlanning?.size,0)
++  assert.deepEqual(sources.factSources?.[0].legacyAdviceBinding,account)
++  const repository=service.repository
++  const context=()=>repository.read(principalId,accountId)
++  let sequence=0
++  async function command(action:string,payload:unknown,key='journey-'+ ++sequence) {
++    const ctx=await context()
++    return service!.mutate(principal,{schemaVersion:'fams.account-command.v2',accountId,action,payload,
++      payloadSha256:hash(payload),idempotencyKey:key,
++      expectedSnapshotVersion:ctx.snapshotVersion,expectedSliceVersion:ctx.sliceVersion,
++      confirmation:action.startsWith('confirm')?{confirmed:true,confirmationSource:'ui_click',userEvidenceRef:null}:null})
++  }
++  async function confirm(name:string,payload:unknown){
++    const preview=await command('preview'+name,payload)
++    assert.equal(preview.status,'confirmation_required')
++    const result=await command('confirm'+name,{draftId:(preview.draft as {id:string}).id})
++    assert.equal(result.status,'succeeded')
++  }
++  const pp=positionFixture().verify()
++  const snapshot={schemaVersion:'fams.account-snapshot.v1',snapshotId:pp.snapshotId,principalId,accountId,
++    accountGroup:'alipay',currency:'CNY',asOf,recordedAt:asOf,sourceSetSha256:hash('synthetic-facts'),
++    holdings:[{holdingId:'holding',version:1,assetId:'mixed',symbol:'009725',market:'CN',currency:'CNY',
++      quantity:'400',sellableQuantity:'400',frozenQuantity:'0',costAmount:null,sourceRef:'position:holding',asOf}],
++    cash:{availableAmount:pp.availableCash,frozenAmount:'0',inTransitAmount:'0',asOf,sourceRef:account.sourceRef},
++    pendingOrders:[],confirmedInputReceiptRef:null}
++  await confirm('Facts',{snapshot,coverage:{holdingsComplete:true,ordersComplete:true,sourceRef:account.sourceRef},
++    reconciliation:{rows:[]}})
++  await confirm('Valuation',{snapshotId:pp.snapshotId,asOf,sourceRef:'synthetic',sourceSha256:pp.valuationSha256,
++    rows:[{holdingId:'holding',expectedHoldingVersion:1,assetId:'mixed',market:'CN',currency:'CNY',
++      marketValue:'7000',observedAt:asOf,publishedAt:asOf,sourceSha256:hash('row'),cnyValue:'7000',fxSourceRef:null}]})
++  await confirm('TransitionPolicy',{expectedModeVersion:0,expectedTransitionPolicyVersion:0,policy})
++  const ctx=await context()
++  assert.ok(hasCompleteFactCoverage(ctx))
++  assert.ok(ctx.snapshot && ctx.valuation && ctx.transitionManagement?.activePolicyId)
++  const record=await repository.entity<{id:string;version:number;payloadSha256:string;policy:typeof policy}>(
++    principalId,accountId,'transition-policy',ctx.transitionManagement.activePolicyId)
++  assert.ok(record)
++  assert.equal(record.payloadSha256,hash(policy))
++  const fact={snapshotId:ctx.snapshot.snapshotId,sourceSetSha256:ctx.snapshot.sourceSetSha256,valuationSha256:ctx.valuation.sourceSha256}
++  const policyRef={id:record.id,version:record.version,payloadSha256:record.payloadSha256}
++  const request={strategyInstanceId:pp.scope.instanceId,expectedFact:fact,expectedExposure:null,expectedActive:null,expectedPolicy:policyRef}
++  assert.equal(listInstances(ctx,principalId,accountId).some(row=>row.instanceId===pp.scope.instanceId && !row.retired),false)
++  const previewKey='journey-preview'
++  const preview=(payload=request)=>command('previewCurrentAdvice',payload,previewKey)
++  const denied=await preview()
++  assert.equal(denied.status,'insufficient')
++  assert.deepEqual(denied.blockers,['CURRENT_ADVICE_QUALIFIED_LIVE_LEGS_REQUIRED'])
++  assert.equal(denied.draft,null)
++  assert.deepEqual((denied.currentAdvice as {legs:unknown[]}).legs,[])
++  const audits=()=>prisma.$queryRaw<{id:string}[]>`
++    SELECT id FROM PlatformAccountAudit WHERE principalId=${principalId} AND accountId=${accountId}
++      AND action='previewCurrentAdvice'`
++  const original=await audits()
++  assert.equal(original.length,1)
++  assert.deepEqual(await preview(),denied)
++  await assert.rejects(preview({...request,strategyInstanceId:'other-instance'}),/IDEMPOTENCY_CONFLICT/)
++  assert.deepEqual(await audits(),original)
++  assert.equal(await plans.getActiveRowUsing(prisma,userId),null)
++  t.diagnostic('V2 confirmed facts + valuation + effective S1 -> no active matching instance; qualified live legs required; no draft')
++  await assert.rejects(readCurrentAdviceForReview(userId),/CURRENT_ADVICE_ACTIVE_PLAN_REQUIRED/)
++  // Storage-only control, never a successful saveCurrentAdvicePlan or a planning grant.
++  const {binding,saved}=await saveReference(ctx,policyRef)
++  const active=await plans.getActiveRowUsing(prisma,userId)
++  assert.equal(active?.planHash,saved.plan.planHash)
++  assert.deepEqual(active?.plan.currentAdviceBinding,binding)
++  assert.equal(sources.verifiedByQualification?.size,0)
++  // The kernel can reach prepareCurrentAdvice only after confirming the plan, decision,
++  // saved advice, operation receipt and pinned exposure. No reader stub is involved.
++  const blockedInKernel=(error:unknown)=>{
++    assert.ok(error instanceof Error)
++    assert.equal(error.message,'CURRENT_ADVICE_QUALIFIED_LIVE_LEGS_REQUIRED')
++    assert.match(error.stack ?? '',/CurrentAdviceReadKernel\.prepareCurrentAdvice/)
++    assert.match(error.stack ?? '',/positionAdviceProvider\.ts/)
++    return true
++  }
++  await prisma.$transaction(async tx=>{
++    await assert.rejects(readCurrentAdviceForReview(userId,undefined,tx),blockedInKernel)
++  })
++  await assert.rejects(readCurrentAdviceForReview(userId),blockedInKernel)
++  assert.deepEqual(await plans.getActiveRowUsing(prisma,userId),active)
++  assert.equal(await prisma.operation.count(),1)
++
++  // An earlier failed run is history only. It carries no draft or execution eligibility.
++  const reviewId='prior-failed-review'
++  const completedAt=new Date(+clock()-60_000)
++  const currentAdvice={planId:'prior-plan',planVersion:1,planHash:hash('prior-plan'),status:'reference_only'}
++  const operation=await prisma.operation.create({data:{
++    userId,type:'daily_portfolio_review',status:'failed',completedAt,
++    inputJson:JSON.stringify({oneClickContext:{currentAdvice}}),
++    resultJson:JSON.stringify({reviewId,status:'failed'}),
++  }})
++  await prisma.dailyReviewRun.create({data:{
++    id:reviewId,userId,operationId:operation.id,sessionType:'manual',triggerSource:'user',
++    status:'failed',generatedAt:completedAt,completedAt,
++    reportJson:JSON.stringify({schemaVersion:'fams.daily-portfolio-review.v2',reviewId,userId,
++      status:'failed',completedAt:completedAt.toISOString(),oneClickWorkflow:{currentAdvice,tradeDrafts:[]}}),
++  }})
++  const history=()=>readWorkflow(userId,'position','1',{reviewId},new Set(['alipay']))
++  const prior=await history()
++  assert.equal(prior.result.historyOnly,true)
++  assert.equal(prior.result.executionAllowed,false)
++  assert.equal(prior.result.status,'failed')
++  assert.ok(prior.result.blockers.includes('REVIEW_NOT_COMPLETE'))
++  assert.deepEqual(prior.result.drafts,[])
++  const key='journey-alipay-review'
++  const input={userId,idempotencyKey:key,portfolioChangedSinceLastCapture:false,sessionType:'manual' as const}
++  const effects=async()=>{
++    await prisma.$transaction(tx=>assertReviewBudgetAvailable(tx,userId,'alipay'))
++    return {
++      account:await context(),audits:await audits(),plan:await plans.getActiveRowUsing(prisma,userId),
++      operations:await prisma.operation.findMany({orderBy:{id:'asc'}}),
++      reviews:await prisma.dailyReviewRun.findMany({orderBy:{id:'asc'}}),
++      advice:await prisma.advice.count(),actions:await prisma.adviceAction.count(),
++      executions:await prisma.adviceExecution.count(),positions:await prisma.position.count(),
++      exposure:await prisma.portfolioExposureSnapshot.findMany({orderBy:{id:'asc'}}),
++    }
++  }
++  const before=await effects()
++  assert.equal(before.operations.length,2)
++  assert.equal(before.reviews.length,1)
++  assert.equal(before.actions+before.executions,0)
++
++  // Mirror normal composition. A record_facts pin is not an observe_account channel grant.
++  const channels=fixedLocalChannels(runtime,principal)
++  assert.equal(channels.has('alipay'),false)
++  const inventory=sources.knownAccounts?.get(principalId)
++  assert.ok(inventory?.has(accountId))
++  bindLocalIdentity(app,{grant:principal,channels,wholeUser:[...inventory].every(id=>principal.accountIds.has(id))})
++  await app.register(dailyReviewRoutes,{prefix:'/api/v1/daily-reviews'})
++  for(const action of ['preflight','run','run']){
++    const response=await app.inject({method:'POST',remoteAddress:'127.0.0.1',
++      url:'/api/v1/daily-reviews/alipay-one-click/'+action,payload:input})
++    assert.equal(response.statusCode,403)
++    assert.equal(response.json().code,'ACCOUNT_MISMATCH')
++  }
++  t.diagnostic('REST fixedLocalChannels lacks observe_account: ACCOUNT_MISMATCH before handler')
++  assert.deepEqual(await effects(),before)
++
++  // Independently exercise the service used by the route and the MCP facade, not a session bypass.
++  const preflight=await review.preflight(input)
++  assert.equal(preflight.status,'blocked')
++  assert.equal(preflight.canRun,false)
++  assert.equal(preflight.blockers[0],'CURRENT_ADVICE_QUALIFIED_LIVE_LEGS_REQUIRED')
++  assert.deepEqual(preflight.currentAdvice,{status:'blocked_external',manualReviewEligible:false,executionEligible:false})
++  assert.equal(preflight.sourceSnapshot,null)
++  assert.deepEqual(await mcp.preflightReview(userId,false),preflight)
++  for(let attempt=0;attempt<2;attempt++){
++    assert.deepEqual(await review.start(input),{started:false,preflight})
++    assert.deepEqual(await mcp.startReview(input),{
++      schemaVersion:'fams.mcp.portfolio-review-start.v1',status:'blocked',started:false,preflight,
++      executionBoundary:{planDraftOnly:true,formalTradingUnlocked:false,autoTradeUnlocked:false,
++        canCreateOrder:false,orderCreateAllowed:false},
++    })
++    // No operation key was claimed: retries inspect again, not replay a fictitious review.
++    assert.deepEqual(await effects(),before)
++    assert.deepEqual(await history(),prior)
++    await assert.rejects(readWorkflow(userId,'position','1',{reviewId:key}),/REVIEW_NOT_FOUND/)
++  }
++  assert.equal(sources.qualifications.size,0)
++  assert.equal(sources.verifiedPlanning?.size,0)
++  assert.deepEqual(await effects(),before)
++  t.diagnostic('V2 committed refusal reused; service and MCP blocked twice before claim; history and budget unchanged')
++})
+diff --git a/C/backend/tests/r6journeyResearch.test.ts b/C/backend/tests/r6journeyResearch.test.ts
+new file mode 100644
+index 0000000..90154d9
+--- /dev/null
++++ b/C/backend/tests/r6journeyResearch.test.ts
+@@ -0,0 +1,183 @@
++import assert from 'node:assert/strict'
++import { createHash } from 'node:crypto'
++import { DatabaseSync } from 'node:sqlite'
++import test from 'node:test'
++import { setTimeout as sleep } from 'node:timers/promises'
++import type { Prisma } from '@prisma/client'
++import { round } from './r6round.js'
++import { effects, routes } from './r6switchEvidence.js'
++import { db, type Live } from './r6switchServer.js'
++
++const channels = ['alipay', 'tonghuashun'] as const
++type Channel = typeof channels[number]
++const userId = 'default'
++const leaseName = (channel: Channel) => 'research-reader:r2-v1:' + channel
++const contract = '/api/v1/workflows/contracts/'
++const digest = (value: string) => createHash('sha256').update(value).digest('hex')
++
++// Independent negative controls, not edits to the two archived reports from round().
++async function expiredControls(tx: Prisma.TransactionClient) {
++  const completedAt = new Date(Date.now() - 60_000)
++  const status = 'completed'
++  async function record(reviewId: string, brokerWorkflow: boolean, oneClickContext: object, report: object) {
++    const operationId = 'op-' + reviewId
++    await tx.operation.create({ data: { id: operationId, userId, type: 'daily_portfolio_review', status,
++      completedAt, inputJson: JSON.stringify({ brokerWorkflow, oneClickContext }),
++      resultJson: JSON.stringify({ reviewId, status, adviceId: null }) } })
++    await tx.dailyReviewRun.create({ data: { id: reviewId, userId, operationId, status, sessionType: 'manual',
++      triggerSource: 'manual', generatedAt: completedAt, completedAt,
++      strategyVersionIdsJson: brokerWorkflow ? '["fixture-version"]' : '[]',
++      reportJson: JSON.stringify({ reviewId, status, completedAt, ...report }) } })
++  }
++
++  // Position history uses completion time, not the current wall clock, for its cutoff.
++  const currentAdvice = { planId: 'expired-position', planVersion: 1, planHash: digest('expired-position'),
++    validUntil: completedAt.toISOString(), executionEligible: false, manualReviewEligible: false }
++  await record('expired-position', false, { currentAdvice }, {
++    schemaVersion: 'fams.daily-portfolio-review.v2',
++    oneClickWorkflow: { currentAdvice, readyForHumanReview: false, tradeDrafts: [
++      { legId: 'expired-leg', validUntil: currentAdvice.validUntil },
++    ] },
++  })
++
++  // Legacy immediate draft as in r4binding. Only the parent plan has expired.
++  // The FK is an unvalidated synthetic version, not a release or qualification.
++  const assetId = 'fixture-asset'
++  const reviewId = 'expired-vol'
++  const gridPlanId = 'expired-grid'
++  await tx.asset.create({ data: { id: assetId, symbol: 'SYN', name: 'fixture', type: 'ETF' } })
++  await tx.strategy.create({ data: { id: 'fixture-instance', userId, name: 'fixture', type: 'custom' } })
++  const version = await tx.strategyVersion.create({ data: {
++    id: 'fixture-version', strategyId: 'fixture-instance', strategyKey: 'fixture', schemaVersion: '1',
++    signalStrategyId: 'fixture', signalVersion: '1', thresholdHash: 'fixture', entryPolicyId: 'e',
++    entryPolicyVersion: '1', exitPolicyId: 'x', exitPolicyVersion: '1', sizingPolicyId: 's', sizingVersion: '1',
++    portfolioPolicyId: 'p', portfolioVersion: '1', costModelId: 'c', costModelVersion: '1', constraintId: 'k',
++    constraintVersion: '1', engineVersion: '1', auditHash: 'fixture',
++  } })
++  assert.equal(version.validatedAt, null)
++  assert.equal(version.activatedAt, null)
++  const position = await tx.position.create({ data: { userId, assetId, quantity: 100, avgCost: 2,
++    labels: JSON.stringify(['账户:同花顺']) } })
++  const order = { id: 'fixture-draft', gridPlanId, side: 'buy', level: 1, price: 2, quantity: 10, amount: 20,
++    status: 'proposed', conflictStatus: 'none', validUntil: new Date(Date.now() + 300_000) }
++  const context = { volatilityWorkflowSchemaVersion: 'fams.volatility-workflow.v1' }
++  await record(reviewId, true, context, {
++    schemaVersion: 'fams.daily-portfolio-review.v3',
++    oneClickWorkflow: { ...context, readyForHumanReview: true, draftAvailability: 'manual_confirmation_required' },
++    llmGate: { required: false, passed: false }, errors: [],
++    strategy: { activeStrategyVersionIds: [version.id] },
++    assets: [{ assetId, grid: { id: gridPlanId, blockers: [] } }],
++    manualOrderDrafts: { actionableOrders: [{ ...order, blockers: [] }], blockedReconciliationCandidates: [] },
++    executionBoundary: { planDraftOnly: true, canCreateOrder: false, orderCreateAllowed: false,
++      formalTradingUnlocked: false, autoTradeUnlocked: false },
++    reanchorGate: { state: 'clear', ordersActionable: true, requiresAdditionalConfirmation: false },
++  })
++  await tx.positionSnapshot.create({ data: { userId, assetId, positionId: position.id, dailyReviewRunId: reviewId,
++    quantity: position.quantity, avgCost: position.avgCost, capturedAt: completedAt } })
++  await tx.gridPlan.create({ data: { id: gridPlanId, userId, assetId, dailyReviewRunId: reviewId,
++    strategyVersionId: version.id, mode: 'immediate', validUntil: new Date(+completedAt + 1000) } })
++  await tx.gridOrderDraft.create({ data: order })
++  return order.validUntil.getTime()
++}
++
++async function historyAndExpiry(live: Live) {
++  await routes(live) // both legacy URLs, frozen drafts, wrong channel, foreign ID and spoofed user
++  const position = await live.api(contract + 'position/1?reviewId=buy')
++  const volatility = await live.api(contract + 'volatility/1?reviewId=vol')
++  assert.equal(position.result.channel, 'alipay')
++  assert.equal(volatility.result.channel, 'tonghuashun')
++  const { result } = await live.api(contract + 'position/1?reviewId=expired-position')
++  assert.equal(result.historyOnly, true)
++  assert.equal(result.executionAllowed, false)
++  assert.equal(result.analysis.precision, false)
++  assert.ok(result.blockers.includes('CURRENT_ADVICE_EXPIRED'))
++  assert.ok(result.blockers.includes('POSITION_LEG_EXPIRED'))
++  assert.deepEqual(result.drafts, [])
++  const refusal = await live.api('/api/v1/daily-reviews/expired-vol/drafts/fixture-draft/preview', 409)
++  assert.deepEqual(refusal, { code: 'DECISION_EXPIRED' })
++  return digest(JSON.stringify([position, volatility, result, refusal]))
++}
++
++test('installed C: synthetic research heartbeats expire independently without reviving expired plans', async t => {
++  let heartbeat = 0
++  let orderUntil = 0
++  // Allow the existing 45s startup deadline. Both expirations fall inside the 60s basic cache TTL.
++  const until = (channel: Channel) => heartbeat + (channel === 'alipay' ? 50_000 : 56_000)
++  const r = await round(t, 'research-heartbeat-expiry', async () => {
++    const { prisma } = await import('../src/db/prisma.js')
++    try {
++      orderUntil = await prisma.$transaction(expiredControls)
++      const capturedAt = new Date(Date.now() - 60_000)
++      for (const accountSource of channels) {
++        const bytes = Buffer.from('synthetic-cache-key:' + accountSource)
++        await prisma.screenshotCapture.create({ data: { userId, accountSource, capturedAt, confirmedAt: capturedAt,
++          documentType: accountSource === 'alipay' ? 'fund_portfolio' : 'holding', status: 'confirmed',
++          mimeType: 'application/octet-stream', storagePath: 'synthetic/' + accountSource,
++          sizeBytes: bytes.length, sha256: digest(bytes.toString()) } })
++      }
++      heartbeat = Date.now()
++      await prisma.schedulerLease.createMany({ data: channels.map(channel => ({
++        name: leaseName(channel), leaseOwner: 'synthetic-engineering-fixture',
++        heartbeatAt: new Date(heartbeat), leaseExpiresAt: new Date(until(channel)),
++      })) })
++    } finally { await prisma.$disconnect() }
++  })
++
++  const before = effects()
++  const live = await r.boot('C')
++  const owner = r.ownership()
++  const reader = new DatabaseSync(db, { readOnly: true })
++  try {
++    const version = () => reader.prepare('PRAGMA data_version').get()
++    const leases = () => reader.prepare("SELECT * FROM SchedulerLease WHERE name LIKE 'research-reader:%' ORDER BY name").all()
++    const initial = version()
++    const seeded = leases()
++    assert.deepEqual(seeded.map(row => row.name), channels.map(leaseName))
++    let baseline: string | undefined
++    async function observe(phase: 'fresh' | 'split' | 'stale') {
++      const observations = []
++      for (const channel of channels) {
++        const state = await live.api('/health/capabilities/' + channel)
++        const expected = phase === 'fresh' || (phase === 'split' && channel === 'tonghuashun')
++        assert.equal(state.schemaVersion, 'fams.runtime_capabilities.v1')
++        assert.equal(state.technicalOnly, true)
++        assert.equal(state.channel, channel)
++        assert.equal(state.basicCacheHit, phase !== 'fresh')
++        assert.equal(state.account.ready, true)
++        assert.equal(state.history.ready, true)
++        assert.equal(state.analysis.ready, false)
++        assert.ok(Number.isSafeInteger(state.checkedAt) && state.checkedAt >= heartbeat)
++        assert.equal(state.checkedAt < until(channel), expected, 'missed observation window: ' + channel)
++        assert.equal(state.research.ready, expected)
++        assert.deepEqual(state.research.blockers, expected ? [] : ['research:STALE'])
++        assert.equal(state.research.lastSuccessAt, expected ? heartbeat : null)
++        if (expected) {
++          assert.ok(state.research.expiresAt > state.checkedAt && state.research.expiresAt <= until(channel))
++        } else {
++          assert.equal(state.research.expiresAt, null)
++          assert.equal(state.research.recovery, 'RECHECK_BLOCKED_DEPENDENCIES')
++        }
++        observations.push({ channel, checkedAt: state.checkedAt, leaseUntil: until(channel),
++          research: state.research, historyReady: state.history.ready, cacheHit: state.basicCacheHit })
++      }
++      const snapshot = await historyAndExpiry(live)
++      assert.ok(Date.now() < orderUntil, 'draft must outlive the expired plan')
++      baseline ??= snapshot
++      assert.equal(snapshot, baseline)
++      assert.deepEqual(r.ownership(), owner)
++      r.check()
++      assert.equal(effects(), before)
++      assert.deepEqual(leases(), seeded)
++      assert.deepEqual(version(), initial, 'unexpected commit during read-only journey')
++      r.log({ phase, observations, historyDigest: snapshot, planRefusals: ['CURRENT_ADVICE_EXPIRED', 'DECISION_EXPIRED'],
++        signal: 'synthetic lease only; no research service or qualification' })
++    }
++    await observe('fresh')
++    for (const channel of channels) {
++      await sleep(Math.max(0, until(channel) - Date.now() + 25))
++      await observe(channel === 'alipay' ? 'split' : 'stale')
++    }
++  } finally { reader.close() }
++  await r.stop()
++  assert.equal(effects(), before)
++})
+diff --git a/C/backend/tests/r6journeySwitch.ts b/C/backend/tests/r6journeySwitch.ts
+new file mode 100644
+index 0000000..7ee7724
+--- /dev/null
++++ b/C/backend/tests/r6journeySwitch.ts
+@@ -0,0 +1,73 @@
++import assert from 'node:assert/strict'
++import type { TestContext } from 'node:test'
++import { elapsed, round } from './r6round.js'
++import { changedPayload, duplicate, effects, history, submit, type Receipt } from './r6switchEvidence.js'
++import { refused, reserve, vacant, type Live } from './r6switchServer.js'
++
++export type Journey = Awaited<ReturnType<typeof round>>
++
++export async function journey(t:TestContext, name:string, rollback:boolean, prepare?:()=>Promise<void>) {
++  assert.equal(process.env.FAMS_TEST_ROLLBACK,rollback ? '1' : undefined,'wrong baseline mount')
++  const r = await round(t,name,prepare)
++  r.log({baseline:rollback?'N-compat':'original N',port:r.port})
++  return r
++}
++
++export async function reconcile(live:Live, receipts:Receipt[]) {
++  for (const receipt of receipts) {
++    await duplicate(live,receipt)
++    assert((await changedPayload(live,receipt)).blocked,'expected strict 409')
++  }
++}
++
++export async function forward(r:Journey, pause:number, receipts:Receipt[]) {
++  const before = effects()
++  const candidate = await r.boot('C')
++  await reconcile(candidate,receipts)
++  r.check()
++  assert.equal(effects(),before)
++  const normalMs = elapsed(pause)
++  r.log({normalMs,readback:receipts.map(v=>v.id)})
++  assert(normalMs<=120000)
++  return candidate
++}
++
++export async function portFailure(r:Journey, tree:'C'|'N') {
++  const before = effects()
++  const busy = await reserve(r.port)
++  try {
++    vacant()
++    r.check()
++    await refused(tree,r.port,/EADDRINUSE/)
++    vacant()
++    r.check()
++    assert.equal(effects(),before)
++    r.log({tree,fault:'EADDRINUSE'})
++  } finally { await busy.release() }
++}
++
++export async function restore(r:Journey, pause:number, back:number, receipts:Receipt[]) {
++  const before = effects()
++  const restored = await r.boot('N')
++  await reconcile(restored,receipts)
++  r.check()
++  assert.equal(effects(),before)
++  const abortMs = Math.ceil(back-pause)
++  const reverseMs = elapsed(back)
++  const failedMs = elapsed(pause)
++  const localCutoffMs = Math.min(120000,270000-reverseMs)
++  r.log({abortMs,reverseMs,failedMs,localCutoffMs,restored:receipts.map(v=>v.id)})
++  assert(localCutoffMs>0 && abortMs<=localCutoffMs && failedMs<=300000)
++  return restored
++}
++
++export async function continueAndReturn(r:Journey, restored:Live, receipts:Receipt[]) {
++  const next = await submit(restored,'journey-after-rollback')
++  const previous = receipts[receipts.length-1].id
++  assert.equal((await history(restored,next.id)).previousRunId,previous)
++  const pause = performance.now()
++  await r.stop()
++  const candidate = await forward(r,pause,[...receipts,next])
++  assert.equal((await history(candidate,next.id)).previousRunId,previous)
++  await r.stop()
++}
+diff --git a/C/backend/tests/r6journeySwitchAck.test.ts b/C/backend/tests/r6journeySwitchAck.test.ts
+new file mode 100644
+index 0000000..48900df
+--- /dev/null
++++ b/C/backend/tests/r6journeySwitchAck.test.ts
+@@ -0,0 +1,68 @@
++import assert from 'node:assert/strict'
++import { once } from 'node:events'
++import { readFileSync } from 'node:fs'
++import { connect } from 'node:net'
++import { DatabaseSync } from 'node:sqlite'
++import test from 'node:test'
++import { setTimeout as sleep } from 'node:timers/promises'
++import { db } from './r6switchServer.js'
++import { effects, submit, type Receipt } from './r6switchEvidence.js'
++import { journey, restore, continueAndReturn } from './r6journeySwitch.js'
++
++const path = '/api/v1/daily-reviews/'
++const hex = (port:number) => port.toString(16).toUpperCase().padStart(4,'0')
++function sockets(port:number) {
++  return readFileSync('/proc/net/tcp','utf8').trim().split('\n').slice(1)
++    .map(line=>line.trim().split(/\s+/)).filter(row=>row[1]==='0100007F:'+hex(port))
++}
++async function until(check:()=>boolean, reason:string) {
++  const deadline = performance.now()+5000
++  while (!check()) {
++    assert(performance.now()<deadline,reason)
++    await sleep(10)
++  }
++}
++
++// No HTTP parser or data listener on this socket. Observe a durable commit and
++// unread response bytes separately, then discard the response before recovery.
++async function lost(port:number):Promise<Receipt> {
++  const key = 'journey-no-ack'
++  const body = JSON.stringify({userId:'default',brokerWorkflow:false,sessionType:'manual',triggerSource:'user',
++    executionMode:'inline',idempotencyKey:key})
++  const socket = connect({host:'127.0.0.1',port})
++  socket.pause()
++  const reader = new DatabaseSync(db,{readOnly:true})
++  let failure:Error|undefined
++  socket.on('error',e=>{failure=e})
++  try {
++    await once(socket,'connect',{signal:AbortSignal.timeout(3000)})
++    const local = socket.localPort!
++    socket.write(['POST '+path+'run HTTP/1.1','Host: 127.0.0.1:'+port,'Content-Type: application/json',
++      'Content-Length: '+Buffer.byteLength(body),'Connection: close','',body].join('\r\n'))
++    await until(()=>{
++      if (failure) throw failure
++      return socket.readableLength>0 || sockets(local).some(row=>row[2]==='0100007F:'+hex(port) && parseInt(row[4].split(':')[1],16)>0)
++    },'no unread response in socket or TCP receive queue')
++    const rows = reader.prepare("SELECT r.id,r.operationId,r.adviceId FROM DailyReviewRun r JOIN Operation o ON o.id=r.operationId JOIN Advice a ON a.id=r.adviceId WHERE o.type='daily_portfolio_review' AND o.idempotencyKey=? AND o.userId='default' AND r.userId=o.userId AND a.userId=o.userId AND o.status='completed' AND r.status='completed'").all(key)
++    assert.equal(rows.length,1,'outcome uncertain: no resubmission')
++    assert.equal(socket.bytesRead,socket.readableLength,'response bytes consumed by client')
++    return {id:String(rows[0].id),operationId:String(rows[0].operationId),key}
++  } finally { socket.destroy();reader.close() }
++}
++
++test('C commit without client ACK, N-compat reconciliation, C readback',async t=>{
++  const r = await journey(t,'lost-ack',true)
++  const old = await submit(await r.boot('N'),'journey-ack-original')
++  const pause = performance.now()
++  await r.stop()
++  await r.boot('C')
++  const receipt = await lost(r.port)
++  r.check()
++  const committed = effects()
++  const back = performance.now()
++  r.log({lost:receipt,ackConsumed:false})
++  await r.stop()
++  const n = await restore(r,pause,back,[old,receipt])
++  assert.equal(effects(),committed)
++  await continueAndReturn(r,n,[old,receipt])
++})
+diff --git a/C/backend/tests/r6journeySwitchCold.test.ts b/C/backend/tests/r6journeySwitchCold.test.ts
+new file mode 100644
+index 0000000..599a046
+--- /dev/null
++++ b/C/backend/tests/r6journeySwitchCold.test.ts
+@@ -0,0 +1,16 @@
++import test from 'node:test'
++import { journey, forward, reconcile } from './r6journeySwitch.js'
++import { submit } from './r6switchEvidence.js'
++
++test('fresh original N to first C startup, exclusive writer on both sides',async t=>{
++  const r = await journey(t,'cold-forward',false)
++  const n = await r.boot('N')
++  await n.compete()
++  const original = await submit(n,'journey-cold')
++  const pause = performance.now()
++  await r.stop()
++  const c = await forward(r,pause,[original])
++  await c.compete()
++  await reconcile(c,[await submit(c,'journey-cold-new')])
++  await r.stop()
++})
+diff --git a/C/backend/tests/r6journeySwitchDrain.test.ts b/C/backend/tests/r6journeySwitchDrain.test.ts
+new file mode 100644
+index 0000000..ede82a7
+--- /dev/null
++++ b/C/backend/tests/r6journeySwitchDrain.test.ts
+@@ -0,0 +1,143 @@
++import assert from 'node:assert/strict'
++import { once } from 'node:events'
++import { readFileSync } from 'node:fs'
++import { connect } from 'node:net'
++import test from 'node:test'
++import { setTimeout as sleep } from 'node:timers/promises'
++import { effects, submit } from './r6switchEvidence.js'
++import { elapsed } from './r6round.js'
++import { journey, forward } from './r6journeySwitch.js'
++
++const padding = 'r6-'.repeat(2*1024*1024)
++const path = '/api/v1/daily-reviews/'
++const hex = (port:number) => port.toString(16).toUpperCase().padStart(4,'0')
++function sockets(port:number) {
++  return readFileSync('/proc/net/tcp','utf8').trim().split('\n').slice(1)
++    .map(line=>line.trim().split(/\s+/)).filter(row=>row[1]==='0100007F:'+hex(port))
++}
++async function until(check:()=>boolean, reason:string) {
++  const deadline = performance.now()+5000
++  while (!check()) {
++    assert(performance.now()<deadline,reason)
++    await sleep(10)
++  }
++}
++
++test('original N drains a history response and a pending same-key POST before C',async t=>{
++  const r = await journey(t,'in-flight-forward',false,async()=>{
++    const {prisma} = await import('../src/db/prisma.js')
++    try {
++      await prisma.dailyReviewRun.update({where:{id:'buy'},data:{dataQualityJson:JSON.stringify({padding})}})
++    } finally { await prisma.$disconnect() }
++  })
++  const live = await r.boot('N')
++  const receipt = await submit(live,'journey-drain')
++  const before = effects()
++  const owner = r.ownership()
++  // Verify the wire representation, not just the database fixture.
++  const resource = path+'buy?userId=default'
++  const probe = await fetch(live.base+resource,{headers:{connection:'close'},signal:AbortSignal.timeout(15000)})
++  assert.equal(probe.status,200)
++  const wire = Buffer.from(await probe.arrayBuffer())
++  const checkHistory = (bytes:Buffer) => {
++    const record = JSON.parse(bytes.toString())
++    assert.equal(record.id,'buy')
++    assert.equal(record.operationId,'op-buy')
++    assert(record.dataQuality?.padding===padding,'padding missing or truncated')
++  }
++  checkHistory(wire)
++  r.log({phase:'readback',paddingBytes:Buffer.byteLength(padding),responseBytes:wire.length,node:process.version})
++  // A buffered GET alone may already have finished on the server, even while
++  // the client is paused. Pipeline an actual second request awaiting its last
++  // byte, and require both responses on this same connection after SIGTERM.
++  const socket = connect({host:'127.0.0.1',port:r.port})
++  socket.setTimeout(25000,()=>socket.destroy(Error('drain socket timeout')))
++  let fault:Error|undefined
++  socket.on('error',e=>{fault=e})
++  await once(socket,'connect',{signal:AbortSignal.timeout(3000)})
++  const clientPort = socket.localPort!
++  const peer = '0100007F:'+hex(clientPort)
++  const host = 'Host: 127.0.0.1:'+r.port
++  const retry = JSON.stringify({userId:'default',sessionType:'manual',triggerSource:'user',executionMode:'inline',brokerWorkflow:false,idempotencyKey:receipt.key})
++  const begin = performance.now()
++  const names:Record<string,string> = {'01':'ESTABLISHED','04':'FIN_WAIT1','05':'FIN_WAIT2','06':'TIME_WAIT',
++    '07':'CLOSE','08':'CLOSE_WAIT','09':'LAST_ACK','0A':'LISTEN','0B':'CLOSING'}
++  function describe(row?:string[]) {
++    if (!row) return {state:'absent',tx:0,rx:0}
++    const [tx,rx] = row[4].split(':').map(x=>parseInt(x,16))
++    return {state:names[row[3]]??row[3],tx,rx,inode:row[9]}
++  }
++  function sample(phase:string) {
++    const rows = sockets(r.port)
++    const server = describe(rows.find(row=>row[2]===peer))
++    const client = describe(sockets(clientPort).find(row=>row[2]==='0100007F:'+hex(r.port)))
++    const listening = rows.some(row=>row[3]==='0A')
++    let sameOwner = false
++    try { sameOwner = r.ownership().nonce===owner.nonce } catch { /* report missing writer */ }
++    r.log({phase,ms:elapsed(begin),listening,server,client,sameOwner,read:socket.bytesRead,
++      buffered:socket.readableLength,ended:socket.readableEnded,destroyed:socket.destroyed,error:fault?.message})
++    return {server,listening,sameOwner}
++  }
++  let stopping:Promise<void>|undefined
++  try {
++    const first = new Promise<Buffer>((resolve,reject)=>{
++      socket.once('error',reject)
++      socket.once('data',chunk=>{socket.pause();resolve(chunk)})
++    })
++    socket.write(['GET '+resource+' HTTP/1.1',host,'Connection: keep-alive','',
++      'POST '+path+'run HTTP/1.1',host,'Content-Type: application/json','Content-Length: '+Buffer.byteLength(retry),
++      'Connection: close','',retry.slice(0,-1)].join('\r\n'))
++    const head = await first
++    assert.match(head.toString('latin1',0,32),/^HTTP\/1\.1 200 /)
++    // Allow the receiver window to fill; don't mistake an initial burst for backpressure.
++    await sleep(150)
++    const pre = sample('before-SIGTERM')
++    assert(pre.listening && pre.sameOwner && pre.server.state==='ESTABLISHED' && pre.server.tx>0)
++    assert(socket.bytesRead<wire.length,'history already delivered')
++    stopping = r.stop()
++    const closed = stopping.then(()=>{throw Error('writer exited before response drained')})
++    await Promise.race([closed,until(()=>!sockets(r.port).some(row=>row[3]==='0A'),'listener did not close')])
++    const overlap = sample('listener-closed')
++    assert(!overlap.listening && overlap.server.state==='ESTABLISHED' && overlap.server.tx>0
++      && socket.bytesRead<wire.length && !socket.destroyed && !socket.readableEnded,'in-flight overlap not demonstrated')
++    assert.deepEqual(r.ownership(),owner)
++    socket.write(retry.slice(-1))
++    const chunks:Buffer[] = [head]
++    for await (const chunk of socket) chunks.push(chunk)
++    const bytes = Buffer.concat(chunks)
++    // Both Fastify JSON replies have Content-Length. Do not accept EOF as
++    // completion or interpret content embedded in the first body as a reply.
++    let offset = 0
++    function response(status:number) {
++      const end = bytes.indexOf('\r\n\r\n',offset)
++      assert(end>offset,'missing response headers')
++      const header = bytes.toString('latin1',offset,end)
++      assert(header.startsWith('HTTP/1.1 '+status+' '),header.slice(0,80))
++      const length = Number(/^content-length:\s*(\d+)$/im.exec(header)?.[1])
++      assert(Number.isSafeInteger(length) && length>0)
++      offset = end+4+length
++      assert(offset<=bytes.length,'truncated HTTP body')
++      return bytes.subarray(end+4,offset)
++    }
++    const body = response(200)
++    assert.equal(body.length,wire.length)
++    checkHistory(body)
++    const reused = JSON.parse(response(200).toString())
++    assert.equal(reused.reused,true)
++    assert.equal(reused.operation.id,receipt.operationId)
++    assert.equal(reused.review.id,receipt.id)
++    assert.equal(offset,bytes.length)
++    await stopping
++    r.log({pendingBytes:overlap.server.tx,drainedBytes:bytes.length,review:receipt.id,retryReused:true})
++  } catch (error) {
++    sample('failure')
++    throw error
++  } finally {
++    socket.destroy()
++    await stopping
++  }
++  assert.equal(effects(),before)
++  await forward(r,begin,[receipt])
++  assert.equal(effects(),before)
++  await r.stop()
++})
+diff --git a/C/backend/tests/r6journeySwitchHot.test.ts b/C/backend/tests/r6journeySwitchHot.test.ts
+new file mode 100644
+index 0000000..4ab6f81
+--- /dev/null
++++ b/C/backend/tests/r6journeySwitchHot.test.ts
+@@ -0,0 +1,98 @@
++import assert from 'node:assert/strict'
++import { createHash } from 'node:crypto'
++import { DatabaseSync } from 'node:sqlite'
++import test from 'node:test'
++import { setTimeout as sleep } from 'node:timers/promises'
++import { db, type Live } from './r6switchServer.js'
++import { effects, routes, submit } from './r6switchEvidence.js'
++import { elapsed } from './r6round.js'
++import { journey, forward } from './r6journeySwitch.js'
++
++const channels = ['alipay','tonghuashun'] as const
++
++function assertOffline() {
++  const observer = new DatabaseSync(db,{readOnly:true})
++  try {
++    assert.equal(observer.prepare("SELECT count(*) AS n FROM SchedulerLease WHERE name LIKE 'research-reader:%'").get()!.n,0)
++  } finally { observer.close() }
++}
++
++// The installed N exposes generatedAt and TTL, not C's channel hit flag.
++async function warm(live:Live) {
++  const path = '/api/v1/portfolio-backtest/templates'
++  const first = await live.api(path)
++  assert(Number.isFinite(Date.parse(first.generatedAt)) && first.cacheTtlMs>0)
++  assert.equal(first.runtimeHealth.sqliteHealthy,true)
++  for (let i=0;i<30;i++) {
++    await sleep(3)
++    const result = await live.api(path)
++    assert.equal(result.generatedAt,first.generatedAt)
++    assert.deepEqual(result,first)
++  }
++  return Date.parse(first.generatedAt)
++}
++
++test('hot N templates to fresh C, scoped C cache with offline research',async t=>{
++  const r = await journey(t,'hot-forward',false,async()=>{
++    // Stable synthetic capture dates are part of the actual readiness cache key.
++    // No scheduler heartbeat or successful research receipt is manufactured.
++    const {prisma} = await import('../src/db/prisma.js')
++    try {
++      const capturedAt = new Date(Date.now()-60000)
++      for (const accountSource of channels) {
++        const bytes = Buffer.from('synthetic-cache-key:'+accountSource)
++        await prisma.screenshotCapture.create({data:{
++          userId:'default',accountSource,documentType:accountSource==='alipay'?'fund_portfolio':'holding',
++          mimeType:'application/octet-stream',storagePath:'synthetic/'+accountSource,sizeBytes:bytes.length,
++          sha256:createHash('sha256').update(bytes).digest('hex'),status:'confirmed',capturedAt,confirmedAt:capturedAt,
++        }})
++      }
++    } finally { await prisma.$disconnect() }
++  })
++  assertOffline()
++  const n = await r.boot('N')
++  const receipt = await submit(n,'journey-hot')
++  const before = effects()
++  const nGenerated = await warm(n)
++  assertOffline()
++  assert.equal(effects(),before)
++  const pause = performance.now()
++  await r.stop()
++  const live = await forward(r,pause,[receipt])
++  const cGenerated = await warm(live)
++  assert(cGenerated>nGenerated,'cached N projection survived switch')
++  r.log({nGenerated,cGenerated,templateReadsPerTree:31})
++  const owner = r.ownership()
++  const begin = performance.now()
++  for (const channel of channels) {
++    const path = '/health/capabilities/'+channel
++    const samples:number[] = []
++    let previous = 0
++    for (let i=0;i<=30;i++) {
++      if (i) await sleep(2)
++      const at = performance.now()
++      const result = await live.api(path)
++      const ms = performance.now()-at
++      assert.equal(result.channel,channel)
++      assert.equal(result.technicalOnly,true)
++      assert.equal(result.basicCacheHit,i!==0,'required one cold miss then 30 scoped hits')
++      assert(Number.isSafeInteger(result.checkedAt) && result.checkedAt>previous,'fresh probe not observed')
++      previous = result.checkedAt
++      assert.equal(result.research.ready,false)
++      assert.deepEqual(result.research.blockers,['research:UNAVAILABLE'])
++      assert.equal(result.research.lastSuccessAt,null)
++      assert.equal(result.history.ready,true)
++      assert.equal(result.account.ready,true)
++      if (i) samples.push(ms)
++      else r.log({channel,coldMs:ms})
++    }
++    samples.sort((a,b)=>a-b)
++    r.log({channel,hits:samples.length,p95Ms:samples[28],research:'offline throughout'})
++  }
++  await routes(live)
++  assertOffline()
++  assert.deepEqual(r.ownership(),owner)
++  assert.equal(effects(),before)
++  r.log({elapsedMs:elapsed(begin),onlineToOfflineTransition:'not exercised'})
++  await r.stop()
++})
+diff --git a/C/backend/tests/r6journeySwitchInterrupt.test.ts b/C/backend/tests/r6journeySwitchInterrupt.test.ts
+new file mode 100644
+index 0000000..c791dfa
+--- /dev/null
++++ b/C/backend/tests/r6journeySwitchInterrupt.test.ts
+@@ -0,0 +1,75 @@
++import assert from 'node:assert/strict'
++import { fork } from 'node:child_process'
++import { randomUUID } from 'node:crypto'
++import { once } from 'node:events'
++import { readFileSync } from 'node:fs'
++import test from 'node:test'
++import { isolatedEnv, vacant, type Live } from './r6switchServer.js'
++import { effects, identity, submit } from './r6switchEvidence.js'
++import { journey, portFailure, restore, continueAndReturn } from './r6journeySwitch.js'
++
++test('test supervisor killed during return; new supervisor resumes same ledger (not publisher recovery)',async t=>{
++  const r = await journey(t,'supervisor-interrupt',true)
++  const old = await submit(await r.boot('N'),'journey-supervisor-old')
++  const pause = performance.now()
++  await r.stop()
++  const c = await r.boot('C')
++  const latest = await submit(c,'journey-supervisor-new')
++  const back = performance.now()
++  const plan = {run:randomUUID(),port:r.port,ledger:identity(),effects:effects(),writer:r.ownership(),
++    receipts:[old,latest],target:'N-compat'}
++  let restored:Live|undefined
++
++  async function supervise(phase:'begin'|'resume') {
++    const child = fork('tests/r6journeySwitchSupervisor.ts',[phase,JSON.stringify(plan)],{
++      execArgv:['--import','tsx'],env:{...isolatedEnv,FAMS_TEST_ROLLBACK:'1',FAMS_TEST_VOLUME:process.env.FAMS_TEST_VOLUME},
++      stdio:['ignore','inherit','inherit','ipc'],
++    })
++    const exited = once(child,'exit')
++    const timer = setTimeout(()=>child.kill('SIGKILL'),150000)
++    try {
++      const pid = child.pid
++      assert(pid && pid!==process.pid)
++      const request = async (action:string) => {
++        const [message] = await Promise.race([
++          once(child,'message',{signal:AbortSignal.timeout(20000)}),
++          exited.then(([code,signal])=>{throw Error('early supervisor exit '+code+'/'+signal)}),
++        ])
++        assert.deepEqual(message,{action,run:plan.run,pid})
++      }
++      const reply = (action:string) => child.send({action,run:plan.run,writer:action==='start-N'?r.ownership():undefined})
++      if (phase==='begin') {
++        await request('stop-C')
++        await r.stop()
++        reply('stop-C')
++        await request('blocked-N')
++        await portFailure(r,'N')
++        reply('blocked-N')
++        await request('checkpointed')
++        assert(child.kill('SIGKILL'))
++        assert.deepEqual(await exited,[null,'SIGKILL'])
++        const saved = JSON.parse(readFileSync('/work/C/journey-return.json','utf8'))
++        assert.deepEqual(saved,{plan,predecessor:pid,next:'start-N'})
++        vacant()
++        r.check()
++        assert.equal(effects(),plan.effects)
++      } else {
++        await request('start-N')
++        restored = await restore(r,pause,back,plan.receipts)
++        reply('start-N')
++        assert.deepEqual(await exited,[0,null])
++      }
++      r.log({phase,supervisorPid:pid,signal:child.signalCode,exit:child.exitCode,run:plan.run,publisher:false})
++      return pid
++    } finally {
++      clearTimeout(timer)
++      if (child.pid && child.exitCode===null && !child.signalCode) child.kill('SIGKILL')
++      await exited
++    }
++  }
++  const first = await supervise('begin')
++  const second = await supervise('resume')
++  assert.notEqual(first,second)
++  assert(restored)
++  await continueAndReturn(r,restored,plan.receipts)
++})
+diff --git a/C/backend/tests/r6journeySwitchPort.test.ts b/C/backend/tests/r6journeySwitchPort.test.ts
+new file mode 100644
+index 0000000..bff59ad
+--- /dev/null
++++ b/C/backend/tests/r6journeySwitchPort.test.ts
+@@ -0,0 +1,13 @@
++import test from 'node:test'
++import { journey, portFailure, restore, continueAndReturn } from './r6journeySwitch.js'
++import { submit } from './r6switchEvidence.js'
++
++test('occupied C port, restore N-compat then carry its new commit into C',async t=>{
++  const r = await journey(t,'candidate-bind-failure',true)
++  const old = await submit(await r.boot('N'),'journey-port')
++  const pause = performance.now()
++  await r.stop()
++  await portFailure(r,'C')
++  const n = await restore(r,pause,performance.now(),[old])
++  await continueAndReturn(r,n,[old])
++})
+diff --git a/C/backend/tests/r6journeySwitchSupervisor.ts b/C/backend/tests/r6journeySwitchSupervisor.ts
+new file mode 100644
+index 0000000..320217f
+--- /dev/null
++++ b/C/backend/tests/r6journeySwitchSupervisor.ts
+@@ -0,0 +1,77 @@
++// Private test supervisor only. The parent retains custody of the actual
++// service processes. No publisher journal or installation is touched.
++import assert from 'node:assert/strict'
++import { once } from 'node:events'
++import { closeSync, fsyncSync, openSync, readFileSync, statfsSync, writeFileSync } from 'node:fs'
++import { db, isolatedEnv, vacant } from './r6switchServer.js'
++import { drained, effects, identity } from './r6switchEvidence.js'
++
++const checkpoint = '/work/C/journey-return.json'
++function persist(value:object) {
++  const fd = openSync(checkpoint,'wx',0o600)
++  try {
++    writeFileSync(fd,JSON.stringify(value))
++    fsyncSync(fd)
++  } finally { closeSync(fd) }
++  const dir = openSync('/work/C','r')
++  try { fsyncSync(dir) } finally { closeSync(dir) }
++}
++
++async function main() {
++  assert(process.send && process.connected)
++  assert.equal(process.cwd(),'/work/C/backend')
++  assert.equal(process.env.FAMS_TEST_ROLLBACK,'1')
++  for (const [key,value] of Object.entries(isolatedEnv)) assert.equal(process.env[key],value)
++  const volume = process.env.FAMS_TEST_VOLUME
++  assert.equal(statfsSync('/work/C').type,volume ? 0x01021997 : 0x01021994)
++  if (volume) {
++    assert.match(volume,/^\/Users\/Administrator\/AppData\/Local\/Temp\/fams-r6-[a-zA-Z0-9]{8}$/)
++    const mount = readFileSync('/proc/self/mountinfo','utf8').split('\n').map(x=>x.split(' ')).find(row=>row[4]==='/work/C')
++    assert(mount && mount[3].startsWith(volume+'/'))
++    assert.match(mount[3].slice(volume.length),/^\/ledger-[a-zA-Z0-9]{8}$/)
++  }
++  assert.deepEqual(readFileSync('/proc/net/dev','utf8').trim().split('\n').slice(2).map(s=>s.split(':')[0].trim()),['lo'])
++  const [phase,encoded] = process.argv.slice(2)
++  const plan = JSON.parse(encoded)
++  const verify = () => {
++    assert.deepEqual(identity(),plan.ledger)
++    drained()
++    assert.equal(effects(),plan.effects)
++  }
++  const command = async (action:string) => {
++    const pending = once(process,'message',{signal:AbortSignal.timeout(90000)})
++    process.send!({action,run:plan.run,pid:process.pid})
++    const [reply] = await pending
++    assert.equal(reply.run,plan.run)
++    assert.equal(reply.action,action)
++    return reply
++  }
++  verify()
++  const owner = () => JSON.parse(readFileSync(db+'.writer.lock','utf8'))
++  if (phase==='begin') {
++    assert.equal(owner().pid,plan.writer.pid)
++    assert.equal(owner().nonce,plan.writer.nonce)
++    await command('stop-C')
++    vacant()
++    verify()
++    await command('blocked-N')
++    vacant()
++    verify()
++    persist({plan,predecessor:process.pid,next:'start-N'})
++    await command('checkpointed')
++    assert.fail('supervisor was expected to be interrupted')
++  }
++  assert.equal(phase,'resume')
++  vacant()
++  const saved = JSON.parse(readFileSync(checkpoint,'utf8'))
++  assert.deepEqual(saved.plan,plan)
++  assert.notEqual(saved.predecessor,process.pid)
++  assert.equal(saved.next,'start-N')
++  const reply = await command(saved.next)
++  assert.equal(owner().pid,reply.writer.pid)
++  assert.equal(owner().nonce,reply.writer.nonce)
++  assert.notEqual(reply.writer.nonce,plan.writer.nonce)
++  verify()
++  process.disconnect()
++}
++main().catch(error=>{ console.error(error); process.exit(1) })
+diff --git a/C/backend/tests/r6journeyVol.test.ts b/C/backend/tests/r6journeyVol.test.ts
+new file mode 100644
+index 0000000..152c961
+--- /dev/null
++++ b/C/backend/tests/r6journeyVol.test.ts
+@@ -0,0 +1,250 @@
++import test from 'node:test'
++import assert from 'node:assert/strict'
++import { existsSync, statfsSync } from 'node:fs'
++import { writeFile } from 'node:fs/promises'
++import { createHash } from 'node:crypto'
++import { setTimeout as sleep } from 'node:timers/promises'
++import { Prisma } from '@prisma/client'
++import axios from 'axios'
++import { input, now } from './r4volFixture.js'
++
++const userId='default', channel='tonghuashun', symbol='510000'
++const hash=(s:string)=>createHash('sha256').update(s).digest('hex')
++const before=new Date(+now-6*86400000)
++const path='/tmp/r6journey-vol.json'
++
++// 只提供原始日线与报价。预热、行情解析、持仓事实、策略、调度及审计都使用正式实现。
++function rawMarketInputs() {
++  const bars:string[]=[]
++  for(let offset=1;bars.length<300;offset++){
++    const date=new Date(+now-offset*86400000)
++    if([0,6].includes(date.getUTCDay())) continue
++    bars.unshift([date.toISOString().slice(0,10),20,20,20.5,19.5,100000].join(','))
++  }
++  const calls={history:0,quote:0}
++  const original=axios.defaults.adapter
++  axios.defaults.adapter=async config=>{
++    const endpoint=config.url
++    let data
++    if(config.params?.secid==='1.'+symbol && endpoint==='https://push2his.eastmoney.com/api/qt/stock/kline/get'){
++      calls.history++
++      data={name:symbol,klines:bars.slice(-Number(config.params.lmt))}
++    } else if(config.params?.secid==='1.'+symbol && endpoint==='https://push2.eastmoney.com/api/qt/stock/get'){
++      calls.quote++
++      data={f58:symbol,f43:20,f46:20,f44:20.5,f45:19.5,f48:100000}
++    } else throw Error('JOURNEY_EXTERNAL_INPUT_UNAVAILABLE')
++    return {config,status:200,statusText:'OK',headers:{},data:{data}}
++  }
++  return {calls,restore:()=>{axios.defaults.adapter=original}}
++}
++
++test('同花顺安装产物：正式复盘产生重锚建议，逐项确认后唯一续办封存，下一笔复盘重新准入',async t=>{
++  assert.equal(process.cwd(),'/work/C/backend')
++  assert.equal(process.env.FAMS_RESEARCH_SANDBOX,'platform-candidate-v1')
++  assert.equal(process.env.FAMS_PLATFORM_CANDIDATE,'1')
++  assert.equal(process.env.DATABASE_URL,'file:/work/C/test.db')
++  assert.equal(process.env.FAMS_SQLITE_DATABASE_PATH,'/work/C/test.db')
++  assert.equal(statfsSync('/work/C').type,0x01021994)
++  assert.equal(existsSync('/work/C/test.db'),false)
++  process.env.FAMS_BROKER_STRATEGY_STATE_PATH=path
++  process.env.FAMS_DAILY_REVIEW_LLM_ENABLED='false'
++  t.mock.timers.enable({apis:['Date'],now:+now})
++  const market=rawMarketInputs()
++  const {prisma:db}=await import('../dist/db/prisma.js')
++  const {drainWriterWork}=await import('../dist/startupRecovery.js')
++  const {accountStorageSql}=await import('../dist/platform/account-context/repository.js')
++  const {brokerSources}=await import('../dist/platform/account-context/brokerSources.js')
++  const {hash:canonicalHash}=await import('../dist/platform/account-context/contracts.js')
++  const {registerVolatilityLedgerReader}=await import('../dist/services/review/r4VolLedger.js')
++  const {projectVolatilityDrafts}=await import('../dist/services/review/r4VolReport.js')
++  const {positionAdviceService}=await import('../dist/services/position/positionAdviceService.js')
++  const {volatilityWorkflowService:workflow}=await import('../dist/services/review/volatilityWorkflowService.js')
++  let release:(()=>void)|undefined
++  t.after(async()=>{
++    await drainWriterWork()
++    release?.()
++    market.restore()
++    await db.$disconnect()
++  })
++  const [main]=await db.$queryRaw<Array<{file:string}>>`PRAGMA database_list`
++  assert.equal(main.file,'/work/C/test.db')
++  // 同 r6positionDb 的一次性模型表，保留唯一键、默认值和复合主键。
++  const types:Record<string,string>={Boolean:'BOOLEAN',Int:'INTEGER',Float:'REAL',DateTime:'DATETIME',Bytes:'BLOB',BigInt:'INTEGER'}
++  for(const model of Prisma.dmmf.datamodel.models){
++    const name=(key:string)=>'"'+(model.fields.find(f=>f.name===key)?.dbName??key)+'"'
++    const keys=(fields:readonly string[])=>'('+fields.map(name).join(',')+')'
++    const columns=model.fields.filter(f=>f.kind!=='object').map(f=>{
++      const d=f.default
++      const value=typeof d==='object' && d && 'name' in d && d.name==='now' ? 'CURRENT_TIMESTAMP'
++        : typeof d==='string' ? "'"+d.replaceAll("'","''")+"'"
++        : typeof d==='boolean'||typeof d==='number' ? Number(d) : null
++      return name(f.name)+' '+(types[f.type]??'TEXT')+(f.isId?' PRIMARY KEY':f.isUnique?' UNIQUE':'')
++        +(value===null?'':' DEFAULT '+value)
++    })
++    if(model.primaryKey) columns.push('PRIMARY KEY '+keys(model.primaryKey.fields))
++    for(const fields of model.uniqueFields) columns.push('UNIQUE '+keys(fields))
++    await db.$executeRawUnsafe('CREATE TABLE "'+(model.dbName??model.name)+'" ('+columns.join(',')+')')
++  }
++  for(const sql of accountStorageSql) await db.$executeRawUnsafe(sql)
++  async function seed(model:string,values:Record<string,unknown>){
++    const fields=Prisma.dmmf.datamodel.models.find(m=>m.name===model)!.fields
++      .filter(f=>f.kind==='scalar' && (f.name in values || (f.isRequired && !f.hasDefaultValue)))
++    const names=fields.map(f=>'"'+(f.dbName??f.name)+'"')
++    await db.$executeRawUnsafe('INSERT INTO "'+model+'" ('+names.join(',')+') VALUES ('+fields.map(()=>'?').join(',')+')',
++      ...fields.map(f=>values[f.name]??(f.type==='DateTime'?before:f.type==='String'?'{}':0)))
++  }
++  const asOf=before.toISOString(), validUntil=new Date(+now+86400000).toISOString()
++  const state=JSON.stringify({strategy_version:'synthetic',positions:[],grid_pair_ledger:[],cash_policy:{
++    userId,accountId:channel,asOf,validUntil,transactionGrade:true,preciseDrafts:true,
++    exceptionLedger:'clear',exceptionReceipt:'synthetic',inventoryFloors:{[symbol]:{S:21}}}})
++  await writeFile(path,state,{flag:'wx'})
++  const calendar={sourceRef:'CN-calendar',asOf,validUntil,latestCompleteSession:'2030-06-11',
++    tradingIntervals:['2030-06-11','2030-06-12'].map(day=>({opensAt:day+'T01:30:00Z',closesAt:day+'T07:00:00Z'}))}
++  const sources=brokerSources({userId,accountId:channel,statePath:path,stateSha256:hash(state),
++    calendar:{...calendar,sourceSha256:canonicalHash(calendar)}},
++    [{principalId:userId,accountIds:new Set([channel]),scopes:new Set(['platform:read'])}])
++  assert.ok(sources)
++  release=registerVolatilityLedgerReader(sources)
++  const strategyKey='grid:downtrend:'+userId+':CN:'+symbol
++  const config={...input.config,fixedAnchor:{...input.config.fixedAnchor,price:24,asOf:'2030-06-06'},
++    levels:input.config.levels.map(level=>({...level,price:level.side==='buy'?22.8:25.2}))}
++  await seed('User',{id:userId})
++  await seed('Asset',{id:'asset',symbol,name:symbol,type:'stock',exchange:'SH'})
++  await seed('Position',{id:'holding',assetId:'asset',userId,status:'open',quantity:500,avgCost:20,currentPrice:20,
++    marketValue:10000,tags:'[]',labels:'[]',updatedAt:before})
++  await seed('Strategy',{id:'strategy',userId,type:'grid_downtrend_defensive',isActive:true})
++  await seed('StrategyVersion',{id:'base',strategyId:'strategy',strategyKey,activatedAt:before,isActive:true,
++    versionBundleJson:JSON.stringify(config),validationJson:JSON.stringify({reanchor:{symbol,market:'CN',assetType:'stock'}})})
++  await seed('ScreenshotCapture',{id:'hold',userId,accountSource:channel,status:'confirmed',confirmedAt:now,
++    capturedAt:now,sha256:hash('hold'),documentType:'broker',updatedAt:now})
++  const rows=[['holding',{symbol,quantity:500,sellableQuantity:500,marketValue:10000}],
++    ['account_summary',{cashBalance:120000,availableCash:120000,totalAssets:500000,stockMarketValue:10000}]] as const
++  for(const [rowIndex,[rowType,fields]] of rows.entries()){
++    await seed('ScreenshotCaptureRow',{id:'row-'+rowIndex,captureId:'hold',rowIndex,rowType,
++      fieldsJson:JSON.stringify(fields),status:'confirmed',updatedAt:now})
++  }
++  await positionAdviceService.getPositionAdvice('holding',{useCache:true,externalAnalysisMode:'none',skipBackgroundRefresh:true})
++  await positionAdviceService.getPositionAdvice('holding',{cacheOnly:true,skipBackgroundRefresh:true})
++  assert.equal(await db.dailyReviewRun.count(),0)
++  const request={userId,sessionType:'manual' as const,holdingsCaptureId:'hold',zeroNewTradesConfirmed:true,
++    zeroOrdinaryOrdersConfirmed:true,zeroConditionalOrdersConfirmed:true}
++  const {confirmationRequest}=await workflow.reconcile(request)
++  const confirmation={confirmed:true as const,confirmedBy:userId,confirmedAt:now.toISOString(),
++    checkHash:confirmationRequest.checkHash,acknowledgedDraftOnly:true as const}
++  const launch=(idempotencyKey:string)=>workflow.run({...request,confirmation,idempotencyKey})
++  const read=(id:string)=>db.dailyReviewRun.findUniqueOrThrow({where:{id},include:{operation:true,advice:true}})
++  // 记录实际 CAS 提交，不拦截或主动调用 executeReview。
++  await db.$executeRawUnsafe('CREATE TABLE JourneyTrace (op TEXT, state TEXT)')
++  await db.$executeRawUnsafe(`CREATE TRIGGER journey_enqueue AFTER INSERT ON Operation
++    WHEN NEW.type='daily_portfolio_review' BEGIN INSERT INTO JourneyTrace VALUES (NEW.id,NEW.status); END`)
++  await db.$executeRawUnsafe(`CREATE TRIGGER journey_transition AFTER UPDATE OF status ON Operation
++    WHEN NEW.type='daily_portfolio_review' AND NEW.status<>OLD.status
++    BEGIN INSERT INTO JourneyTrace VALUES (NEW.id,NEW.status); END`)
++  const trace=async(op:string)=>(await db.$queryRaw<{state:string}[]>`SELECT state FROM JourneyTrace
++    WHERE op=${op} ORDER BY rowid`).map(r=>r.state)
++  async function completed(id:string,stage:string){
++    const end=performance.now()+30000
++    let row=await read(id)
++    while(['queued','running'].includes(row.status) && performance.now()<end){
++      await sleep(25)
++      row=await read(id)
++    }
++    const op=row.operation
++    assert.ok(op,stage+': missing operation')
++    const report=JSON.parse(row.reportJson||'{}')
++    const quality=JSON.parse(row.dataQualityJson||'{}')
++    const result=JSON.parse(op.resultJson||'{}')
++    const states=await trace(op.id)
++    const detail=JSON.stringify({stage,states,review:row.status,operation:op.status,progress:op.progressMessage,
++      error:op.errorSummary,quality:quality.errors??quality.error,preheat:result.historyPreheat?.items?.map(
++        (r:any)=>[r.status,r.errorCode,r.blockingReason]),gate:report.reanchorGate?.state,
++      denied:report.volatilityAudit?.denied,orders:report.manualOrderDrafts?.actionableOrders?.length,
++      blockers:report.manualOrderDrafts?.blockers,market:market.calls})
++    t.diagnostic(detail)
++    assert.deepEqual(states,['queued','running','completed'],detail)
++    assert.equal(row.status,'completed',detail)
++    assert.equal(quality.deterministicStatus,'completed',detail)
++    assert.deepEqual(quality.errors,[],detail)
++    assert.ok(row.advice && row.advice.userId===userId,detail)
++    assert.equal(result.adviceId,row.adviceId,detail)
++    assert.equal(result.reviewId,id,detail)
++    assert.equal(row.generatedAt.getTime(),op.startedAt?.getTime(),detail)
++    assert.equal(row.completedAt?.getTime(),op.completedAt?.getTime(),detail)
++    return {row,report,op,detail}
++  }
++  const parent=await launch('journey-parent')
++  assert.ok(parent.reviewId && parent.operationId,'workflow.run: parent not admitted: '+parent.status)
++  const initial=await completed(parent.reviewId,'parent: dailyReviewService.runReview')
++  assert.ok(market.calls.history && market.calls.quote,initial.detail)
++  const gate=initial.report.reanchorGate
++  assert.equal(gate.state,'suggestions_only',initial.detail)
++  assert.equal(gate.ordersActionable,false)
++  assert.equal(gate.candidates.length,1)
++  assert.equal(initial.report.manualOrderDrafts.actionableOrders.length,0)
++  const [candidate]=gate.candidates
++  assert.equal(candidate.symbol,symbol)
++  const decision={userId,reviewId:parent.reviewId,versionId:candidate.candidateStrategyVersionId,
++    candidateHash:candidate.candidateHash,decision:'confirm' as const,confirmedBy:userId,acknowledgedNoBrokerExecution:true}
++  const children=()=>db.dailyReviewRun.findMany({where:{previousRunId:parent.reviewId}})
++  const wrong=await workflow.decideReanchor({...decision,candidateHash:hash('wrong')})
++  assert.equal(wrong.decision.status,'blocked')
++  assert.equal(wrong.continuation,null)
++  assert.equal((await children()).length,0)
++  t.mock.timers.tick(1000)
++  const accepted=await workflow.decideReanchor(decision)
++  assert.equal(accepted.decision.status,'resolved',JSON.stringify(accepted.decision))
++  const child=accepted.continuation
++  assert.ok(child?.reviewId && child.operationId,'recordReanchor: missing continuation')
++  assert.equal(child.reused,false)
++  const resolved=await read(parent.reviewId)
++  const resolvedGate=JSON.parse(resolved.reportJson).reanchorGate
++  assert.equal(resolved.status,'reanchor_resolved')
++  assert.equal(resolved.operation?.status,'reanchor_resolved')
++  assert.equal(resolvedGate.continuationOperationId,child.operationId)
++  assert.equal(resolvedGate.continuationReviewId,child.reviewId)
++  assert.equal(resolvedGate.originalDraftsRemainBlocked,true)
++  assert.deepEqual(resolvedGate.confirmedVersionIds,[decision.versionId])
++  assert.equal((await children()).length,1)
++  const continuation=await completed(child.reviewId,'child: claimQueued -> runReview -> finalizeVolatilityReport')
++  assert.equal(continuation.row.previousRunId,parent.reviewId)
++  assert.equal(continuation.op.id,child.operationId)
++  assert.equal(continuation.op.idempotencyKey,'reanchor-continuation:'+parent.reviewId)
++  assert.equal(await db.operation.count({where:{type:'daily_portfolio_review',idempotencyKey:continuation.op.idempotencyKey}}),1)
++  const sealed=continuation.report
++  assert.equal(sealed.volatilityAudit?.denied,undefined,continuation.detail)
++  assert.match(sealed.volatilityAudit.digest,/^[0-9a-f]{64}$/)
++  assert.equal(sealed.volatilityAudit.sources.weekOpeningReview,parent.reviewId)
++  assert.equal(sealed.volatilityAudit.weekOpeningTotal,50000000)
++  assert.equal(sealed.oneClickWorkflow.reanchorDecisionContext.sourceReviewId,parent.reviewId)
++  assert.equal(sealed.reconciliation.confirmedFacts.downtrendGridSources[symbol].strategyVersionId,decision.versionId)
++  const projection=projectVolatilityDrafts(sealed)
++  assert.deepEqual(projection.blockers,[])
++  assert.ok(projection.drafts.length>0 && sealed.manualOrderDrafts.actionableOrders.length===projection.drafts.length)
++  assert.equal(sealed.executionBoundary.canCreateOrder,false)
++  assert.equal(sealed.executionBoundary.autoTradeUnlocked,false)
++  const replay=await workflow.decideReanchor(decision)
++  assert.equal(replay.continuation?.reused,true)
++  assert.equal(replay.continuation?.operationId,child.operationId)
++  assert.equal(replay.continuation?.reviewId,child.reviewId)
++  assert.deepEqual(await trace(child.operationId),['queued','running','completed'])
++  assert.equal((await children()).length,1)
++
++  // 必须使用新键穿过预算栅栏；同键只读回不能证明交接。
++  t.mock.timers.tick(1000)
++  t.diagnostic('next: workflow.run -> assertReviewBudgetAvailable -> verifyCompletedHandoff')
++  const next=await launch('journey-next')
++  assert.ok(next.reviewId && next.operationId,'next: '+next.status)
++  assert.notEqual(next.operationId,child.operationId)
++  const later=await completed(next.reviewId,'next: re-use sealed handoff and original opening')
++  assert.equal(later.row.previousRunId,child.reviewId)
++  assert.equal(later.report.volatilityAudit?.denied,undefined,later.detail)
++  assert.equal(later.report.volatilityAudit.sources.weekOpeningReview,parent.reviewId)
++  assert.equal(later.report.volatilityAudit.weekOpeningTotal,50000000)
++  assert.deepEqual(projectVolatilityDrafts(later.report).blockers,[])
++  assert.deepEqual(await trace(child.operationId),['queued','running','completed'])
++  assert.equal((await read(parent.reviewId)).reportJson,resolved.reportJson)
++  assert.equal(await db.dailyReviewRun.count(),3)
++  assert.equal(await db.transaction.count(),0)
++  assert.equal(await db.planExecutionLink.count(),0)
++  assert.equal(await db.externalOrderObservation.count(),0)
++})
+diff --git a/C/backend/tests/r6journeyPositionObserved.test.ts b/C/backend/tests/r6journeyPositionObserved.test.ts
+new file mode 100644
+index 0000000..d769b3c
+--- /dev/null
++++ b/C/backend/tests/r6journeyPositionObserved.test.ts
+@@ -0,0 +1,313 @@
++import assert from 'node:assert/strict'
++import test from 'node:test'
++import { createHash } from 'node:crypto'
++import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
++import { listInstances } from '../src/platform/account-context/instances.js'
++import Fastify from 'fastify'
++import { prisma } from './r6positionDb.js'
++import { account, factPin } from './r6positionProofSources.js'
++import { saveReference } from './r6positionProofReference.js'
++import { positionFixture, asOf, until } from './r4positionFixture.js'
++import { hash } from '../src/platform/account-context/contracts.js'
++import { createAccountApplicationHost } from '../src/platform/account-context/applicationHost.js'
++import { registerNormalAccountApplication } from '../src/platform/account-context/normalRegistration.js'
++import { loadNormalSources, type SourcePin, type FilePin } from '../src/platform/account-context/normalSources.js'
++import { transitionPolicySchema } from '../src/platform/account-context/transitionContracts.js'
++import * as stages from '../src/platform/account-context/ppStageEvidence.js'
++import { hasCompleteFactCoverage } from '../src/platform/account-context/repository.js'
++import { readCurrentAdviceForReview } from '../src/platform/account-context/currentAdviceConsumer.js'
++import { portfolioAllocationPlanService as plans } from '../src/services/allocation/portfolioAllocationPlanService.js'
++
++import { fixedLocalChannels } from '../src/services/investment-workflow/platformWorkflowComposition.js'
++import { bindLocalIdentity } from '../src/platform/account-context/localIdentity.js'
++import { dailyReviewRoutes } from '../src/routes/dailyReview.js'
++import { alipayOneClickReviewService as review } from '../src/services/review/alipayOneClickReviewService.js'
++import { portfolioWorkflowFacade as mcp } from '../src/services/mcp/portfolioWorkflowFacade.js'
++import { assertReviewBudgetAvailable } from '../src/services/runtime/reviewBudgetFence.js'
++import { readWorkflow } from '../src/workflow/registry.js'
++
++const { principalId, accountId, legacyUserId:userId }=account
++const principal={principalId,accountIds:new Set([accountId]),scopes:new Set(['platform:read','platform:write'])}
++const clock=()=>new Date(asOf)
++// The R6 compatibility policy is confirmed here via V2, not supplied as a repository override.
++const s1=stages.ppTransitionStages.find(s=>s.stageId==='S1_CONSERVATIVE_REBUILD')!
++const template={ruleId:stages.ppTransitionTemplateId,sourceRef:'fixture-template',sourceSha256:stages.ppTransitionTemplateSha256}
++const policy=transitionPolicySchema.parse({
++  schemaVersion:'fams.transition-policy.v1',mode:'transition',selectedStage:s1.stageId,
++  templateRefs:[template],scope:[],releaseRules:[],fundingBatches:[],runFundingBindings:[],rules:[],
++  targets:[['implementation',s1.weights],['terminal',stages.ppTransitionTerminalWeights]].flatMap(([layer,weights])=>
++    Object.entries(weights).map(([bucket,weightPercent])=>({layer,bucket,budgetKey:'permanent_portfolio',
++      currency:'CNY',amount:null,priority:null,weightPercent}))),
++  asOf:s1.from,effectiveFrom:s1.from,validUntil:s1.until,cashBufferAmount:null,completionTolerance:null,
++  sourceRef:'fixture-policy',sourceSha256:hash('synthetic'),rowId:'synthetic',
++})
++
++// Independent, observation-only source. All file roles and byte digests are checked by loadNormalSources.
++function observationPin(): SourcePin {
++  const dir=mkdtempSync('/work/C/observed-')
++  const root=dir+'/observation'
++  mkdirSync(root,{mode:0o700})
++  const write=(path:string,value:unknown)=>{
++    const bytes=Buffer.from(JSON.stringify(value))
++    writeFileSync(path,bytes,{mode:0o600,flag:'wx'})
++    return {bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')}
++  }
++  const inputFiles:FilePin[]=[]
++  function member(path:string,role:FilePin['role'],value:unknown) {
++    const pin=write(root+'/'+path,value)
++    inputFiles.push({path,role,...pin})
++    return pin
++  }
++  const earlier=(seconds:number)=>new Date(+clock()-seconds*1000).toISOString()
++  const observedAsOf=earlier(4), recordedAt=earlier(3)
++  const values={accountId,symbol:'009725',marketValue:'7000'}
++  const holding={rowId:'observed-holding',assetId:'mixed',rowType:'holding',observedAsOf,recordedAt,values}
++  function packet(group:'alipay'|'tonghuashun') {
++    const included=group==='alipay'
++    const captureId=included?'fixture':'unused-capture'
++    return {
++      current:{accountGroup:group,principalId,sourceAccountId:included?accountId:'unused-broker',
++        latestConfirmedCapture:{id:captureId,userId,createdAt:Date.parse(recordedAt),status:'confirmed'},
++        captureFieldRows:included?[{rowId:'summary',assetId:null,rowType:'account_summary',observedAsOf,recordedAt,
++          values:{accountId,availableCash:'3000'}},holding]:[],
++        currentFeeRate:null,
++        // Fixed legacy packet discriminator only; never a confirmation of a policy, order or qualification.
++        userCurrentConfirmation:{authority:'user_conversation_instruction',reference:'synthetic-test-only',
++          confirmedLocalDate:'2026-11-27',inTransitObservation:'none',pendingOrdersObservation:'none',brokerVerified:false}},
++      linkedPositionRows:included?[{id:'holding',userId,assetId:holding.assetId}]:[],
++      linkedPositionSnapshots:included?[{id:'observed-position',userId,assetId:holding.assetId,
++        positionId:'holding',sourceCaptureId:captureId}]:[],
++      linkedAssets:included?[{id:holding.assetId,exchange:'CN',symbol:values.symbol,currency:'CNY'}]:[],
++      captureLinkedOrderObservations:[],captureLinkedTransactions:[],
++    }
++  }
++  // Both packet names are mandatory in this archive format. Only alipay is declared for consumption.
++  const files={
++    'alipay.json':member('alipay.json','observation',packet('alipay')),
++    'tonghuashun.json':member('tonghuashun.json','observation',packet('tonghuashun')),
++    'policies-and-assignments.json':member('policies-and-assignments.json','observation',
++      {investmentPolicyVersions:[],managedStrategyVersions:[]}),
++    'canonical-bars.json':member('canonical-bars.json','reference_only',[]),
++    'strategy-state-selected.json':member('strategy-state-selected.json','reference_only',[]),
++    'volatility-execution.json':member('volatility-execution.json','reference_only',[]),
++  }
++  const manifest=member('manifest.json','source_manifest',{
++    schema:'fams.sb.current-source-return.v1',readOnly:true,db:{queryOnly:true,consistentTransaction:true},
++    readWindowUtc:[earlier(2),earlier(1)],scope:{principalId,accountGroups:['alipay','tonghuashun']},files,
++  })
++  const field=(column:string,value:string|null=null)=>({
++    sourceRowId:holding.rowId,sourceColumn:'ScreenshotCaptureRow.fieldsJson.'+column,value,
++  })
++  const mapped={rowId:holding.rowId,assetId:holding.assetId,observedAsOf,recordedAt,
++    sourcePositionIds:['holding'],sourceSnapshotIds:['observed-position'],
++    fields:{quantity:field('quantity'),sellableQuantity:field('availableQuantity'),frozenQuantity:field('frozenQuantity'),
++      marketValue:field('marketValue',values.marketValue),averageCost:field('avgCost'),price:field('currentPrice'),
++      symbol:field('symbol',values.symbol)}}
++  member('partial-mapping.json','observation',{
++    schema:'fams.sb.current-source-partial-mapping.v1',baseManifestSha256:manifest.sha256,
++    transactionsAreSeparate:true,supplementalReadWindowUtc:[earlier(1),asOf],
++    accounts:{alipay:{strictSnapshotIssued:false,fieldMappedHoldingsFromBaseSnapshot:[mapped]},
++      tonghuashun:{strictSnapshotIssued:false,fieldMappedHoldingsFromBaseSnapshot:[]}},
++  })
++  member('readback.json','receipt',{baseManifestSha256:manifest.sha256,synthetic:true})
++  const declarationPath=dir+'/usage.json'
++  const declaration=write(declarationPath,{schemaVersion:'fams.sb-source-use.v1',stageId:'S-B',
++    consumerPrincipal:principalId,userEvidenceRef:'synthetic-test-only',allowedAccountIds:[accountId],
++    allowedActions:['observe_account'],issuedAt:asOf,validUntil:until,inputFiles})
++  return {root,declarationPath,declarationBytes:declaration.bytes,declarationSha256:declaration.sha256,
++    expectedPrincipalId:principalId,expectedAccountIds:[accountId],requiredUse:'observe_account'}
++}
++
++test('Alipay REST: observe_account plus confirmed V2 facts and S1, denied advice, repeat requests, sealed history and unchanged budget',async t=>{
++  const host=await createAccountApplicationHost({database:prisma,closeDatabase:async()=>{},principals:[]})
++  await host.close()
++  const pin=factPin([
++    {ref:template.sourceRef,sha256:template.sourceSha256,purposes:['transition_template']},
++    {ref:policy.sourceRef,sha256:policy.sourceSha256,purposes:['transition_policy']},
++  ])
++  const observation=observationPin()
++  const app=Fastify()
++  t.after(async()=>{await app.close();await prisma.$disconnect()})
++  const runtime=await registerNormalAccountApplication(app,{mode:'attached',database:prisma,clock,
++    entryPolicy:{trustedOrigins:[],sessionCookieName:null},authenticatedGrants:new Map([['fixture',principal]]),
++    syntheticControl:true,load:()=>loadNormalSources({syntheticControl:true,observation,facts:[pin]},clock())})
++  const service=runtime?.application
++  assert.ok(service && runtime)
++  assert.deepEqual([...runtime.sources.blocked],[])
++  assert.equal(runtime.sources.observations.size,1)
++  const observed=runtime.sources.observations.get(JSON.stringify([principalId,accountId]))
++  assert.ok(observed && observed.validUntil>+clock())
++  assert.equal(observed.value.accountGroup,'alipay')
++  assert.equal(observed.value.holdings.length,1)
++  assert.equal(observed.value.holdings[0].holdingId,'holding')
++  assert.equal(observed.value.holdings[0].sellable.reason,'AMOUNT_BASIS_ONLY')
++  assert.ok(observed.value.blockers.includes('CURRENT_TERMS_UNPROVEN'))
++  const sources=runtime.sources.planning
++  assert.ok(sources.accountBindings?.some(row=>row.source==='fixed_observation'
++    && row.principalId===principalId && row.accountId===accountId && row.accountGroup==='alipay'))
++  assert.equal(sources.qualifications.size,0)
++  assert.equal(sources.verifiedPlanning?.size,0)
++  assert.deepEqual(sources.factSources?.[0].legacyAdviceBinding,account)
++  const repository=service.repository
++  const context=()=>repository.read(principalId,accountId)
++  let sequence=0
++  async function command(action:string,payload:unknown,key='journey-'+ ++sequence) {
++    const ctx=await context()
++    return service!.mutate(principal,{schemaVersion:'fams.account-command.v2',accountId,action,payload,
++      payloadSha256:hash(payload),idempotencyKey:key,
++      expectedSnapshotVersion:ctx.snapshotVersion,expectedSliceVersion:ctx.sliceVersion,
++      confirmation:action.startsWith('confirm')?{confirmed:true,confirmationSource:'ui_click',userEvidenceRef:null}:null})
++  }
++  async function confirm(name:string,payload:unknown){
++    const preview=await command('preview'+name,payload)
++    assert.equal(preview.status,'confirmation_required')
++    const result=await command('confirm'+name,{draftId:(preview.draft as {id:string}).id})
++    assert.equal(result.status,'succeeded')
++  }
++  const pp=positionFixture().verify()
++  const snapshot={schemaVersion:'fams.account-snapshot.v1',snapshotId:pp.snapshotId,principalId,accountId,
++    accountGroup:'alipay',currency:'CNY',asOf,recordedAt:asOf,sourceSetSha256:hash('synthetic-facts'),
++    holdings:[{holdingId:'holding',version:1,assetId:'mixed',symbol:'009725',market:'CN',currency:'CNY',
++      quantity:'400',sellableQuantity:'400',frozenQuantity:'0',costAmount:null,sourceRef:'position:holding',asOf}],
++    cash:{availableAmount:pp.availableCash,frozenAmount:'0',inTransitAmount:'0',asOf,sourceRef:account.sourceRef},
++    pendingOrders:[],confirmedInputReceiptRef:null}
++  await confirm('Facts',{snapshot,coverage:{holdingsComplete:true,ordersComplete:true,sourceRef:account.sourceRef},
++    reconciliation:{rows:[]}})
++  await confirm('Valuation',{snapshotId:pp.snapshotId,asOf,sourceRef:'synthetic',sourceSha256:pp.valuationSha256,
++    rows:[{holdingId:'holding',expectedHoldingVersion:1,assetId:'mixed',market:'CN',currency:'CNY',
++      marketValue:'7000',observedAt:asOf,publishedAt:asOf,sourceSha256:hash('row'),cnyValue:'7000',fxSourceRef:null}]})
++  await confirm('TransitionPolicy',{expectedModeVersion:0,expectedTransitionPolicyVersion:0,policy})
++  const ctx=await context()
++  assert.ok(hasCompleteFactCoverage(ctx))
++  assert.ok(ctx.snapshot && ctx.valuation && ctx.transitionManagement?.activePolicyId)
++  const record=await repository.entity<{id:string;version:number;payloadSha256:string;policy:typeof policy}>(
++    principalId,accountId,'transition-policy',ctx.transitionManagement.activePolicyId)
++  assert.ok(record)
++  assert.equal(record.payloadSha256,hash(policy))
++  const fact={snapshotId:ctx.snapshot.snapshotId,sourceSetSha256:ctx.snapshot.sourceSetSha256,valuationSha256:ctx.valuation.sourceSha256}
++  const policyRef={id:record.id,version:record.version,payloadSha256:record.payloadSha256}
++  const request={strategyInstanceId:pp.scope.instanceId,expectedFact:fact,expectedExposure:null,expectedActive:null,expectedPolicy:policyRef}
++  assert.equal(listInstances(ctx,principalId,accountId).some(row=>row.instanceId===pp.scope.instanceId && !row.retired),false)
++  const previewKey='journey-preview'
++  const preview=(payload=request)=>command('previewCurrentAdvice',payload,previewKey)
++  const denied=await preview()
++  assert.equal(denied.status,'insufficient')
++  assert.deepEqual(denied.blockers,['CURRENT_ADVICE_QUALIFIED_LIVE_LEGS_REQUIRED'])
++  assert.equal(denied.draft,null)
++  assert.deepEqual((denied.currentAdvice as {legs:unknown[]}).legs,[])
++  const audits=()=>prisma.$queryRaw<{id:string}[]>`
++    SELECT id FROM PlatformAccountAudit WHERE principalId=${principalId} AND accountId=${accountId}
++      AND action='previewCurrentAdvice'`
++  const original=await audits()
++  assert.equal(original.length,1)
++  assert.deepEqual(await preview(),denied)
++  await assert.rejects(preview({...request,strategyInstanceId:'other-instance'}),/IDEMPOTENCY_CONFLICT/)
++  assert.deepEqual(await audits(),original)
++  assert.equal(await plans.getActiveRowUsing(prisma,userId),null)
++  t.diagnostic('V2 confirmed facts + valuation + effective S1 -> no active matching instance; qualified live legs required; no draft')
++  await assert.rejects(readCurrentAdviceForReview(userId),/CURRENT_ADVICE_ACTIVE_PLAN_REQUIRED/)
++  // Storage-only control, never a successful saveCurrentAdvicePlan or a planning grant.
++  const {binding,saved}=await saveReference(ctx,policyRef)
++  const active=await plans.getActiveRowUsing(prisma,userId)
++  assert.equal(active?.planHash,saved.plan.planHash)
++  assert.deepEqual(active?.plan.currentAdviceBinding,binding)
++  assert.equal(sources.verifiedByQualification?.size,0)
++  // The kernel can reach prepareCurrentAdvice only after confirming the plan, decision,
++  // saved advice, operation receipt and pinned exposure. No reader stub is involved.
++  const blockedInKernel=(error:unknown)=>{
++    assert.ok(error instanceof Error)
++    assert.equal(error.message,'CURRENT_ADVICE_QUALIFIED_LIVE_LEGS_REQUIRED')
++    assert.match(error.stack ?? '',/CurrentAdviceReadKernel\.prepareCurrentAdvice/)
++    assert.match(error.stack ?? '',/positionAdviceProvider\.ts/)
++    return true
++  }
++  await prisma.$transaction(async tx=>{
++    await assert.rejects(readCurrentAdviceForReview(userId,undefined,tx),blockedInKernel)
++  })
++  await assert.rejects(readCurrentAdviceForReview(userId),blockedInKernel)
++  assert.deepEqual(await plans.getActiveRowUsing(prisma,userId),active)
++  assert.equal(await prisma.operation.count(),1)
++
++  // An earlier failed run is history only. It carries no draft or execution eligibility.
++  const reviewId='prior-failed-review'
++  const completedAt=new Date(+clock()-60_000)
++  const currentAdvice={planId:'prior-plan',planVersion:1,planHash:hash('prior-plan'),status:'reference_only'}
++  const operation=await prisma.operation.create({data:{
++    userId,type:'daily_portfolio_review',status:'failed',completedAt,
++    inputJson:JSON.stringify({oneClickContext:{currentAdvice}}),
++    resultJson:JSON.stringify({reviewId,status:'failed'}),
++  }})
++  await prisma.dailyReviewRun.create({data:{
++    id:reviewId,userId,operationId:operation.id,sessionType:'manual',triggerSource:'user',
++    status:'failed',generatedAt:completedAt,completedAt,
++    reportJson:JSON.stringify({schemaVersion:'fams.daily-portfolio-review.v2',reviewId,userId,
++      status:'failed',completedAt:completedAt.toISOString(),oneClickWorkflow:{currentAdvice,tradeDrafts:[]}}),
++  }})
++  const history=()=>readWorkflow(userId,'position','1',{reviewId},new Set(['alipay']))
++  const prior=await history()
++  assert.equal(prior.result.historyOnly,true)
++  assert.equal(prior.result.executionAllowed,false)
++  assert.equal(prior.result.status,'failed')
++  assert.ok(prior.result.blockers.includes('REVIEW_NOT_COMPLETE'))
++  assert.deepEqual(prior.result.drafts,[])
++  const key='journey-alipay-review'
++  const input={userId,idempotencyKey:key,portfolioChangedSinceLastCapture:false,sessionType:'manual' as const}
++  const effects=async()=>{
++    await prisma.$transaction(tx=>assertReviewBudgetAvailable(tx,userId,'alipay'))
++    return {
++      account:await context(),audits:await audits(),plan:await plans.getActiveRowUsing(prisma,userId),
++      operations:await prisma.operation.findMany({orderBy:{id:'asc'}}),
++      reviews:await prisma.dailyReviewRun.findMany({orderBy:{id:'asc'}}),
++      advice:await prisma.advice.count(),actions:await prisma.adviceAction.count(),
++      executions:await prisma.adviceExecution.count(),positions:await prisma.position.count(),
++      exposure:await prisma.portfolioExposureSnapshot.findMany({orderBy:{id:'asc'}}),
++    }
++  }
++  const before=await effects()
++  assert.equal(before.operations.length,2)
++  assert.equal(before.reviews.length,1)
++  assert.equal(before.actions+before.executions,0)
++
++  // Mirror normal composition. Consume only the channels derived from the loaded source.
++  const channels=fixedLocalChannels(runtime,principal)
++  assert.deepEqual([...channels],[['alipay',accountId]])
++  const inventory=sources.knownAccounts?.get(principalId)
++  assert.ok(inventory?.has(accountId))
++  bindLocalIdentity(app,{grant:principal,channels,wholeUser:[...inventory].every(id=>principal.accountIds.has(id))})
++  await app.register(dailyReviewRoutes,{prefix:'/api/v1/daily-reviews'})
++  const post=(action:'preflight'|'run')=>app.inject({method:'POST',remoteAddress:'127.0.0.1',
++    url:'/api/v1/daily-reviews/alipay-one-click/'+action,payload:input})
++  const response=await post('preflight')
++  assert.equal(response.statusCode,200)
++  assert.equal(response.headers['cache-control'],'no-store')
++  const preflight=response.json()
++  assert.equal(preflight.status,'blocked')
++  assert.equal(preflight.canRun,false)
++  assert.equal(preflight.blockers[0],'CURRENT_ADVICE_QUALIFIED_LIVE_LEGS_REQUIRED')
++  assert.deepEqual(preflight.currentAdvice,{status:'blocked_external',manualReviewEligible:false,executionEligible:false})
++  assert.equal(preflight.sourceSnapshot,null)
++  assert.deepEqual(preflight,await review.preflight(input))
++  assert.deepEqual(await effects(),before)
++  assert.deepEqual(await mcp.preflightReview(userId,false),preflight)
++  for(let attempt=0;attempt<2;attempt++){
++    const run=await post('run')
++    assert.equal(run.statusCode,409)
++    assert.deepEqual(run.json(),{started:false,preflight})
++    assert.deepEqual(await effects(),before)
++    assert.deepEqual(await history(),prior)
++    assert.deepEqual(await review.start(input),{started:false,preflight})
++    assert.deepEqual(await mcp.startReview(input),{
++      schemaVersion:'fams.mcp.portfolio-review-start.v1',status:'blocked',started:false,preflight,
++      executionBoundary:{planDraftOnly:true,formalTradingUnlocked:false,autoTradeUnlocked:false,
++        canCreateOrder:false,orderCreateAllowed:false},
++    })
++    // No operation key was claimed: retries inspect again, not replay a fictitious review.
++    assert.deepEqual(await effects(),before)
++    assert.deepEqual(await history(),prior)
++    await assert.rejects(readWorkflow(userId,'position','1',{reviewId:key}),/REVIEW_NOT_FOUND/)
++  }
++  assert.equal(sources.qualifications.size,0)
++  assert.equal(sources.verifiedPlanning?.size,0)
++  assert.deepEqual(await effects(),before)
++  t.diagnostic('V2 committed refusal reused; observed REST 200/409/409, service and MCP blocked twice before claim; history and budget unchanged')
++})
+diff --git a/C/backend/tests/r6rollbackAnchor.test.ts b/C/backend/tests/r6rollbackAnchor.test.ts
+new file mode 100644
+index 0000000..b7248d4
+--- /dev/null
++++ b/C/backend/tests/r6rollbackAnchor.test.ts
+@@ -0,0 +1,172 @@
++import assert from 'node:assert/strict'
++import { existsSync, readFileSync, statfsSync } from 'node:fs'
++import { DatabaseSync } from 'node:sqlite'
++import test from 'node:test'
++import { Prisma, type PrismaClient } from '@prisma/client'
++import Fastify from 'fastify'
++
++test('回退重锚：C 已决且续办成功，R 同意/拒绝重试只读原回执', async t => {
++  const file = '/work/C/test.db'
++  assert.equal(process.cwd(), '/work/C/backend')
++  assert.equal(process.env.FAMS_TEST_ROLLBACK, '1')
++  assert.equal(process.env.FAMS_RESEARCH_SANDBOX, 'platform-candidate-v1')
++  assert.equal(process.env.FAMS_PLATFORM_CANDIDATE, '1')
++  assert.equal(process.env.DATABASE_URL, 'file:' + file)
++  assert.equal(process.env.FAMS_SQLITE_DATABASE_PATH, file)
++  assert.equal(statfsSync('/work/C').type, 0x01021994)
++  assert(!existsSync(file))
++  const mounts = readFileSync('/proc/self/mountinfo', 'utf8').split('\n').map(line => line.split(' '))
++  for (const [tree, suffix] of [['C', '/build.ready'], ['N', '/rollback/N/backend/dist']]) {
++    assert(mounts.some(row => row[4] === '/work/' + tree + '/backend/dist'
++      && row[3].endsWith(suffix) && row[5].split(',').includes('ro')))
++  }
++
++  const prefix = '/api/v1/daily-reviews'
++  const userId = 'default'
++  const load = (tree: 'C' | 'N', path: string) => import('/work/' + tree + '/backend/dist/' + path + '.js')
++  async function open(tree: 'C' | 'N') {
++    const db: PrismaClient = (await load(tree, 'db/prisma')).prisma
++    const { dailyReviewService } = await load(tree, 'services/review/dailyReviewService')
++    // 保留真实路由、决定、激活、预算和入队，仅隔离派发后的行情与整轮复盘。
++    const dispatch = t.mock.method(dailyReviewService, 'executeReview', async () => null)
++    const app = Fastify()
++    t.after(async () => { await app.close(); await db.$disconnect() })
++    app.setErrorHandler((await load(tree, 'middleware/errorHandler')).errorHandler)
++    await app.register((await load(tree, 'routes/dailyReview')).dailyReviewRoutes, { prefix })
++    const [main] = await db.$queryRawUnsafe<Array<{file:string}>>('PRAGMA database_list')
++    assert.equal(main.file, file)
++    const decide = async (reviewId: string, payload: Record<string, unknown>) => {
++      const res = await app.inject({ method:'POST', url:prefix + '/' + reviewId + '/reanchor-decisions', payload })
++      return { status:res.statusCode, body:res.json() }
++    }
++    return { db, decide, dispatch }
++  }
++
++  const c = await open('C')
++  const db = c.db
++  const types: Record<string,string> = { Boolean:'BOOLEAN', Int:'INTEGER', Float:'REAL', DateTime:'DATETIME' }
++  for (const name of ['User','Operation','DailyReviewRun','Advice','GridPlan','Strategy','StrategyVersion',
++    'MarketBarCanonical','ScreenshotCapture','ScreenshotCaptureRow']) {
++    const model = Prisma.dmmf.datamodel.models.find(m => m.name === name)!
++    const columns = model.fields.filter(f => f.kind === 'scalar').map(f =>
++      '"' + f.name + '" ' + (types[f.type] ?? 'TEXT') + (f.isId ? ' PRIMARY KEY' : ''))
++    for (const fields of model.uniqueFields) columns.push('UNIQUE (' + fields.join(',') + ')')
++    await db.$executeRawUnsafe('CREATE TABLE "' + name + '" (' + columns.join(',') + ')')
++  }
++  const { input, now, syntheticVolatilityReport } = await import('./r4volFixture.js')
++  const { downtrendReanchorService: strategy } = await load('C','services/strategy/downtrendReanchorService')
++  const { volatilityWorkflowService: workflow, VOLATILITY_WORKFLOW_SCHEMA_VERSION } =
++    await load('C','services/review/volatilityWorkflowService')
++  const { bindVolatilityEvidence } = await load('C','services/review/r4VolReport')
++  const { prepareVolatilityReport } = await load('C','services/review/dailyReviewService')
++  const { assertReviewBudgetAvailable } = await load('C','services/runtime/reviewBudgetFence')
++  t.mock.timers.enable({ apis:['Date'], now:+now })
++
++  async function seed(decision: 'confirm' | 'reject', symbol: string) {
++    const reviewId = 'anchor-' + decision, operationId = 'op-' + reviewId
++    const context = { volatilityWorkflowSchemaVersion:VOLATILITY_WORKFLOW_SCHEMA_VERSION,
++      singleConfirmationMode:true, hostVisionOnly:true, executionBoundary:workflow.getExecutionBoundary(),
++      singleConfirmation:{ checkHash:'a'.repeat(64), confirmedBy:userId, confirmedAt:now.toISOString() } }
++    const common = { symbol, assetType:'stock', market:'CN', config:input.config }
++    const evaluation = strategy.evaluate({ ...common, latestCompletedDate:'2030-06-12', latestCompletedClose:24,
++      livePrice:24, atr14:1, chart:[{ date:'2030-06-12', close:24, ma5:22 }], completedFillCycle:true })
++    assert.equal(evaluation.required,true)
++    const built = strategy.buildCandidate({ ...common, evaluation })
++    const candidate = await strategy.createCandidate({ ...common, userId, reviewId, name:symbol,
++      source:'legacy_strategy_state', sourceStrategyVersionId:null, sourceConfig:input.config, candidateConfig:built.config,
++      evaluation, levelDiffs:built.levelDiffs, formula:built.formula, suggestionOnly:true })
++    const report = { schemaVersion:'fams.daily-portfolio-review.v3', reviewId, oneClickWorkflow:context,
++      reanchorGate:{ schemaVersion:'fams.reanchor-gate.v1', state:'suggestions_only', ordersActionable:false,
++        candidates:[candidate] } }
++    await db.operation.create({ data:{ id:operationId, userId, type:'daily_portfolio_review', status:'completed',
++      completedAt:now, inputJson:JSON.stringify({ brokerWorkflow:true, oneClickContext:context }),
++      resultJson:JSON.stringify({ reviewId, status:'completed' }) } })
++    await db.dailyReviewRun.create({ data:{ id:reviewId, userId, operationId, triggerSource:'agent',
++      sessionType:'manual', status:'completed', completedAt:now, reportJson:JSON.stringify(report) } })
++    const payload = { userId, decision, confirmedBy:userId, acknowledgedNoBrokerExecution:true,
++      versionId:candidate.candidateStrategyVersionId, candidateHash:candidate.candidateHash }
++    const first = await c.decide(reviewId,payload)
++    assert.equal(first.status,200)
++    assert.equal(first.body.decision.status,'resolved')
++    assert.deepEqual(first.body.decision.confirmedVersionIds,decision === 'confirm' ? [payload.versionId] : [])
++    assert.deepEqual(first.body.decision.rejectedSymbols,decision === 'reject' ? [symbol] : [])
++    const child = first.body.continuation
++    assert.equal(child.reused,false)
++    const op = await db.operation.findUniqueOrThrow({ where:{ id:child.operationId } })
++    assert.equal(op.idempotencyKey,'reanchor-continuation:' + reviewId)
++    assert.equal(op.status,'queued')
++    const childInput = JSON.parse(op.inputJson)
++    assert.equal(childInput.previousRunId,reviewId)
++
++    // 仅取合成事实，按真实子任务上下文用 C 产物重新封存，不能直接套用其他报告的摘要。
++    const fixture = await syntheticVolatilityReport(child.reviewId,userId)
++    const facts = structuredClone(fixture.reconciliation)
++    bindVolatilityEvidence(facts,async () => fixture.evidence)
++    const gate = { ...fixture.report.reanchorGate, schemaVersion:'fams.reanchor-gate.v1',
++      candidates:[], requiresAdditionalConfirmation:false }
++    const llmGate = { required:false, passed:false }
++    const sealed = await prepareVolatilityReport({ ...fixture.report, reconciliation:facts, sessionType:'manual',
++      triggerSource:'agent', errors:[], llmGate, reanchorGate:gate,
++      oneClickWorkflow:{ ...fixture.report.oneClickWorkflow, ...childInput.oneClickContext } },fixture.owner,facts)
++    assert.ok(sealed.volatilityAudit.digest,sealed.volatilityAudit.denied)
++    const advice = await db.advice.create({ data:{ userId, generatedAt:now, schemaVersion:'daily-portfolio-review.v3',
++      inputSnapshotJson:JSON.stringify({ reviewId:child.reviewId, previousRunId:reviewId }) } })
++    await db.$transaction([
++      db.operation.update({ where:{ id:op.id }, data:{ status:'completed', startedAt:now, completedAt:now,
++        progressPct:100, errorJson:JSON.stringify({ assetErrors:[], llmGate }),
++        resultJson:JSON.stringify({ reviewId:child.reviewId, adviceId:advice.id, status:'completed', llmGate, reanchorGate:gate }) } }),
++      db.dailyReviewRun.update({ where:{ id:child.reviewId, previousRunId:reviewId, operationId:op.id },
++        data:{ status:'completed', generatedAt:now, completedAt:now, reportJson:JSON.stringify(sealed), adviceId:advice.id,
++          dataQualityJson:JSON.stringify({ status:'completed', deterministicStatus:'completed', errors:[], llmGate }) } }),
++    ])
++    return {reviewId,operationId,payload,child,decision:first.body.decision}
++  }
++
++  const cases = [await seed('reject','510001'),await seed('confirm','510002')]
++  assert.equal(c.dispatch.mock.callCount(),2)
++  // 重试使用不同时间，防止同毫秒覆盖误判为复用。
++  t.mock.timers.setTime(+now+60000)
++  const r = await open('N')
++  assert.notEqual(r.db,db)
++  const observer = new DatabaseSync(file,{readOnly:true})
++  t.after(() => observer.close())
++  const version = () => observer.prepare('PRAGMA data_version').get()!.data_version
++  const snapshot = async () => ({
++    operations:await db.operation.findMany({orderBy:{id:'asc'}}),
++    reviews:await db.dailyReviewRun.findMany({orderBy:{id:'asc'}}),
++    strategies:await db.strategy.findMany({orderBy:{id:'asc'}}),
++    versions:await db.strategyVersion.findMany({orderBy:{id:'asc'}}),
++  })
++  async function retry(tree: typeof c, item: typeof cases[number]) {
++    const before = await snapshot(), epoch = version(), calls = tree.dispatch.mock.callCount()
++    const res = await tree.decide(item.reviewId,item.payload)
++    const after = await snapshot()
++    const times = (rows: typeof before) => ({
++      parentOperation:rows.operations.find(row=>row.id===item.operationId)?.completedAt,
++      parentReview:rows.reviews.find(row=>row.id===item.reviewId)?.completedAt,
++      childOperation:rows.operations.find(row=>row.id===item.child.operationId)?.completedAt,
++      childReview:rows.reviews.find(row=>row.id===item.child.reviewId)?.completedAt,
++      childStart:rows.operations.find(row=>row.id===item.child.operationId)?.startedAt,
++      resolvedAt:JSON.parse(rows.reviews.find(row=>row.id===item.reviewId)!.reportJson).reanchorGate.resolvedAt,
++    })
++    assert.deepEqual({
++      http:res.status, decision:res.body.decision?.status, code:res.body.decision?.code,
++      continuation:res.body.continuation, times:times(after), committed:version()!==epoch,
++      dispatched:tree.dispatch.mock.callCount()-calls, operations:after.operations.length, reviews:after.reviews.length,
++    },{
++      http:200, decision:'resolved', code:undefined,
++      continuation:{reviewId:item.child.reviewId,operationId:item.child.operationId,status:'completed',reused:true},
++      times:times(before), committed:false, dispatched:0, operations:4, reviews:4,
++    })
++    assert.deepEqual(res.body.decision,item.decision)
++    assert.deepEqual(after,before)
++  }
++  for (const item of cases) await retry(c,item)
++  await db.$transaction(tx=>assertReviewBudgetAvailable(tx,userId,'broker'))
++  for (const item of cases) {
++    await t.test('R 重试已决 ' + item.payload.decision + '：同 ID、父子时间不变、零提交零派发',()=>retry(r,item))
++  }
++  await t.test('切回 C 后原父子完成证据仍可通过预算检查',async()=>{
++    await db.$transaction(tx=>assertReviewBudgetAvailable(tx,userId,'broker'))
++  })
++})

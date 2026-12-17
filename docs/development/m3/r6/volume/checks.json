@@ -1,0 +1,172 @@
+{
+  "scope": "isolated / synthetic only",
+  "buildManifest": "989c6b83f1e57211b9d7bcc49b28f997872f1cb265886009df939c033eeeb03f",
+  "passes": {
+    "r2": 71,
+    "base": 1,
+    "server": 2,
+    "r3auth": 7,
+    "r3auth-mcp": 4,
+    "r3dal": 10,
+    "r3facts": 6,
+    "r3intake": 8,
+    "r3ops-continuity": 5,
+    "r3ops-ledger": 6,
+    "r3positionScope": 6,
+    "r3read": 1,
+    "r3researchHistory": 8,
+    "r3researchSealed": 6,
+    "r3scope": 2,
+    "r3perf": 1,
+    "r5aCatalog": 6,
+    "r5aIdentity": 4,
+    "r5b": 9,
+    "r5cArchive": 6,
+    "r5dModels": 30,
+    "r5integration": 1,
+    "r5web": 6,
+    "r5cRecovery": 4,
+    "r5dAdapters": 4,
+    "r5dAuthority": 17,
+    "r5dCache": 1,
+    "Rec": 3,
+    "r6boundary": 1,
+    "r6contracts": 2,
+    "r6contractsRoutes": 1,
+    "r6position": 3,
+    "r6positionActions": 5,
+    "r6positionRetry": 21,
+    "r6positionWrite": 1,
+    "r6ppCompatibility": 3,
+    "r6quote": 1,
+    "r6registration": 1,
+    "r6researchBuild": 8,
+    "r6researchCompatibility": 8,
+    "r6task": 5,
+    "r6taskLegacy": 1,
+    "r6taskRollback": 6,
+    "r6ui-api": 1,
+    "r6vol": 1,
+    "r6rollbackAccount": 1,
+    "r6rollbackCapture": 1,
+    "r6rollbackBoot": 1,
+    "r6rollbackH": 6,
+    "r6rollbackW": 1,
+    "r6rollbackLedger": 9,
+    "r6journeyPosition": 1,
+    "r6journeyResearch": 1,
+    "r6journeyVol": 1
+  },
+  "total": 326,
+  "decisions": 19,
+  "vol": [
+    {
+      "stage": "parent: dailyReviewService.runReview",
+      "states": [
+        "queued",
+        "running",
+        "completed"
+      ],
+      "review": "completed",
+      "operation": "completed",
+      "progress": "每日持仓复盘已完成",
+      "error": null,
+      "quality": [],
+      "gate": "suggestions_only",
+      "denied": "REANCHOR_REQUIRED",
+      "orders": 0,
+      "market": {
+        "history": 3,
+        "quote": 1
+      }
+    },
+    {
+      "stage": "child: claimQueued -> runReview -> finalizeVolatilityReport",
+      "states": [
+        "queued",
+        "running",
+        "completed"
+      ],
+      "review": "completed",
+      "operation": "completed",
+      "progress": "每日持仓复盘已完成",
+      "error": null,
+      "quality": [],
+      "gate": "clear",
+      "orders": 1,
+      "market": {
+        "history": 5,
+        "quote": 2
+      }
+    },
+    {
+      "stage": "next: re-use sealed handoff and original opening",
+      "states": [
+        "queued",
+        "running",
+        "completed"
+      ],
+      "review": "completed",
+      "operation": "completed",
+      "progress": "每日持仓复盘已完成",
+      "error": null,
+      "quality": [],
+      "gate": "clear",
+      "orders": 1,
+      "market": {
+        "history": 7,
+        "quote": 3
+      }
+    }
+  ],
+  "research": [
+    {
+      "phase": "fresh",
+      "historyDigest": "b29278c297977fb2902818b8a88713324bd253272bb06721f9a12ae492675915",
+      "channels": [
+        [
+          "alipay",
+          true,
+          true
+        ],
+        [
+          "tonghuashun",
+          true,
+          true
+        ]
+      ]
+    },
+    {
+      "phase": "split",
+      "historyDigest": "b29278c297977fb2902818b8a88713324bd253272bb06721f9a12ae492675915",
+      "channels": [
+        [
+          "alipay",
+          false,
+          true
+        ],
+        [
+          "tonghuashun",
+          true,
+          true
+        ]
+      ]
+    },
+    {
+      "phase": "stale",
+      "historyDigest": "b29278c297977fb2902818b8a88713324bd253272bb06721f9a12ae492675915",
+      "channels": [
+        [
+          "alipay",
+          false,
+          true
+        ],
+        [
+          "tonghuashun",
+          false,
+          true
+        ]
+      ]
+    }
+  ]
+}

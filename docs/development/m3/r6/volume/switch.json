@@ -1,0 +1,57 @@
+{
+  "beforeRepair": true,
+  "normal": [
+    {
+      "scenario": "cold-forward",
+      "normalMs": 20124
+    },
+    {
+      "scenario": "in-flight-forward",
+      "normalMs": 24350
+    },
+    {
+      "scenario": "hot-forward",
+      "normalMs": 17546
+    }
+  ],
+  "firstFailure": "supervisor guard expected 16914836 instead of 16914839; abort before interrupt",
+  "afterSupervisorFix": [
+    {
+      "scenario": "candidate-bind-failure",
+      "abortMs": 19550,
+      "reverseMs": 19090,
+      "failedMs": 38639,
+      "localCutoffMs": 120000,
+      "receiptCount": 1
+    },
+    {
+      "scenario": "lost-ack",
+      "abortMs": 18973,
+      "reverseMs": 17696,
+      "failedMs": 36669,
+      "localCutoffMs": 120000,
+      "receiptCount": 2
+    },
+    {
+      "scenario": "supervisor-interrupt",
+      "abortMs": 18781,
+      "reverseMs": 40319,
+      "failedMs": 59100,
+      "localCutoffMs": 120000,
+      "receiptCount": 2
+    }
+  ],
+  "afterRepair": {
+    "digest": "05676fe24168e3b9b0e54281db836b43291a2e8b85c2c54f8281babf3ab60fa1",
+    "passes": {
+      "m4check": 6,
+      "repairAnchorNegative": 9,
+      "repairW": 1,
+      "repairBoot": 1,
+      "repairLedger": 9,
+      "repairAccount": 1,
+      "repairCapture": 1,
+      "repairH": 6
+    }
+  }
+}

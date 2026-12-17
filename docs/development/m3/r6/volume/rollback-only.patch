@@ -1,0 +1,541 @@
+diff --git a/N/backend/dist/services/review/dailyReviewService.js b/N/backend/dist/services/review/dailyReviewService.js
+index f65df14..5ede138 100755
+--- a/N/backend/dist/services/review/dailyReviewService.js
++++ b/N/backend/dist/services/review/dailyReviewService.js
+@@ -1,3 +1,4 @@
++import { assertOrdinaryPrevious, assertOrdinaryRequest, assertRollbackBudget } from '../runtime/reviewBudgetFence.js';
+ import { createHash } from 'node:crypto';
+ import { isDeepStrictEqual } from 'node:util';
+ import { Worker } from 'node:worker_threads';
+@@ -624,6 +625,7 @@ export function buildManualOrderDrafts(assetReviews, reconciliation, reanchorCan
+ class DailyReviewService {
+     async startReview(input) {
+         assertTaskExecutionAllowed();
++        assertOrdinaryRequest(input);
+         if (!input.userId)
+             throw new Error('ACCOUNT_MISMATCH');
+         const sessionType = input.sessionType || 'manual';
+@@ -655,6 +657,7 @@ class DailyReviewService {
+                 throw Object.assign(new Error('daily_review_idempotency_key_conflict'), { statusCode: 409 });
+             return { operation: existing, review, reused: true };
+         };
++        await assertOrdinaryPrevious(prisma, input.userId, input.previousRunId);
+         const existing = await lookup(prisma);
+         if (existing)
+             return existing;
+@@ -668,7 +671,7 @@ class DailyReviewService {
+             throw new Error('daily_review_previous_run_not_found');
+         const previous = explicitPrevious || await prisma.dailyReviewRun.findFirst({
+             where: { userId: input.userId, ...(retired ? { id: { not: retired } } : {}),
+-                status: { in: ['completed', 'partial', 'reanchor_resolved'] } },
++                status: { in: ['completed', 'partial'] } },
+             orderBy: { generatedAt: 'desc' },
+         });
+         const portfolioExposureSnapshotId = input.oneClickContext
+@@ -680,6 +683,8 @@ class DailyReviewService {
+             const prior = await lookup(tx);
+             if (prior)
+                 return prior;
++            await assertOrdinaryPrevious(tx, input.userId, previous?.id);
++            await assertRollbackBudget(tx, input.userId, inputJson);
+             await ensureUser(tx, input.userId);
+             const createdOperation = await tx.operation.create({
+                 data: {
+diff --git a/N/backend/dist/services/review/volatilityWorkflowService.js b/N/backend/dist/services/review/volatilityWorkflowService.js
+index 2802e19..36eb2fd 100755
+--- a/N/backend/dist/services/review/volatilityWorkflowService.js
++++ b/N/backend/dist/services/review/volatilityWorkflowService.js
+@@ -1,3 +1,4 @@
++import { assertOrdinaryRequest, assertRollbackBudget, readResolvedDecision } from '../runtime/reviewBudgetFence.js';
+ import { createHash } from 'node:crypto';
+ import { readFile } from 'node:fs/promises';
+ import { dirname, resolve } from 'node:path';
+@@ -317,6 +318,10 @@ class VolatilityWorkflowService {
+         };
+     }
+     async run(input) {
++        assertOrdinaryRequest(input);
++        // Check the parent before reconcile can provision a user. Ordinary retries
++        // still reach the exact-key lookup; startReview fences all new inserts.
++        await prisma.$transaction(tx => assertRollbackBudget(tx, input.userId, '{"brokerWorkflow":true}', true));
+         const sessionType = input.sessionType || 'manual';
+         const reconciliation = await brokerReviewReconciliationService.reconcile(brokerInput(input));
+         const confirmationRequest = await this.confirmationRequest(input, reconciliation);
+@@ -424,134 +429,7 @@ class VolatilityWorkflowService {
+         };
+     }
+     async decideReanchor(input) {
+-        const { dailyReviewService } = await import('./dailyReviewService.js');
+-        const decision = await downtrendReanchorService.decide(input);
+-        const review = await dailyReviewService.getReview(input.reviewId, input.userId);
+-        const report = review.report;
+-        const operationInput = review.operation?.inputJson
+-            ? JSON.parse(review.operation.inputJson)
+-            : {};
+-        const decidedAt = new Date();
+-        const currentGate = report.reanchorGate || {};
+-        const candidates = Array.isArray(currentGate.candidates)
+-            ? currentGate.candidates.map((candidate) => candidate.candidateStrategyVersionId === input.versionId
+-                ? {
+-                    ...candidate,
+-                    state: decision.status === 'blocked' ? candidate.state : 'decision_recorded',
+-                    ...(decision.status === 'blocked' ? {} : {
+-                        decision: {
+-                            value: input.decision,
+-                            confirmedBy: input.confirmedBy,
+-                            reason: input.reason || null,
+-                            decidedAt: decidedAt.toISOString(),
+-                            acknowledgedNoBrokerExecution: input.acknowledgedNoBrokerExecution,
+-                        },
+-                    }),
+-                }
+-                : candidate)
+-            : [];
+-        if (decision.status !== 'resolved') {
+-            const nextReport = {
+-                ...report,
+-                reanchorGate: {
+-                    ...currentGate,
+-                    state: decision.status === 'blocked' ? 'blocked' : 'awaiting_confirmation',
+-                    candidates,
+-                    lastDecisionResult: decision,
+-                },
+-            };
+-            await prisma.dailyReviewRun.update({ where: { id: review.id }, data: { reportJson: JSON.stringify(nextReport) } });
+-            return {
+-                schemaVersion: 'fams.reanchor-decision-result.v1',
+-                reviewId: review.id,
+-                decision,
+-                continuation: null,
+-                executionBoundary,
+-                nextActions: decision.status === 'awaiting_other_decisions'
+-                    ? [{ type: 'decide_remaining_candidates', tool: 'volatility_workflow.decide_reanchor', candidates: decision.remainingCandidates }]
+-                    : [{ type: 'rerun_workflow_with_fresh_evidence', tool: 'volatility_workflow.run' }],
+-            };
+-        }
+-        const resolvedReport = {
+-            ...report,
+-            reanchorGate: {
+-                ...currentGate,
+-                state: 'resolved',
+-                ordersActionable: false,
+-                originalDraftsRemainBlocked: true,
+-                candidates,
+-                decisions: decision.decisions,
+-                confirmedVersionIds: decision.confirmedVersionIds,
+-                rejectedSymbols: decision.rejectedSymbols,
+-                resolvedAt: decidedAt.toISOString(),
+-                continuationRequired: true,
+-            },
+-        };
+-        await prisma.$transaction([
+-            prisma.dailyReviewRun.update({
+-                where: { id: review.id },
+-                data: { status: 'reanchor_resolved', completedAt: decidedAt, reportJson: JSON.stringify(resolvedReport) },
+-            }),
+-            ...(review.operationId ? [prisma.operation.update({
+-                    where: { id: review.operationId },
+-                    data: {
+-                        status: 'reanchor_resolved',
+-                        completedAt: decidedAt,
+-                        progressPct: 100,
+-                        progressMessage: '固定网格重锚决定已全部记录；旧拟单继续阻断，正在生成续跑复盘',
+-                        resultJson: JSON.stringify({ reviewId: review.id, status: 'reanchor_resolved', reanchorGate: resolvedReport.reanchorGate }),
+-                    },
+-                })] : []),
+-        ]);
+-        const continuation = await dailyReviewService.startReview({
+-            userId: input.userId,
+-            sessionType: review.sessionType,
+-            triggerSource: 'agent',
+-            idempotencyKey: `reanchor-continuation:${review.id}`,
+-            executionMode: 'queued',
+-            previousRunId: review.id,
+-            brokerWorkflow: operationInput.brokerWorkflow === true,
+-            brokerReconciliationInput: operationInput.brokerReconciliationInput || undefined,
+-            requireLlmSuccess: operationInput.requireLlmSuccess === true,
+-            oneClickContext: {
+-                ...(operationInput.oneClickContext || {}),
+-                volatilityWorkflowSchemaVersion: VOLATILITY_WORKFLOW_SCHEMA_VERSION,
+-                hostVisionOnly: true,
+-                executionBoundary,
+-                reanchorDecisionContext: {
+-                    sourceReviewId: review.id,
+-                    confirmedVersionIds: decision.confirmedVersionIds,
+-                    rejectedSymbols: decision.rejectedSymbols,
+-                    decisions: decision.decisions,
+-                },
+-            },
+-        });
+-        const finalReport = {
+-            ...resolvedReport,
+-            reanchorGate: {
+-                ...resolvedReport.reanchorGate,
+-                continuationReviewId: continuation.review?.id || null,
+-                continuationOperationId: continuation.operation?.id || null,
+-            },
+-        };
+-        await prisma.dailyReviewRun.update({ where: { id: review.id }, data: { reportJson: JSON.stringify(finalReport) } });
+-        return {
+-            schemaVersion: 'fams.reanchor-decision-result.v1',
+-            reviewId: review.id,
+-            decision,
+-            continuation: {
+-                reviewId: continuation.review?.id || null,
+-                operationId: continuation.operation?.id || null,
+-                status: continuation.operation?.status || 'queued',
+-                reused: continuation.reused,
+-            },
+-            executionBoundary,
+-            nextActions: [{
+-                    type: 'poll_continuation_result',
+-                    tool: 'volatility_workflow.get_result',
+-                    operationId: continuation.operation?.id || null,
+-                }],
+-        };
++        return prisma.$transaction(tx => readResolvedDecision(tx, input, executionBoundary));
+     }
+     async prepareRestrictedSettlement(input, deps) {
+         const { reader, lineage, confirmation, now } = deps;
+diff --git a/N/backend/dist/services/runtime/reviewBudgetFence.js b/N/backend/dist/services/runtime/reviewBudgetFence.js
+new file mode 100644
+index 0000000..0d433b3
+--- /dev/null
++++ b/N/backend/dist/services/runtime/reviewBudgetFence.js
+@@ -0,0 +1,336 @@
++// Rollback only: read-only subset of reviewBudgetFence and r4VolReport.
++// No ledger reader, activation, dispatch or cross-installation imports.
++import { createHash } from 'node:crypto';
++import { isDeepStrictEqual } from 'node:util';
++const daily = 'daily_portfolio_review';
++const portfolio = 'portfolio_management_review';
++const restricted = 'alipay_restricted_current_advice_review';
++function scope(row) {
++    if (row.type === portfolio || row.type === restricted)
++        return 'alipay';
++    try {
++        const input = JSON.parse(row.inputJson);
++        const alipay = input.currentAdviceRequestHash || input.oneClickContext;
++        if (input.brokerWorkflow === true) {
++            if (input.currentAdviceRequestHash || input.oneClickContext?.currentAdvice)
++                return 'both';
++            return !alipay || input.oneClickContext?.volatilityWorkflowSchemaVersion ? 'broker' : 'both';
++        }
++        if (alipay && (input.brokerWorkflow == null || input.brokerWorkflow === false))
++            return 'alipay';
++    }
++    catch { /* Unknown budget provenance conflicts with both channels. */ }
++    return 'both';
++}
++class UnsafeHandoff extends Error {
++    statusCode = 409;
++}
++function refuse() {
++    throw new UnsafeHandoff('REVIEW_BUDGET_UNRESOLVED');
++}
++function read(value) {
++    try {
++        return JSON.parse(value);
++    }
++    catch {
++        return refuse();
++    }
++}
++// 只认原操作与原报告共同封存的决定，不能凭调用方给出的父 ID 释放预算。
++async function reanchorOwner(tx, userId, continuation, completed) {
++    const input = read(continuation.inputJson);
++    const context = input?.oneClickContext;
++    const id = input?.previousRunId;
++    if (typeof id !== 'string' || !id || continuation.key !== `reanchor-continuation:${id}`
++        || input.brokerWorkflow !== true || input.triggerSource !== 'agent' || input.scheduledFor !== null
++        || context?.reanchorDecisionContext?.sourceReviewId !== id)
++        return refuse();
++    const review = await tx.dailyReviewRun.findFirst({ where: { id, userId, status: 'reanchor_resolved' },
++        include: { operation: true, advice: { select: { userId: true } }, gridPlans: { select: { userId: true } } } });
++    const op = review?.operation;
++    if (!review?.completedAt || (review.advice && review.advice.userId !== userId)
++        || review.gridPlans.some(row => row.userId !== userId) || !op || op.userId !== userId || op.type !== daily || op.status !== review.status
++        || op.completedAt?.getTime() !== review.completedAt.getTime() || op.cancelRequested || op.leaseToken
++        || op.leaseOwner || op.leaseExpiresAt || op.parentOperationId || scope(op) !== 'broker'
++        || op.errorSummary || op.recoveryJson !== '{}'
++        || review.sessionType !== input.sessionType)
++        return refuse();
++    const source = read(op.inputJson), result = read(op.resultJson), report = read(review.reportJson);
++    const gate = report?.reanchorGate;
++    // 操作回执先落库，续办两项 ID 仅在子任务入队后补入父报告。
++    const expectedGate = { ...result?.reanchorGate, ...completed };
++    if (report?.reviewId !== id || report.schemaVersion !== 'fams.daily-portfolio-review.v3'
++        || result?.reviewId !== id || result.status !== review.status || !isDeepStrictEqual(expectedGate, gate)
++        || result.reanchorGate?.continuationOperationId != null || result.reanchorGate?.continuationReviewId != null
++        || gate?.schemaVersion !== 'fams.reanchor-gate.v1' || gate.state !== 'resolved' || gate.resolvedAt !== review.completedAt.toISOString()
++        || gate.ordersActionable !== false || gate.originalDraftsRemainBlocked !== true || gate.continuationRequired !== true
++        || !Array.isArray(gate.candidates) || !gate.candidates.length
++        || !Array.isArray(gate.decisions) || gate.decisions.length !== gate.candidates.length
++        || !Array.isArray(gate.confirmedVersionIds) || !Array.isArray(gate.rejectedSymbols))
++        return refuse();
++    const { decisions, confirmedVersionIds, rejectedSymbols } = gate;
++    const boundary = context.executionBoundary;
++    if (source?.brokerWorkflow !== true || source.currentAdviceIdentity != null || source.oneClickContext?.currentAdvice
++        || scope({type: daily, inputJson: continuation.inputJson}) !== 'broker'
++        || !isDeepStrictEqual(report.oneClickWorkflow?.singleConfirmation, source.oneClickContext?.singleConfirmation)
++        || [input, context, source, source.oneClickContext, source.brokerReconciliationInput, report, report.oneClickWorkflow]
++            .some(row => row?.currentAdvice != null || row?.currentAdviceIdentity != null || (row?.userId != null && row.userId !== userId) || (row?.accountId != null && row.accountId !== 'tonghuashun')
++            || (row?.channel != null && row.channel !== 'tonghuashun'))
++        || (source.sessionType != null && source.sessionType !== review.sessionType)
++        || input.requireLlmSuccess !== (source.requireLlmSuccess === true)
++        || !isDeepStrictEqual(input.brokerReconciliationInput, source.brokerReconciliationInput ?? null)
++        || boundary?.mode !== 'monitor_and_draft_only' || boundary.brokerConnectionAvailable !== false
++        || boundary.userMustExecuteInBroker !== true || boundary.planDraftOnly !== true
++        || boundary.formalTradingUnlocked !== false || boundary.autoTradeUnlocked !== false
++        || boundary.canCreateOrder !== false || boundary.orderCreateAllowed !== false
++        || !isDeepStrictEqual(context, { ...source.oneClickContext, volatilityWorkflowSchemaVersion: 'fams.volatility-workflow.v1',
++            hostVisionOnly: true, executionBoundary: source.oneClickContext?.executionBoundary ?? boundary,
++            reanchorDecisionContext: { sourceReviewId: id, decisions, confirmedVersionIds, rejectedSymbols } }))
++        return refuse();
++    const versions = await tx.strategyVersion.findMany({
++        where: { strategy: { userId, type: 'grid_downtrend_defensive' }, validationJson: { contains: `"reviewId":"${id}"` } },
++        select: { id: true, validationJson: true, isActive: true },
++    });
++    if (versions.length !== decisions.length)
++        return refuse();
++    const confirmed = [], rejected = [];
++    for (const entry of decisions) {
++        const version = versions.find(v => v.id === entry?.versionId);
++        const candidate = gate.candidates.find((c) => c?.candidateStrategyVersionId === entry?.versionId);
++        if (!version || typeof candidate?.candidateHash !== 'string' || !candidate.candidateHash || candidate.state !== 'decision_recorded' || !entry.symbol)
++            return refuse();
++        const meta = read(version.validationJson)?.reanchor;
++        const decision = entry.decision, recorded = candidate.decision;
++        if (meta?.reviewId !== id || meta.candidateHash !== candidate.candidateHash || meta.symbol !== entry.symbol
++            || candidate.symbol !== entry.symbol || !isDeepStrictEqual(meta.decision, decision)
++            || decision?.acknowledgedNoBrokerExecution !== true || recorded?.acknowledgedNoBrokerExecution !== true
++            || typeof decision.confirmedBy !== 'string' || !decision.confirmedBy.trim()
++            || typeof recorded.confirmedBy !== 'string' || recorded.confirmedBy.trim() !== decision.confirmedBy
++            || (recorded.reason != null && typeof recorded.reason !== 'string')
++            || (recorded.reason?.trim() || null) !== decision.reason
++            || (recorded.value === 'accept' ? 'confirm' : recorded.value) !== decision.value)
++            return refuse();
++        // 已完成的历史交接不要求策略今天仍为活跃版本。
++        if (decision.value === 'confirm' && meta.state === 'resolved_confirmed')
++            confirmed.push(version.id);
++        else if (decision.value === 'reject' && meta.state === 'resolved_rejected' && !version.isActive)
++            rejected.push(entry.symbol);
++        else
++            return refuse();
++    }
++    if (new Set(decisions.map((d) => d.versionId)).size !== versions.length
++        || new Set(decisions.map((d) => d.symbol)).size !== versions.length
++        || !isDeepStrictEqual(confirmed, confirmedVersionIds) || !isDeepStrictEqual(rejected, rejectedSymbols)
++        || await tx.dailyReviewRun.findFirst({ where: { previousRunId: id,
++                id: { not: completed.continuationReviewId } }, select: { id: true } }))
++        return refuse();
++    return { id: op.id, gate };
++}
++async function verifyCompletedHandoff(tx, userId, parentId) {
++    const parent = await tx.dailyReviewRun.findFirst({
++        where: { operationId: parentId, userId, status: 'reanchor_resolved' }, select: { id: true, completedAt: true },
++    });
++    if (!parent?.completedAt)
++        return refuse();
++    const key = `reanchor-continuation:${parent.id}`;
++    const op = await tx.operation.findUnique({
++        where: { type_idempotencyKey: { type: daily, idempotencyKey: key } },
++        include: { dailyReviewRun: { include: { advice: { select: { userId: true, inputSnapshotJson: true } } } } },
++    });
++    const child = op?.dailyReviewRun;
++    if (!op?.startedAt || !op.completedAt || op.userId !== userId || op.status !== 'completed'
++        || op.createdBy !== 'agent' || op.parentOperationId || op.cancelRequested || op.errorSummary || op.progressPct !== 100
++        || op.leaseOwner || op.leaseToken || op.leaseExpiresAt || op.recoveryJson !== '{}'
++        || op.startedAt < parent.completedAt || op.completedAt < op.startedAt || op.completedAt.getTime() > Date.now()
++        || !child || child.userId !== userId || child.operationId !== op.id || child.previousRunId !== parent.id
++        || child.scheduledFor != null || child.triggerSource !== 'agent' || child.status !== 'completed' || child.advice?.userId !== userId
++        || child.generatedAt?.getTime() !== op.startedAt.getTime() || child.completedAt?.getTime() !== op.completedAt.getTime())
++        return refuse();
++    const owner = await reanchorOwner(tx, userId, { key, inputJson: op.inputJson }, { continuationReviewId: child.id, continuationOperationId: op.id });
++    const input = read(op.inputJson), result = read(op.resultJson), report = read(child.reportJson);
++    const advice = read(child.advice.inputSnapshotJson), quality = read(child.dataQualityJson);
++    if (owner.id !== parentId || advice?.reviewId !== child.id || advice.previousRunId !== parent.id
++        || result?.reviewId !== child.id || result.adviceId !== child.adviceId || result.status !== 'completed'
++        || quality?.status !== 'completed' || quality.deterministicStatus !== 'completed'
++        || !isDeepStrictEqual(quality.errors, []) || !isDeepStrictEqual(read(op.errorJson)?.assetErrors, [])
++        || report?.reviewId !== child.id || report.schemaVersion !== 'fams.daily-portfolio-review.v3'
++        || report.userId !== userId || report.channel !== 'tonghuashun' || report.accountId !== 'tonghuashun'
++        || report.sessionType !== child.sessionType || child.sessionType !== input.sessionType || report.triggerSource !== 'agent'
++        || report.generatedAt !== op.startedAt.toISOString() || report.completedAt !== op.completedAt.toISOString()
++        || !isDeepStrictEqual(result.reanchorGate, report.reanchorGate) || !isDeepStrictEqual(result.llmGate, report.llmGate)
++        || (input.requireLlmSuccess && report.llmGate?.passed !== true)
++        || !isDeepStrictEqual(report.oneClickWorkflow?.reanchorDecisionContext, input.oneClickContext.reanchorDecisionContext)
++        || !isDeepStrictEqual(report.oneClickWorkflow?.singleConfirmation, input.oneClickContext.singleConfirmation))
++        return refuse();
++    if (projectVolatilityDrafts(report).blockers.length)
++        return refuse();
++    return { gate: owner.gate, completedAt: op.completedAt,
++        continuation: { reviewId: child.id, operationId: op.id, status: op.status, reused: true } };
++}
++
++function check(condition, code) {
++    if (!condition)
++        throw Error(code);
++}
++function readRows(report) {
++    const boundary = report.executionBoundary;
++    check(boundary?.planDraftOnly === true && boundary.formalTradingUnlocked === false
++        && boundary.autoTradeUnlocked === false && boundary.canCreateOrder === false
++        && boundary.orderCreateAllowed === false, 'VOL_DRAFT_ONLY_REQUIRED');
++    check(report.reanchorGate?.ordersActionable === true
++        && ['clear', 'auto_activated'].includes(report.reanchorGate.state), 'REANCHOR_REQUIRED');
++    const readiness = report.reconciliation?.readiness;
++    check(readiness?.requiredInputsReady === true && readiness.ordersFullyReconciled === true
++        && report.reconciliation.reconciliationStatus === 'ready' && !report.reconciliation.confirmedFacts?.fallbackUsed
++        && !report.blockers?.length && !report.preflight?.blockers?.length && !report.errors?.length, 'VOL_FACTS_REQUIRED');
++    const rows = report.manualOrderDrafts?.actionableOrders;
++    check(Array.isArray(rows) && rows.length, 'VOL_NO_ACTIVE_DRAFT');
++    const drafts = rows.map((row) => {
++        const { symbol, side, price, quantity, amount, validUntil, triggerCondition: t } = row;
++        const trigger = side === 'buy' ? 'priceAtOrBelow' : 'priceAtOrAbove';
++        check(row.status === 'active' && row.activationStatus === 'active' && row.conflictStatus === 'none'
++            && (!row.actionability || row.actionability === 'actionable') && !row.blockers?.length
++            && t?.effectiveStatus === 'active' && t.activationStatus === 'active' && !t.blocker && !t.blockers?.length
++            && !t.effectiveDisposition && t.marketableNow === false && t.quote?.fresh === true
++            && t.orderRef && t[trigger] === price && (side === 'buy' || side === 'sell')
++            && amount === Number((price * quantity).toFixed(2)), 'VOL_ROW_MISMATCH');
++        return { symbol, side, price, quantity, amount, validUntil: new Date(validUntil).toISOString(),
++            orderRef: t.orderRef, parentOrderRef: t.parentOrderRef ?? null, trigger };
++    });
++    return drafts;
++}
++// Integrity check inside an already owner-scoped, sealed report, not a signature.
++function digest(report, receipt) {
++    return createHash('sha256').update(JSON.stringify([report.schemaVersion, report.reviewId, report.generatedAt,
++        report.completedAt, report.userId, report.channel, report.accountId, report.oneClickWorkflow,
++        report.reconciliation, report.manualOrderDrafts, report.reanchorGate, report.executionBoundary,
++        report.assets?.map((item) => [item.symbol, item.grid]), report.portfolio, receipt])).digest('hex');
++}
++// Server-side only: never populate evidence from workflow request parameters.
++function projectVolatilityDrafts(report) {
++    try {
++        check(report && !report.precisionRedacted && report.amountDisclosure !== 'withheld_non_transaction_grade', 'VOL_PRECISION_WITHHELD');
++        if (report.volatilityAudit?.denied)
++            throw Error(report.volatilityAudit.denied);
++        const drafts = readRows(report);
++        check(report.volatilityAudit?.version === 1, 'VOL_AUDIT_REQUIRED');
++        const { digest: expected, ...receipt } = report.volatilityAudit;
++        check(expected === digest(report, receipt), 'VOL_AUDIT_MISMATCH');
++        return { drafts, blockers: [], validUntil: drafts[0].validUntil };
++    }
++    catch (error) {
++        const code = error instanceof Error && /^(VOL_[A-Z_]+|REANCHOR_REQUIRED)$/.test(error.message)
++            ? error.message : 'VOL_INVALID_REPORT';
++        return { drafts: [], blockers: [code], validUntil: null };
++    }
++}
++
++export async function readResolvedDecision(tx, input, executionBoundary) {
++    const { userId, reviewId, versionId, candidateHash, confirmedBy, reason } = input;
++    if (userId !== 'default')
++        throw Object.assign(Error('ACCOUNT_MISMATCH'), { statusCode: 403 });
++    const parent = typeof reviewId === 'string' && reviewId && await tx.dailyReviewRun.findFirst({
++        where: { id: reviewId, userId }, select: { status: true, reportJson: true, operationId: true,
++            operation: { select: { userId: true, type: true, status: true } } },
++    });
++    if (!parent || (parent.operation && parent.operation.userId !== userId))
++        throw Object.assign(Error('Daily review run not found'), { statusCode: 404 });
++    const base = { schemaVersion: 'fams.reanchor-decision-result.v1', reviewId, executionBoundary };
++    const blocked = (code) => ({ ...base, decision: { status: 'blocked', code }, continuation: null, nextActions: [] });
++    if (input.acknowledgedNoBrokerExecution !== true || typeof confirmedBy !== 'string' || !confirmedBy.trim())
++        return blocked('HUMAN_CONFIRMATION_REQUIRED');
++    const value = input.decision === 'accept' ? 'confirm' : input.decision;
++    if (!parent.operationId || !['confirm', 'reject'].includes(value)
++        || (reason != null && typeof reason !== 'string') || typeof versionId !== 'string' || !versionId)
++        return blocked('REANCHOR_DECISION_CONFLICT');
++    if (parent.operation?.type !== daily || parent.operation.status !== parent.status)
++        return blocked('REANCHOR_DECISION_CONFLICT');
++    const original = read(parent.reportJson);
++    const source = original?.reanchorGate;
++    if (original?.reviewId !== reviewId || !Array.isArray(source?.candidates))
++        return blocked('REANCHOR_DECISION_CONFLICT');
++    const matches = source.candidates.filter(row => row?.candidateStrategyVersionId === versionId);
++    if (matches.length !== 1)
++        return blocked('REANCHOR_CANDIDATE_NOT_FOUND');
++    if (!candidateHash || candidateHash !== matches[0].candidateHash)
++        return blocked('REANCHOR_CANDIDATE_HASH_MISMATCH');
++    const prior = matches[0].decision;
++    if (parent.status !== 'reanchor_resolved' || source.state !== 'resolved'
++        || (prior?.value === 'accept' ? 'confirm' : prior?.value) !== value
++        || typeof prior.confirmedBy !== 'string' || prior.confirmedBy.trim() !== confirmedBy.trim()
++        || (prior.reason != null && typeof prior.reason !== 'string')
++        || (prior.reason?.trim() || null) !== (reason?.trim() || null))
++        return blocked('REANCHOR_DECISION_CONFLICT');
++    // A committed decision without a linked child retains its budget. Only C can resume.
++    if (source.continuationReviewId == null && source.continuationOperationId == null)
++        refuse();
++    try {
++        const { gate, continuation } = await verifyCompletedHandoff(tx, userId, parent.operationId);
++        const { decisions, confirmedVersionIds, rejectedSymbols } = gate;
++        return { ...base, decision: { status: 'resolved', decisions, confirmedVersionIds, rejectedSymbols },
++            continuation, nextActions: [{ type: 'poll_continuation_result', tool: 'volatility_workflow.get_result',
++                operationId: continuation.operationId }] };
++    }
++    catch (error) {
++        if (!(error instanceof UnsafeHandoff))
++            throw error;
++        return blocked('REANCHOR_DECISION_CONFLICT');
++    }
++}
++
++export function assertOrdinaryRequest(input) {
++    if ((input.idempotencyKey != null && (typeof input.idempotencyKey !== 'string'
++        || input.idempotencyKey.trim().startsWith('reanchor-continuation:')))
++        || input.oneClickContext?.reanchorDecisionContext != null || input.reanchorDecisionContext != null)
++        refuse();
++}
++
++export async function assertOrdinaryPrevious(tx, userId, id) {
++    if (!id)
++        return;
++    const previous = await tx.dailyReviewRun.findFirst({ where: { id, userId },
++        select: { status: true, operation: { select: { status: true, userId: true } } } });
++    if (!previous || previous.status === 'reanchor_resolved' || previous.operation?.status === 'reanchor_resolved'
++        || (previous.operation && previous.operation.userId !== userId))
++        refuse();
++}
++
++// R cannot reconstruct a C weekly opening. Never turn a same-week handoff into a fresh budget.
++function shanghaiMonday() {
++    const offset = 8 * 3600000;
++    const day = new Date(Date.now() + offset);
++    return day.setUTCHours(0, 0, 0, 0) - offset - ((day.getUTCDay() + 6) % 7) * 86400000;
++}
++
++export async function assertRollbackBudget(tx, userId, inputJson, parentsOnly = false) {
++    if (!userId)
++        refuse();
++    const channel = scope({ type: daily, inputJson });
++    const rows = await tx.operation.findMany({
++        where: { userId, type: { in: [daily, portfolio, restricted] },
++            status: { notIn: ['completed', 'succeeded', 'failed', 'partial', 'cancelled'] } },
++        select: { id: true, type: true, inputJson: true, status: true },
++    });
++    // A missing or relabelled Operation must not make a resolved Run disappear.
++    if (channel !== 'alipay') {
++        const parents = await tx.dailyReviewRun.findMany({ where: { userId, status: 'reanchor_resolved' },
++            select: { operationId: true } });
++        const ids = new Set(rows.filter(row => row.type === daily && row.status === 'reanchor_resolved')
++            .map(row => row.id));
++        if (parents.length !== ids.size || parents.some(row => !ids.has(row.operationId)))
++            refuse();
++    }
++    for (const row of rows) {
++        const held = scope(row);
++        if (row.type === daily && row.status === 'reanchor_resolved' && channel !== 'alipay') {
++            if (held !== 'broker')
++                refuse();
++            const receipt = await verifyCompletedHandoff(tx, userId, row.id);
++            if (receipt.completedAt.getTime() >= shanghaiMonday())
++                refuse();
++            continue;
++        }
++        if (!parentsOnly && (channel === 'both' || held === 'both' || channel === held))
++            refuse();
++    }
++}

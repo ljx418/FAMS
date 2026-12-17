@@ -1,0 +1,14 @@
+diff --git a/C/backend/tests/r6rollbackAnchor.test.ts b/C/backend/tests/r6rollbackAnchor.test.ts
+index b7248d4..f716ae1 100644
+--- a/C/backend/tests/r6rollbackAnchor.test.ts
++++ b/C/backend/tests/r6rollbackAnchor.test.ts
+@@ -166,6 +166,9 @@ test('回退重锚：C 已决且续办成功，R 同意/拒绝重试只读原回
+   for (const item of cases) {
+     await t.test('R 重试已决 ' + item.payload.decision + '：同 ID、父子时间不变、零提交零派发',()=>retry(r,item))
+   }
++  for (const item of cases) {
++    await t.test('R 同键并发重试已决 ' + item.payload.decision + '：并发重放仍零提交零派发',()=>Promise.all([retry(r,item),retry(r,item)]))
++  }
+   await t.test('切回 C 后原父子完成证据仍可通过预算检查',async()=>{
+     await db.$transaction(tx=>assertReviewBudgetAvailable(tx,userId,'broker'))
+   })
