@@ -1,0 +1,67 @@
+[
+  {
+    "tool": "5984a57cc0f747e44fbeac931f0c4788568ae4f8b066c4f924ef9506e1388a9c",
+    "hooks": "synthetic only",
+    "backend": 30,
+    "frontend": 64
+  },
+  {
+    "phase": "install",
+    "run": "r6-native-interrupted",
+    "pid": 183,
+    "planSha": "7080970b29848d56fe35e745d3d9323410144cb0b458068a55ccd144deff7408",
+    "status": "CODE_INSTALLED_SELF_CHECK_PENDING"
+  },
+  {
+    "phase": "interrupt",
+    "run": "r6-native-interrupted",
+    "pid": 191,
+    "exit": 73,
+    "planSha": "7080970b29848d56fe35e745d3d9323410144cb0b458068a55ccd144deff7408"
+  },
+  {
+    "phase": "resume",
+    "run": "r6-native-interrupted",
+    "pid": 199,
+    "planSha": "7080970b29848d56fe35e745d3d9323410144cb0b458068a55ccd144deff7408",
+    "status": "CODE_ROLLBACK_COMPLETE",
+    "restored": [
+      "backend/dist/platform/unit-00.js"
+    ],
+    "pending": []
+  },
+  {
+    "phase": "repeat",
+    "run": "r6-native-interrupted",
+    "pid": 207,
+    "planSha": "7080970b29848d56fe35e745d3d9323410144cb0b458068a55ccd144deff7408",
+    "status": "CODE_ROLLBACK_COMPLETE",
+    "restored": [],
+    "pending": []
+  },
+  {
+    "phase": "install",
+    "run": "r6-native-interrupted",
+    "pid": 215,
+    "planSha": "d698b6cbf6f7a2473ba6f7e0f1107b14b768e7a5cf7f45d31533c60b079c722e",
+    "status": "CODE_INSTALLED_SELF_CHECK_PENDING"
+  },
+  {
+    "phase": "unknown",
+    "run": "r6-native-interrupted",
+    "pid": 223,
+    "planSha": "d698b6cbf6f7a2473ba6f7e0f1107b14b768e7a5cf7f45d31533c60b079c722e",
+    "status": "ROLLBACK_PENDING",
+    "restored": [],
+    "pending": [
+      "backend/dist/platform/unit-01.js",
+      "backend/dist/platform/unit-00.js"
+    ]
+  },
+  {
+    "freshProcesses": 6,
+    "preimages": 94,
+    "entries": 473,
+    "allocatedBytes": 1880064
+  }
+]

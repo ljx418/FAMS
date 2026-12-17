@@ -1,0 +1,203 @@
+diff --git a/ui6/liveHistory.mjs b/ui6/liveHistory.mjs
+index d95d7c7..dd50fb1 100644
+--- a/ui6/liveHistory.mjs
++++ b/ui6/liveHistory.mjs
+@@ -21,19 +21,31 @@ for (const [file,hash] of [['platform-readonly/runtime.mjs',runtime],['mainline-
+   assert.equal(sha(readFileSync(path)),hash)
+ }
+ const repo = frontend+'/platform-readonly/repository'
+-for (const [dir,name] of [['','docs'],['/docs','g1-input'],['/docs/g1-input','pp-history.json']]) {
+-  assert.equal(realpathSync(repo+dir),repo+dir)
+-  assert.deepEqual(readdirSync(repo+dir),[name])
++const sealed = process.argv[2] === '--sealed'
++if (sealed) {
++  const code = readFileSync(frontend+'/platform-readonly/runtime.mjs','utf8')
++  const input = repo+'/docs/g1-input/'
++  const names = readdirSync(input)
++  assert.equal(names.length,10)
++  for (const name of names) {
++    assert.equal(realpathSync(input+name),input+name)
++    assert(code.includes(sha(readFileSync(input+name))), 'unrecognized display input')
++  }
++} else {
++  for (const [dir,name] of [['','docs'],['/docs','g1-input'],['/docs/g1-input','pp-history.json']]) {
++    assert.equal(realpathSync(repo+dir),repo+dir)
++    assert.deepEqual(readdirSync(repo+dir),[name])
++  }
++  const fixture = repo+'/docs/g1-input/pp-history.json'
++  assert.equal(realpathSync(fixture),fixture)
++  assert.deepEqual(JSON.parse(readFileSync(fixture)),{synthetic:true,id:'r6-integrity-negative-control'})
+ }
+-const fixture = repo+'/docs/g1-input/pp-history.json'
+-assert.equal(realpathSync(fixture),fixture)
+-assert.deepEqual(JSON.parse(readFileSync(fixture)),{synthetic:true,id:'r6-integrity-negative-control'})
+ const {mainlineReadonlyPlugin} = await import('./liveHost/mainline-readonly-plugin.mjs')
+ const origin = 'http://localhost:3000'
+ const base = '/api/v1/research-history'
+ const session = base+'/session'
+-const detail = base+'/permanent_portfolio?version=legacy'
+-const target = '/strategy-research/history?strategy=permanent_portfolio&version=legacy'
++const detail = base+'/permanent_portfolio'+(sealed?'':'?version=legacy')
++const target = '/strategy-research/history?strategy=permanent_portfolio'+(sealed?'':'&version=legacy')
+ const socketPath = root+'live-'+process.pid+'.sock'
+ let handler
+ const server = createServer((req,res)=>handler(req,res,()=>{res.writeHead(502);res.end()}))
+@@ -55,6 +67,10 @@ function send(method,path,headers={}) {
+     req.end()
+   })
+ }
++// Ignore request timestamps, but bind the actual version, series and scope.
++const historyHash=data=>sha(JSON.stringify([data.strategyKey,data.selectedVersionId,
++  data.selectedScenarioId,data.versions,data.scenarios,data.executionEligible,data.seriesAvailability,data.observation]))
++const fingerprints=new Map()
+ let browser
+ try {
+   for (const [method,path,headers,status] of [
+@@ -82,17 +98,19 @@ try {
+     const page=await context.newPage()
+     page.setDefaultTimeout(8000)
+     const errors=[], seen=new Map()
++    let selected, count, catalog, pinnedPage
++    let view=target, api=detail, expected='permanent_portfolio'
+     page.on('pageerror',e=>errors.push(e.message))
+     page.on('crash',()=>errors.push('crash'))
+     await context.route('**/*',async route=>{
+       const req=route.request(), url=new URL(req.url()), path=url.pathname+url.search
+       try {
+         assert.equal(url.origin,origin)
+-        const file=req.isNavigationRequest() && path===target ? '/index.html' : url.pathname
++        const file=req.isNavigationRequest() && path===view ? '/index.html' : url.pathname
+         if (req.method()==='GET' && assets.has(file)) {
+           return await route.fulfill({body:assets.get(file),contentType:file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html; charset=utf-8'})
+         }
+-        assert([session,base,detail].includes(path),path)
++        assert([session,base,api].includes(path),path)
+         assert.equal(req.method(),path===session?'POST':'GET')
+         assert.equal(req.postData(),null)
+         const headers=await req.allHeaders()
+@@ -113,8 +131,24 @@ try {
+         } else if (path===base) {
+           assert.equal(json.consumptionMode,'read_only')
+           assert.equal(json.strategies.length,5)
+-          assert(json.strategies.every(row=>row.executionEligible===false && row.versionCount===0))
+-          assert.equal(json.strategies.find(row=>row.strategyKey==='permanent_portfolio').availabilityStatus,'invalid_integrity')
++          assert(json.strategies.every(row=>row.executionEligible===false))
++          const pp=json.strategies.find(row=>row.strategyKey==='permanent_portfolio')
++          if (sealed) {
++            console.log(version,'CATALOG',json.strategies.map(row=>[row.strategyKey,row.versionCount,row.availabilityStatus]))
++            assert(json.strategies.every(row=>row.versionCount===1 && row.availabilityStatus==='available'))
++            catalog=json.strategies
++          } else {
++            assert(json.strategies.every(row=>row.versionCount===0))
++            assert.equal(pp.availabilityStatus,'invalid_integrity')
++          }
++        } else if (sealed) {
++          assert.equal(json.strategyKey,expected)
++          if (pinnedPage) assert.equal(historyHash(json),pinnedPage)
++          assert.equal(json.executionEligible,false)
++          assert(json.versions.some(v=>v.versionId===json.selectedVersionId && v.executionEligible===false))
++          selected=json.selectedVersionId
++          count=json.scenarios.find(s=>s.scenarioId===json.selectedScenarioId)?.metrics.length
++          console.log(version,'SELECTED',selected,count)
+         } else assert.equal(json.code,'INPUT_INTEGRITY_INVALID')
+         await route.fulfill(reply)
+       } catch(e) { errors.push(path+': '+e.message); await route.abort() }
+@@ -123,13 +157,76 @@ try {
+       await page.goto(origin+target)
+       await page.waitForLoadState('networkidle')
+       assert.deepEqual(errors,[])
+-      assert.deepEqual(seen,new Map([[session,200],[base,200],[detail,409]]))
+-      await page.getByTestId('research-history-error').first().waitFor()
+-      assert.equal(await page.getByTestId('research-history-version').count(),0)
++      assert.deepEqual(seen,new Map([[session,200],[base,200],[detail,sealed?200:409]]))
++      if (sealed) {
++        await page.getByTestId('research-history-version').waitFor()
++        assert.equal(await page.getByTestId('research-history-error').count(),0)
++        const panel = page.getByTestId('research-history-version')
++        await panel.getByText(selected,{exact:true}).waitFor()
++        await panel.getByText('不可执行',{exact:true}).waitFor()
++        assert(count>0)
++        await page.getByText(/^原源指标/).click()
++        const table = page.getByTestId('research-history-metrics').first()
++        await table.waitFor()
++        assert.equal(await table.locator('tbody tr').count(),count)
++        for(const {strategyKey} of catalog) {
++          const token=(await context.cookies(origin+base)).find(c=>c.name==='fams_readonly')
++          const path=base+'/'+encodeURIComponent(strategyKey)
++          const headers={cookie:'fams_readonly='+token.value}
++          const latest=await send('GET',path,headers)
++          assert.equal(latest.status,200)
++          const data=JSON.parse(latest.body)
++          assert.equal(data.strategyKey,strategyKey)
++          assert.equal(data.executionEligible,false)
++          assert(data.selectedVersionId && data.versions.some(v=>v.versionId===data.selectedVersionId && v.executionEligible===false))
++          const fixed=await send('GET',path+'?version='+encodeURIComponent(data.selectedVersionId),headers)
++          assert.equal(fixed.status,200)
++          const pinned=JSON.parse(fixed.body)
++          for(const key of ['strategyKey','selectedVersionId','selectedScenarioId','versions','scenarios','executionEligible'])
++            assert.deepEqual(pinned[key],data[key],key)
++          pinnedPage=historyHash(pinned)
++          if (version==='Nbaseline') fingerprints.set(strategyKey,pinnedPage)
++          else assert.equal(fingerprints.get(strategyKey),pinnedPage)
++          expected=strategyKey
++          const query=new URLSearchParams({version:data.selectedVersionId})
++          view='/strategy-research/history?strategy='+encodeURIComponent(strategyKey)+'&'+query
++          api=path+'?'+query
++          seen.clear()
++          await page.goto(origin+view)
++          await page.waitForLoadState('networkidle')
++          assert.deepEqual(errors,[])
++          assert.equal(seen.get(api),200)
++          await panel.getByText(data.selectedVersionId,{exact:true}).waitFor()
++          await panel.getByText('不可执行',{exact:true}).waitFor()
++          assert.equal(await page.getByTestId('research-history-error').count(),0)
++          const points=data.scenarios.find(s=>s.scenarioId===data.selectedScenarioId)?.curvePointCountInWindow ?? 0
++          if (points>0) {
++            const chart=page.getByTestId('research-history-chart')
++            await chart.scrollIntoViewIfNeeded()
++            await page.waitForFunction(()=> {
++              const box=document.querySelector('[data-testid="research-history-chart"]')
++              const canvas=box?.querySelector('canvas')
++              if (!canvas?.width || !canvas.height || box.dataset.renderState==='pending') return false
++              const pixels=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data
++              let colored=0
++              for(let i=0;i<pixels.length;i+=16)
++                if(pixels[i+3]>100 && Math.abs(pixels[i]-pixels[i+2])>25 && ++colored>50) return true
++              return false
++            },null,{timeout:8000})
++          } else {
++            await page.getByTestId('research-history-empty').waitFor()
++            assert.equal(await page.getByTestId('research-history-chart').count(),0)
++          }
++          console.log(version,'HISTORY',strategyKey,pinnedPage,points)
++        }
++      } else {
++        await page.getByTestId('research-history-error').first().waitFor()
++        assert.equal(await page.getByTestId('research-history-version').count(),0)
++      }
+       assert.equal((await context.cookies(origin)).filter(c=>c.name==='fams_readonly').length,0)
+       assert.equal((await context.cookies(origin+base)).filter(c=>c.name==='fams_readonly' &&
+         c.path==='/api/v1/' && c.httpOnly && c.sameSite==='Strict').length,1)
+-      console.log(version,'SESSION_CATALOG_PASS DETAIL_INTEGRITY_REJECTED',runtime)
++      console.log(version,sealed?'SEALED_DETAIL_PASS':'SESSION_CATALOG_PASS DETAIL_INTEGRITY_REJECTED',runtime)
+     } finally { await context.close() }
+   }
+ } finally {
+diff --git a/ui6/sealedHistory.sh b/ui6/sealedHistory.sh
+new file mode 100644
+index 0000000..a06bfaa
+--- /dev/null
++++ b/ui6/sealedHistory.sh
+@@ -0,0 +1,12 @@
++#!/bin/bash
++set -euo pipefail
++repo=$(realpath "${1:?frontend/platform-readonly/repository}")
++cd "$(dirname "$0")/.."
++target="$PWD/ui6/liveHost/platform-readonly/repository"
++[[ "$target" == "$(realpath "$target")" && -f "$target/docs/g1-input/pp-history.json" ]]
++exec unshare -Urm bash -eu -c '
++  mount --bind "$1" "$2"
++  mount -o remount,bind,ro,nosuid,nodev,noexec "$2"
++  findmnt -no OPTIONS --mountpoint "$2" | grep -Eq "(^|,)ro(,|$)"
++  exec bash ui6/liveHistory.sh --sealed
++' verify "$repo" "$target"

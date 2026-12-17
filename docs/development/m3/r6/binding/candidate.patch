@@ -1,0 +1,1044 @@
+diff --git a/build.sh b/build.sh
+old mode 100644
+new mode 100755
+index a79f1a1..0f70140
+--- a/build.sh
++++ b/build.sh
+@@ -23,7 +23,11 @@ while read -r expected name; do
+   path=${name#dist/}
+   test ! -e "build.next/$path"
+   mkdir -p "build.next/$(dirname "$path")"
+-  cp "N/backend/$name" "build.next/$path"
++  if [[ $path == services/investment-workflow/currentAdviceReadKernel.js ]]; then
++    node C/backend/scripts/platform/r6-project-binding.cjs "build.next/$path"
++  else
++    cp "N/backend/$name" "build.next/$path"
++  fi
+ done < legacy.sha256
+ [[ ! -e build.refused ]]
+ mv -T build.next build.ready
+diff --git a/C/backend/src/platform/account-context/ppStageEvidence.ts b/C/backend/src/platform/account-context/ppStageEvidence.ts
+index f3787f5..5efb851 100755
+--- a/C/backend/src/platform/account-context/ppStageEvidence.ts
++++ b/C/backend/src/platform/account-context/ppStageEvidence.ts
+@@ -28,6 +28,12 @@ const valueRow = z.object({
+ type BucketAmounts = z.infer<typeof bucketAmounts>
+ type ValueRow = z.infer<typeof valueRow>
+ const bucketNames = ['cash', 'gold', 'bond', 'equity'] as const
++const accountPolicyBindingSchema = z.object({
++  policyId: idSchema, policyVersion: z.number().int().positive(), payloadSha256: hashSchema,
++  confirmedAt: dateTimeSchema, stageId: idSchema, effectiveFrom: dateTimeSchema, validUntil: dateTimeSchema,
++  instancePolicyVersion: z.number().int().positive(), stageConfirmationSha256: hashSchema,
++  lookthroughSha256: hashSchema, valuationSha256: hashSchema,
++}).strict()
+ const invested = z.enum(['gold', 'bond', 'equity'])
+ const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(value => dateTimeSchema.safeParse(value + 'T00:00:00+08:00').success)
+ const shanghaiMidnight = (value: string) => instant(value + 'T00:00:00+08:00')
+@@ -93,6 +99,7 @@ export type VerifiedPpStage = {
+   policyVersion: number; stageConfirmedAt: string; emittedAt: string; valuationSha256: string
+   rows: readonly ValueRow[]; freeCashSourceRef: string | null; basketCash: string; basketAmounts: BucketAmounts
+   capacity: PpCapacityContext; purchases: readonly PpPurchaseSource[]
++  accountPolicyBinding?: z.infer<typeof accountPolicyBindingSchema>
+   reviewLegs?: readonly { legId: string; digest: string; validUntil: string }[]
+ }
+ 
+@@ -110,6 +117,7 @@ export function readPpStageEvidence(ref: ArtifactRef | null, scope: PlanningScop
+   const { scope: exactScope, artifact: r } = schemas
+   const input = z.object({
+     schemaVersion: z.literal('fams.sb-pp-stage-input.v1'), scope: exactScope,
++    accountPolicyBinding: r.optional(),
+     activeStrategyConfig: z.object({ version: z.number().int().positive(), configHash: hashSchema, artifact: r }).strict(),
+     selectedStage: z.object({ stageId: idSchema, confirmedAt: dateTimeSchema, policyVersion: z.number().int().positive(), confirmation: r,
+       effectiveFrom: dateTimeSchema, effectiveUntil: dateTimeSchema }).strict(),
+@@ -160,6 +168,16 @@ export function readPpStageEvidence(ref: ArtifactRef | null, scope: PlanningScop
+   }).strict())
+   const { instruments, obligationsReconciled: _reconciled, currency: _currency, rows, valuationSha256,
+     accountCash, basketCash, ...actual } = lookthrough
++  const accountPolicyBinding = input.accountPolicyBinding
++    ? artifact(input.accountPolicyBinding, 'account_transition_policy_binding', accountPolicyBindingSchema) : undefined
++  if (accountPolicyBinding) {
++    const binding = accountPolicyBinding
++    if (binding.stageId !== selected.stageId || binding.instancePolicyVersion !== selected.policyVersion
++      || binding.stageConfirmationSha256 !== selected.confirmation.sha256 || binding.lookthroughSha256 !== exposure.lookthrough.sha256
++      || binding.valuationSha256 !== valuationSha256 || compareTransitionCashInstants(binding.confirmedAt, emittedAt) > 0
++      || [emittedAt, clock.toISOString()].some(at => compareTransitionCashInstants(binding.effectiveFrom, at) > 0
++        || compareTransitionCashInstants(binding.validUntil, at) <= 0)) fail('PP_STAGE_REVIEW_REQUIRED')
++  }
+   const { lookthrough: _lookthrough, priorEndpoint, ...declaredExposure } = exposure
+   equal(actual, declaredExposure, 'PP_EXPOSURE_INSUFFICIENT')
+   unique(instruments.map(row => row.instrumentId), 'PP_EXPOSURE_INSUFFICIENT')
+@@ -449,6 +467,7 @@ export function readPpStageEvidence(ref: ArtifactRef | null, scope: PlanningScop
+   const capacityBlocker = ppCapacityBlocker(capacity, requests, [])
+   if (capacityBlocker) fail(capacityBlocker)
+   const validityUntil = Math.min(instant(selected.effectiveUntil), instant(marketRisk.validUntil), instant(common.validUntil),
++    accountPolicyBinding ? instant(accountPolicyBinding.validUntil) : Infinity,
+     shanghaiMidnight(today) + 86400000, ...access.map(row => instant(row.effectiveUntil)))
+   if (now >= validityUntil) fail('PP_STAGE_REVIEW_REQUIRED')
+   const reviewLegs = legs.map(leg => {
+@@ -460,7 +479,8 @@ export function readPpStageEvidence(ref: ArtifactRef | null, scope: PlanningScop
+     evidenceDigests: used.sort(), snapshotId: exposure.snapshotId, asOf: exposure.asOf, accountTotal: exposure.accountTotal,
+     availableCash: exposure.availableCash, basketTotal: exposure.basketTotal, basketWeights: exposure.basketWeights,
+     policyVersion: selected.policyVersion, stageConfirmedAt: selected.confirmedAt, emittedAt, valuationSha256,
+-    rows, freeCashSourceRef: freeCash?.cashSourceRef ?? null, basketCash, basketAmounts, capacity, purchases, reviewLegs }
++    rows, freeCashSourceRef: freeCash?.cashSourceRef ?? null, basketCash, basketAmounts, capacity, purchases, reviewLegs,
++    ...(accountPolicyBinding ? { accountPolicyBinding } : {}) }
+ }
+ 
+ const batchKey = (row: z.infer<typeof originalLeg>) =>
+diff --git a/C/backend/src/services/review/r4VolLedger.ts b/C/backend/src/services/review/r4VolLedger.ts
+index ef7af81..6a4cd3e 100644
+--- a/C/backend/src/services/review/r4VolLedger.ts
++++ b/C/backend/src/services/review/r4VolLedger.ts
+@@ -1,11 +1,12 @@
+ import { createHash } from 'node:crypto'
++import { isDeepStrictEqual as same } from 'node:util'
+ import type { Prisma } from '@prisma/client'
+ import { prisma } from '../../db/prisma.js'
+ import type { PlanningSources } from '../../platform/account-context/industryEtfAdapter.js'
+ import { verifyBrokerReservationCoverage } from '../../platform/account-context/volatilityAdapter.js'
+ import { brokerLedgerWitness } from './brokerReviewReconciliationService.js'
+ import { channel, need, readExecutions, scaled } from './r4VolExecutions.js'
+-import { attachVolatilityLedgerReader, type LedgerReader, type VolatilityEvidence } from './r4VolReport.js'
++import { attachVolatilityLedgerReader, projectVolatilityDrafts, type LedgerReader, type VolatilityEvidence } from './r4VolReport.js'
+ import { downtrendDefensiveConfigSchema } from '../strategy/gridStrategyService.js'
+ 
+ type Sources = Pick<PlanningSources,'calendars'|'verifiedArtifacts'> & { readonly userId?: string }
+@@ -49,6 +50,107 @@ async function confirm(tx:Prisma.TransactionClient, scope:Scope, input:any, sess
+     zeroConfirmations:{newTrades:selected.zeroNewTradesConfirmed===true,ordinaryOrders:selected.zeroOrdinaryOrdersConfirmed===true,
+       conditionalOrders:selected.zeroConditionalOrdersConfirmed===true},
+     executionBoundary:volatilityWorkflowService.getExecutionBoundary()})===scope.checkHash,'CONFIRMATION_CHANGED')
++  return captures[0].capture
++}
++
++type Opening = Prisma.DailyReviewRunGetPayload<{include:{operation:true}}>
++
++// 只恢复周首资产基准，不授予父草案执行、成交归属或预算释放资格。
++async function verifyResolvedOpening(tx:Prisma.TransactionClient, first:Opening, current:string,
++  report:Record<string,any>) {
++  const code='WEEK_OPENING_REQUIRED'
++  const {id,userId,operation:op,completedAt}=first
++  const daily='daily_portfolio_review'
++  need(op && op.type===daily && op.userId===userId && op.status==='reanchor_resolved'
++    && first.status===op.status && completedAt && op.completedAt?.getTime()===+completedAt
++    && !op.cancelRequested && !op.errorSummary && !op.parentOperationId && !op.leaseToken
++    && !op.leaseOwner && !op.leaseExpiresAt && op.recoveryJson==='{}',code)
++  const input=JSON.parse(op.inputJson), result=JSON.parse(op.resultJson)
++  const gate=report.reanchorGate, flow=report.oneClickWorkflow, receipt=flow?.singleConfirmation
++  const facts=report.reconciliation.confirmedFacts
++  const key='reanchor-continuation:'+id
++  const {volatilityWorkflowService}=await import('./volatilityWorkflowService.js')
++  need(result.reviewId===id && result.status===op.status && gate?.state==='resolved'
++    && gate.originalDraftsRemainBlocked===true && gate.ordersActionable===false && gate.continuationRequired===true
++    && gate.resolvedAt===completedAt.toISOString() && !result.reanchorGate?.continuationReviewId
++    && !result.reanchorGate?.continuationOperationId && report.schemaVersion==='fams.daily-portfolio-review.v3'
++    && report.sessionType===first.sessionType && input.sessionType===first.sessionType
++    && input.currentAdviceIdentity==null && !input.oneClickContext?.currentAdvice && !input.currentAdviceRequestHash
++    && same(input.oneClickContext?.executionBoundary,volatilityWorkflowService.getExecutionBoundary())
++    && flow?.singleConfirmationMode===true && flow.hostVisionOnly===true
++    && [report,flow,input,input.oneClickContext,input.brokerReconciliationInput].every(row=>
++      (row?.userId==null || row.userId===userId) && (row?.channel==null || row.channel===channel)
++      && (row?.accountId==null || row.accountId===channel)),code)
++  const children=await tx.dailyReviewRun.findMany({where:{previousRunId:id},include:{operation:true},take:2})
++  const child=children[0], next=child?.operation
++  need(children.length===1 && next && next.type===daily && next.idempotencyKey===key
++    && child.id!==id && child.operationId===next.id && next.id!==op.id && child.userId===userId && next.userId===userId
++    && child.triggerSource==='agent' && next.createdBy==='agent' && !next.parentOperationId && !next.cancelRequested
++    && !next.errorSummary && next.recoveryJson==='{}' && !next.leaseToken && !next.leaseOwner && !next.leaseExpiresAt
++    && child.sessionType===first.sessionType && next.startedAt && +next.startedAt===+child.generatedAt
++    && next.startedAt>=completedAt && child.status===next.status
++    && same(gate,{...result.reanchorGate,continuationReviewId:child.id,continuationOperationId:next.id})
++    && await tx.operation.count({where:{type:daily,idempotencyKey:key}})===1,code)
++  const continuation=JSON.parse(next.inputJson)
++  const {decisions,confirmedVersionIds,rejectedSymbols,candidates}=gate
++  const decisionContext={sourceReviewId:id,decisions,confirmedVersionIds,rejectedSymbols}
++  need(continuation.previousRunId===id && continuation.brokerWorkflow===true && continuation.triggerSource==='agent'
++    && !continuation.currentAdviceIdentity && !continuation.currentAdviceRequestHash
++    && (continuation.userId==null || continuation.userId===userId)
++    && (continuation.accountId==null || continuation.accountId===channel)
++    && (continuation.channel==null || continuation.channel===channel)
++    && continuation.sessionType===first.sessionType && continuation.scheduledFor===null
++    && continuation.requireLlmSuccess===input.requireLlmSuccess
++    && same(continuation.brokerReconciliationInput,input.brokerReconciliationInput)
++    && same(continuation.oneClickContext,{...input.oneClickContext,reanchorDecisionContext:decisionContext})
++    && Array.isArray(decisions) && decisions.length && Array.isArray(candidates) && candidates.length===decisions.length,code)
++  const versions=await tx.strategyVersion.findMany({where:{strategy:{userId,type:'grid_downtrend_defensive'},
++    validationJson:{contains:`"reviewId":${JSON.stringify(id)}`}},select:{id:true,validationJson:true,isActive:true}})
++  const accepted:string[]=[], rejected:string[]=[]
++  need(versions.length===decisions.length && new Set(decisions.map(d=>d.symbol)).size===decisions.length,code)
++  for(const entry of decisions) {
++    const version=versions.find(v=>v.id===entry.versionId)
++    const candidate=candidates.find(c=>c.candidateStrategyVersionId===entry.versionId)
++    const decision=entry.decision, recorded=candidate?.decision
++    need(version && candidate?.state==='decision_recorded' && candidate.candidateHash && entry.symbol
++      && candidate.symbol===entry.symbol && decision?.acknowledgedNoBrokerExecution===true
++      && recorded?.acknowledgedNoBrokerExecution===true && decision.confirmedBy?.trim()
++      && recorded.confirmedBy?.trim()===decision.confirmedBy && (recorded.reason?.trim()||null)===decision.reason
++      && (recorded.value==='accept'?'confirm':recorded.value)===decision.value,code)
++    const meta=JSON.parse(version.validationJson).reanchor
++    need(meta?.reviewId===id && meta.symbol===entry.symbol && meta.candidateHash===candidate.candidateHash
++      && same(meta.decision,decision),code)
++    if(decision.value==='confirm' && meta.state==='resolved_confirmed' && (child.id!==current || version.isActive))
++      accepted.push(version.id)
++    else if(decision.value==='reject' && meta.state==='resolved_rejected' && !version.isActive) rejected.push(entry.symbol)
++    else need(false,code)
++  }
++  need(same(accepted,confirmedVersionIds) && same(rejected,rejectedSymbols),code)
++  if(child.id===current) need(next.status==='running' && !next.completedAt && !child.completedAt,code)
++  else {
++    const sealed=JSON.parse(child.reportJson), outcome=JSON.parse(next.resultJson)
++    need(next.status==='completed' && child.completedAt && +child.completedAt===next.completedAt?.getTime()
++      && child.completedAt>=next.startedAt && next.progressPct===100
++      && outcome.status==='completed' && outcome.reviewId===child.id && outcome.adviceId===child.adviceId
++      && same(outcome.reanchorGate,sealed.reanchorGate) && same(outcome.llmGate,sealed.llmGate)
++      && (!continuation.requireLlmSuccess || sealed.llmGate?.passed===true)
++      && sealed.generatedAt===child.generatedAt.toISOString() && sealed.completedAt===child.completedAt.toISOString()
++      && sealed.reviewId===child.id && sealed.userId===userId && sealed.channel===channel && sealed.accountId===channel
++      && same(sealed.oneClickWorkflow?.singleConfirmation,receipt)
++      && same(sealed.oneClickWorkflow?.reanchorDecisionContext,decisionContext)
++      && !projectVolatilityDrafts(sealed).blockers.length,code)
++  }
++  // 重新核对原始截图摘要和金额，不将后续复盘的资产值当作周首。
++  const at=Date.parse(receipt.confirmedAt), snapshotId=input.brokerReconciliationInput.holdingsCaptureId
++  need(same(receipt,input.oneClickContext.singleConfirmation) && receipt.confirmedBy?.trim()
++    && at<=+first.generatedAt && +child.generatedAt-at<=15*60000 && first.generatedAt<=completedAt
++    && facts.authority==='screenshot_fact' && report.reconciliation.readiness?.requiredInputsReady===true
++    && report.reconciliation.readiness.ordersFullyReconciled===true,code)
++  const capture=await confirm(tx,{userId,reviewId:id,status:first.status,checkHash:receipt.checkHash,snapshotId},
++    input,first.sessionType,report.reconciliation,at)
++  const rows=capture?.rows.filter(r=>r.rowType==='account_summary')
++  need(rows?.length===1 && facts.account.sourceRef==='screenshot_capture:'+snapshotId+':row:'+rows[0].rowIndex
++    && scaled(rows[0].fields.totalAssets)===scaled(facts.account.totalAssets),code)
+ }
+ 
+ async function anchors(tx:Prisma.TransactionClient,userId:string,symbol:string,version:string,at:number) {
+@@ -106,16 +208,22 @@ function makeReader(sources?:Sources):LedgerReader {
+       await confirm(tx,scope,JSON.parse(review.operation.inputJson),review.sessionType,reconciliation,witness.confirmationAt)
+       const reviews=await tx.dailyReviewRun.findMany({where:{userId,generatedAt:{gte:new Date(weekStart),lte:review.generatedAt}},
+         orderBy:[{generatedAt:'asc'},{id:'asc'}],include:{operation:true}})
+-      const first=reviews.find(row=>row.operation && JSON.parse(row.operation.inputJson).brokerWorkflow===true)
++      const first=reviews.find(row=>{
++        const broker=row.operation && JSON.parse(row.operation.inputJson).brokerWorkflow===true
++        need(row.status!=='reanchor_resolved' || broker,'WEEK_OPENING_REQUIRED')
++        return broker
++      })
+       need(first?.operation?.userId===userId,'WEEK_OPENING_REQUIRED')
+       let opening=facts.account.totalAssets
+       if(first.id!==reviewId) {
+         const original=JSON.parse(first.reportJson)
+-        need(first.status==='completed' && first.operation.status==='completed' && original.reviewId===first.id
++        need(original.reviewId===first.id
+           && original.reconciliation?.reconciliationStatus==='ready'
+           && original.reconciliation.confirmedFacts?.fallbackUsed===false && original.oneClickWorkflow?.singleConfirmation?.checkHash
+           && original.oneClickWorkflow?.singleConfirmation?.checkHash===JSON.parse(first.operation.inputJson).oneClickContext.singleConfirmation.checkHash,
+           'WEEK_OPENING_REQUIRED')
++        if(first.status==='reanchor_resolved') await verifyResolvedOpening(tx,first,reviewId,original)
++        else need(first.status==='completed' && first.operation.status==='completed','WEEK_OPENING_REQUIRED')
+         opening=original.reconciliation.confirmedFacts.account.totalAssets
+       }
+       const {orders,fills,reconciled}=await readExecutions(tx,userId,witness.confirmationAt,weekStart)
+diff --git a/C/backend/tests/r4vol-baseline.test.ts b/C/backend/tests/r4vol-baseline.test.ts
+index 49cc621..3180d74 100644
+--- a/C/backend/tests/r4vol-baseline.test.ts
++++ b/C/backend/tests/r4vol-baseline.test.ts
+@@ -23,7 +23,7 @@ const forbidden = `
+     blocked as assertTaskExecutionAllowed, blocked as assertTaskRecoveryDispatch,
+     blocked as taskRecoveryPaused, blocked as taskRecoveryRetiredReviewId,
+     blocked as assetTrendService, blocked as holdingsHistoryPreheatService,
+-    blocked as positionAdviceService, blocked as downtrendReanchorService,
++    blocked as positionAdviceService, blocked as downtrendReanchorService, blocked as normalizeReanchorDecision,
+     blocked as automaticReanchorDecision, blocked as AUTOMATIC_REANCHOR_POLICY,
+     blocked as valueAssessmentService, blocked as dailyReviewSynthesisService,
+     blocked as brokerReviewReconciliationService, blocked as portfolioRelativeRotationService,
+diff --git a/C/backend/tests/r6positionProof.test.ts b/C/backend/tests/r6positionProof.test.ts
+index d0b58c9..22ff66b 100644
+--- a/C/backend/tests/r6positionProof.test.ts
++++ b/C/backend/tests/r6positionProof.test.ts
+@@ -1,5 +1,6 @@
+ import assert from 'node:assert/strict'
+ import test from 'node:test'
++import { listInstances } from '../src/platform/account-context/instances.js'
+ import Fastify from 'fastify'
+ import { prisma } from './r6positionDb.js'
+ import { account, factPin } from './r6positionProofSources.js'
+@@ -31,7 +32,7 @@ const policy=transitionPolicySchema.parse({
+   sourceRef:'fixture-policy',sourceSha256:hash('synthetic'),rowId:'synthetic',
+ })
+ 
+-test('effective S1: actual V2 preview and attached readback stop at the named stage link',async t=>{
++test('effective S1: actual V2 preview and attached readback refuse an absent strategy instance',async t=>{
+   const host=await createAccountApplicationHost({database:prisma,closeDatabase:async()=>{},principals:[]})
+   await host.close()
+   const pin=factPin([
+@@ -92,18 +93,19 @@ test('effective S1: actual V2 preview and attached readback stop at the named st
+   assert.equal(selection.status,'effective')
+   assert.equal(selection.selectedStage,pp.stage.stageId)
+   await prisma.$transaction(async tx=>{
+-    assert.equal(await kernel.namedPpAdviceBlocker(principal,accountId,ctx,tx,clock()),'PP_STAGE_REVIEW_REQUIRED')
++    assert.equal(await kernel.namedPpAdviceBlocker(principal,accountId,ctx,ctx,undefined,tx,clock()),'PP_STAGE_REVIEW_REQUIRED')
+   })
+   const fact={snapshotId:ctx.snapshot.snapshotId,sourceSetSha256:ctx.snapshot.sourceSetSha256,valuationSha256:ctx.valuation.sourceSha256}
+   const policyRef={id:record.id,version:record.version,payloadSha256:record.payloadSha256}
+   const request={strategyInstanceId:pp.scope.instanceId,expectedFact:fact,expectedExposure:null,expectedActive:null,expectedPolicy:policyRef}
++  assert.equal(listInstances(ctx,principalId,accountId).some(row=>row.instanceId===pp.scope.instanceId && !row.retired),false)
+   const denied=await command('previewCurrentAdvice',request)
+   assert.equal(denied.status,'insufficient')
+-  assert.deepEqual(denied.blockers,['PP_STAGE_REVIEW_REQUIRED'])
++  assert.deepEqual(denied.blockers,['CURRENT_ADVICE_QUALIFIED_LIVE_LEGS_REQUIRED'])
+   assert.equal(denied.draft,null)
+   assert.deepEqual((denied.currentAdvice as {legs:unknown[]}).legs,[])
+   assert.equal(await plans.getActiveRowUsing(prisma,userId),null)
+-  t.diagnostic('V2 confirmed facts + valuation + effective S1 -> PP_STAGE_REVIEW_REQUIRED before instance or qualification lookup; no draft')
++  t.diagnostic('V2 confirmed facts + valuation + effective S1 -> no active matching instance; qualified live legs required; no draft')
+   await assert.rejects(readCurrentAdviceForReview(userId),/CURRENT_ADVICE_ACTIVE_PLAN_REQUIRED/)
+   const {binding,saved}=await saveReference(ctx,policyRef)
+   const active=await plans.getActiveRowUsing(prisma,userId)
+@@ -114,7 +116,7 @@ test('effective S1: actual V2 preview and attached readback stop at the named st
+   // saved advice, operation receipt and pinned exposure. No reader stub is involved.
+   const blockedInKernel=(error:unknown)=>{
+     assert.ok(error instanceof Error)
+-    assert.equal(error.message,'PP_STAGE_REVIEW_REQUIRED')
++    assert.equal(error.message,'CURRENT_ADVICE_QUALIFIED_LIVE_LEGS_REQUIRED')
+     assert.match(error.stack ?? '',/CurrentAdviceReadKernel\.prepareCurrentAdvice/)
+     assert.match(error.stack ?? '',/positionAdviceProvider\.ts/)
+     return true
+@@ -125,5 +127,5 @@ test('effective S1: actual V2 preview and attached readback stop at the named st
+   await assert.rejects(readCurrentAdviceForReview(userId),blockedInKernel)
+   assert.deepEqual(await plans.getActiveRowUsing(prisma,userId),active)
+   assert.equal(await prisma.operation.count(),1)
+-  t.diagnostic('reference-only persistence: identical plan/decision/operation binding; attached reader rechecked S1, not reviewable')
++  t.diagnostic('reference-only persistence: identical plan/decision/operation binding; attached reader rechecked instance, not reviewable')
+ })
+diff --git a/C/backend/tests/r6weekOpening.test.ts b/C/backend/tests/r6weekOpening.test.ts
+new file mode 100644
+index 0000000..d472b46
+--- /dev/null
++++ b/C/backend/tests/r6weekOpening.test.ts
+@@ -0,0 +1,330 @@
++// 独立沿用 r6vol 的合成台账；只验证账本周首选择，不模拟续办授权。
++import test from 'node:test'
++import assert from 'node:assert/strict'
++import {createHash} from 'node:crypto'
++import {writeFile} from 'node:fs/promises'
++import {Prisma} from '@prisma/client'
++import {input,now} from './r4volFixture.js'
++
++assert.equal(process.cwd(),'/work/C/backend')
++assert.equal(process.env.FAMS_RESEARCH_SANDBOX,'platform-candidate-v1')
++assert.equal(process.env.FAMS_PLATFORM_CANDIDATE,'1')
++assert.equal(process.env.DATABASE_URL,'file:/work/C/test.db')
++const {prisma:db}=await import('../src/db/prisma.js')
++const {accountStorageSql}=await import('../src/platform/account-context/repository.js')
++const {registerVolatilityLedgerReader}=await import('../src/services/review/r4VolLedger.js')
++const {volatilityWorkflowService:workflow}=await import('../src/services/review/volatilityWorkflowService.js')
++const {brokerReviewReconciliationService:broker}=await import('../src/services/review/brokerReviewReconciliationService.js')
++const {gridStrategyService}=await import('../src/services/strategy/gridStrategyService.js')
++const {compileVolatilityPortfolioBudget,finalizeVolatilityDraftSafety}=await import('../src/services/review/volatilityDraftSafetyService.js')
++const {prepareVolatilityReport,buildManualOrderDrafts,currentBrokerExternalOrders}=await import('../src/services/review/dailyReviewService.js')
++const {brokerSources}=await import('../src/platform/account-context/brokerSources.js')
++const {hash:canonicalHash}=await import('../src/platform/account-context/contracts.js')
++const hash=(s:string)=>createHash('sha256').update(s).digest('hex')
++const userId='default',accountSource='tonghuashun',symbol='510000',reviewId='current'
++const yesterday=new Date(+now-86400000), older=new Date(+now-6*86400000)
++const path='/tmp/r6week-state.json'
++const asOf=new Date(+yesterday-86400000).toISOString(), validUntil=new Date(+now+86400000).toISOString()
++const config={...input.config,allocation:{...input.config.allocation,satellite:400,hardCap:900}}
++const state=JSON.stringify({strategy_version:'synthetic',positions:[],grid_pair_ledger:[],cash_policy:{
++  accountId:accountSource,userId,asOf,validUntil,transactionGrade:true,preciseDrafts:true,
++  exceptionLedger:'clear',exceptionReceipt:'synthetic-receipt',inventoryFloors:{[symbol]:{S:21}}}})
++const cal={sourceRef:'CN-calendar',asOf,validUntil,latestCompleteSession:'2030-06-11',
++  tradingIntervals:['2030-06-11','2030-06-12'].map(day=>({opensAt:day+'T01:30:00Z',closesAt:day+'T07:00:00Z'}))}
++const control={accountId:accountSource,userId,statePath:path,stateSha256:hash(state),
++  calendar:{...cal,sourceSha256:canonicalHash(cal)}}
++const grants=[{principalId:userId,accountIds:new Set([accountSource]),scopes:new Set(['platform:read'])}]
++const trusted=brokerSources(control,grants)
++assert.ok(trusted)
++assert.equal(brokerSources(control,[]),undefined)
++assert.equal(brokerSources({...control,calendar:{...control.calendar,sourceSha256:hash('wrong')}},grants),undefined)
++const sources={...trusted,calendars:new Map(trusted.calendars)}
++
++// 同 R4 MCP，仅在一次性隔离库按现有 Prisma 模型创建所需合成表。
++async function tables() {
++  const [main]=await db.$queryRaw<Array<{file:string}>>`PRAGMA database_list`
++  assert.equal(main.file,'/work/C/test.db')
++  const types:Record<string,string>={DateTime:'DATETIME',Boolean:'BOOLEAN',Int:'INTEGER',Float:'REAL'}
++  for(const name of ['User','Operation','DailyReviewRun','Advice','GridPlan','GridOrderDraft','GridOrderDraftEvent',
++    'OperationTask','Asset','Position','PositionSnapshot','Strategy','StrategyVersion','ScreenshotCapture','ScreenshotCaptureRow',
++    'ExternalOrderObservation','Transaction','PlanExecutionLink','TradeReconciliationRun','TradeIngestionBatch','TradeIngestionRow']) {
++    const model=Prisma.dmmf.datamodel.models.find(m=>m.name===name)!
++    const cols=model.fields.filter(f=>f.kind==='scalar').map(f=>
++      '"'+f.name+'" '+(types[f.type]??'TEXT')+(f.isId?' PRIMARY KEY':''))
++    await db.$executeRawUnsafe('CREATE TABLE "'+name+'" ('+cols.join(',')+')')
++  }
++}
++async function seed(name:string,data:Record<string,any>) {
++  const fields=Prisma.dmmf.datamodel.models.find(m=>m.name===name)!.fields.filter(f=>f.kind==='scalar'&&(f.isRequired||f.name in data))
++  const columns=fields.map(f=>'"'+f.name+'"').join(',')
++  const values=fields.map(f=>data[f.name]??(f.type==='DateTime'?older:f.type==='String'?'{}':0))
++  await db.$executeRawUnsafe('INSERT INTO "'+name+'" ('+columns+') VALUES ('+fields.map(()=>'?').join(',')+')',...values)
++}
++async function capture(id:string,when:Date,rows:[string,object][]) {
++  await seed('ScreenshotCapture',{id,userId,accountSource,status:'confirmed',confirmedAt:when,capturedAt:when,
++    sha256:hash(id),documentType:'broker',updatedAt:when})
++  for(const [rowIndex,[rowType,fields]] of rows.entries())
++    await seed('ScreenshotCaptureRow',{id:id+rowIndex,captureId:id,rowIndex,rowType,status:'confirmed',
++      fieldsJson:JSON.stringify(fields),updatedAt:when})
++}
++async function batch(id:string,at:Date) {
++  const singleConfirmation={checkHash:hash(id)}
++  await seed('Operation',{id:'op-'+id,userId,type:'daily_portfolio_review',status:'completed',completedAt:at,
++    inputJson:JSON.stringify({brokerWorkflow:true,oneClickContext:{singleConfirmation}})})
++  await seed('DailyReviewRun',{id,userId,operationId:'op-'+id,sessionType:'manual',status:'completed',generatedAt:at,completedAt:at,
++    reportJson:JSON.stringify({reviewId:id,oneClickWorkflow:{singleConfirmation},reconciliation:{reconciliationStatus:'ready',
++      confirmedFacts:{fallbackUsed:false,account:{totalAssets:490000}}}})})
++  await seed('GridPlan',{id,userId,dailyReviewRunId:id,assetId:'asset',strategyVersionId:'v1',mode:'downtrend_defensive'})
++}
++async function link(id:string,draft:string,at:Date,quantity:number,price:number,obs=false) {
++  const key=obs?'externalOrderObservationId':'transactionId'
++  await seed('PlanExecutionLink',{id:'link-'+id,userId,gridOrderDraftId:draft,[key]:id,
++    confirmedBy:userId,confirmedAt:at,matchStatus:'confirmed'})
++  await seed('GridOrderDraftEvent',{id:'event-'+id,gridOrderDraftId:draft,occurredAt:at,quantity,price,
++    eventType:obs||draft==='d-pending'?'partially_filled':'filled',sourceType:obs?'broker_observation':'transaction',
++    sourceRef:(obs?'external_order_observation:':'transaction:')+id,metadataJson:JSON.stringify({planExecutionLinkId:'link-'+id})})
++}
++async function fill(id:string,batch:string,at:Date,side:string,quantity:number,price:number,parentOrderRef?:string) {
++  const draft='d-'+id
++  await seed('GridOrderDraft',{id:draft,gridPlanId:batch,side,price,quantity:id==='pending'?200:quantity,
++    triggerConditionJson:JSON.stringify({orderRef:id,parentOrderRef,orderRole:'satellite_cycle'})})
++  await capture('capture-'+id,at,[['trade',{symbol,quantity,price,fee:5,side,confirmationNo:id}]])
++  await seed('Transaction',{id,userId,assetId:'asset',type:side,quantity,price,fee:5,status:'confirmed',confirmationNo:id,
++    sleeveType:'volatility',executedAt:at,positionEffect:'record_only',sourceCaptureRowId:'capture-'+id+'0'})
++  await link(id,draft,at,quantity,price)
++}
++
++test('周首重锚父与更早完成首笔：真实账本封存对照',async t=>{
++  await tables()
++  t.after(()=>db.$disconnect())
++  for(const sql of accountStorageSql) await db.$executeRawUnsafe(sql)
++  const reservation={id:'reservation',instanceId:'instance',status:'partial',createdAt:older,
++    legs:[{id:'buy',instrumentId:'asset',direction:'buy',quantity:'200'}],cancelledLegs:[],
++    filledQuantities:{buy:'100'},remainingCash:'1805',remainingCashByLeg:{buy:'1805'}}
++  const context={snapshot:{snapshotId:'hold',principalId:userId,accountId:accountSource,accountGroup:accountSource,
++    sourceSetSha256:hash('capture'),asOf:now,cash:{frozenAmount:'1805'},holdings:[{holdingId:'h',assetId:'asset',symbol}],
++    pendingOrders:[{orderId:'open-order',direction:'buy',holdingId:'h',quantity:'100',amount:'1805'}]},
++    factCoverage:{snapshotId:'hold',sourceSetSha256:hash('capture'),ordersComplete:true},
++    cashCoverage:{snapshotId:'hold',rows:[{reservationId:'reservation',legId:'buy',instanceId:'instance',
++      brokerOrderId:'open-order',eventId:'ev',coverageKind:'open_order',occurredAt:now,
++      coveredGross:'1800',coveredFee:'5',coveredQuantity:'100',evidenceRef:'capture'}]}}
++  await db.$executeRaw`INSERT INTO PlatformAccountContext VALUES (${userId},${accountSource},1,${JSON.stringify(context)})`
++  await db.$executeRaw`INSERT INTO PlatformAccountEntity VALUES (${userId},${accountSource},'reservation','reservation',${JSON.stringify(reservation)})`
++  await writeFile(path,state,{flag:'wx'})
++  process.env.FAMS_BROKER_STRATEGY_STATE_PATH=path
++  await seed('User',{id:userId})
++  await seed('Asset',{id:'asset',symbol,type:'stock'})
++  await seed('Strategy',{id:'s',userId,type:'grid_downtrend_defensive',isActive:true})
++  await seed('StrategyVersion',{id:'v1',strategyId:'s',activatedAt:older,isActive:true,
++    versionBundleJson:JSON.stringify(config),validationJson:JSON.stringify({reanchor:{symbol}})})
++  await capture('hold',now,[['holding',{symbol,quantity:500,sellableQuantity:500,marketValue:10000}],
++    ['holding',{symbol:'510001',quantity:100,sellableQuantity:0,marketValue:1000}],
++    ['account_summary',{cashBalance:120000,availableCash:118195,totalAssets:500000,stockMarketValue:11000}]])
++  await batch('earlier',older)
++  await batch('prior',new Date(+older+120000))
++  await fill('pending','earlier',new Date(+older+10000),'buy',100,18)
++  await fill('parent','prior',yesterday,'buy',200,17)
++  await fill('child','prior',new Date(+yesterday+60000),'sell',100,21,'parent')
++  await capture('ordinary',now,[['order',{symbol,side:'BUY',quantity:200,filledQuantity:100,price:18,
++    feeRemaining:5,frozenAmount:1805,externalOrderId:'open-order'}]])
++  await seed('ExternalOrderObservation',{id:'seen',userId,assetId:'asset',captureRowId:'ordinary0',side:'buy',
++    quantity:200,filledQuantity:100,limitPrice:18,externalOrderId:'open-order',observedAt:now,status:'partial'})
++  await link('seen','d-pending',now,100,18,true)
++  const priorAt=new Date(+yesterday+6*3600000)
++  await capture('old-hold',priorAt,[['holding',{symbol,quantity:500,sellableQuantity:500,marketValue:10000}],
++    ['account_summary',{cashBalance:120000,availableCash:118195,totalAssets:490000,stockMarketValue:10000}]])
++  await capture('old-ordinary',priorAt,[['order',{symbol,side:'BUY',quantity:200,filledQuantity:100,price:18,
++    feeRemaining:5,frozenAmount:1805,externalOrderId:'open-order'}]])
++  await capture('old-conditional',priorAt,[['order',{symbol,orderKind:'conditional',status:'cancelled'}]])
++  const prior=await broker.reconcile({userId,dailyReviewRunId:'prior',holdingsCaptureId:'old-hold',
++    ordinaryOrdersCaptureId:'old-ordinary',conditionalOrdersCaptureId:'old-conditional',tradesCaptureId:'capture-child',
++    now:priorAt,singleConfirmation:{confirmedBy:userId,confirmedAt:priorAt.toISOString()}})
++  assert.equal(prior.reconciliationStatus,'ready')
++  assert.ok(prior.reconciliationRunId)
++  const request={userId,sessionType:'manual' as const,holdingsCaptureId:'hold',ordinaryOrdersCaptureId:'ordinary',
++    zeroNewTradesConfirmed:true,zeroConditionalOrdersConfirmed:true}
++  const {confirmationRequest}=await workflow.reconcile(request)
++  const checkHash=confirmationRequest.checkHash
++  const singleConfirmation={confirmedAt:now.toISOString(),confirmedBy:userId}
++  const brokerReconciliationInput={...request,singleConfirmation,persist:false}
++  const reconciliation=await broker.reconcile({...brokerReconciliationInput,dailyReviewRunId:reviewId,now})
++  assert.equal(reconciliation.reconciliationStatus,'ready',JSON.stringify(reconciliation.reconciliationDifferences))
++  const oneClickContext={volatilityWorkflowSchemaVersion:'fams.volatility-workflow.v1',hostVisionOnly:true,
++    singleConfirmationMode:true,singleConfirmation:{...singleConfirmation,checkHash},executionBoundary:workflow.getExecutionBoundary()}
++  const operationId='op-current'
++  // 父与子同毫秒时按 id 排序，历史成交仍归属原已完成批次。
++  const previousRunId='a-week-parent'
++  await batch(previousRunId,now)
++  await seed('Operation',{id:operationId,createdBy:'agent',idempotencyKey:'reanchor-continuation:'+previousRunId,userId,type:'daily_portfolio_review',status:'running',startedAt:now,
++    inputJson:JSON.stringify({brokerWorkflow:true,previousRunId,triggerSource:'agent',oneClickContext,brokerReconciliationInput})})
++  await seed('DailyReviewRun',{id:reviewId,userId,operationId,previousRunId,triggerSource:'agent',sessionType:'manual',status:'running',generatedAt:now})
++  const externalOrders=currentBrokerExternalOrders(symbol,reconciliation,[])
++  const grid=finalizeVolatilityDraftSafety(gridStrategyService.buildDowntrendDefensiveDraft({...input,config,externalOrders,
++    portfolioValue:500000,cashBudget:120000}),{now})
++  const compiled=compileVolatilityPortfolioBudget([{symbol,grid}],{principalLimit:3800,cashSpendLimit:3808})
++  await seed('GridPlan',{id:'plan',userId,dailyReviewRunId:reviewId,assetId:'asset',mode:grid.mode,status:'draft',
++    strategyVersionId:'v1',validUntil:new Date(grid.orders[0].validUntil!),constraintsJson:JSON.stringify({...grid.constraints,derivation:grid.derivation})})
++  for(const order of grid.orders) await seed('GridOrderDraft',{id:'row-'+order.side,gridPlanId:'plan',side:order.side,
++    status:'active',level:order.level,price:order.price,quantity:order.quantity,amount:order.amount,validUntil:new Date(order.validUntil!),
++    conflictStatus:'none',triggerConditionJson:JSON.stringify(order.triggerCondition)})
++  const assets=compiled.assets.map(a=>({...a,assetId:'asset',grid:{...a.grid,id:'plan',strategyVersionId:'v1',
++    orders:a.grid.orders!.map(o=>({...o,id:'row-'+o.side,gridPlanId:'plan',blockers:o.blockers??[]}))}}))
++  const report={schemaVersion:'fams.daily-portfolio-review.v3',reviewId,generatedAt:now.toISOString(),completedAt:now.toISOString(),
++    llmGate:{required:false,passed:false},errors:[],
++    reanchorGate:{state:'clear',ordersActionable:true,requiresAdditionalConfirmation:false},reconciliation,oneClickWorkflow:{...oneClickContext,
++      readyForHumanReview:true,draftAvailability:'manual_confirmation_required',tradeDrafts:[]},
++    strategy:{activeStrategyVersionIds:['v1']},executionBoundary:workflow.getExecutionBoundary(),
++    portfolio:{immediateBuyBudget:{compilation:compiled.summary}},
++    assets,manualOrderDrafts:buildManualOrderDrafts(assets,reconciliation,[])}
++  const owner={userId,reviewId,status:'completed',checkHash}
++  const run=()=>prepareVolatilityReport(report,owner,reconciliation)
++  const detach=registerVolatilityLedgerReader(sources)
++  t.after(detach)
++  await seed('Asset',{id:'observe',symbol:'510001',type:'stock'})
++  await seed('GridPlan',{id:'observe-plan',userId,dailyReviewRunId:reviewId,assetId:'observe',mode:'observe_only',status:'observe_only'})
++  const sealed=async (opening:number)=>{
++    const result=await run()
++    assert.ok(result.volatilityAudit.digest,JSON.stringify(result.volatilityAudit))
++    assert.equal(result.volatilityAudit.weekOpeningTotal,opening)
++    assert.equal(result.volatilityAudit.weekPrincipal,900000)
++    assert.equal(result.volatilityAudit.reserved,180000)
++    assert.ok(result.manualOrderDrafts.actionableOrders.length)
++    return result
++  }
++  const blocked=async ()=>{
++    const result=await run()
++    assert.equal(result.volatilityAudit.denied,'VOL_WEEK_OPENING_REQUIRED')
++    assert.equal(result.oneClickWorkflow.readyForHumanReview,false)
++    assert.deepEqual(result.manualOrderDrafts.actionableOrders,[])
++  }
++  await t.test('旧完成首笔：取首笔而非当前资产',async()=>{await sealed(49000000)})
++  await t.test('仅将周首父复盘和操作改为已解决：拒绝封存',async()=>{
++    const data={status:'reanchor_resolved'}
++    await db.$transaction([
++      db.dailyReviewRun.update({where:{id:previousRunId},data}),
++      db.operation.update({where:{id:'op-'+previousRunId},data}),
++    ])
++    await blocked()
++  })
++  const parentOp='op-'+previousRunId
++  const decision={value:'reject',confirmedBy:userId,reason:null,acknowledgedNoBrokerExecution:true}
++  const versionId='rejected', candidateHash=hash('candidate')
++  const decisions=[{versionId,symbol,decision}]
++  const decisionContext={sourceReviewId:previousRunId,decisions,confirmedVersionIds:[],rejectedSymbols:[symbol]}
++  const gate={state:'resolved',ordersActionable:false,originalDraftsRemainBlocked:true,continuationRequired:true,
++    resolvedAt:now.toISOString(),decisions,confirmedVersionIds:[],rejectedSymbols:[symbol],
++    candidates:[{state:'decision_recorded',candidateStrategyVersionId:versionId,symbol,candidateHash,decision}]}
++  const source={sessionType:'manual',scheduledFor:null,requireLlmSuccess:false,brokerWorkflow:true,
++    oneClickContext,brokerReconciliationInput}
++  const childInput={...source,previousRunId,triggerSource:'agent',
++    oneClickContext:{...oneClickContext,reanchorDecisionContext:decisionContext}}
++  const parentReport={reviewId:previousRunId,schemaVersion:report.schemaVersion,sessionType:'manual',
++    oneClickWorkflow:oneClickContext,reconciliation,
++    reanchorGate:{...gate,continuationReviewId:reviewId,continuationOperationId:operationId}}
++  const parentResult={reviewId:previousRunId,status:'reanchor_resolved',reanchorGate:gate}
++  await seed('StrategyVersion',{id:versionId,strategyId:'s',isActive:false,
++    validationJson:JSON.stringify({reanchor:{reviewId:previousRunId,symbol,candidateHash,decision,state:'resolved_rejected'}})})
++  const setParent=(value:unknown)=>db.dailyReviewRun.update({where:{id:previousRunId},data:{reportJson:JSON.stringify(value)}})
++  const setChild=(value:unknown)=>db.operation.update({where:{id:operationId},data:{inputJson:JSON.stringify(value)}})
++  await setParent(parentReport)
++  await setChild(childInput)
++  await db.operation.update({where:{id:parentOp},data:{inputJson:JSON.stringify(source),resultJson:JSON.stringify(parentResult)}})
++  Object.assign(report.oneClickWorkflow,{reanchorDecisionContext:decisionContext})
++  await t.test('同户截图、决定与唯一双向引用一致：恢复父基准',async()=>{
++    const result=await sealed(50000000)
++    assert.equal(result.volatilityAudit.sources.weekOpeningReview,previousRunId)
++  })
++  for(const [name,value] of Object.entries({
++    '父报告指向其他操作':{...parentReport,reanchorGate:{...parentReport.reanchorGate,continuationOperationId:'other'}},
++    '父报告跨户':{...parentReport,userId:'other'},
++    '父确认人被替换':{...parentReport,oneClickWorkflow:{...oneClickContext,singleConfirmation:{
++      ...oneClickContext.singleConfirmation,confirmedBy:'other'}}},
++    '周首金额被改写':{...parentReport,reconciliation:{...reconciliation,confirmedFacts:{...reconciliation.confirmedFacts,
++      account:{...reconciliation.confirmedFacts.account,totalAssets:510000}}}},
++  })) await t.test(name,async()=>{
++    await setParent(value)
++    try { await blocked() } finally { await setParent(parentReport) }
++  })
++  for(const [name,value] of Object.entries({
++    '子输入反向引用缺失':{...childInput,previousRunId:null},
++    '子决定不匹配':{...childInput,oneClickContext:{...childInput.oneClickContext,
++      reanchorDecisionContext:{...decisionContext,rejectedSymbols:[]}}},
++  })) await t.test(name,async()=>{
++    await setChild(value)
++    try { await blocked() } finally { await setChild(childInput) }
++  })
++  await t.test('存在第二个子复盘：拒绝',async()=>{
++    await seed('DailyReviewRun',{id:'duplicate',userId,previousRunId,status:'queued',generatedAt:now})
++    try { await blocked() } finally { await db.dailyReviewRun.delete({where:{id:'duplicate'}}) }
++  })
++  await t.test('父操作跨户：拒绝',async()=>{
++    await db.operation.update({where:{id:parentOp},data:{userId:'other'}})
++    try { await blocked() } finally { await db.operation.update({where:{id:parentOp},data:{userId}}) }
++  })
++  await t.test('后续复盘仅复用已封存的唯一续办，不接受摘要篡改',async()=>{
++    const stored=await sealed(50000000)
++    const laterId='later'
++    await capture('later-hold',now,[['holding',{symbol,quantity:500,sellableQuantity:500,marketValue:10000}],
++      ['holding',{symbol:'510001',quantity:100,sellableQuantity:0,marketValue:1000}],
++      ['account_summary',{cashBalance:120000,availableCash:118195,totalAssets:510000,stockMarketValue:11000}]])
++    const laterRequest={...request,holdingsCaptureId:'later-hold'}
++    const laterHash=(await workflow.reconcile(laterRequest)).confirmationRequest.checkHash
++    const laterContext={...oneClickContext,singleConfirmation:{...singleConfirmation,checkHash:laterHash}}
++    const selected={...brokerReconciliationInput,...laterRequest}
++    const later=await broker.reconcile({...selected,dailyReviewRunId:laterId,now})
++    assert.equal(Number(later.confirmedFacts.account.totalAssets),510000)
++    const laterReport={...report,reviewId:laterId,reconciliation:later,
++      oneClickWorkflow:{...laterContext,readyForHumanReview:true}}
++    const again=()=>prepareVolatilityReport(laterReport,{...owner,reviewId:laterId,checkHash:laterHash},later)
++    await db.dailyReviewRun.update({where:{id:reviewId},data:{status:'completed',completedAt:now,
++      adviceId:'advice',reportJson:JSON.stringify(stored)}})
++    await db.operation.update({where:{id:operationId},data:{status:'completed',completedAt:now,progressPct:100,
++      resultJson:JSON.stringify({reviewId,status:'completed',adviceId:'advice',reanchorGate:stored.reanchorGate,llmGate:stored.llmGate})}})
++    await seed('Operation',{id:'op-later',userId,type:'daily_portfolio_review',status:'running',startedAt:now,
++      inputJson:JSON.stringify({...source,oneClickContext:laterContext,brokerReconciliationInput:selected})})
++    await seed('DailyReviewRun',{id:laterId,userId,operationId:'op-later',sessionType:'manual',status:'running',generatedAt:now})
++    await db.gridPlan.updateMany({where:{dailyReviewRunId:reviewId},data:{dailyReviewRunId:laterId}})
++    try {
++      const fresh=await again()
++      assert.ok(fresh.volatilityAudit.digest,JSON.stringify(fresh.volatilityAudit))
++      assert.equal(fresh.volatilityAudit.sources.weekOpeningReview,previousRunId)
++      assert.equal(fresh.volatilityAudit.weekOpeningTotal,50000000)
++      stored.volatilityAudit.digest=hash('tampered')
++      await db.dailyReviewRun.update({where:{id:reviewId},data:{reportJson:JSON.stringify(stored)}})
++      assert.equal((await again()).volatilityAudit.denied,'VOL_WEEK_OPENING_REQUIRED')
++    } finally {
++      await db.gridPlan.updateMany({where:{dailyReviewRunId:laterId},data:{dailyReviewRunId:reviewId}})
++      await db.dailyReviewRun.delete({where:{id:laterId}})
++      await db.operation.delete({where:{id:'op-later'}})
++      await db.dailyReviewRun.update({where:{id:reviewId},data:{status:'running',completedAt:null,adviceId:null,reportJson:'{}'}})
++      await db.operation.update({where:{id:operationId},data:{status:'running',completedAt:null,progressPct:0,resultJson:'{}'}})
++    }
++  })
++  await t.test('同周另有更早的已完成首笔：保留已解决父，恢复封存',async()=>{
++    const at=new Date(+yesterday-86400000-60000)
++    const singleConfirmation={checkHash:hash('opening')}
++    await seed('Operation',{id:'op-opening',userId,type:'daily_portfolio_review',status:'completed',completedAt:at,
++      inputJson:JSON.stringify({brokerWorkflow:true,oneClickContext:{singleConfirmation}})})
++    await seed('DailyReviewRun',{id:'opening',userId,operationId:'op-opening',sessionType:'manual',status:'completed',
++      generatedAt:at,completedAt:at,reportJson:JSON.stringify({reviewId:'opening',oneClickWorkflow:{singleConfirmation},
++        reconciliation:{reconciliationStatus:'ready',confirmedFacts:{fallbackUsed:false,account:{totalAssets:480000}}}})})
++    await sealed(48000000)
++  })
++  await t.test('若历史成交来源也改为已解决，独立的成交关联保护仍拒绝',async()=>{
++    const setStatus=async(status:string)=>db.$transaction([
++      db.dailyReviewRun.update({where:{id:'prior'},data:{status}}),
++      db.operation.update({where:{id:'op-prior'},data:{status}}),
++    ])
++    await setStatus('reanchor_resolved')
++    try {
++      assert.equal((await run()).volatilityAudit.denied,'VOL_LINK_REQUIRED')
++    } finally {
++      await setStatus('completed')
++    }
++  })
++  await t.test('旧完成首笔确认摘要不匹配：仍拒绝',async()=>{
++    await db.operation.update({where:{id:'op-opening'},data:{inputJson:JSON.stringify({
++      brokerWorkflow:true,oneClickContext:{singleConfirmation:{checkHash:hash('changed')}}})}})
++    await blocked()
++  })
++})
+diff --git a/C/backend/tests/r6stageKernel.test.ts b/C/backend/tests/r6stageKernel.test.ts
+new file mode 100644
+index 0000000..1622e44
+--- /dev/null
++++ b/C/backend/tests/r6stageKernel.test.ts
+@@ -0,0 +1,121 @@
++import assert from 'node:assert/strict'
++import test from 'node:test'
++import { fixture } from './r6stageBinding.test.js'
++import { asOf } from './r4positionFixture.js'
++import { assignmentSchema, hash, snapshotSchema } from '../src/platform/account-context/contracts.js'
++import { transitionPolicySchema } from '../src/platform/account-context/transitionContracts.js'
++import { ppTransitionStages, ppTransitionTemplateId, ppTransitionTemplateSha256,
++  ppTransitionTerminalWeights, type VerifiedPpStage } from '../src/platform/account-context/ppStageEvidence.js'
++
++assert.equal(process.cwd(), '/work/C/backend')
++assert.equal(process.env.FAMS_PLATFORM_CANDIDATE, '1')
++assert.equal(process.env.DATABASE_URL, 'file:/work/C/test.db')
++const dist = '/work/C/backend/dist/'
++const { CurrentAdviceReadKernel } = await import(dist + 'services/investment-workflow/currentAdviceReadKernel.js')
++const { planningEvidenceKey } = await import(dist + 'platform/account-context/industryEtfAdapter.js')
++const { instanceView } = await import(dist + 'platform/account-context/instances.js')
++const at = new Date(asOf)
++const denied = 'PP_STAGE_REVIEW_REQUIRED'
++
++function setup() {
++  const { scope, availableCash, snapshotId } = fixture().legacy
++  const { principalId, accountId, instanceId, basketId, strategyKey } = scope
++  const principal = { principalId, scopes: new Set(['platform:read']) }
++  const snapshot = snapshotSchema.parse({
++    schemaVersion: 'fams.account-snapshot.v1', snapshotId, principalId, accountId, accountGroup: 'alipay',
++    currency: 'CNY', asOf, recordedAt: asOf, sourceSetSha256: hash('synthetic-facts'),
++    holdings: [{ holdingId: 'holding', version: 1, assetId: 'mixed', symbol: '009725', market: 'CN', currency: 'CNY',
++      quantity: '400', sellableQuantity: '100', frozenQuantity: '300', costAmount: null, sourceRef: 'position:holding', asOf }],
++    cash: { availableAmount: availableCash, frozenAmount: '0', inTransitAmount: '0', asOf, sourceRef: 'cash' },
++    pendingOrders: [], confirmedInputReceiptRef: null,
++  })
++  const assignment = assignmentSchema.parse({ sourceSnapshotId: snapshotId, reason: 'synthetic',
++    allocations: [{ sliceId: 'slice', holdingId: 'holding', accountId, basketId, strategyKey, allocatedQuantity: '400',
++      expectedHoldingVersion: 1, sourceRef: 'position:holding' }] })
++  const stage = ppTransitionStages.find(row => row.stageId === 'S1_CONSERVATIVE_REBUILD')!
++  const template = { ruleId: ppTransitionTemplateId, sourceRef: 'template', sourceSha256: ppTransitionTemplateSha256 }
++  const policy = transitionPolicySchema.parse({
++    schemaVersion: 'fams.transition-policy.v1', mode: 'transition', selectedStage: stage.stageId,
++    templateRefs: [template], scope: [], releaseRules: [], fundingBatches: [], runFundingBindings: [], rules: [],
++    targets: [['implementation', stage.weights], ['terminal', ppTransitionTerminalWeights]].flatMap(([layer, weights]) =>
++      Object.entries(weights).map(([bucket, weightPercent]) => ({ layer, bucket, budgetKey: strategyKey,
++        currency: 'CNY', amount: null, priority: null, weightPercent }))),
++    asOf, effectiveFrom: asOf, validUntil: '2026-11-17T05:30:00Z', cashBufferAmount: null, completionTolerance: null,
++    sourceRef: 'policy', sourceSha256: hash('synthetic-policy'), rowId: 'synthetic',
++  })
++  const record = { id: 'policy-S1', version: 2, policy, payloadSha256: hash(policy), confirmedAt: asOf }
++  const instance = { instanceId, basketId, strategyKey, retired: false, policyVersion: 1,
++    policy: { activeStageId: stage.stageId, policyHash: scope.policyHash, releaseId: scope.releaseId,
++      constraints: { ruleSha256: scope.ruleSha256 } } }
++  const ctx = { snapshot, assignment, snapshotVersion: 1, sliceVersion: 1, revision: 1,
++    managedSlices: [{ sliceId: 'slice', instanceId }], instances: { [instanceId]: instance },
++    valuation: { sourceSha256: hash('valuation') },
++    transitionManagement: { activePolicyId: record.id, transitionPolicyVersion: record.version } }
++  const view = instanceView(ctx, instance)
++  assert.deepEqual(view.assignment, assignment)
++  const identity = { snapshotHash: hash(snapshot), assignmentHash: hash(assignment) }
++  const evidence = (change: Partial<NonNullable<VerifiedPpStage['accountPolicyBinding']>> = {}, omit = false) =>
++    fixture({ policyId: record.id, policyVersion: record.version, payloadSha256: record.payloadSha256,
++      confirmedAt: record.confirmedAt, effectiveFrom: policy.effectiveFrom, validUntil: policy.validUntil,
++      ...change }, {}, '100', identity, omit).verify(at)
++  const pp = evidence()
++  const key = planningEvidenceKey(view)
++  assert.ok(key)
++  // Only the stage proof and its deadline are inputs to this gate. No strategy qualification is issued.
++  const verifiedPlanning = new Map([[key, { pp, useValidUntil: pp.validityUntil }]])
++  const sources = { normalMode: true, syntheticControl: true, verifiedPlanning, qualifications: new Map(),
++    factSources: [{ principalId, accountId, target: null, effectiveFrom: stage.from, validUntil: Date.parse(stage.until!),
++      instruments: [], executionRefs: [], rolePolicyRefs: [], transitionPolicyRefs: [
++        { ref: template.sourceRef, sha256: template.sourceSha256, purposes: ['transition_template'] },
++        { ref: policy.sourceRef, sha256: policy.sourceSha256, purposes: ['transition_policy'] },
++      ] }] }
++  const tx = {}
++  const repository = { async entity(owner: string, account: string, kind: string, id: string, transaction: unknown) {
++    assert.equal(transaction, tx)
++    return owner === principalId && account === accountId && kind === 'transition-policy' && id === record.id ? record : null
++  } }
++  const kernel = new CurrentAdviceReadKernel(repository, () => at, sources)
++  assert.equal(kernel.namedPpAdviceBlocker.length, 7)
++  assert.equal(kernel.namedPpPolicyRead(principal, accountId, ctx, record, at).status, 'effective')
++  const check = (proof: VerifiedPpStage | null = pp, now = at, current = ctx, projection = view) =>
++    kernel.namedPpAdviceBlocker(principal, accountId, current, projection, proof, tx, now)
++  return { check, ctx, view, instance, sources, verifiedPlanning, key, evidence, pp, policy }
++}
++
++test('generated seven-argument gate accepts the verified stage only for the bound account and instance', async () => {
++  const { check, ctx, view, instance, sources, policy } = setup()
++  assert.equal(await check(), null)
++  assert.equal(sources.qualifications.size, 0)
++  assert.equal(await check(undefined, at, { ...ctx, snapshot: { ...ctx.snapshot, accountId: 'other' } }), denied)
++  assert.equal(await check(undefined, at, ctx, { ...view, instanceId: 'other' }), denied)
++  assert.equal(await check(undefined, at, ctx, { ...view, assignment: null }), denied)
++  assert.equal(await check(undefined, at, { ...ctx, valuation: { sourceSha256: hash('changed') } }), denied)
++  assert.equal(await check(undefined, new Date(policy.validUntil)), 'TRANSITION_POLICY_EXPIRED')
++  instance.retired = true
++  assert.equal(await check(), denied)
++})
++
++test('verified evidence cannot substitute a different policy, version, digest or confirmation instant', async () => {
++  const { check, evidence, verifiedPlanning, key } = setup()
++  for (const change of [{ policyId: 'other' }, { policyVersion: 3 }, { payloadSha256: hash('changed') },
++    { confirmedAt: '2026-11-17T04:59:59.999999Z' }, { effectiveFrom: '2026-11-17T04:59:59Z' },
++    { validUntil: '2026-11-17T05:29:59Z' }]) {
++    const pp = evidence(change)
++    verifiedPlanning.set(key, { pp, useValidUntil: pp.validityUntil })
++    assert.equal(await check(pp), denied)
++  }
++})
++
++test('missing stage, detached proof, expired cache, missing cache and unbound legacy stage are refused', async () => {
++  const { check, pp, evidence, verifiedPlanning, key } = setup()
++  assert.equal(await check(null), denied)
++  assert.equal(await check(evidence()), denied)
++  verifiedPlanning.set(key, { pp, useValidUntil: +at })
++  assert.equal(await check(), denied)
++  verifiedPlanning.clear()
++  assert.equal(await check(), denied)
++  const legacy = evidence({}, true)
++  assert.equal(Object.hasOwn(legacy, 'accountPolicyBinding'), false)
++  verifiedPlanning.set(key, { pp: legacy, useValidUntil: legacy.validityUntil })
++  assert.equal(await check(legacy), denied)
++})
+diff --git a/C/backend/tests/r6stageBinding.test.ts b/C/backend/tests/r6stageBinding.test.ts
+new file mode 100644
+index 0000000..a0313bb
+--- /dev/null
++++ b/C/backend/tests/r6stageBinding.test.ts
+@@ -0,0 +1,113 @@
++import test from 'node:test'
++import { asOf, until, positionFixture } from './r4positionFixture.js'
++import assert from 'node:assert/strict'
++import { hash } from '../src/platform/account-context/contracts.js'
++import { artifactRefSchema, planningScopeSchema, type ArtifactRef } from '../src/platform/account-context/normalSources.js'
++import { readPpStageEvidence, type VerifiedPpStage } from '../src/platform/account-context/ppStageEvidence.js'
++import { ALIPAY_CONSERVATIVE_TRANSITION_POLICY as policy } from '../src/services/allocation/alipayAllocationStrategy.js'
++
++const end = '2026-11-17T07:00:00Z'
++const start = '2026-11-01T00:00:00Z'
++const history = '2026-10-26T00:00:00Z'
++const expiry = '2026-11-17T05:30:00Z'
++const configHash = hash(policy)
++type Binding = NonNullable<VerifiedPpStage['accountPolicyBinding']>
++
++export function fixture(change: Partial<Binding> = {}, foreign = {}, open = '100',
++  identity?: Pick<VerifiedPpStage['scope'], 'snapshotHash' | 'assignmentHash'>, omitBinding = false) {
++  const legacy = positionFixture({ sell: true }).verify()
++  const { rows, basketWeights: weights, availableCash } = legacy
++  const scope = planningScopeSchema.parse({ ...legacy.scope, ...identity })
++  const files = new Map<string, unknown>()
++  function pin(ref: string, data: unknown) {
++    files.set(ref, data)
++    return { ref, path: ref, sha256: hash(data) }
++  }
++  const artifact = (kind: string, evidence: unknown) =>
++    pin(kind, { schemaVersion: 'fams.sb-fixed-pp-evidence.v1', scope, kind, evidence })
++  const selected = { stageId: 'S1_CONSERVATIVE_REBUILD', policyVersion: 1, confirmedAt: start,
++    effectiveFrom: start, effectiveUntil: end }
++  const exposure = { snapshotId: 'snapshot', asOf, accountTotal: '10000', basketTotal: '10000',
++    accountWeights: weights, basketWeights: weights, availableCash }
++  const instruments = [{ instrumentId: 'mixed', symbol: '009725', bucket: 'bond' },
++    { instrumentId: 'gold', symbol: '002611', bucket: 'gold' }]
++  const lookthrough = artifact('scope_lookthrough', { ...exposure, instruments, currency: 'CNY', valuationSha256: hash('valuation'),
++    accountCash: availableCash, basketCash: availableCash, obligationsReconciled: true,
++    rows })
++  const leg = { id: 'sell', direction: 'sell', instrumentId: 'mixed', quantity: '100', amount: '200', price: '2', fee: '1' }
++  const confirmation = artifact('stage_confirmation', { ...selected, configHash, terminalAcceptedAt: null })
++  const binding: Binding = {
++    policyId: 'account-policy', policyVersion: 7, payloadSha256: hash('policy'), confirmedAt: asOf,
++    stageId: selected.stageId, effectiveFrom: asOf, validUntil: expiry, instancePolicyVersion: selected.policyVersion,
++    stageConfirmationSha256: confirmation.sha256, lookthroughSha256: lookthrough.sha256,
++    valuationSha256: hash('valuation'), ...change,
++  }
++  const link = pin('binding', { schemaVersion: 'fams.sb-fixed-pp-evidence.v1', scope: { ...scope, ...foreign },
++    kind: 'account_transition_policy_binding', evidence: binding })
++  const input = pin('stage', { schemaVersion: 'fams.sb-pp-stage-input.v1', scope,
++    activeStrategyConfig: { version: 1, configHash, artifact: artifact('active_config', { version: 1,
++      configHash, config: policy, terminalWeights: policy.stages.at(-1)!.weights, state: 'active', template: 'v5_balanced' }) },
++    selectedStage: { ...selected, confirmation }, ...(omitBinding ? {} : { accountPolicyBinding: link }),
++    exposure: { ...exposure, lookthrough, priorEndpoint: null },
++    execution: { asOf, completeFrom: history, completeUntil: asOf, freeCash: null, defensiveGaps: null,
++      originalPlans: artifact('original_plans', []), batchLedger: artifact('batch_ledger', []),
++      openShareTerms: artifact('open_share_terms', instruments.map(({ instrumentId, symbol }) => ({
++        instrumentId, fund: symbol, channel: 'alipay', market: 'cn', fundCalendar: instrumentId, shareClass: 'A',
++        total: '400', open, locked: '300', feeAmount: '1',
++        unlockAt: end, asOf: asOf, effectiveFrom: start, effectiveUntil: instrumentId === leg.instrumentId ? until : end }))),
++      coverage: artifact('complete_execution_coverage', { from: history, until: asOf, asOf, noUnresolved: true,
++        verifiedFreeCash: '0', freeCashEvidence: null, obligations: [] }),
++      commonSessions: artifact('common_sessions', { from: start, until: asOf, validUntil: end, policyCalendar: 'pp', sessions: [] }),
++      marketRisk: artifact('market_risk', { asOf, validUntil: end, goldState: 'normal' }),
++      fundingLinks: artifact('funding_links', []) } })
++  const evidence = { asOf, risk: { snapshotId: exposure.snapshotId }, instanceScope: { basketTotal: '10000' },
++    instruments: instruments.map(row => ({ ...row, market: 'cn' })),
++    engineOutput: { legs: [leg],
++      portfolio: { accountTotal: '10000', currentWeights: weights } } }
++  const read = (ref: ArtifactRef, role: string) => {
++    assert.equal(role, 'pp_execution')
++    const raw = files.get(ref.ref)
++    assert.equal(hash(raw), ref.sha256)
++    return raw
++  }
++  return { binding, link, legacy,
++    verify: (clock = new Date(asOf)) => readPpStageEvidence(input, scope,
++      evidence as unknown as Parameters<typeof readPpStageEvidence>[2], read, clock, asOf,
++      { scope: planningScopeSchema, artifact: artifactRefSchema }) }
++}
++
++test('legacy shape survives; binding contributes a digest and can only shorten validity', () => {
++  const { binding, link, legacy, verify } = fixture()
++  assert.equal(Object.hasOwn(legacy, 'accountPolicyBinding'), false)
++  const stage = verify()
++  assert.deepEqual(stage.accountPolicyBinding, binding)
++  assert.deepEqual(stage.reviewLegs, legacy.reviewLegs)
++  assert.deepEqual(stage.evidenceDigests.filter(([ref]) => ref === link.ref), [[link.ref, link.sha256]])
++  assert.equal(stage.validityUntil, Date.parse(expiry))
++  assert.equal(fixture({ validUntil: end }).verify().validityUntil, Date.parse(until))
++})
++
++test('stage, policy version, evidence digests and scope must match', () => {
++  for (const change of [{ stageId: 'other' }, { instancePolicyVersion: 2 }, { stageConfirmationSha256: hash('other') },
++    { lookthroughSha256: hash('other') }, { valuationSha256: hash('other') }]) {
++    assert.throws(fixture(change).verify, /PP_STAGE_REVIEW_REQUIRED/)
++  }
++  for (const foreign of [{ accountId: 'other' }, { instanceId: 'other' }, { snapshotHash: hash('other') }]) {
++    assert.throws(fixture({}, foreign).verify, /PP_STAGE_REVIEW_REQUIRED/)
++  }
++  for (const change of [{ policyVersion: 0 }, { payloadSha256: 'invalid' }, { policyId: 'policy', extra: true }]) {
++    assert.throws(fixture(change).verify, { name: 'ZodError' })
++  }
++})
++
++test('confirmation and effective interval cover issue and consumption', () => {
++  const later = '2026-11-17T05:00:00.000001Z'
++  for (const change of [{ confirmedAt: later }, { effectiveFrom: later }, { validUntil: asOf }]) {
++    assert.throws(() => fixture(change).verify(new Date('2026-11-17T05:01:00Z')), /PP_STAGE_REVIEW_REQUIRED/)
++  }
++  assert.throws(() => fixture().verify(new Date(expiry)), /PP_STAGE_REVIEW_REQUIRED/)
++})
++
++test('valid binding cannot unlock shares', () => {
++  assert.throws(fixture({}, {}, '99').verify, /PP_OPEN_SHARES_UNPROVEN/)
++})
+diff --git a/C/backend/scripts/platform/r6-project-binding.cjs b/C/backend/scripts/platform/r6-project-binding.cjs
+new file mode 100644
+index 0000000..892f569
+--- /dev/null
++++ b/C/backend/scripts/platform/r6-project-binding.cjs
+@@ -0,0 +1,146 @@
++// From the isolated workspace: node C/backend/scripts/platform/r6-project-binding.cjs
++// [--check | build.next/services/investment-workflow/currentAdviceReadKernel.js]
++// A separate r6-binding.<id>/currentAdviceReadKernel.js is also allowed for review.
++'use strict'
++const assert = require('node:assert/strict')
++const fs = require('node:fs')
++const path = require('node:path')
++const { createHash } = require('node:crypto')
++
++const root = path.resolve(__dirname, '../../../..')
++const legacy = 'dist/services/investment-workflow/currentAdviceReadKernel.js'
++const service = '/home/administrator/orca/workspaces/financial-asset-manager/fams-platform-g1/backend/src/services/investment-workflow/twoStrategyApplicationService.ts'
++const pins = {
++  manifest: 'a03edd17fbbf890a6d812d0f7c807fdd4760d23554d70c86910735d961ab4dc9',
++  legacy: 'aaa23f9d456e3f484fdf465f80038c508b127260b8b884c10af6c0cef60177c9',
++  service: 'ab9e95bbfd754afb6ac2b64e5d18c6fb96df1ce6ac52ac55508ff8605f140314',
++  typescript: '3ae902c92cc44dace175c0e69e13a4b0899f6983c6121d76b9ab8dd5795e7675',
++  candidate: '9f9a6830e81fd264044aea9cc30efd10f0fcee14ee84dd80fa05186a0974e4e2',
++}
++const sha = bytes => createHash('sha256').update(bytes).digest('hex')
++function pinned(file, expected) {
++  assert.equal(fs.realpathSync(file), file)
++  const bytes = fs.readFileSync(file)
++  assert.equal(sha(bytes), expected, 'unreviewed input: ' + file)
++  return bytes
++}
++const manifest = pinned(path.join(root, 'legacy.sha256'), pins.manifest).toString()
++assert.deepEqual(manifest.split('\n').filter(line => line.slice(66) === legacy), [pins.legacy + '  ' + legacy])
++const original = pinned(path.join(root, 'N/backend', legacy), pins.legacy).toString()
++const formal = pinned(service, pins.service).toString()
++// Only the workspace's shared toolchain is linked; pin its resolved bytes too.
++const compiler = fs.realpathSync(path.join(root, 'node_modules/typescript/lib/typescript.js'))
++pinned(compiler, pins.typescript)
++const ts = require(compiler)
++const target = ts.ScriptTarget.ES2022
++
++function parse(file, text) {
++  const source = ts.createSourceFile(file, text, target, true)
++  assert.equal(source.parseDiagnostics.length, 0, file)
++  return source
++}
++function one(nodes, predicate, label) {
++  const selected = nodes.filter(predicate)
++  assert.equal(selected.length, 1, label)
++  return selected[0]
++}
++function methods(source, name) {
++  const owner = one(source.statements, n => ts.isClassDeclaration(n) && n.name?.text === name, name)
++  return key => one(owner.members, n => ts.isMethodDeclaration(n) && n.name.getText() === key, key)
++}
++function variable(method, key) {
++  return one(method.body.statements, n => ts.isVariableStatement(n)
++    && n.declarationList.declarations.length === 1
++    && n.declarationList.declarations[0].name.getText() === key, key)
++}
++const blocker = 'namedPpAdviceBlocker'
++function calls(node) {
++  const found = []
++  function visit(n) {
++    if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression)
++      && n.expression.name.text === blocker) found.push(n)
++    ts.forEachChild(n, visit)
++  }
++  visit(node)
++  return found
++}
++function guard(method, arity) {
++  const call = one(calls(method), () => true, method.name.getText())
++  assert.equal(call.arguments.length, arity)
++  assert.equal(call.expression.expression.kind, ts.SyntaxKind.ThisKeyword)
++  return one(method.body.statements, n => ts.isIfStatement(n) && n.pos <= call.pos && n.end >= call.end, blocker)
++}
++const plan = 'evaluateInstancePlanning'
++const prepare = 'prepareCurrentAdvice'
++const policy = 'namedPpPolicyRead'
++const base = parse(legacy, original)
++const old = methods(base, 'CurrentAdviceReadKernel')
++const g1 = methods(parse(service, formal), 'TwoStrategyApplicationService')
++assert.equal(calls(base).length, 2)
++
++// Erase types only on the reviewed fragments. Never emit the application, its
++// write paths, the unscoped budget query or a replacement transaction runner.
++const fragments = [
++  g1(blocker).getText(),
++  'policy() { ' + variable(g1(policy), 'named').getText() + ' }',
++  'async plan() { ' + guard(g1(plan), 7).getText() + ' }',
++  'async prepare() { ' + guard(g1(prepare), 7).getText() + ' }',
++]
++const emitted = ts.transpileModule('class Projection {\n' + fragments.join('\n') + '\n}', {
++  compilerOptions: { target, module: ts.ModuleKind.ESNext, newLine: ts.NewLineKind.LineFeed },
++  reportDiagnostics: true,
++})
++assert.deepEqual(emitted.diagnostics, [])
++const projected = methods(parse('projection.js', emitted.outputText), 'Projection')
++const named = variable(projected('policy'), 'named')
++const planning = guard(projected('plan'), 7)
++const preparing = guard(projected('prepare'), 7)
++
++// The legacy template-only selector misses a stage with no template ref.
++// Use G1's fail-closed selector, already imported by the legacy kernel.
++const oldPrepare = guard(old(prepare), 5)
++const verified = variable(old(prepare), 'verified')
++assert(oldPrepare.end < variable(old(prepare), 'instance').getStart())
++assert(variable(old(prepare), 'evaluated').end < verified.getStart())
++const edits = [
++  [variable(old(policy), 'named'), named.getText()],
++  [old(blocker), projected(blocker).getText()],
++  [guard(old(plan), 5), planning.getText()],
++  [oldPrepare, ''],
++  [verified, verified.getText() + '\n        ' + preparing.getText()],
++]
++let candidate = original
++let boundary = original.length
++for (const [node, replacement] of edits.sort(([a], [b]) => b.pos - a.pos)) {
++  assert(node.end <= boundary, 'overlapping edits')
++  boundary = node.getStart(base)
++  candidate = candidate.slice(0, boundary) + replacement + candidate.slice(node.end)
++}
++
++const result = parse(legacy, candidate)
++const next = methods(result, 'CurrentAdviceReadKernel')
++assert.equal(calls(result).length, 2)
++assert.equal(next(blocker).getText(), projected(blocker).getText())
++assert.equal(variable(next(policy), 'named').getText(), named.getText())
++assert.equal(guard(next(plan), 7).getText(), planning.getText())
++assert.equal(guard(next(prepare), 7).getText(), preparing.getText())
++for (const [key, anchor] of [[plan, 'pp'], [prepare, 'verified']]) {
++  const method = next(key)
++  const statements = method.body.statements
++  const index = statements.indexOf(variable(method, anchor))
++  assert.equal(statements[index + 1], guard(method, 7), 'wrong binding order: ' + key)
++}
++
++assert.equal(sha(candidate), pins.candidate, 'unexpected kernel projection')
++const [output = '--check', ...extra] = process.argv.slice(2)
++assert.equal(extra.length, 0)
++if (output !== '--check') {
++  const file = path.resolve(root, output)
++  const relative = path.relative(root, file)
++  assert(relative === 'build.next/' + legacy.slice(5)
++    || /^r6-binding\.[A-Za-z0-9_-]+\/currentAdviceReadKernel\.js$/.test(relative), 'isolated output required')
++  assert.equal(fs.realpathSync(path.dirname(file)), path.dirname(file))
++  fs.writeFileSync(file, candidate, { flag: 'wx', mode: 0o600 })
++}
++console.log(JSON.stringify({ pins, output, bytes: Buffer.byteLength(candidate), sha256: sha(candidate),
++  methods: [policy, blocker, plan, prepare], calls: calls(result).map(call => call.getText()) }))

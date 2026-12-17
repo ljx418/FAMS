@@ -1,0 +1,103 @@
+{
+  "date": "2026-12-17",
+  "mode": "isolated engineering inputs, includes negative controls; not economic evidence",
+  "total": 160,
+  "results": [
+    {
+      "suite": "r4entry",
+      "pass": 2
+    },
+    {
+      "suite": "m3r0-position-plan",
+      "pass": 5
+    },
+    {
+      "suite": "m3r0-position",
+      "pass": 7
+    },
+    {
+      "suite": "m3r0-volatility",
+      "pass": 9
+    },
+    {
+      "suite": "r4binding",
+      "pass": 5
+    },
+    {
+      "suite": "r4d-web",
+      "pass": 4
+    },
+    {
+      "suite": "r4historyDiff",
+      "pass": 7
+    },
+    {
+      "suite": "r4mcp",
+      "pass": 6
+    },
+    {
+      "suite": "r4positionRead",
+      "pass": 6
+    },
+    {
+      "suite": "r4positionStage",
+      "pass": 18
+    },
+    {
+      "suite": "r4vol-baseline",
+      "pass": 8
+    },
+    {
+      "suite": "r4vol-continuity",
+      "pass": 8
+    },
+    {
+      "suite": "r6positionProof",
+      "pass": 1
+    },
+    {
+      "suite": "r6weekOpening",
+      "pass": 16
+    },
+    {
+      "suite": "r6position",
+      "pass": 3
+    },
+    {
+      "suite": "r6ppCompatibility",
+      "pass": 3
+    },
+    {
+      "suite": "r6positionConsumer",
+      "pass": 2
+    },
+    {
+      "suite": "r6positionWrite",
+      "pass": 1
+    },
+    {
+      "suite": "r6vol",
+      "pass": 1
+    },
+    {
+      "suite": "r6reanchor",
+      "pass": 15
+    },
+    {
+      "suite": "r6positionActions",
+      "pass": 5
+    },
+    {
+      "suite": "r6positionRetry",
+      "pass": 21
+    },
+    {
+      "suite": "r6stageKernel",
+      "pass": 7
+    }
+  ],
+  "initialFailures": [
+    "r6positionProof used five arguments; seven-argument binding now checks stage separately. With no matching active instance V2 refuses CURRENT_ADVICE_QUALIFIED_LIVE_LEGS_REQUIRED.",
+    "r4vol-baseline import blocked because normalizeReanchorDecision was missing from the throwing test double."
+  ]
+}

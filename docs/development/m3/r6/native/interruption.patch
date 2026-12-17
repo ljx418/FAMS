@@ -1,0 +1,366 @@
+diff --git a/isolate6.sh b/isolate6.sh
+index 411b3c0..da72910 100644
+--- a/isolate6.sh
++++ b/isolate6.sh
+@@ -65,6 +65,21 @@ for item in packages/{ai,agent}/{package.json,dist,node_modules} node_modules; d
+   mount -o remount,bind,ro "$dst"
+ done
+ cp -r tests scripts "$r/work/C/backend/"
++if [[ ${*: -1} = tests/r6native.test.mjs ]]; then
++  g1=/home/administrator/orca/workspaces/financial-asset-manager/fams-platform-g1
++  while read -r expected name; do
++    case "$name" in
++      scripts/*.mjs) src="$g1/$name"; dst="$r/work/C/backend/tests/${name##*/}" ;;
++      /home/administrator/.local/share/fams-platform/sb-account-candidate-20261130-v1/frontend-publication-v2.mjs) src="$name"; dst="$r$name" ;;
++      *) exit 1 ;;
++    esac
++    [[ ! -e "$dst" && ! -L "$dst" ]]
++    install -D -m 400 "$src" "$dst"
++    [[ $(sha256sum "$dst" | cut -d" " -f1) == "$expected" ]]
++    mount --bind "$dst" "$dst"
++    mount -o remount,bind,ro "$dst"
++  done < "$base/native.sha256"
++fi
+ for item in frontend/src frontend/package.json skills; do
+   dst="$r/work/C/$item"
+   mkdir -p "$(dirname "$dst")"
+diff --git a/native.sha256 b/native.sha256
+new file mode 100644
+index 0000000..3b7aae5
+--- /dev/null
++++ b/native.sha256
+@@ -0,0 +1,5 @@
++5984a57cc0f747e44fbeac931f0c4788568ae4f8b066c4f924ef9506e1388a9c  scripts/mainline-native-publication.mjs
++6b317c92f43aa57275438bd5555284305af0bda1463f89648d9cdca33b8c29ce  scripts/mainline-publication-safety.mjs
++99f80f6095420a92f5f8fdb33cef873c97e60a4b30cd50bc76e5480ba6616467  scripts/prepare-mainline-publication.mjs
++7bfe95205c35aefca553702434cdc503c8eead2d67e3febcd2f9558412b1653c  scripts/execute-mainline-publication.mjs
++595f6d9db8cefd88bf67bc980e28256737c47300002d64eb3ceb7e61fb1d187a  /home/administrator/.local/share/fams-platform/sb-account-candidate-20261130-v1/frontend-publication-v2.mjs
+diff --git a/C/backend/tests/r6native.test.mjs b/C/backend/tests/r6native.test.mjs
+new file mode 100644
+index 0000000..a3dfe11
+--- /dev/null
++++ b/C/backend/tests/r6native.test.mjs
+@@ -0,0 +1,102 @@
++import assert from 'node:assert/strict'
++import { spawnSync } from 'node:child_process'
++import fs from 'node:fs'
++import test from 'node:test'
++import { fileURLToPath } from 'node:url'
++import { added, controlRoot, digest, first, fixture, guard, restored, run, tree } from './r6nativeFixture.mjs'
++
++test('native synthetic backend: interrupted reverse commit, fresh-process reentry and unowned files',t=>{
++  const tool = guard()
++  const parent = controlRoot(true)
++  const pids = new Set()
++  const worker = fileURLToPath(new URL('./r6nativeChild.mjs',import.meta.url))
++  function call(fix,phase,planSha) {
++    const child = spawnSync('/usr/bin/node',[worker],{
++      input:JSON.stringify({...fix,phase,planSha,tool}),encoding:'utf8',timeout:15000,maxBuffer:65536,
++      env:{PATH:'/usr/bin:/bin',HOME:process.env.HOME,FAMS_PLATFORM_CANDIDATE:process.env.FAMS_PLATFORM_CANDIDATE,
++        FAMS_RESEARCH_SANDBOX:process.env.FAMS_RESEARCH_SANDBOX,DATABASE_URL:process.env.DATABASE_URL,
++        FAMS_SQLITE_DATABASE_PATH:process.env.FAMS_SQLITE_DATABASE_PATH},
++    })
++    assert.ifError(child.error)
++    assert.equal(child.signal,null)
++    assert.equal(child.status,phase==='interrupt'?73:0,phase+': '+child.stderr.slice(-1800))
++    assert(child.pid>0 && !pids.has(child.pid))
++    pids.add(child.pid)
++    if (phase==='interrupt') {
++      assert.equal(child.stdout,'')
++      t.diagnostic(JSON.stringify({phase,run,pid:child.pid,exit:child.status,planSha}))
++      return
++    }
++    const output = JSON.parse(child.stdout)
++    assert.equal(output.pid,child.pid)
++    assert.equal(output.phase,phase)
++    assert.equal(output.run,run)
++    assert.equal(output.planSha,planSha??output.result.planSha)
++    t.diagnostic(JSON.stringify({phase,run,pid:child.pid,planSha:output.planSha,status:output.result.status,
++      restored:output.result.restored,pending:output.result.pending?.map(item=>item.path)}))
++    return output.result
++  }
++
++  function installedFixture() {
++    const fix = fixture(parent)
++    const before = tree(fix.root)
++    assert.equal(Object.keys(before).length,93)
++    assert.equal(before[added],undefined)
++    const {planSha} = call(fix,'install')
++    const next = tree(fix.root)
++    assert.equal(Object.keys(next).length,94)
++    assert.notEqual(next[first].sha256,before[first].sha256)
++    const events = fix.root+'/recovery/'+run+'/events/'
++    for (const name of [first,added]) {
++      const effect = JSON.parse(fs.readFileSync(events+digest(name)+'.effect.json'))
++      assert.equal(effect.planSha,planSha)
++      assert.equal(effect.ownership,'committed')
++      assert.equal(effect.path,name)
++      assert.equal(effect.sha256,next[name].sha256)
++    }
++    return {fix,before,next,planSha,events}
++  }
++
++  t.diagnostic(JSON.stringify({tool,hooks:'synthetic only',backend:30,frontend:64}))
++  const {fix,before,next,planSha} = installedFixture()
++  call(fix,'interrupt',planSha)
++  const partial = {...next}
++  delete partial[added]
++  assert.deepEqual(tree(fix.root),partial)
++  assert.deepEqual(restored(fix.root),[added])
++  const resumed = call(fix,'resume',planSha)
++  assert.equal(resumed.status,'CODE_ROLLBACK_COMPLETE',JSON.stringify(resumed))
++  assert.deepEqual(resumed.restored,[first])
++  assert.deepEqual(resumed.pending,[])
++  assert.deepEqual(tree(fix.root),before)
++  assert.deepEqual(restored(fix.root),[first,added].sort())
++  const again = call(fix,'repeat',planSha)
++  assert.equal(again.status,'CODE_ROLLBACK_COMPLETE',JSON.stringify(again))
++  assert.deepEqual(again.restored,[])
++  assert.deepEqual(again.pending,[])
++  assert.deepEqual(tree(fix.root),before)
++  assert.deepEqual(restored(fix.root),[first,added].sort())
++
++  // Independent root: remove an actual effect and replace a different file
++  // with equal bytes on a foreign inode, following the original negative control.
++  const negative = installedFixture()
++  const foreign = negative.fix.root+'/target/'+added
++  const oldInode = fs.statSync(foreign).ino
++  fs.copyFileSync(foreign,foreign+'.replacement',fs.constants.COPYFILE_EXCL)
++  fs.renameSync(foreign+'.replacement',foreign)
++  const foreignInode = fs.statSync(foreign).ino
++  assert.notEqual(foreignInode,oldInode)
++  fs.unlinkSync(negative.events+digest(first)+'.effect.json')
++  const denied = call(negative.fix,'unknown',negative.planSha)
++  assert.equal(denied.status,'ROLLBACK_PENDING',JSON.stringify(denied))
++  assert.deepEqual(denied.restored,[])
++  assert.equal(denied.pending.length,2)
++  assert.match(denied.pending.find(row=>row.path===first).error,/COMMIT_OWNERSHIP_UNCONFIRMED/)
++  assert.match(denied.pending.find(row=>row.path===added).error,/FOREIGN_INODE_OR_MODE_PRESERVED/)
++  assert.deepEqual(restored(negative.fix.root),[])
++  assert.deepEqual(tree(negative.fix.root),negative.next)
++  assert.equal(fs.statSync(foreign).ino,foreignInode)
++  const files = fs.readdirSync(parent,{recursive:true}).map(name=>fs.lstatSync(parent+'/'+name))
++  t.diagnostic(JSON.stringify({freshProcesses:pids.size,preimages:94,entries:files.length,
++    allocatedBytes:files.reduce((n,s)=>n+s.blocks*512,0)}))
++})
+diff --git a/C/backend/tests/r6nativeChild.mjs b/C/backend/tests/r6nativeChild.mjs
+new file mode 100644
+index 0000000..86a60db
+--- /dev/null
++++ b/C/backend/tests/r6nativeChild.mjs
+@@ -0,0 +1,64 @@
++import assert from 'node:assert/strict'
++import fs from 'node:fs'
++import { added, controlRoot, digest, first, guard, restored, run, tree } from './r6nativeFixture.mjs'
++
++const sha = guard()
++const {phase,root,pins,planSha,tool} = JSON.parse(fs.readFileSync(0,'utf8'))
++controlRoot(false,root)
++assert.equal(sha,tool)
++assert(['install','interrupt','resume','repeat','unknown'].includes(phase))
++const {syntheticPublication} = await import('./mainline-native-publication.mjs')
++const publisher = syntheticPublication(root,pins)
++const target = root+'/target'
++const recoveryRoot = root+'/recovery/'+run
++const prepared = phase==='install' ? publisher.prepare() : null
++const exact = prepared?.planSha ?? planSha
++const plan = prepared?.plan ?? publisher.recoveryPlan({planSha:exact,run})
++assert.equal(plan.synthetic,true)
++assert.equal(plan.target,target)
++assert.equal(plan.rows.length,94)
++assert.deepEqual(plan.rows.filter(row=>row.previous?.sha256!==row.next.sha256).map(row=>row.path),[first,added])
++
++// Synthetic protocol hooks only, as in the original verify fixture (166-198).
++// No service, database, operator approval or served self-check is being tested.
++function synthetic(context,fields) {
++  assert.equal(context.synthetic,true)
++  assert.equal(context.target,target)
++  assert.equal(context.recoveryRoot,recoveryRoot)
++  assert.equal(context.planSha,exact)
++  return {receiptId:'synthetic-fixture-only',synthetic:true,target,planSha:exact,...fields}
++}
++const hooks = {
++  bindApproval:(ctx,operation)=>synthetic(ctx,{operation,codeRollback:true}),
++  checkQuiescence:ctx=>synthetic(ctx,{activeTasks:0,quiescent:true,stopRequired:false}),
++  verifyMaintenanceWriter:ctx=>synthetic(ctx,{exclusive:true,identityVerified:true,privateRecoveryVerified:true}),
++  stopGracefully:()=>assert.fail('no service in synthetic fixture'),
++  createConsistentBackup:ctx=>synthetic(ctx,{consistent:true,recoverable:true,useCase:'SqliteBackupService',
++    exclusiveDestination:true,destination:ctx.backupDirectory}),
++  startControlled:ctx=>synthetic(ctx,{started:true,identityVerified:true}),
++  verifyServed:ctx=>synthetic(ctx,{status:'pending'}),
++  assertCommitFence(ctx,stage) {
++    const value = synthetic(ctx,{exclusive:true,identityVerified:true,activeTasks:0,quiescent:true,stopped:true})
++    // The second row's native fence is after the first unlink, readback and
++    // durable event. Exit here, never throwing into the publisher's catch.
++    if (phase==='interrupt' && stage==='rollback' && !fs.existsSync(target+'/'+added)) {
++      assert.deepEqual(restored(root),[added])
++      assert.equal(tree(root)[first].sha256,plan.rows.find(row=>row.path===first).next.sha256)
++      process.exit(73)
++    }
++    return value
++  },
++}
++const result = phase==='install'
++  ? await publisher.install({planSha:exact,run,hooks})
++  : await publisher.rollback({planSha:exact,run,hooks})
++assert.notEqual(phase,'interrupt','expected real interruption before rollback returned: '+JSON.stringify(result))
++assert.equal(result.planSha,exact)
++assert.equal(digest(fs.readFileSync(recoveryRoot+'/plan.json')),exact)
++if (phase==='install') {
++  assert.equal(result.status,'CODE_INSTALLED_SELF_CHECK_PENDING',JSON.stringify(result))
++  assert.deepEqual(publisher.recoveryPlan({planSha:exact,run}),plan)
++  const installed = tree(root)
++  for (const row of plan.rows) assert.equal(installed[row.path].sha256,row.next.sha256)
++}
++process.stdout.write(JSON.stringify({pid:process.pid,phase,run,planSha:exact,result}))
+diff --git a/C/backend/tests/r6nativeFixture.mjs b/C/backend/tests/r6nativeFixture.mjs
+new file mode 100644
+index 0000000..6c6098b
+--- /dev/null
++++ b/C/backend/tests/r6nativeFixture.mjs
+@@ -0,0 +1,145 @@
++import assert from 'node:assert/strict'
++import { createHash } from 'node:crypto'
++import fs from 'node:fs'
++import path from 'node:path'
++import { fileURLToPath } from 'node:url'
++
++const tests = '/work/C/backend/tests'
++const controls = '/mnt/c/Users/Administrator/AppData/Local/FAMS/normal-lifecycle-controls-20261202/codex-fix/live-handoff'
++const recoveryLib = '/home/administrator/.local/share/fams-platform/sb-account-candidate-20261130-v1/frontend-publication-v2.mjs'
++const scopeName = 'SC_NATIVE_PUBLICATION_FILE_SCOPE_20261202.json'
++export const first = 'backend/dist/platform/unit-00.js'
++export const added = 'backend/dist/platform/unit-01.js'
++export const run = 'r6-native-interrupted'
++export const digest = bytes => createHash('sha256').update(bytes).digest('hex')
++const pin = bytes => ({bytes:bytes.length,sha256:digest(bytes)})
++const json = data => Buffer.from(JSON.stringify(data))
++const read = filename => fs.readFileSync(filename)
++const inputFiles = [tests+'/mainline-native-publication.mjs',tests+'/mainline-publication-safety.mjs',
++  tests+'/prepare-mainline-publication.mjs',tests+'/execute-mainline-publication.mjs',recoveryLib]
++
++// Neither the publisher nor the Windows-shaped control path is touched until
++// the W6 chroot, user/PID namespaces, network and mounts have been checked.
++export function guard() {
++  assert.equal(process.cwd(),'/work/C/backend')
++  assert.equal(fileURLToPath(import.meta.url),tests+'/r6nativeFixture.mjs')
++  assert.equal(process.env.FAMS_PLATFORM_CANDIDATE,'1')
++  assert.equal(process.env.FAMS_RESEARCH_SANDBOX,'platform-candidate-v1')
++  assert.equal(process.env.DATABASE_URL,'file:/work/C/test.db')
++  assert.equal(process.env.FAMS_SQLITE_DATABASE_PATH,'/work/C/test.db')
++  assert.equal(process.env.HOME,'/tmp')
++  for (const key of ['FAMS_TEST_ROLLBACK','FAMS_ENVIRONMENT','FAMS_PLATFORM_CONFIG_PATH',
++    'FAMS_PRODUCTION_SEALED_ROOT','NODE_OPTIONS','NODE_PATH','LD_PRELOAD']) assert(!process.env[key],key)
++  assert.equal(process.getuid(),0)
++  assert.match(read('/proc/self/uid_map').toString().trim(),/^0\s+[1-9]\d*\s+1$/)
++  assert.equal(fs.readlinkSync('/proc/1/root'),'/')
++  assert.equal(fs.readlinkSync('/proc/1/ns/mnt'),fs.readlinkSync('/proc/self/ns/mnt'))
++  assert.equal(fs.readlinkSync('/proc/1/ns/net'),fs.readlinkSync('/proc/self/ns/net'))
++  assert.deepEqual(read('/proc/net/dev').toString().trim().split('\n').slice(2).map(s=>s.split(':')[0].trim()),['lo'])
++  assert.equal(read('/proc/net/route').toString().trim().split('\n').length,1)
++  assert.equal(fs.statfsSync('/').type,0x01021994)
++  const dev = fs.statSync('/').dev
++  assert.equal(fs.statSync('/tmp').dev,dev)
++  assert.equal(fs.statSync('/work/C').dev,dev)
++  const mounts = read('/proc/self/mountinfo').toString().trim().split('\n').map(line=>line.split(' '))
++  assert(mounts.some(row=>row[4]==='/work/C/backend/src' && row[5].split(',').includes('ro')
++    && /\/r2-replay\.[A-Za-z0-9]+\/C\/backend\/src$/.test(row[3])),'not private replay read-only source')
++  assert(!mounts.some(row=>row[4]==='/mnt' || row[4].startsWith('/mnt/')),'unexpected mount under /mnt')
++  for (const file of inputFiles) {
++    assert.equal(fs.realpathSync(file),file)
++    const stat = fs.lstatSync(file)
++    assert(stat.isFile() && stat.size>0 && stat.size<=2*1024*1024,file)
++    const covering = mounts.filter(row=>row[4]===file || file.startsWith(row[4]+'/'))
++      .sort((a,b)=>b[4].length-a[4].length)[0]
++    assert(covering?.[5].split(',').includes('ro') || (stat.dev===dev && !(stat.mode&0o222)),
++      'expected immutable tool: '+file)
++  }
++  return digest(read(inputFiles[0]))
++}
++
++export function controlRoot(create, root) {
++  const dev = fs.statSync('/').dev
++  let parent = '/'
++  for (const part of controls.slice(1).split('/')) {
++    parent = path.join(parent,part)
++    if (create && !fs.lstatSync(parent,{throwIfNoEntry:false})) fs.mkdirSync(parent,{mode:0o700})
++    const stat = fs.lstatSync(parent)
++    assert(stat.isDirectory() && stat.dev===dev && fs.realpathSync(parent)===parent)
++  }
++  if (create) {
++    assert.deepEqual(fs.readdirSync(controls),[])
++    const space = fs.statfsSync(controls)
++    assert(space.bavail*space.bsize>=4*1024*1024,'less than 4 MiB fixture headroom')
++    return controls
++  }
++  assert.equal(path.dirname(root),controls)
++  assert(/^control-[A-Za-z0-9]+$/.test(path.basename(root)))
++  assert.equal(fs.realpathSync(root),root)
++  const stat = fs.lstatSync(root)
++  assert(stat.isDirectory() && stat.dev===dev && stat.uid===process.getuid() && (stat.mode&0o777)===0o700)
++}
++
++function write(file,bytes) {
++  fs.mkdirSync(path.dirname(file),{recursive:true,mode:0o700})
++  fs.writeFileSync(file,bytes,{flag:'wx',mode:0o644})
++}
++
++// Unbound verify-mainline-native-publication.mjs fixture (89-141). Keep the
++// whole frontend unchanged: native rollback intentionally retains new assets.
++export function fixture(parent) {
++  assert.equal(parent,controls)
++  const root = fs.mkdtempSync(controls+'/control-')
++  controlRoot(false,root)
++  const target = root+'/target'
++  const counts = {backend:30,frontend:64}
++  const scope = {schemaVersion:'fams.native.publication.file-scope.v1',notAnExecutionApproval:true,
++    targetRoot:target+'/',counts,backend:[],frontend:[]}
++  const pins = {}
++  for (const [side,jobId,mode] of [['backend','fams-sb-transition-844','native-package'],
++    ['frontend','fams-mainline-integration-077','preheat-package']]) {
++    const base = root+'/candidates/'+jobId
++    const files = []
++    for (let i=0;i<counts[side];i++) {
++      const n = String(i).padStart(2,'0')
++      const name = side==='backend' ? 'backend/dist/platform/unit-'+n+'.js' :
++        i===63 ? 'frontend/dist/index.html' : 'frontend/dist/assets/unit-'+n+'-HASHabcd.js'
++      const previous = name===added ? null : Buffer.from('old '+name)
++      const next = name===first || name===added ? Buffer.from('new '+name) : previous
++      if (previous) write(target+'/'+name,previous)
++      const source = base+'/'+name
++      write(source,next)
++      files.push({path:name,...pin(next)})
++      const row = {path:name,source,next:pin(next)}
++      if (side==='backend') row.status = previous ? 'different' : 'missing'
++      if (previous) row.previous = pin(previous)
++      scope[side].push(row)
++    }
++    const bytes = json({schemaVersion:'fams.native-candidate.v1',mode,jobId,files,financialInputMapping:false,realInputs:[]})
++    write(base+'/native-candidate-manifest.json',bytes)
++    pins[side] = digest(bytes)
++  }
++  const bytes = json(scope)
++  write(root+'/'+scopeName,bytes)
++  pins.scope = digest(bytes)
++  fs.mkdirSync(root+'/recovery',{mode:0o700})
++  return {root,pins}
++}
++
++export function tree(root) {
++  const base = root+'/target'
++  const files = {}
++  for (const name of fs.readdirSync(base,{recursive:true}).sort()) {
++    const full = path.join(base,name)
++    const stat = fs.lstatSync(full)
++    if (stat.isDirectory()) continue
++    assert(stat.isFile() && stat.nlink===1 && fs.realpathSync(full)===full)
++    files[name] = {...pin(read(full)),mode:stat.mode&0o777}
++  }
++  return files
++}
++
++export function restored(root) {
++  const events = root+'/recovery/'+run+'/events/'
++  return fs.readdirSync(events).map(file=>JSON.parse(read(events+file)))
++    .filter(event=>event.action==='code_restored').map(event=>event.path).sort()
++}

@@ -1,0 +1,74 @@
+{
+  "date": "2026-12-17",
+  "mode": "offline read-only plugin, fixed version browser navigation; no production DB",
+  "scope": "selected version and scenario, stored curves, metrics, observation and execution eligibility",
+  "ppMetricRows": 11,
+  "negative": {
+    "missingSession": 401,
+    "foreignOrigin": 403,
+    "privateRoute": 404,
+    "invalidFixture": 409
+  },
+  "results": [
+    {
+      "ui": "Nbaseline",
+      "strategy": "permanent_portfolio",
+      "sha256": "abb24acc110fb16a6d7ee904a548c1f7f7b68a013f653517ddc03c2eb429f001",
+      "points": 727
+    },
+    {
+      "ui": "Nbaseline",
+      "strategy": "qqq_us_index_research",
+      "sha256": "30697725f7760c6e15a114d14f62a15d73ee17f1d257a81cb24e8b74ef0ea51e",
+      "points": 0
+    },
+    {
+      "ui": "Nbaseline",
+      "strategy": "industry_etf_rotation_cn",
+      "sha256": "c14e891a6f37e47fa6b75c6df5e51ae8de47aeda8a3bd58db6fb753f58782149",
+      "points": 728
+    },
+    {
+      "ui": "Nbaseline",
+      "strategy": "equity_leader_policy_cycle_cn",
+      "sha256": "7fe2a31d90172550ee1c2bbaa5cd5f0d0dc54a92c5475b035e836bed5baf26b6",
+      "points": 0
+    },
+    {
+      "ui": "Nbaseline",
+      "strategy": "dividend_low_vol_cn",
+      "sha256": "c8f977ce610cc66ce9b504d1d224dc3ef2f770d8ac7188b45570fbd1196f2243",
+      "points": 0
+    },
+    {
+      "ui": "Cguard",
+      "strategy": "permanent_portfolio",
+      "sha256": "abb24acc110fb16a6d7ee904a548c1f7f7b68a013f653517ddc03c2eb429f001",
+      "points": 727
+    },
+    {
+      "ui": "Cguard",
+      "strategy": "qqq_us_index_research",
+      "sha256": "30697725f7760c6e15a114d14f62a15d73ee17f1d257a81cb24e8b74ef0ea51e",
+      "points": 0
+    },
+    {
+      "ui": "Cguard",
+      "strategy": "industry_etf_rotation_cn",
+      "sha256": "c14e891a6f37e47fa6b75c6df5e51ae8de47aeda8a3bd58db6fb753f58782149",
+      "points": 728
+    },
+    {
+      "ui": "Cguard",
+      "strategy": "equity_leader_policy_cycle_cn",
+      "sha256": "7fe2a31d90172550ee1c2bbaa5cd5f0d0dc54a92c5475b035e836bed5baf26b6",
+      "points": 0
+    },
+    {
+      "ui": "Cguard",
+      "strategy": "dividend_low_vol_cn",
+      "sha256": "c8f977ce610cc66ce9b504d1d224dc3ef2f770d8ac7188b45570fbd1196f2243",
+      "points": 0
+    }
+  ]
+}
