@@ -27,7 +27,7 @@ copy(process.env.HOME+'/.local/share/fams-platform/sb-account-candidate-20261130
 copy(fs.realpathSync(pkg+'../../../../../../scripts/fams-task-recovery-lifecycle.mjs'),'old.mjs')
 copy(work+'/phase18/scripts/fams-task-recovery-lifecycle.mjs','new.mjs')
 copy(fs.realpathSync(pkg+'../../scope/candidate-manifest.json'),'manifest.json')
-for(const f of ['check.mjs','run.mjs','crash.mjs','staged.mjs','swap.mjs','intent.mjs','restart.mjs'])copy(pkg+f,f)
+for(const f of ['check.mjs','run.mjs','crash.mjs','staged.mjs','swap.mjs','intent.mjs','restart.mjs','rounds.mjs'])copy(pkg+f,f)
 // Pass the already checked staged inode to the precommit hook in this copy only.
 const executor=fs.readFileSync(root+'/scripts/execute-mainline-publication.mjs','utf8')
 assert.equal(createHash('sha256').update(executor).digest('hex'),'7bfe95205c35aefca553702434cdc503c8eead2d67e3febcd2f9558412b1653c')
@@ -63,10 +63,11 @@ assert.equal(createHash('sha256').update(test).digest('hex'),'252fb2c90ff44e6628
 const begin=test.indexOf('    const isRollback =')
 const end=test.indexOf('    const file = cwd',begin)
 assert(begin>0&&end>begin)
-write('server.fixture',test.slice(0,begin)+`    const origin='/root/tmp/target/backend/dist'
+write('server.fixture',test.slice(0,begin)+`    const side='target'
+    const origin=(volume||'/root/tmp')+'/'+side+'/backend/dist'
     assert.equal(mount[3],origin)
-    const installed=lstatSync('/tmp/target/backend/dist')
-    const serving=lstatSync(cwd+'/dist')
+    const installed=lstatSync('/tmp/'+side+'/backend/dist',{bigint:true})
+    const serving=lstatSync(cwd+'/dist',{bigint:true})
     assert(installed.dev===serving.dev && installed.ino===serving.ino)
 `+test.slice(end))
 copy(pkg+'life.mjs','life.mjs')
@@ -80,16 +81,43 @@ assert(setup>0 && wire>setup && endWire>wire)
 write('drain.fixture',drain.slice(0,drain.indexOf("test('drain:"))+
   'export {lost}\nexport async function pad(){\n'+drain.slice(setup,drain.indexOf('  })\n  const live'))+
   '}\nexport async function drain(r:any,live:any,receipt:Receipt){\n'+drain.slice(wire,endWire)+'}\n')
-fs.writeFileSync(work+'/transaction28.sh',shell.replace(anchor,anchor+`
+const early='ip link set lo up'
+assert.equal(shell.split(early).length,2)
+const ledger=shell.replace(early,`
+if [[ $1 = --private && $8 = rounds ]]; then
+  [[ $# = 8 && $2 =~ ^fams-r6-[0-9a-f]{8}$ && $3 =~ ^[0-9]+$ && $4 =~ ^[0-9]+$ ]]
+  [[ $5 = node && $6 = tests/retire19/run.mjs && $7 = 1 ]]
+  private=/mnt/c/Users/Administrator/AppData/Local/Temp/$2
+  [[ "$(realpath "$private")" = "$private" && "$(stat -f -c %t "$private")" = 1021997 ]]
+  [[ "$(stat -c %d:%i "$private")" = "$3:$4" ]]
+  mkdir "$r/work/C" "$r/work/scratch"
+  export TMPDIR=/work/scratch TSX_DISABLE_CACHE=1
+  ledger=$(mktemp -d "$private/ledger-XXXXXXXX")
+  mount --bind "$ledger" "$r/work/C"
+  for part in backend scripts frontend skills; do
+    mkdir "$r/$part" "$r/work/C/$part"
+    mount --bind "$r/$part" "$r/work/C/$part"
+  done
+  export FAMS_TEST_VOLUME=\${private#/mnt/c}
+fi
+`+early)
+fs.writeFileSync(work+'/transaction30.sh',ledger.replace(anchor,anchor+`
 if [[ $1 = --private ]]; then
   [[ $# = 8 && $2 =~ ^fams-r6-[0-9a-f]{8}$ && $3 =~ ^[0-9]+$ && $4 =~ ^[0-9]+$ ]]
-  [[ $5 = node && $6 = tests/retire19/run.mjs && $7 = 1 && $8 =~ ^(volume|stage|swap|restart)$ ]]
+  [[ $5 = node && $6 = tests/retire19/run.mjs && $7 = 1 && $8 =~ ^(volume|stage|swap|restart|rounds)$ ]]
   private=/mnt/c/Users/Administrator/AppData/Local/Temp/$2
   [[ "$(realpath "$private")" = "$private" ]]
   mount --bind "$private" "$r/tmp"
   [[ "$(stat -c %d:%i "$r/tmp")" = "$3:$4" && "$(stat -f -c %t "$r/tmp")" = 1021997 ]]
   export R6_PRIVATE_ROOT=$2
   shift 4
+  if [[ $4 = rounds ]]; then
+    set -- node --import tsx tests/retire19/run.mjs 1 rounds
+    for tree in C N; do umount "$r/work/$tree/backend/dist"; done
+    mount_ro "$r/tmp/target/backend/dist" C/backend/dist
+    mount_ro "$r/tmp/target/backend/dist" N/backend/dist
+    cp "$r/work/C/backend/tests/retire19/server.fixture" "$r/work/C/backend/tests/r6switchServer.ts"
+  fi
 fi
 if [[ "$*" = *" service" || "$*" = *" drain" ]]; then
   cp "$r/work/C/backend/tests/retire19/drain.fixture" "$r/work/C/backend/tests/r6transactionDrain.ts"

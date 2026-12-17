@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { isolation, reserve, start, vacant } from '../r6switchServer.ts'
+import { isolation, reserve, start, vacant, refused } from '../r6switchServer.ts'
 import { drained, effects, identity, routes, seed, submit, duplicate, changedPayload } from '../r6switchEvidence.ts'
 
 // R6a lifecycle: isolation('installed') -> seed -> capture identity+effects -> reserve, then release the port.
@@ -84,5 +84,15 @@ export async function lifecycle(overlap=false) {
     await wire.drain({port,stop,ownership,log:event=>console.error(JSON.stringify(event))},active,receipt)
     vacantCheck()
   }
-  return { boot, stop, vacantCheck, loseResponse, resumed, drain }
+  async function rejectC(){
+    vacantCheck()
+    const busy=await reserve(port)
+    try{
+      check()
+      await refused('C',port,/EADDRINUSE/)
+      vacantCheck()
+      check()
+    }finally{await busy.release()}
+  }
+  return { boot, stop, vacantCheck, loseResponse, resumed, drain, rejectC }
 }

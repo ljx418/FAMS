@@ -1,0 +1,198 @@
+{
+  "date": "2026-12-17",
+  "base": "9cea49fa0e035c112bf2515085e70240334fad21",
+  "scope": "9p installed C and rollback R, same synthetic ledger, backend only; milliseconds",
+  "priorFailure": {
+    "name": "fams-r6-87ad5e3a",
+    "unit": "1d9f6f6bd7a34a99b08541bcd3db9a05",
+    "exit": 1,
+    "cause": "bound dist rename destination not visible inside namespace"
+  },
+  "units": [
+    "a8e98f376a434fa4bcfae0361d36927d",
+    "7bdff7bb667a4cdd89e6d3ea93d98079"
+  ],
+  "exit": [
+    0,
+    0
+  ],
+  "cutoff": 120000,
+  "receipts": [
+    {
+      "name": "fams-r6-0b5b2f65",
+      "id": [
+        "73",
+        "8444249301895656"
+      ],
+      "counts": {
+        "files": 0,
+        "dirs": 1
+      }
+    },
+    {
+      "name": "fams-r6-0b5b2f65",
+      "id": [
+        "73",
+        "8444249301895656"
+      ],
+      "counts": {
+        "files": 4948,
+        "dirs": 231
+      }
+    },
+    {
+      "phase": "stage",
+      "unitMs": 28728,
+      "auditMs": 1086
+    },
+    {
+      "kind": "stage",
+      "from": "C",
+      "to": "R",
+      "changed": 1919,
+      "times": {
+        "populate": 14531,
+        "readback": 13944
+      }
+    },
+    {
+      "name": "fams-r6-0b5b2f65",
+      "id": [
+        "73",
+        "8444249301895656"
+      ],
+      "counts": {
+        "files": 4956,
+        "dirs": 247
+      }
+    },
+    {
+      "phase": "rounds",
+      "unitMs": 329058,
+      "auditMs": 1106
+    },
+    {
+      "digest": "ac8f2d71bf4a1bae479ffa201f61e0ad1ced556c62ce96ae8763bca2e1164c80",
+      "results": [
+        {
+          "round": 1,
+          "roll": {
+            "name": "r1 正常:C→R",
+            "ms": 23136.815359,
+            "limit": 120000
+          },
+          "fail": {
+            "name": "r1 失败:R→C拒绝→R",
+            "ms": 47345.297764,
+            "limit": 300000,
+            "rejectMs": 17551.481109,
+            "reverseMs": 25837.498670999994
+          },
+          "back": {
+            "name": "r1 正常:R→C",
+            "ms": 22317.62604399999,
+            "limit": 120000
+          }
+        },
+        {
+          "round": 2,
+          "roll": {
+            "name": "r2 正常:C→R",
+            "ms": 22917.63824,
+            "limit": 120000
+          },
+          "fail": {
+            "name": "r2 失败:R→C拒绝→R",
+            "ms": 44882.490458000015,
+            "limit": 300000,
+            "rejectMs": 17357.435776,
+            "reverseMs": 23653.901955999987
+          },
+          "back": {
+            "name": "r2 正常:R→C",
+            "ms": 21954.221309999994,
+            "limit": 120000
+          }
+        },
+        {
+          "round": 3,
+          "roll": {
+            "name": "r3 正常:C→R",
+            "ms": 23545.448068999976,
+            "limit": 120000
+          },
+          "fail": {
+            "name": "r3 失败:R→C拒绝→R",
+            "ms": 45346.020311,
+            "limit": 300000,
+            "rejectMs": 17918.326029000018,
+            "reverseMs": 23476.348969000042
+          },
+          "back": {
+            "name": "r3 正常:R→C",
+            "ms": 27624.901486000046,
+            "limit": 120000
+          }
+        }
+      ],
+      "resumed": [
+        {
+          "version": "R",
+          "duplicate": "same receipt",
+          "changed": 409
+        },
+        {
+          "version": "R",
+          "duplicate": "same receipt",
+          "changed": 409
+        },
+        {
+          "version": "C",
+          "duplicate": "same receipt",
+          "changed": 409
+        },
+        {
+          "version": "R",
+          "duplicate": "same receipt",
+          "changed": 409
+        },
+        {
+          "version": "R",
+          "duplicate": "same receipt",
+          "changed": 409
+        },
+        {
+          "version": "C",
+          "duplicate": "same receipt",
+          "changed": 409
+        },
+        {
+          "version": "R",
+          "duplicate": "same receipt",
+          "changed": 409
+        },
+        {
+          "version": "R",
+          "duplicate": "same receipt",
+          "changed": 409
+        },
+        {
+          "version": "C",
+          "duplicate": "same receipt",
+          "changed": 409
+        }
+      ]
+    },
+    {
+      "kind": "rounds",
+      "from": "C",
+      "to": "R",
+      "changed": 1919,
+      "times": {
+        "preflight": 18641,
+        "rounds": 297008,
+        "finalCheck": 12822
+      }
+    }
+  ]
+}

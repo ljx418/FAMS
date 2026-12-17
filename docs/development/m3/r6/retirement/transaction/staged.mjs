@@ -1,12 +1,14 @@
 import fs from 'node:fs'
+import {execFileSync} from 'node:child_process'
 import path from 'node:path'
 import assert from 'node:assert/strict'
 import {check} from './check.mjs'
-import {prepareSwap} from './swap.mjs'
+import {prepareSwap,sealSwap,reopenSwap} from './swap.mjs'
+import {rounds} from './rounds.mjs'
 import {restart} from './restart.mjs'
 
 const target='/tmp/target',stage='/tmp/stage'
-export function run(kind,{from,to,changes,reuse,retain},rows,source){
+export async function run(kind,{from,to,changes,reuse,retain},rows,source){
   assert.deepEqual([from,to,changes.length],['C','R',1919])
   const times={}
   let start=performance.now()
@@ -38,6 +40,48 @@ export function run(kind,{from,to,changes,reuse,retain},rows,source){
     mark('populate')
     verify(target,stage)
     mark('readback')
+  }else if(kind==='rounds'){
+    verify(target,stage)
+    const scope='bc00cf47145d33f9857e3a7eec42817aef3bd038b1c4aa86d748e04c165dcab8'
+    const digest=sealSwap(scope)
+    const life=await (await import('./life.mjs')).lifecycle()
+    mark('preflight')
+    const move=v=>{
+      life.vacantCheck()
+      const swap=reopenSwap(digest,scope)
+      assert.equal(swap.depth,v==='R'?0:6)
+      // A live bind to the moved directory hides the new dentry on DrvFS.
+      const mounts=['/work/C/backend/dist','/work/N/backend/dist']
+      for(const dst of mounts)execFileSync('/usr/bin/umount',['-i','-n',dst])
+      if(v==='R')swap.install(life.vacantCheck)
+      else swap.rollback(life.vacantCheck)
+      assert.equal(reopenSwap(digest,scope).depth,v==='R'?6:0)
+      for(const dst of mounts){
+        execFileSync('/usr/bin/mount',['-i','-n','--bind',target+'/backend/dist',dst])
+        execFileSync('/usr/bin/mount',['-i','-n','-o','remount,bind,ro',dst])
+      }
+    }
+    function serving(v){
+      const mount='/work/'+(v==='C'?'C':'N')+'/backend/dist'
+      const a=fs.lstatSync(mount,{bigint:true})
+      const b=fs.lstatSync(target+'/backend/dist',{bigint:true})
+      assert(a.ino===b.ino&&a.dev===b.dev)
+      const m=fs.readFileSync('/proc/self/mountinfo','utf8').split('\n').map(x=>x.split(' ')).find(r=>r[4]===mount)
+      assert(m&&m[5].split(',').includes('ro'))
+      assert.equal(m[3],process.env.FAMS_TEST_VOLUME+'/target/backend/dist')
+    }
+    serving('C')
+    const results=await rounds(life,move,v=>{
+      assert.equal(check(target,rows,v,v==='C'?reuse:retain),v==='C'?2144:2804)
+      serving(v)
+    },3)
+    life.vacantCheck()
+    assert.equal(life.resumed.length,9)
+    assert(life.resumed.every(r=>r.changed===409))
+    mark('rounds')
+    verify(target,stage)
+    mark('finalCheck')
+    fs.writeSync(1,JSON.stringify({digest,results,resumed:life.resumed})+'\n')
   }else if(kind==='restart'){
     verify(target,stage)
     mark('preflight')

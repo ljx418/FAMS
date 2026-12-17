@@ -40,6 +40,24 @@ run-u272：从固定 C→R 清单投影首项替换、首项撤下、首项新�
 - 正向第 1 至 6 步及逆向第 1 至 6 步分别在 rename 成功后、标记和目录同步前退出 74。全新进程逐次验证进度、回退并重复恢复；异摘要、同字节异 inode 均拒绝。整批故障用例 4,455 ms，前置完整读回 16,130 ms，末次双树核对 14,345 ms。主机再次验证 4,949 文件（含见证）、235 目录的 ACL 及根身份；独立重算见证摘要一致。
 - 仅证明单写者下更名工作进程退出。控制进程尚存；不是掉电、控制器丢失摘要、嵌套文件并发变化、服务接管或正式三轮的证明。尚须绑定独立前像和可信摘要来源，服务启动前读回内容，拒绝未知写者。
 
+### 同卷安装树与服务联验
+
+准备后运行 `node docs/development/m3/r6/retirement/transaction/host.mjs "$W" rounds`。只用新建私有根，合成账本、校验备份与两个完整树同在 Windows 临时卷。回收已完成的 e4ca067d 临时双树前核对两单元退出、挂载释放、根身份、ACL、文件内容及清单；仅回收 4,948 文件和 231 目录，保留脱敏计时。串行总预算仍为 256 MiB。
+
+首次尝试 87ad5e3a 在首次 C→R 的后端目录更名后落点核验失败。单元已退，现场保留。主机读回 undo/backend/dist 的 inode 5629499535312863 与原件一致。另建空目录对照：未绑定和先卸载再更名均能读到相同 inode，保持只读绑定时更名返回成功但两路径即时查询均为空。因此仅在隔离服务停妥、写锁已释放后卸载沙箱的两个只读绑定，切换后从 target 重新只读绑定；每次启动前核挂载来源、设备、inode 和完整清单。生产目录和挂载均未改变。
+
+每轮 C→R、R→C 端口占用拒绝后复原 R、R→C。每段从停止当前进程前计至下一进程完成服务探测、历史及请求约束核验。每次更名前验证无活动服务和写者，重开同一意向文件；仅目录及生命周期脚本参与移动。每轮复用首次 C 提交后丢失响应体的同一合成复盘，同键同内容要求原 ID、异约束要求 HTTP 409 且无业务变更。失败计时含 EADDRINUSE 识别和恢复；按最慢恢复计算放弃上限。此处是后端实际进程与安装树、合成库联验，未由生产维护控制器驱动，未在换线期间实测浏览器或在途背压。三段时间不得与其他实验拼接。
+
+[三轮计时与续办证据](rounds-results.json)，2026-12-17，单位秒。首批失败不计入通过次数，修复后三轮同一服务测试单元、同一合成库。
+
+| 轮 | C→R | R→C 拒绝并恢复 R | 其中反向恢复 | R→C 正常 |
+|---|---:|---:|---:|---:|
+| 1 | 23.137 | 47.345 | 25.837 | 22.318 |
+| 2 | 22.918 | 44.882 | 23.654 | 21.954 |
+| 3 | 23.545 | 45.346 | 23.476 | 27.625 |
+
+最迟放弃 120 秒。九次复用原记录，九次异约束拒绝。服务单元 329.012 秒正常退出，含最后 12.822 秒双树核验，距隔离单元时限不足一秒；复测应独立安排收尾读回，不缩短业务断言。末次卷检查 4,956 文件、247 目录，意向摘要独立核对一致。现场三批约 239 MiB，继续分配前先回收核准的成功样本，保留异常批。
+
 ## 复现
 
 使用已验的 WSL 隔离工作根 W、UI 根 U、工程根 G。准备脚本仅接受全新测试目录及脚本名，新增清单与工具约 4 MiB，三套构建只读挂载；128 MiB tmpfs 逐次释放。总控结束后将测试目录移出测试树保留，勿覆盖已有证据。
@@ -48,13 +66,13 @@ run-u272：从固定 C→R 清单投影首项替换、首项撤下、首项新�
 flock -n "$W/.serial" node docs/development/m3/r6/retirement/transaction/prepare.mjs "$W" "$U" "$G"
 cd "$W"
 for leg in 0 1 2; do
-flock .serial bash transaction28.sh node tests/retire19/run.mjs "$leg"
-  flock .serial bash transaction28.sh node tests/retire19/run.mjs "$leg" interrupt
+flock .serial bash transaction30.sh node tests/retire19/run.mjs "$leg"
+  flock .serial bash transaction30.sh node tests/retire19/run.mjs "$leg" interrupt
 done
-flock .serial bash transaction28.sh node tests/retire19/run.mjs 0 add
-flock .serial bash transaction28.sh node tests/retire19/run.mjs 0 foreign
+flock .serial bash transaction30.sh node tests/retire19/run.mjs 0 add
+flock .serial bash transaction30.sh node tests/retire19/run.mjs 0 foreign
 for leg in 1 2; do
-  flock .serial bash transaction28.sh node tests/retire19/run.mjs "$leg" index
+  flock .serial bash transaction30.sh node tests/retire19/run.mjs "$leg" index
 done
 ```
 
@@ -72,12 +90,12 @@ done
 
 ```bash
 for leg in 0 1 2; do
-  systemd-run --user --wait --pipe --collect -p CPUQuota=200% -p MemoryMax=4G -p MemorySwapMax=0 -p TasksMax=192 -p RuntimeMaxSec=330 -p WorkingDirectory="$W" flock -n .serial bash transaction28.sh node --import tsx tests/retire19/run.mjs "$leg" service
+  systemd-run --user --wait --pipe --collect -p CPUQuota=200% -p MemoryMax=4G -p MemorySwapMax=0 -p TasksMax=192 -p RuntimeMaxSec=330 -p WorkingDirectory="$W" flock -n .serial bash transaction30.sh node --import tsx tests/retire19/run.mjs "$leg" service
 done
 ```
 
 ## 在途排空与部署卷差异
 
-[联验记录](drain-results.json)。准备时从固定哈希的 r6roundDrain.test.ts 提取原网络断言。运行 transaction28.sh node --import tsx tests/retire19/run.mjs 1 drain（沿用上方资源边界，独立 systemd 单元留 journal）。候选丢弃合成复盘响应，先让历史 GET 响应产生背压、同一连接第二条请求欠最后一个字节，再触发 SIGTERM。监听关闭时仍有 2190336 字节待发送，原写锁未易主。完整读完历史及跨账户拒绝，释放锁后安装兼容基线，随后反向恢复。两次启动均复用原记录且异约束返回 409。隔离 tmpfs 单次切换 33000 ms、反向 52696 ms，非 Windows 连续演练。
+[联验记录](drain-results.json)。准备时从固定哈希的 r6roundDrain.test.ts 提取原网络断言。运行 transaction30.sh node --import tsx tests/retire19/run.mjs 1 drain（沿用上方资源边界，独立 systemd 单元留 journal）。候选丢弃合成复盘响应，先让历史 GET 响应产生背压、同一连接第二条请求欠最后一个字节，再触发 SIGTERM。监听关闭时仍有 2190336 字节待发送，原写锁未易主。完整读完历史及跨账户拒绝，释放锁后安装兼容基线，随后反向恢复。两次启动均复用原记录且异约束返回 409。隔离 tmpfs 单次切换 33000 ms、反向 52696 ms，非 Windows 连续演练。
 
 部署卷探针仅在 Windows Temp 新建合成对象，峰值低于 1 MiB，无生产访问。用 node volume.mjs 检验 POSIX 模式；原挂载无法保存 0644，失败样本留存。用 node volume.mjs --native 在新建目录验证原生访问控制，不更改现有目录。仅当前用户、SYSTEM、管理员组，检查目录和替换及硬链接后文件；样本已回收。两次均显示 0777。原生探针不替代原发布器模式校验；须将卷身份、原生 ACL 及文件身份绑定到隔离适配器，验证权限漂移拒绝与性能，再做同类卷演练。禁止把旧版 POSIX 验收标为通过。
