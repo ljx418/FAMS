@@ -452,5 +452,53 @@
   "reconstruction": {
     "outputs": 45,
     "treeDifferences": 0
+  },
+  "followup": {
+    "skill": [
+      "# position pos  Skill CLI, Web, MCP and registry equal; execution disabled",
+      "# position buy  Skill CLI, Web, MCP and registry equal; execution disabled",
+      "# position sell  Skill CLI, Web, MCP and registry equal; execution disabled",
+      "# volatility vol  Skill CLI, Web, MCP and registry equal; execution disabled",
+      "# review-diff pos failed Skill CLI, Web, MCP and registry equal; execution disabled"
+    ],
+    "rollback": {
+      "baseline": "R3 source diff 0",
+      "tests": [
+        {
+          "name": "r3read",
+          "checks": [
+            "ok 1 - plan queries: no user, DDL, fund refresh or derived writes; explicit materialization reused"
+          ]
+        },
+        {
+          "name": "r3ops-continuity",
+          "checks": [
+            "ok 1 - R2/C volatility: satellite capacity, core, fee, parent binding, retained orders and stale quotes",
+            "ok 2 - R2/C Alipay: terminal policy is not current authority; preserve analysis without actionable precision",
+            "ok 3 - R2 redemption -> C fill -> R2 settlement: fees, pending cash and cooling survive rollback",
+            "ok 4 - R2 -> C -> R2 plan storage: same head, superseded history, stale CAS, rollback continuation",
+            "ok 5 - Both readers preserve original review, failed operation and advice without refresh or writes"
+          ]
+        },
+        {
+          "name": "r3positionScope",
+          "checks": [
+            "ok 1 - local principal is pinned before body stripping, lookup, cache or dispatch",
+            "ok 2 - foreign id is indistinguishable from absent on detail, analysis and every mutation",
+            "ok 3 - same asset: conflicting or missing channel cannot update a tagged open position",
+            "ok 4 - read-only projection rechecks plan expiry and external changes without waiting for a route write",
+            "ok 5 - editing a position cannot reclassify a shared asset or publish its channel tags",
+            "ok 6 - ambiguous legacy duplicates and conflicting stored markers stop updates; valid ID edits remain possible"
+          ]
+        },
+        {
+          "name": "r2server",
+          "checks": [
+            "ok 1 - failed recovery closes only the affected task lane",
+            "ok 2 - normal entry: exclusive writer, legacy readback, graceful shutdown and restart"
+          ]
+        }
+      ]
+    }
   }
 }

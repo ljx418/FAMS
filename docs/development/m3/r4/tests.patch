@@ -454,10 +454,10 @@ index 0000000..5450efe
 +})
 diff --git a/C/backend/tests/r4entry.test.ts b/C/backend/tests/r4entry.test.ts
 new file mode 100644
-index 0000000..6ab2088
+index 0000000..40ed96b
 --- /dev/null
 +++ b/C/backend/tests/r4entry.test.ts
-@@ -0,0 +1,102 @@
+@@ -0,0 +1,111 @@
 +import { test } from 'node:test'
 +import assert from 'node:assert/strict'
 +import { execFile,execFileSync } from 'node:child_process'
@@ -528,7 +528,14 @@ index 0000000..6ab2088
 +  const version=()=>observer.$queryRawUnsafe('PRAGMA data_version')
 +  const before=await version()
 +  const skill=readFileSync('/work/C/skills/fams-daily-portfolio-review/SKILL.md','utf8')
-+  assert.ok(skill.includes('review-diff') && skill.includes('workflow-client.ts'))
++  // Never execute arbitrary documentation. Only substitute IDs after checking every token.
++  const examples = skill.split(/\r?\n/).filter(line => line.startsWith('node --import tsx scripts/workflow-client.ts '))
++    .map(line => line.split(' '))
++  assert.deepEqual(examples,[
++    ['node','--import','tsx','scripts/workflow-client.ts','position','reviewId'],
++    ['node','--import','tsx','scripts/workflow-client.ts','volatility','reviewId'],
++    ['node','--import','tsx','scripts/workflow-client.ts','review-diff','leftId','rightId'],
++  ])
 +  await client.connect()
 +  const api='/api/v1/workflows'
 +  assert.equal((await app.inject(api+'/contracts')).json().contracts.length,3)
@@ -537,7 +544,9 @@ index 0000000..6ab2088
 +    const expected=JSON.parse(JSON.stringify(await workflowRegistry.read('default',kind,'1',args)))
 +    const web=await readSealedWorkflow(base,kind,left,right,AbortSignal.timeout(5000))
 +    assert.deepEqual(web,expected.result)
-+    const {stdout}=await promisify(execFile)(process.execPath,['--import','tsx','scripts/workflow-client.ts',kind,left,...right?[right]:[]],
++    const invocation=examples.find(tokens=>tokens[4]===kind)!.slice(1)
++      .map(token=>token==='rightId'?right:token==='leftId'||token==='reviewId'?left:token)
++    const {stdout}=await promisify(execFile)(process.execPath,invocation,
 +      {timeout:10000,env:{...process.env,FAMS_BASE_URL:base}})
 +    assert.deepEqual(JSON.parse(stdout),expected)
 +    const mcp=await client.read(kind==='review-diff'?{workflowId:kind,leftId:left,rightId:right}:{workflowId:kind,reviewId:left})
@@ -546,7 +555,7 @@ index 0000000..6ab2088
 +    if(kind==='volatility') assert.deepEqual((web.drafts as any[]).map(d=>[d.side,d.price,d.quantity]),[['buy',19,200],['sell',21,100]])
 +    if(kind==='position' && left==='pos') assert.deepEqual((web as any).drafts,[])
 +    if(left==='buy'||left==='sell') assert.equal((web as any).drafts[0][left==='buy'?'amount':'quantity'],'100')
-+    t.diagnostic(kind+' same result, execution disabled')
++    t.diagnostic(kind+' '+left+' '+right+' Skill CLI, Web, MCP and registry equal; execution disabled')
 +  }
 +  for(const [path,status] of [['position/1?reviewId=foreign',404],['position/1?reviewId=vol',403],
 +    ['position/1?reviewId=pos&userId=foreign',403],['review-diff/1?leftId=pos&rightId=foreign',404],
