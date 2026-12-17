@@ -30,7 +30,7 @@ export async function lifecycle(overlap=false,prior=null) {
   }
   if(prior)assert.deepEqual(snapshot(),prior,'previous ledger or request changed')
   const resumed=[]
-  const slot = await reserve()
+  const slot = await reserve(process.env.R6_BROWSER==='1'?4000:0)
   const port = slot.port
   await slot.release()
 

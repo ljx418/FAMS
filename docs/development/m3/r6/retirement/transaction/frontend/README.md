@@ -1,5 +1,20 @@
 # R6a · 前端预览入口及资产
 
+## 第 39 批：浏览器联验未通过，健康查询产生写入
+
+第 38 批隔离命令继续适用。前端和 Chromium 使用原构建与已有本机工具，后端固定为隔离回环 4000；页面从 3000 读取资源，直接 GET localhost:4000，并非仅经 Vite 代理。禁止写请求，不替换响应。保留切换前打开的说明页，经浏览器 History 导航到两份合成复盘，核对页面未重载、详情与工作流 ID、待核保护或摘要。未验证点击、下单或实账。
+
+- 2b8f6c35bdfd49f0b8e983478cadd717 暴露直连地址被拒；00e93704d1c94128bb27e65e2d21a752 诊断作用域错误。修复后 a8bb080258ea46fc81f334e8b1740145 显示支付宝保护卡而非普通摘要，符合该过期夹具。两个冻结前端均有该分支。
+- 081e1a1217b44837928454e9475f365a 和 57684dfe23774401919c2b1567b7ed46：候选页面在回退后读到 buy 待核和 vol 摘要，随后 13 表摘要不一致，未到 R 页面读 C。差异仅定位于 AnalysisWorkflowProfile。前端目录 node --test *.test.mjs 为 42/42，不能代替联验。
+- 排除浏览器与前端：W 中沿用同一资源限制，分别运行 `flock -n .serial taskset -c 0,1 bash transaction34.sh node --import tsx tests/retire19/frontend/health.mjs R service` 与替换 R 为 C 的命令。R 7ad2d1de0417481282f927b03d11490f、C f41dbad579234dafb040238666e2cb4a 都在最后摘要断言退出 1。完整历史读回后无差异；首次 /health 新建配置，再次仅 updatedAt 变化。
+- 调用链：normalServer → alipayResearchWorkflowScheduler.getStatus → getConfig → ensureProfile → upsert。修复必须只读获取状态，未配置不创建、未激活不恢复、冲突不覆盖；保留业务配置入口。需另验已有配置和不匹配合同，重建候选与兼容回退清单后重跑，不能用预种数据或剔除字段过关。
+
+## 第 38 批：跨版本浏览器
+
+仅隔离 W，准备完第 37 批后在仓库根执行 `flock -n "$W/.serial" node docs/development/m3/r6/retirement/transaction/frontend/browser-host.mjs "$W"`。固定 transaction34.sh 摘要，额外只读挂载已有 Playwright、Chromium 和字体配置。W 中按上级 systemd 限制运行 `flock -n .serial taskset -c 0,1 bash browser38.sh node --import tsx tests/retire19/frontend/joint.mjs 1 drain`。仅适用 CPU 0、1 可用的该机；两核、4 GiB、无交换、192 任务、330 秒。独占串行；128 MiB 安装内存盘，另 96 MiB 浏览器临时区，共计上限 224 MiB，均计入同一内存限制，退出释放。WSL 脚本新增不到 1 MiB，总控退役，无 Windows 新分配、持久库或备份。
+
+首次 0f8dc8a0144541ffa16d94beec3a9064 页面等待超时，独立预览通过；d62a7ce6ccba470a9c7270da906cd555 诊断等待正文超时，观察到 191/192 个任务，未证实首次失败唯一原因。按两核亲和性限制线程后 731ef6f5790742f69afcefdb61b22107 已过入口，但混用同一 tmpfs 时安装 durableNew 报 ENOSPC。
+
 ## 第 37 批：同一前端进程跨后端切换
 
 按第 36 批命令使用本次源码（复现旧行为用 7e84c19a）。启动一次 Vite，保留同一代理目标，三次后端退出均在读入口、请求历史、再读入口后才继续，结束时检查端口释放。每次就绪仍逐项核对实际安装树、代理历史和原合同。

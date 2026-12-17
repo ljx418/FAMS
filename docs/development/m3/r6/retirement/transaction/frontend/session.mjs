@@ -3,6 +3,7 @@ import {reserve} from '../../r6switchServer.ts'
 import {launchPreview} from './runtime.mjs'
 import {verifyOutage} from './outage.mjs'
 
+const ui=process.env.R6_BROWSER==='1'?await import('./browser.mjs'):null
 let server,origin,index
 const sequence=[]
 async function free(){
@@ -18,6 +19,7 @@ export async function inspect(version,base,probe){
   }
   assert.equal(base,origin)
   index=await server.inspect(version,probe)
+  await ui?.exercise(version)
   sequence.push(version)
 }
 
@@ -28,8 +30,11 @@ export async function offline(){
 }
 
 export async function close(){
-  await server?.stop()
-  await free()
+  try{await ui?.closeBrowser()}
+  finally{
+    await server?.stop()
+    await free()
+  }
 }
 
 export function verify(){
