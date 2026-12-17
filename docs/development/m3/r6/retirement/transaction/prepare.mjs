@@ -27,7 +27,13 @@ copy(process.env.HOME+'/.local/share/fams-platform/sb-account-candidate-20261130
 copy(fs.realpathSync(pkg+'../../../../../../scripts/fams-task-recovery-lifecycle.mjs'),'old.mjs')
 copy(work+'/phase18/scripts/fams-task-recovery-lifecycle.mjs','new.mjs')
 copy(fs.realpathSync(pkg+'../../scope/candidate-manifest.json'),'manifest.json')
-for(const f of ['check.mjs','run.mjs'])copy(pkg+f,f)
+for(const f of ['check.mjs','run.mjs','crash.mjs'])copy(pkg+f,f)
+// Pass the already checked staged inode to the precommit hook in this copy only.
+const executor=fs.readFileSync(root+'/scripts/execute-mainline-publication.mjs','utf8')
+assert.equal(createHash('sha256').update(executor).digest('hex'),'7bfe95205c35aefca553702434cdc503c8eead2d67e3febcd2f9558412b1653c')
+const hook='    beforeCommit();'
+assert.equal(executor.split(hook).length,2)
+write('scripts/witnessed.mjs',executor.replace(hook,'    beforeCommit(temporary, staged);'))
 execFileSync('git',['apply',pkg+'../retire.patch'],{cwd:root})
 const native=root+'/scripts/mainline-native-publication.mjs'
 const text=fs.readFileSync(native,'utf8')
@@ -42,6 +48,7 @@ const rollback=text.slice(text.indexOf('async function restore('),text.indexOf('
           if (result.changed) restored.push(row.path);
           continue;
         }
+        reconcileWitness(context,row,tools,() => fence(hooks,context,owner,'rollback'));
         const saved = read(`)
 assert(rollback.includes('moveRetired(') && rollback.includes('mixedPayload('))
 for(const src of [fs.readFileSync(pkg+'../preimage.fragment'),rollback,fs.readFileSync(pkg+'install.fragment')])
@@ -50,7 +57,7 @@ assert.match(ui,/^\/home\/administrator\/\.local\/state\/fams\/r2-replay\.[A-Za-
 const shell=fs.readFileSync(work+'/isolate6.sh','utf8')
 const anchor='cp -r tests scripts "$r/work/C/backend/"'
 assert.equal(shell.split(anchor).length,2)
-fs.writeFileSync(work+'/transaction21.sh',shell.replace(anchor,anchor+`
+fs.writeFileSync(work+'/transaction22.sh',shell.replace(anchor,anchor+`
 mount_ro "$base/N/backend/dist" inputs/N
 mount_ro "$base/build.ready" inputs/C
 mount_ro "$base/check13/rollback/N/backend/dist" inputs/R

@@ -1,4 +1,6 @@
 import fs from 'node:fs'
+import {spawnSync} from 'node:child_process'
+import {injectCrash} from './crash.mjs'
 import path from 'node:path'
 import assert from 'node:assert/strict'
 import {createHash,randomUUID} from 'node:crypto'
@@ -14,7 +16,9 @@ for(const [name,digest] of Object.entries({
   'lib.mjs':'595f6d9db8cefd88bf67bc980e28256737c47300002d64eb3ceb7e61fb1d187a',
   'rows.json':'2f17d527c92f0b7299e856349af491d127bb2f6eabbb885c8534c2ca72999401'
 }))assert.equal(sha(file(name)),digest,name)
-const tools={...await import('./lib.mjs'),...await import('./scripts/execute-mainline-publication.mjs')}
+const original=file('scripts/execute-mainline-publication.mjs').toString()
+assert.equal(file('scripts/witnessed.mjs').toString(),original.replace('    beforeCommit();','    beforeCommit(temporary, staged);'))
+const tools={...await import('./lib.mjs'),...await import('./scripts/witnessed.mjs')}
 const {transactionFixture}=await import('./scripts/mainline-native-publication.mjs')
 const {install,restoreMixed,privateJournal,json,read,location}=transactionFixture()
 const rows=JSON.parse(file('rows.json'))
@@ -34,10 +38,13 @@ function source(v,p){
   if(p.startsWith('backend/dist/'))return '/work/inputs/'+v+'/'+p.slice(13)
   return '/work/inputs/'+(v==='C'?'new':'old')+'/'+p.slice(14)
 }
-fs.mkdirSync(target)
+const kind=process.argv[3]
+const crash=['index','add','foreign'].includes(kind)
+const child=process.argv[4]==='child'
+if(!child)fs.mkdirSync(target)
 const extra=new Set(reuse)
 for(const row of rows){
-  if(!row[from]&&!extra.has(row.path))continue
+  if(child||(!row[from]&&!extra.has(row.path)))continue
   const dst=target+'/'+row.path
   fs.mkdirSync(path.dirname(dst),{recursive:true})
   fs.copyFileSync(source(row[from]?from:to,row.path),dst,fs.constants.COPYFILE_EXCL)
@@ -51,8 +58,9 @@ const plan={target,scope,rows:changes.map(({path:p,before:previous,after})=>{
     mode:0o644,...(!after&&{original:read(location(target,p)).identity})}
 })}
 const context={target,recoveryRoot,planSha:sha(json(plan)),synthetic:true}
-const id=randomUUID(),lock='/tmp/writer'
-tools.durableNew(lock,Buffer.from(id))
+const lock='/tmp/writer'
+const id=child?fs.readFileSync(lock,'utf8'):randomUUID()
+if(!child)tools.durableNew(lock,Buffer.from(id))
 const lease=fs.statSync(lock)
 const interrupt=process.argv[3]==='interrupt'
 let fences=0,atIndex=false
@@ -78,7 +86,37 @@ const hooks={checkQuiescence:guard,verifyMaintenanceWriter:guard,
   }}
 const effects=new Map()
 let installed=null
-if(interrupt){
+let applied=changes.length-Number(interrupt)
+if(crash){
+  if(child){
+    injectCrash(kind==='foreign'?'index':kind)
+    await install(context,plan,next,hooks,tools,effects)
+    throw Error('crash not reached')
+  }
+  const proc=spawnSync(process.execPath,[process.argv[1],String(i),kind,'child'],{encoding:'utf8',timeout:245000})
+  assert.equal(proc.status,74,proc.stderr||String(proc.error))
+  const lost=kind==='add'?changes.find(c=>!c.before&&c.path.startsWith('backend/dist/')):changes.at(-1)
+  applied=changes.indexOf(lost)+1
+  const prefix=recoveryRoot+'/events/'+sha(lost.path)
+  assert(!fs.existsSync(prefix+'.effect.json'))
+  assert(fs.existsSync(prefix+'.witness.json'))
+  const dest=location(target,lost.path)
+  const written=read(dest)
+  assert.deepEqual(written.pin,lost.after)
+  if(kind==='foreign'){
+    fs.renameSync(dest,'/tmp/owned')
+    fs.copyFileSync('/tmp/owned',dest)
+    const foreign=read(dest)
+    assert.notDeepEqual(foreign.identity,written.identity)
+    const refusal=await restoreMixed({target},plan,context,hooks,tools,new Map(),privateJournal(recoveryRoot,tools))
+    assert.equal(refusal.pending.length,1)
+    assert.equal(refusal.pending[0].path,lost.path)
+    assert.match(refusal.pending[0].error,/FILE_CAS_CONFLICT/)
+    assert.deepEqual(read(dest),foreign)
+    assert.equal(refusal.restored.length,0)
+    fs.renameSync('/tmp/owned',dest)
+  }
+}else if(interrupt){
   await assert.rejects(install(context,plan,next,hooks,tools,effects),{code:'WAIT_QUIESCENCE'})
   assert(atIndex)
   const index=plan.rows.at(-1)
@@ -95,10 +133,11 @@ const rollback=async()=>{
   return result
 }
 const result=await rollback()
-const kept=changes.filter(x=>!x.before&&x.path.startsWith('frontend/dist/assets/')).map(x=>x.path)
+const kept=changes.slice(0,applied).filter(x=>!x.before&&x.path.startsWith('frontend/dist/assets/')).map(x=>x.path)
 assert.deepEqual(result.retainedAssets.sort(),kept.sort())
-assert.equal(result.restored.length+kept.length,changes.length-Number(interrupt))
+assert.equal(result.restored.length+kept.length,applied)
+assert(!fs.readdirSync(recoveryRoot+'/events').some(n=>n.endsWith('.witness.json')))
 const restored=check(target,rows,from,[...reuse,...kept])
 assert.equal((await rollback()).restored.length,0)
 assert.equal(check(target,rows,from,[...reuse,...kept]),restored)
-console.log(JSON.stringify({from,to,before,installed,restored,changes:changes.length,kept:kept.length,fences,interrupt}))
+console.log(JSON.stringify({from,to,before,installed,restored,changes:changes.length,applied,kept:kept.length,fences,interrupt,kind}))

@@ -1,0 +1,79 @@
+[
+  {
+    "from": "N",
+    "to": "C",
+    "before": 2759,
+    "installed": null,
+    "restored": 2759,
+    "changes": 1961,
+    "applied": 10,
+    "kept": 0,
+    "fences": 28,
+    "interrupt": false,
+    "kind": "add"
+  },
+  {
+    "from": "N",
+    "to": "C",
+    "before": 2759,
+    "installed": null,
+    "restored": 2802,
+    "changes": 1961,
+    "applied": 1961,
+    "kept": 43,
+    "fences": 5569,
+    "interrupt": false,
+    "kind": "foreign"
+  },
+  {
+    "from": "C",
+    "to": "R",
+    "before": 2144,
+    "installed": null,
+    "restored": 2144,
+    "changes": 1919,
+    "applied": 1919,
+    "kept": 0,
+    "fences": 3505,
+    "interrupt": false,
+    "kind": "index"
+  },
+  {
+    "from": "R",
+    "to": "C",
+    "before": 2804,
+    "installed": null,
+    "restored": 2804,
+    "changes": 1919,
+    "applied": 1919,
+    "kept": 0,
+    "fences": 5485,
+    "interrupt": false,
+    "kind": "index"
+  },
+  {
+    "from": "N",
+    "to": "C",
+    "before": 2759,
+    "installed": 2144,
+    "restored": 2802,
+    "changes": 1961,
+    "applied": 1961,
+    "kept": 43,
+    "fences": 15378,
+    "interrupt": false
+  },
+  {
+    "from": "N",
+    "to": "C",
+    "before": 2759,
+    "installed": null,
+    "restored": 2802,
+    "changes": 1961,
+    "applied": 1960,
+    "kept": 43,
+    "fences": 15371,
+    "interrupt": true,
+    "kind": "interrupt"
+  }
+]

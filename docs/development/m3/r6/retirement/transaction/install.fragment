@@ -1,3 +1,62 @@
+// Keep a link alive between commit and durable effect, preventing inode reuse.
+function witness(ctx,row,temp,identity,tools,verify) {
+  const {target,recoveryRoot,planSha}=ctx;
+  const suffix=temp.slice(location(target,row.path).length);
+  assert.equal(temp,location(target,row.path+suffix));
+  const staged=read(temp);
+  assert(sameInode(staged.identity,identity) && samePin(staged.pin,row.next) &&
+    staged.mode===row.mode && fs.lstatSync(temp).nlink===1);
+  tools.durableNew(location(recoveryRoot,trackName(row,'stage')),json({
+    planSha,path:row.path,suffix,identity
+  }));
+  const link=location(recoveryRoot,trackName(row,'witness'));
+  verify();
+  fs.linkSync(temp,link);
+  syncDirectory(path.dirname(link));
+  assert(sameInode(read(link).identity,identity));
+}
+
+function reconcileWitness(ctx,row,tools,verify) {
+  const {target,recoveryRoot,planSha}=ctx;
+  const event=kind=>location(recoveryRoot,trackName(row,kind));
+  const link=event('witness');
+  const held=read(link);
+  if (!held) return;
+  const stage=JSON.parse(read(event('stage')).bytes);
+  assert(stage.planSha===planSha && stage.path===row.path &&
+    /^\.fams-sc-[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}\.tmp$/.test(stage.suffix));
+  const owned=item=>item && sameInode(item.identity,stage.identity) &&
+    samePin(item.pin,row.next) && item.mode===row.mode;
+  assert(owned(held),'WITNESS_CHANGED');
+  const temp=location(target,row.path+stage.suffix);
+  const other=read(temp);
+  const current=read(location(target,row.path));
+  const committed=owned(current);
+  if(!committed)readTarget(target,row);
+  assert(!other||owned(other),'FOREIGN_STAGE');
+  assert.equal(fs.lstatSync(link).nlink,1+Number(Boolean(other))+Number(Boolean(committed)));
+  const effect={planSha,path:row.path,ownership:'committed',sha256:row.next.sha256,
+    identity:stage.identity,mode:row.mode};
+  const saved=read(event('effect'));
+  verify();
+  if(saved){
+    assert(committed);
+    assert.deepEqual(JSON.parse(saved.bytes),effect);
+  }else if(committed){
+    tools.durableNew(event('effect'),json(effect));
+  }
+  if(other){
+    verify();
+    assert(owned(read(temp)));
+    fs.unlinkSync(temp);
+    syncDirectory(path.dirname(temp));
+  }
+  verify();
+  assert(owned(read(link)));
+  fs.unlinkSync(link);
+  syncDirectory(path.dirname(link));
+}
+
 export function transactionFixture() {
   const fixture = mixedFixture();
   async function install(context, plan, next, hooks, tools, effects) {
@@ -35,17 +94,20 @@ export function transactionFixture() {
         tools.commitTracked(filename, payload.get(row.path).next, row.previous?.sha256 ?? null,
           row.mode, ({ownership,sha256,identity,mode}) => {
             effects.set(row.path,{planSha,path:row.path,ownership,sha256,identity,mode});
-          }, () => {
+          }, (temporary,staged) => {
             if (row.path === index) {
               for (const peer of plan.rows.slice(0,-1)) verifyApplied(peer);
               hooks.verifyPeers();
             }
             verify();
             readTarget(target,row);
+            witness(context,row,temporary,staged,tools,verify);
+            verify();
           });
         const effect = effects.get(row.path);
         assert.equal(effect.ownership, 'committed');
         tools.durableNew(location(recoveryRoot, trackName(row, 'effect')), json(effect));
+        reconcileWitness(context,row,tools,verify);
       }
       verifyApplied(row);
     }
