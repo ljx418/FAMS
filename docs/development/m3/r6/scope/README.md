@@ -2,6 +2,14 @@
 
 2026-12-17，基于 c737b1f7。N 为隔离旧包，C 为 binding 候选，R 仅为 receipts 的兼容回退副本。MiniMax M4 提供比对和排序逻辑，L0 修正目录别名、资源新增及复用规则并验收。不增加发布器、不改生产许可。
 
+## 2026-12-17 · 写锁兼容增量
+
+在 071e1349 对应的隔离 C 上应用 [writer.patch](writer.patch)，不修改 N/R。Orca 工程平台开发标签「MiniMax Code M4｜R6a 写锁兼容」提供两个 TS 副本的实现；其自行调用 Codex 的尝试被中断，未采用嵌套验收。总控补两条断言并独立执行：
+
+1. 原隔离 build.sh 通过，compiled.sha256 摘要 fe48837c1e960e24499fd66f845f4a613291b235a740150da9df7bb9c28e45ec。相对旧候选仅两个模块的 JS、声明及映射共 8 文件改变，两份 JS 与 N 逐字节相同。
+2. `flock .serial bash isolate6.sh node --import tsx --test tests/r6isolatedLock.test.ts` 通过 1/1：持锁为真，释放为假，活跃、异常退出及不完整记录均拒绝抢占。未测运行中描述符被外力解锁。
+3. `node docs/development/m3/r6/scope/phase.mjs "$WORK" --writer` 通过负例，N/R 仍拒绝 22 个变异。C 仍无清单，剩余差异 index、taskRecoveryLegacyRemovalNative、taskRecovery、taskRecoveryFrozenRows。下一步补前两项，后两项保留候选改进并核对合同。旧 summary.json、inspect.mjs 和计时仅适用于旧构建，不为本增量放行。
+
 ## 补充核验 · 切换仍禁止
 
 - `inspect.mjs --plans`（开关放在三个路径参数之后）输出前按已审阅的 summary.json 逐方向检查动作、复用和保留清单。不得用待验输入自动替换基准。三个动作摘要不变；新增整段摘要。M4 实现校验和基础用例，总控修正大小写去重、入口末位替换及不可覆盖资源约束。运行 `node --test docs/development/m3/r6/scope/*.test.mjs`，7/7 通过。

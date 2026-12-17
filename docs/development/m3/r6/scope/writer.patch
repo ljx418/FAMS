@@ -1,0 +1,57 @@
+diff --git a/C/backend/src/db/sqliteWriterAdmission.ts b/C/backend/src/db/sqliteWriterAdmission.ts
+index 0422f2f..ce83f4a 100755
+--- a/C/backend/src/db/sqliteWriterAdmission.ts
++++ b/C/backend/src/db/sqliteWriterAdmission.ts
+@@ -97,2 +97,4 @@ export type WriterAdmission = {
+   verify: () => void
++  /** Reports whether this process still holds the gate's flock through its own descriptor. */
++  proveHeld: () => boolean
+   release: () => void
+@@ -345,2 +347,22 @@ function attempt(gatePath: string, directory: { device: string; inode: string })
+       },
++      proveHeld: () => {
++        if (released || closed) return false
++        try {
++          const current = verifyIdentity(fd, gatePath)
++          if (current.device !== identity.device || current.inode !== identity.inode || current.ctimeNs !== identity.ctimeNs)
++            return false
++          if (verifyHeader(gatePath, directory) !== header) return false
++          const held = statSync(`/proc/self/fd/${fd}`, { bigint: true })
++          const token = `${deviceToken(held.dev)}:${held.ino.toString()}`
++          const info = readFileSync(`/proc/self/fdinfo/${fd}`, 'utf8')
++          // lock: <id>: <type> <subtype> <mode> <pid> <major:minor:inode> <start> <end>
++          return info.split('\n').some((line) => {
++            if (!line.startsWith('lock:')) return false
++            const fields = line.trim().split(/\s+/)
++            return fields.length === 9 && /^\d+:$/.test(fields[1]) && fields[2] === 'FLOCK' && fields[4] === 'WRITE' && fields[6] === token
++          })
++        } catch {
++          return false
++        }
++      },
+       release: () => {
+diff --git a/C/backend/src/db/sqliteWriterLock.ts b/C/backend/src/db/sqliteWriterLock.ts
+index 6dde96a..3ee95bb 100755
+--- a/C/backend/src/db/sqliteWriterLock.ts
++++ b/C/backend/src/db/sqliteWriterLock.ts
+@@ -15,2 +15,4 @@ export type SqliteWriterLock = {
+   metadata: LockMetadata
++  /** Forwards to the admission gate: is the gate still held by this process? */
++  proveHeld: () => boolean
+   release: () => Promise<void>
+@@ -127,2 +129,3 @@ export async function acquireSqliteWriterLock(
+       metadata,
++      proveHeld: () => admission.proveHeld(),
+       release: async () => {
+diff --git a/C/backend/tests/r6isolatedLock.test.ts b/C/backend/tests/r6isolatedLock.test.ts
+index d1e4ab7..65f942e 100644
+--- a/C/backend/tests/r6isolatedLock.test.ts
++++ b/C/backend/tests/r6isolatedLock.test.ts
+@@ -23,2 +23,3 @@ test('live owner, interrupted writer and incomplete lock cannot be taken over',a
+   try {
++    assert.equal(owner.proveHeld(),true)
+     await assert.rejects(acquire(),/SQLite writer already active|WRITER_ADMISSION_BUSY/)
+@@ -26,2 +27,3 @@ test('live owner, interrupted writer and incomplete lock cannot be taken over',a
+   } finally { await owner.release() }
++  assert.equal(owner.proveHeld(),false)
+   vacant()

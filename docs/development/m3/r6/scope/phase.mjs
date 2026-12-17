@@ -53,5 +53,11 @@ assert.equal(manifest(C).bound,false)
 const check=installed(C,manifest(N))
 assert.equal(check.bound,false)
 const drift=paths.slice(1).filter(path=>check.drifts.some(x=>x.includes(path)))
-assert.equal(drift.length,6)
+if(process.argv[3]==='--writer'){
+  for(const name of ['sqliteWriterAdmission','sqliteWriterLock']){
+    const path='backend/dist/db/'+name+'.js'
+    assert.deepEqual(C(path),N(path))
+  }
+  assert.equal(drift.length,4)
+} else assert.equal(drift.length,6)
 console.log(JSON.stringify({original:true,rollback:true,mutantsRejected:22,candidateBound:false,drift}))
