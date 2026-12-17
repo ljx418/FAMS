@@ -40,7 +40,7 @@ function execute(phase){
   try{
     execFileSync('systemd-run',['--user','--wait','--collect','--unit='+unit,'-p','CPUQuota=200%',
       '-p','MemoryMax=4G','-p','MemorySwapMax=0','-p','TasksMax=192','-p','RuntimeMaxSec=330',
-      '-p','WorkingDirectory='+work,'flock','-n','.serial','bash','transaction30.sh',
+      '-p','WorkingDirectory='+work,'flock','-n','.serial','bash','transaction32.sh',
       '--private',name,...id,'node','tests/retire19/run.mjs','1',phase],{stdio:'inherit'})
   }finally{
     const done=performance.now()
@@ -49,6 +49,7 @@ function execute(phase){
     execFileSync('journalctl',['--user','-u',unit,'--no-pager','-o','cat','-n','35'],{stdio:'inherit'})
   }
   assert(counts.dirs>1&&counts.files>1)
-  if(phase==='rounds')assert(counts.files>4949);else if(mode!=='volume')assert.equal(counts.files,phase==='restart'?4949:4948)
+  if(phase==='rounds'||phase==='readback')assert(counts.files>4949);else if(mode!=='volume')assert.equal(counts.files,phase==='restart'?4949:4948)
 }
 for(const phase of mode==='volume'?['volume']:['stage',mode==='staged'?'swap':mode])execute(phase)
+if(mode==='rounds')execute('readback')

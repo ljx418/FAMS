@@ -44,7 +44,7 @@ export async function run(kind,{from,to,changes,reuse,retain},rows,source){
     verify(target,stage)
     const scope='bc00cf47145d33f9857e3a7eec42817aef3bd038b1c4aa86d748e04c165dcab8'
     const digest=sealSwap(scope)
-    const life=await (await import('./life.mjs')).lifecycle()
+    const life=await (await import('./life.mjs')).lifecycle(true)
     mark('preflight')
     const move=v=>{
       life.vacantCheck()
@@ -74,14 +74,15 @@ export async function run(kind,{from,to,changes,reuse,retain},rows,source){
     const results=await rounds(life,move,v=>{
       assert.equal(check(target,rows,v,v==='C'?reuse:retain),v==='C'?2144:2804)
       serving(v)
-    },3)
+    },3,true)
     life.vacantCheck()
     assert.equal(life.resumed.length,9)
     assert(life.resumed.every(r=>r.changed===409))
     mark('rounds')
+    fs.writeSync(1,JSON.stringify({digest,results,resumed:life.resumed})+'\n')
+  }else if(kind==='readback'){
     verify(target,stage)
     mark('finalCheck')
-    fs.writeSync(1,JSON.stringify({digest,results,resumed:life.resumed})+'\n')
   }else if(kind==='restart'){
     verify(target,stage)
     mark('preflight')

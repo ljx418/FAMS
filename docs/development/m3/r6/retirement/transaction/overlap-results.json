@@ -1,0 +1,281 @@
+{
+  "baseline": "70390f8379a08ab9455581eedb23069b9fcbad0c",
+  "date": "2026-12-17",
+  "scope": "isolated synthetic 9p, no production",
+  "units": [
+    {
+      "phase": "stage",
+      "invocation": "ee281a91b6d2403fbe8054fd0c154543",
+      "exit": 0
+    },
+    {
+      "phase": "rounds",
+      "invocation": "02ed1537db464097b1221af5cfe31c7a",
+      "result": "timeout",
+      "at": "round 3 R to C start"
+    },
+    {
+      "phase": "postmortem",
+      "invocation": "51d0f1aeb596495abef9459c91067805",
+      "exit": 1,
+      "reason": "unexpected .cache before ledger"
+    }
+  ],
+  "volume": [
+    {
+      "name": "fams-r6-2b94e59a",
+      "id": [
+        "73",
+        "9007199255836157"
+      ],
+      "counts": {
+        "files": 0,
+        "dirs": 1
+      }
+    },
+    {
+      "name": "fams-r6-2b94e59a",
+      "id": [
+        "73",
+        "9007199255836157"
+      ],
+      "counts": {
+        "files": 4948,
+        "dirs": 231
+      }
+    },
+    {
+      "name": "fams-r6-2b94e59a",
+      "id": [
+        "73",
+        "9007199255836157"
+      ],
+      "counts": {
+        "files": 4954,
+        "dirs": 247
+      }
+    }
+  ],
+  "events": [
+    {
+      "phase": "readback",
+      "paddingBytes": 6291456,
+      "responseBytes": 12592840,
+      "node": "v22.22.1"
+    },
+    {
+      "phase": "before-SIGTERM",
+      "ms": 330,
+      "listening": true,
+      "server": {
+        "state": "ESTABLISHED",
+        "tx": 4175800,
+        "rx": 0,
+        "inode": "11523542"
+      },
+      "client": {
+        "state": "ESTABLISHED",
+        "tx": 0,
+        "rx": 327680,
+        "inode": "11516509"
+      },
+      "sameOwner": true,
+      "read": 131072,
+      "buffered": 65536,
+      "ended": false,
+      "destroyed": false
+    },
+    {
+      "phase": "listener-closed",
+      "ms": 528,
+      "listening": false,
+      "server": {
+        "state": "ESTABLISHED",
+        "tx": 4139960,
+        "rx": 0,
+        "inode": "11523542"
+      },
+      "client": {
+        "state": "ESTABLISHED",
+        "tx": 0,
+        "rx": 363520,
+        "inode": "11516509"
+      },
+      "sameOwner": true,
+      "read": 131072,
+      "buffered": 65536,
+      "ended": false,
+      "destroyed": false
+    },
+    {
+      "pendingBytes": 4139960,
+      "drainedBytes": 12593271,
+      "review": "462fed23-5c4c-4005-bb43-bbd89df17217",
+      "ackConsumed": false,
+      "denied": 403
+    },
+    {
+      "name": "r1 正常:C→R",
+      "ms": 25817.82254
+    },
+    {
+      "name": "r1 失败:R→C拒绝→R",
+      "ms": 48113.909866,
+      "rejectMs": 18188.347707999987,
+      "reverseMs": 25452.079824
+    },
+    {
+      "name": "r1 正常:R→C",
+      "ms": 24024.229776000007
+    },
+    {
+      "phase": "readback",
+      "paddingBytes": 6291456,
+      "responseBytes": 12592840,
+      "node": "v22.22.1"
+    },
+    {
+      "phase": "before-SIGTERM",
+      "ms": 353,
+      "listening": true,
+      "server": {
+        "state": "ESTABLISHED",
+        "tx": 2190336,
+        "rx": 0,
+        "inode": "11513646"
+      },
+      "client": {
+        "state": "ESTABLISHED",
+        "tx": 0,
+        "rx": 360448,
+        "inode": "11532543"
+      },
+      "sameOwner": true,
+      "read": 131072,
+      "buffered": 65536,
+      "ended": false,
+      "destroyed": false
+    },
+    {
+      "phase": "listener-closed",
+      "ms": 549,
+      "listening": false,
+      "server": {
+        "state": "ESTABLISHED",
+        "tx": 2185216,
+        "rx": 0,
+        "inode": "11513646"
+      },
+      "client": {
+        "state": "ESTABLISHED",
+        "tx": 0,
+        "rx": 365568,
+        "inode": "11532543"
+      },
+      "sameOwner": true,
+      "read": 131072,
+      "buffered": 65536,
+      "ended": false,
+      "destroyed": false
+    },
+    {
+      "pendingBytes": 2185216,
+      "drainedBytes": 12593271,
+      "review": "462fed23-5c4c-4005-bb43-bbd89df17217",
+      "ackConsumed": false,
+      "denied": 403
+    },
+    {
+      "name": "r2 正常:C→R",
+      "ms": 29310.962792000006
+    },
+    {
+      "name": "r2 失败:R→C拒绝→R",
+      "ms": 48436.91204299999,
+      "rejectMs": 18463.991963000008,
+      "reverseMs": 25016.035012000008
+    },
+    {
+      "name": "r2 正常:R→C",
+      "ms": 24003.161976000003
+    },
+    {
+      "phase": "readback",
+      "paddingBytes": 6291456,
+      "responseBytes": 12592840,
+      "node": "v22.22.1"
+    },
+    {
+      "phase": "before-SIGTERM",
+      "ms": 358,
+      "listening": true,
+      "server": {
+        "state": "ESTABLISHED",
+        "tx": 4175800,
+        "rx": 0,
+        "inode": "11526587"
+      },
+      "client": {
+        "state": "ESTABLISHED",
+        "tx": 0,
+        "rx": 327680,
+        "inode": "11511585"
+      },
+      "sameOwner": true,
+      "read": 131072,
+      "buffered": 65536,
+      "ended": false,
+      "destroyed": false
+    },
+    {
+      "phase": "listener-closed",
+      "ms": 559,
+      "listening": false,
+      "server": {
+        "state": "ESTABLISHED",
+        "tx": 4139960,
+        "rx": 0,
+        "inode": "11526587"
+      },
+      "client": {
+        "state": "ESTABLISHED",
+        "tx": 0,
+        "rx": 363520,
+        "inode": "11511585"
+      },
+      "sameOwner": true,
+      "read": 131072,
+      "buffered": 65536,
+      "ended": false,
+      "destroyed": false
+    },
+    {
+      "pendingBytes": 4139960,
+      "drainedBytes": 12593271,
+      "review": "462fed23-5c4c-4005-bb43-bbd89df17217",
+      "ackConsumed": false,
+      "denied": 403
+    },
+    {
+      "name": "r3 正常:C→R",
+      "ms": 25800.501681999973
+    },
+    {
+      "name": "r3 失败:R→C拒绝→R",
+      "ms": 47408.58530899999,
+      "rejectMs": 18265.968172000023,
+      "reverseMs": 24870.69465399999
+    }
+  ],
+  "independentFileCheck": {
+    "trees": [
+      "C",
+      "R"
+    ],
+    "files": [
+      2144,
+      2804
+    ],
+    "intent": "d3c5045b0c2befd6ed5660d38ed274aace6fdec0279c236eb880eab7fbd316a2"
+  }
+}

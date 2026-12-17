@@ -91,7 +91,7 @@ if [[ $1 = --private && $8 = rounds ]]; then
   [[ "$(realpath "$private")" = "$private" && "$(stat -f -c %t "$private")" = 1021997 ]]
   [[ "$(stat -c %d:%i "$private")" = "$3:$4" ]]
   mkdir "$r/work/C" "$r/work/scratch"
-  export TMPDIR=/work/scratch TSX_DISABLE_CACHE=1
+  export TMPDIR=/work/scratch XDG_CACHE_HOME=/work/scratch/.cache TSX_DISABLE_CACHE=1
   ledger=$(mktemp -d "$private/ledger-XXXXXXXX")
   mount --bind "$ledger" "$r/work/C"
   for part in backend scripts frontend skills; do
@@ -101,10 +101,13 @@ if [[ $1 = --private && $8 = rounds ]]; then
   export FAMS_TEST_VOLUME=\${private#/mnt/c}
 fi
 `+early)
-fs.writeFileSync(work+'/transaction30.sh',ledger.replace(anchor,anchor+`
+const home='HOME=/tmp'
+assert.equal(ledger.split(home).length,2)
+const isolated=ledger.replace(home,'HOME=${TMPDIR:-/tmp}')
+fs.writeFileSync(work+'/transaction32.sh',isolated.replace(anchor,anchor+`
 if [[ $1 = --private ]]; then
   [[ $# = 8 && $2 =~ ^fams-r6-[0-9a-f]{8}$ && $3 =~ ^[0-9]+$ && $4 =~ ^[0-9]+$ ]]
-  [[ $5 = node && $6 = tests/retire19/run.mjs && $7 = 1 && $8 =~ ^(volume|stage|swap|restart|rounds)$ ]]
+  [[ $5 = node && $6 = tests/retire19/run.mjs && $7 = 1 && $8 =~ ^(volume|stage|swap|restart|rounds|readback)$ ]]
   private=/mnt/c/Users/Administrator/AppData/Local/Temp/$2
   [[ "$(realpath "$private")" = "$private" ]]
   mount --bind "$private" "$r/tmp"
@@ -113,6 +116,7 @@ if [[ $1 = --private ]]; then
   shift 4
   if [[ $4 = rounds ]]; then
     set -- node --import tsx tests/retire19/run.mjs 1 rounds
+    cp "$r/work/C/backend/tests/retire19/drain.fixture" "$r/work/C/backend/tests/r6transactionDrain.ts"
     for tree in C N; do umount "$r/work/$tree/backend/dist"; done
     mount_ro "$r/tmp/target/backend/dist" C/backend/dist
     mount_ro "$r/tmp/target/backend/dist" N/backend/dist

@@ -58,6 +58,16 @@ run-u272：从固定 C→R 清单投影首项替换、首项撤下、首项新�
 
 最迟放弃 120 秒。九次复用原记录，九次异约束拒绝。服务单元 329.012 秒正常退出，含最后 12.822 秒双树核验，距隔离单元时限不足一秒；复测应独立安排收尾读回，不缩短业务断言。末次卷检查 4,956 文件、247 目录，意向摘要独立核对一致。现场三批约 239 MiB，继续分配前先回收核准的成功样本，保留异常批。
 
+### 第 32 批 · 同卷在途排空联验
+
+已核验并退役成功批 f60e779a（4,949 文件含固定摘要的意向记录、235 目录），保留 restart-results.json，未动异常批。Windows 临时卷剩余约 162 MiB，新增双树 77 MiB、合成库及临时写入预留 16 MiB，合计预计 255 MiB；无额外生产备份。WSL 复用隔离树，新增脚本及清单低于 10 MiB，临时内存盘沿用原限制，总控负责退役。三轮每次 C→R 均加入真实 HTTP 背压排空，另起独立单元强制读回双树，整组以全部单元成功为准。旧第 30 批不含此项。
+
+[第 32 批未通过](overlap-results.json)。三次 C→R 排空切换 25.818 / 29.311 / 25.801 秒，失败回退 48.114 / 48.437 / 47.409 秒。R→C 正常仅前两次 24.024 / 24.003 秒。第三轮在启动 C 时 systemd 先报告运行上限，随后 start 断言失败，不能据此断定候选进程自身故障。禁止补拼前次成功。原始现场 87 MiB 保留；新增样本前必须回收其他已核验成功批。
+
+事后独立 readback 因 HOME=/tmp 产生 .cache 被拒，未放宽目录要求。改为将 rounds 的 HOME、XDG_CACHE_HOME 指到命名空间内 scratch，待实跑验证。另用固定 rows、leg、根 dev/ino 和 check.mjs 重新核对 target C 2144 与 stage R 2804，均匹配。不能证明服务就绪或未产生额外业务写入。用 node --test rounds.test.mjs overlap.test.mjs 验证顺序、排空失败中止、缺失或易主拒绝和不完整性。
+
+下次将每轮的完整正常、失败及恢复放在各自限时单元，串行传递同一批账本、意向摘要和请求凭据。不可重新播种，跨单元必须验证数据库身份、业务效果、已退出进程与锁，以及上一轮已成功的不可变记录；任何中断整组三轮均不得验收。
+
 ## 复现
 
 使用已验的 WSL 隔离工作根 W、UI 根 U、工程根 G。准备脚本仅接受全新测试目录及脚本名，新增清单与工具约 4 MiB，三套构建只读挂载；128 MiB tmpfs 逐次释放。总控结束后将测试目录移出测试树保留，勿覆盖已有证据。
@@ -66,13 +76,13 @@ run-u272：从固定 C→R 清单投影首项替换、首项撤下、首项新�
 flock -n "$W/.serial" node docs/development/m3/r6/retirement/transaction/prepare.mjs "$W" "$U" "$G"
 cd "$W"
 for leg in 0 1 2; do
-flock .serial bash transaction30.sh node tests/retire19/run.mjs "$leg"
-  flock .serial bash transaction30.sh node tests/retire19/run.mjs "$leg" interrupt
+flock .serial bash transaction32.sh node tests/retire19/run.mjs "$leg"
+  flock .serial bash transaction32.sh node tests/retire19/run.mjs "$leg" interrupt
 done
-flock .serial bash transaction30.sh node tests/retire19/run.mjs 0 add
-flock .serial bash transaction30.sh node tests/retire19/run.mjs 0 foreign
+flock .serial bash transaction32.sh node tests/retire19/run.mjs 0 add
+flock .serial bash transaction32.sh node tests/retire19/run.mjs 0 foreign
 for leg in 1 2; do
-  flock .serial bash transaction30.sh node tests/retire19/run.mjs "$leg" index
+  flock .serial bash transaction32.sh node tests/retire19/run.mjs "$leg" index
 done
 ```
 
@@ -90,12 +100,12 @@ done
 
 ```bash
 for leg in 0 1 2; do
-  systemd-run --user --wait --pipe --collect -p CPUQuota=200% -p MemoryMax=4G -p MemorySwapMax=0 -p TasksMax=192 -p RuntimeMaxSec=330 -p WorkingDirectory="$W" flock -n .serial bash transaction30.sh node --import tsx tests/retire19/run.mjs "$leg" service
+  systemd-run --user --wait --pipe --collect -p CPUQuota=200% -p MemoryMax=4G -p MemorySwapMax=0 -p TasksMax=192 -p RuntimeMaxSec=330 -p WorkingDirectory="$W" flock -n .serial bash transaction32.sh node --import tsx tests/retire19/run.mjs "$leg" service
 done
 ```
 
 ## 在途排空与部署卷差异
 
-[联验记录](drain-results.json)。准备时从固定哈希的 r6roundDrain.test.ts 提取原网络断言。运行 transaction30.sh node --import tsx tests/retire19/run.mjs 1 drain（沿用上方资源边界，独立 systemd 单元留 journal）。候选丢弃合成复盘响应，先让历史 GET 响应产生背压、同一连接第二条请求欠最后一个字节，再触发 SIGTERM。监听关闭时仍有 2190336 字节待发送，原写锁未易主。完整读完历史及跨账户拒绝，释放锁后安装兼容基线，随后反向恢复。两次启动均复用原记录且异约束返回 409。隔离 tmpfs 单次切换 33000 ms、反向 52696 ms，非 Windows 连续演练。
+[联验记录](drain-results.json)。准备时从固定哈希的 r6roundDrain.test.ts 提取原网络断言。运行 transaction32.sh node --import tsx tests/retire19/run.mjs 1 drain（沿用上方资源边界，独立 systemd 单元留 journal）。候选丢弃合成复盘响应，先让历史 GET 响应产生背压、同一连接第二条请求欠最后一个字节，再触发 SIGTERM。监听关闭时仍有 2190336 字节待发送，原写锁未易主。完整读完历史及跨账户拒绝，释放锁后安装兼容基线，随后反向恢复。两次启动均复用原记录且异约束返回 409。隔离 tmpfs 单次切换 33000 ms、反向 52696 ms，非 Windows 连续演练。
 
 部署卷探针仅在 Windows Temp 新建合成对象，峰值低于 1 MiB，无生产访问。用 node volume.mjs 检验 POSIX 模式；原挂载无法保存 0644，失败样本留存。用 node volume.mjs --native 在新建目录验证原生访问控制，不更改现有目录。仅当前用户、SYSTEM、管理员组，检查目录和替换及硬链接后文件；样本已回收。两次均显示 0777。原生探针不替代原发布器模式校验；须将卷身份、原生 ACL 及文件身份绑定到隔离适配器，验证权限漂移拒绝与性能，再做同类卷演练。禁止把旧版 POSIX 验收标为通过。
