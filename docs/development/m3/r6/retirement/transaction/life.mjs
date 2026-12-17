@@ -6,6 +6,7 @@ import { drained, effects, identity, routes, seed, submit, duplicate, changedPay
 
 // R6a lifecycle: isolation('installed') -> seed -> capture identity+effects -> reserve, then release the port.
 export async function lifecycle(overlap=false,prior=null) {
+  const web=process.env.R6_JOINT==='1'?await import('./frontend/session.mjs'):null
   const wire=overlap?await import('../r6transactionDrain.ts'):null
   isolation('installed')
   vacant()
@@ -52,12 +53,8 @@ export async function lifecycle(overlap=false,prior=null) {
       active = await start(tree, port, check)
       await routes(active) // dual-route readback: history on both trees, workflow contracts on C
       check()
-      if(process.env.R6_JOINT==='1'){
-        const {preview}=await import('./frontend/runtime.mjs')
-        const free=async()=>{const slot=await reserve(3000);await slot.release()}
-        await free()
-        await preview(version,active.base,api=>routes({tree,api}))
-        await free()
+      if(web){
+        await web.inspect(version,active.base,api=>routes({tree,api}))
         check()
       }
       if(receipt){
@@ -87,6 +84,7 @@ export async function lifecycle(overlap=false,prior=null) {
       active = undefined
     }
     vacantCheck()
+    if(web)await web.offline()
     check()
   }
   async function loseResponse(){

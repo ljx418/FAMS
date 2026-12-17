@@ -1,3 +1,5 @@
-import {preview} from './runtime.mjs'
+import {launchPreview} from './runtime.mjs'
 
-await preview(process.argv[2])
+const server=await launchPreview()
+try{await server.inspect(process.argv[2])}
+finally{await server.stop()}
