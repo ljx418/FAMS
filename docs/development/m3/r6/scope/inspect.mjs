@@ -5,6 +5,7 @@ import {homedir} from 'node:os'
 import {dirname} from 'node:path'
 import {compare} from './compare.mjs'
 import {steps} from './steps.mjs'
+import {verifyLeg} from './verify-leg.mjs'
 
 const [work,ui,publisher,mode] = process.argv.slice(2)
 for(const dir of [work,ui]){
@@ -108,7 +109,13 @@ for(const [from,to] of [['N','C'],['C','R'],['R','C']]){
   plans.push({from,to,changes,reuse,retain})
 }
 summary.plans=plans.map(({from,to,changes,reuse,retain})=>({from,to,changes:changes.length,
-  reuse:reuse.length,retain:retain.length,digest:hash(JSON.stringify(changes))}))
+  reuse:reuse.length,retain:retain.length,digest:hash(JSON.stringify(changes)),
+  fullDigest:hash(JSON.stringify({from,to,changes,reuse,retain}))}))
+if(mode==='--plans'){
+  const pins=JSON.parse(readFileSync(new URL('./summary.json',import.meta.url))).plans
+  assert.equal(pins.length,plans.length)
+  plans.forEach((plan,i)=>verifyLeg(plan,pins[i]))
+}
 const manifest='backend/dist/phase-read-manifest.json'
 assert.equal(trees.N.get(manifest).sha256,'2470a88b6f832df5791378d12e86c02138b29c3844e024581cccdd9e3906fc79')
 const phase=JSON.parse(readFileSync(work+'/N/'+manifest))

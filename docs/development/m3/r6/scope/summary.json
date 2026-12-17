@@ -270,7 +270,8 @@
       "changes": 1963,
       "reuse": 0,
       "retain": 39,
-      "digest": "502bf525c397a1126a2f0ee75fa15d8ddfc431dfd973a94e73341d3c0e7556c0"
+      "digest": "502bf525c397a1126a2f0ee75fa15d8ddfc431dfd973a94e73341d3c0e7556c0",
+      "fullDigest": "7273a073db0220dd5b6169ba912d6f77ac47fb914a4e456cf8d1598de9a55a23"
     },
     {
       "from": "C",
@@ -278,7 +279,8 @@
       "changes": 1921,
       "reuse": 39,
       "retain": 43,
-      "digest": "c8cad3f701c38d5e68380c07f96a831b5e4f9bb0e6488ba9c9846d6f79ee3425"
+      "digest": "c8cad3f701c38d5e68380c07f96a831b5e4f9bb0e6488ba9c9846d6f79ee3425",
+      "fullDigest": "c81fa518c457fd4a40ab95bfce62ac06bf1d577fa8eb49148094b51acb6bc9c2"
     },
     {
       "from": "R",
@@ -286,7 +288,8 @@
       "changes": 1921,
       "reuse": 43,
       "retain": 39,
-      "digest": "97901f8d4fd92083eacb1ea110329ecb32881b554742158182b30cc49bab145b"
+      "digest": "97901f8d4fd92083eacb1ea110329ecb32881b554742158182b30cc49bab145b",
+      "fullDigest": "8033d8d4a87fc4ab04b2fd20810d2a7a4c015e3dd57cdd0c3e745d2644eb5fba"
     }
   ],
   "phase": {
