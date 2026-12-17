@@ -1,0 +1,761 @@
+diff --git a/C/backend/src/routes/operation.ts b/C/backend/src/routes/operation.ts
+index 80b6f80..eb921e3 100755
+--- a/C/backend/src/routes/operation.ts
++++ b/C/backend/src/routes/operation.ts
+@@ -7,7 +7,9 @@ import { factsetRefreshScheduler } from '../services/operation/factsetRefreshSch
+ import { marketDataFreshnessService, type MarketDataFreshnessScope } from '../services/market-data/marketDataFreshnessService.js'
+ 
+ // Preserve the stored spelling for old clients; only the lifecycle projection is normalized.
+-export function taskState(row: { status: string; cancelRequested?: boolean }) {
++export function taskState(row: { status: string; cancelRequested?: boolean; type?: string }) {
++  if (row.type === 'portfolio_backtest_archive' && (row.status === 'negative' || row.status === 'truncated'))
++    return row.status
+   switch (row.status) {
+     case 'completed':
+     case 'succeeded': return 'completed'
+@@ -23,11 +25,11 @@ export function taskState(row: { status: string; cancelRequested?: boolean }) {
+ 
+ function projectTask<T extends { status: string; cancelRequested?: boolean }>(row: T) {
+   const lifecycleStatus = taskState(row)
+-  return { ...row, lifecycleStatus, terminal: ['completed', 'partial', 'failed', 'cancelled'].includes(lifecycleStatus) }
++  return { ...row, lifecycleStatus, terminal: ['completed', 'partial', 'failed', 'cancelled', 'negative', 'truncated'].includes(lifecycleStatus) }
+ }
+ 
+-export async function readTask(id: string, userId?: string, type?: string) {
+-  const row = await operationService.getOperation(id, userId).catch(error => {
++export async function readTask(id: string, userId?: string, type?: string, scopes?: ReadonlySet<string>) {
++  const row = await operationService.getOperation(id, userId, scopes).catch(error => {
+     if (/^Operation not found( for requested user)?$/.test(error?.message)) {
+       throw Object.assign(new Error('Operation not found'), { statusCode: 404, code: 'OPERATION_NOT_FOUND' })
+     }
+@@ -79,8 +81,8 @@ async function retryUnstarted(id: string, userId: string) {
+   })
+ }
+ 
+-export async function requestTaskCancellation(id: string, userId?: string, type?: string) {
+-  const before = await readTask(id, userId, type)
++export async function requestTaskCancellation(id: string, userId?: string, type?: string, scopes?: ReadonlySet<string>) {
++  const before = await readTask(id, userId, type, scopes)
+   if (before.terminal || before.lifecycleStatus === 'cancelling') return before
+   if (before.lifecycleStatus === 'unknown') {
+     throw Object.assign(new Error('Unknown operation state'), { statusCode: 409, code: 'OPERATION_STATE_UNKNOWN' })
+@@ -93,7 +95,7 @@ export async function requestTaskCancellation(id: string, userId?: string, type?
+     await operationService.cancelOperation(id, before.userId)
+   } catch (error) {
+     // Completion may win the race or the cancellation acknowledgement may be lost.
+-    const current = await readTask(id, before.userId, before.type)
++    const current = await readTask(id, before.userId, before.type, scopes)
+     if (current.terminal || current.lifecycleStatus === 'cancelling') return current
+     if (error instanceof Error && error.message === 'OPERATION_CANCEL_REQUIRES_TYPE_OWNER') {
+       throw Object.assign(error, { statusCode: 409, code: error.message })
+@@ -115,7 +117,7 @@ export async function requestTaskCancellation(id: string, userId?: string, type?
+       }
+     })
+   }
+-  return readTask(id, before.userId, before.type)
++  return readTask(id, before.userId, before.type, scopes)
+ }
+ 
+ const refreshPricesSchema = {
+@@ -319,7 +321,7 @@ const dividendLowVolDailyScanSchema = {
+ }
+ 
+ export async function operationRoutes(app: FastifyInstance) {
+-  const { installLocalIdentity } = await import('../platform/account-context/localIdentity.js')
++  const { installLocalIdentity, localPrincipal } = await import('../platform/account-context/localIdentity.js')
+   installLocalIdentity(app)
+   app.post('/holdings-history-refresh', { schema: holdingsHistoryRefreshSchema }, async (request) => {
+     const body = request.body as { userId: string; idempotencyKey?: string; symbols?: unknown; assetIds?: unknown; scope?: unknown }
+@@ -371,7 +373,7 @@ export async function operationRoutes(app: FastifyInstance) {
+ 
+     const rows = await operationService.listOperations({
+       userId, type, status, limit: limit ? Number(limit) : undefined, summaryOnly: true,
+-    })
++    }, localPrincipal(request)?.scopes)
+     return rows.map(row => {
+       if (!row || typeof row !== 'object' || !('status' in row) || typeof row.status !== 'string') {
+         throw new Error('OPERATION_SUMMARY_INVALID')
+@@ -380,16 +382,31 @@ export async function operationRoutes(app: FastifyInstance) {
+     })
+   })
+ 
+-  app.get('/artifacts/:ref', async (request) => {
++  app.get('/artifacts/:ref', async (request, reply) => {
+     const { ref } = request.params as any
+-    return operationService.getArtifact(decodeURIComponent(ref), (request.query as { userId: string }).userId)
++    try {
++      const artifact = await operationService.getArtifact(decodeURIComponent(ref),
++        (request.query as { userId: string }).userId, localPrincipal(request)?.scopes)
++      if (artifact.type === 'operation' && artifact.data && typeof artifact.data === 'object'
++        && 'type' in artifact.data && (artifact.data.type === 'portfolio_backtest_archive'
++          || artifact.data.type === 'portfolio_candidate_retired')
++        && 'status' in artifact.data && typeof artifact.data.status === 'string')
++        return { ...artifact, data: projectTask({ ...artifact.data, status: artifact.data.status }) }
++      return artifact
++    } catch (error) {
++      if (error instanceof URIError || (error instanceof Error && /^Invalid (operation )?artifact ref$/.test(error.message)))
++        return reply.code(400).send({ code: 'INVALID_ARTIFACT_REF' })
++      if (error instanceof Error && /^(Artifact not found|Operation not found( for requested user)?)$/.test(error.message))
++        return reply.code(404).send({ code: 'ARTIFACT_NOT_FOUND' })
++      throw error
++    }
+   })
+ 
+   type Lookup = { Params: { id: string }; Querystring: { userId?: string } }
+-  app.get<Lookup>('/:id', request => readTask(request.params.id, request.query.userId))
++  app.get<Lookup>('/:id', request => readTask(request.params.id, request.query.userId, undefined, localPrincipal(request)?.scopes))
+ 
+   app.post<Lookup>('/:id/retry', async (request, reply) => {
+-    const row = await readTask(request.params.id, request.query.userId)
++    const row = await readTask(request.params.id, request.query.userId, undefined, localPrincipal(request)?.scopes)
+     if (row.status === 'cancelled') {
+       const attempt = await retryUnstarted(row.id, row.userId)
+       if (attempt) return readTask(attempt.id, row.userId, row.type)
+@@ -402,7 +419,7 @@ export async function operationRoutes(app: FastifyInstance) {
+   })
+ 
+   app.post<Lookup>('/:id/cancel', async (request, reply) => {
+-    const current = await requestTaskCancellation(request.params.id, request.query.userId)
++    const current = await requestTaskCancellation(request.params.id, request.query.userId, undefined, localPrincipal(request)?.scopes)
+     if (!current.terminal && current.lifecycleStatus !== 'cancelling') {
+       return reply.code(409).send({ ...current, code: 'OPERATION_CANCEL_NOT_CONFIRMED' })
+     }
+diff --git a/C/backend/src/services/operation/operationService.ts b/C/backend/src/services/operation/operationService.ts
+index 728f994..92aca16 100755
+--- a/C/backend/src/services/operation/operationService.ts
++++ b/C/backend/src/services/operation/operationService.ts
+@@ -29,6 +29,17 @@ import { readFile, writeFile } from 'node:fs/promises'
+ import { resolve } from 'node:path'
+ 
+ type DispatchOptions = { resume?: boolean; claimedToken?: string }
++const archiveType: typeof import('../portfolio-backtest/portfolioArchive.js').archiveType = 'portfolio_backtest_archive'
++const retirementType: typeof import('../portfolio-backtest/portfolioArchive.js').retirementType = 'portfolio_candidate_retired'
++const protectedTypes = [archiveType, retirementType] as const
++const isProtected = (type?: string) => type === archiveType || type === retirementType
++type ReadScopes = ReadonlySet<string>
++function archiveAllowed(scopes?: ReadScopes): scopes is ReadScopes {
++  return !!scopes?.has('platform:read') && scopes.has('archive.read')
++}
++function archiveDenied(): never {
++  throw Object.assign(new Error('ARCHIVE_DENIED'), { statusCode: 403, code: 'ARCHIVE_DENIED' })
++}
+ const HOLDINGS_HISTORY_LEASE_MS = 10 * 60 * 1000
+ const adviceReady = JSON.stringify({ advicePhase: 'before_generation' })
+ const adviceStarted = JSON.stringify({ advicePhase: 'generation_started' })
+@@ -626,7 +637,7 @@ export class OperationService {
+     }
+   }
+ 
+-  async getArtifact(ref: string, expectedUserId = 'default') {
++  async getArtifact(ref: string, expectedUserId = 'default', scopes?: ReadScopes) {
+     if (!expectedUserId) throw new Error('Artifact not found')
+     const separatorIndex = ref.indexOf(':')
+     if (separatorIndex <= 0 || separatorIndex === ref.length - 1) {
+@@ -766,7 +777,7 @@ export class OperationService {
+           type,
+           id,
+           title: `任务 ${id}`,
+-          data: await this.getOperation(id, expectedUserId),
++          data: await this.getOperation(id, expectedUserId, scopes),
+         }
+       }
+       case 'operation_artifact': {
+@@ -775,6 +786,11 @@ export class OperationService {
+         if (!operationId || !filename) throw new Error('Invalid operation artifact ref')
+         const operation = await prisma.operation.findUnique({ where: { id: operationId, userId: expectedUserId } })
+         if (!operation) throw new Error('Artifact not found')
++        // A seal has no independently addressable, unverified file payload.
++        if (isProtected(operation.type)) {
++          if (!archiveAllowed(scopes)) archiveDenied()
++          throw new Error('Artifact not found')
++        }
+         const result = this.parseJson<Record<string, any>>(operation.resultJson, {})
+         const artifacts = result.artifacts && typeof result.artifacts === 'object' ? result.artifacts as Record<string, unknown> : {}
+         if (!(filename in artifacts)) throw new Error('Artifact not found')
+@@ -1229,7 +1245,46 @@ export class OperationService {
+     return !operation || operation.cancelRequested || operation.status !== 'running'
+   }
+ 
+-  async getOperation(id: string, expectedUserId?: string) {
++  private async archiveDto(row: Pick<Operation, 'id' | 'type' | 'userId' | 'requestedAt' | 'completedAt' | 'startedAt'
++    | 'status' | 'inputJson' | 'artifactRefsJson' | 'idempotencyKey'>, scopes?: ReadScopes, summary = false) {
++    if (!archiveAllowed(scopes)) archiveDenied()
++    const { readPortfolioArchive, retirementKey, fail } = await import('../portfolio-backtest/portfolioArchive.js')
++    const retired = row.type === retirementType
++    if (retired && Buffer.byteLength(row.inputJson) > 65536) return fail('CORRUPT')
++    const input = retired ? this.parseJson<Record<string, any>>(row.inputJson, {}) : null
++    const id = retired ? input?.before?.operationId : row.id
++    if (!row.completedAt || typeof id !== 'string' || !id) return fail('CORRUPT')
++    const seal = await readPortfolioArchive(prisma, { userId: row.userId, scopes }, id).catch(error => {
++      if (retired && error?.statusCode === 404) return fail('CORRUPT')
++      throw error
++    })
++    const ref = { operationId: id, digest: seal.digest }
++    const binding = { strategyId: seal.strategyId, strategyVersion: seal.strategyVersion }
++    if (retired) {
++      const { canonical, idSchema } = await import('../../platform/account-context/contracts.js')
++      if (row.status !== 'completed' || !idSchema.safeParse(input?.reason).success
++        || row.idempotencyKey !== retirementKey(row.userId, seal.strategyId, seal.strategyVersion)
++        || row.inputJson !== canonical({ ...binding, reason: input?.reason, before: ref, after: ref }))
++        return fail('CORRUPT')
++    } else if (row.status !== seal.status || row.artifactRefsJson !== JSON.stringify(['sha256:' + seal.digest])) {
++      return fail('CORRUPT')
++    }
++    if (!archiveAllowed(scopes)) archiveDenied()
++    // Preserve the common DTO without copying raw evidence, tasks, error text or recovery payloads.
++    const dto = this.toOperationDto({
++      id: row.id, type: row.type, userId: row.userId, status: row.status, parentOperationId: null,
++      requestedAt: row.requestedAt, startedAt: row.startedAt, completedAt: row.completedAt,
++      progressPct: 100, createdBy: 'user', errorJson: '{}',
++      inputJson: JSON.stringify(retired ? { ...binding, before: ref, after: ref } :
++        { ...binding, operationId: id, parentRunId: seal.parentRunId, trial: seal.trial, budget: seal.budget }),
++      resultJson: JSON.stringify(retired || summary ? { ...ref, readState: seal.readState } : seal),
++      artifactRefsJson: JSON.stringify(['sha256:' + seal.digest]),
++    })
++    return { ...dto, nextActions: [], outcomeCategory: row.status,
++      resultAvailability: !seal.canView ? 'none' : ['truncated','failed'].includes(row.status) ? 'partial' : 'available' }
++  }
++
++  async getOperation(id: string, expectedUserId?: string, scopes?: ReadScopes) {
+     if (expectedUserId !== undefined && !expectedUserId) throw new Error('Operation not found')
+     const operation = await prisma.operation.findFirst({
+       where: { id, ...(expectedUserId ? { userId: expectedUserId } : {}) },
+@@ -1240,6 +1295,10 @@ export class OperationService {
+       throw new Error(expectedUserId ? 'Operation not found for requested user' : 'Operation not found')
+     }
+ 
++    if (isProtected(operation.type)) {
++      if (!expectedUserId) archiveDenied()
++      return this.archiveDto(operation, scopes)
++    }
+     return this.toOperationDto(operation)
+   }
+ 
+@@ -4235,14 +4294,18 @@ export class OperationService {
+ 
+   async listOperations(params: {
+     userId: string
+-    type?: OperationType
+-    status?: OperationStatus
++    type?: OperationType | typeof archiveType | typeof retirementType
++    status?: OperationStatus | 'negative' | 'truncated'
+     limit?: number
+     summaryOnly?: boolean
+-  }) {
++  }, scopes?: ReadScopes) {
+     if (!params.userId) throw new Error('ACCOUNT_MISMATCH')
++    const allowed = archiveAllowed(scopes)
++    if (!allowed && isProtected(params.type)) archiveDenied()
++    const typeFilter = params.type ? { type: params.type } : allowed ? {} : { type: { notIn: [...protectedTypes] } }
+     if (params.summaryOnly) {
+       const cacheKey = JSON.stringify({
++        allowed,
+         userId: params.userId,
+         type: params.type || null,
+         status: params.status || null,
+@@ -4260,7 +4323,7 @@ export class OperationService {
+       const operations = await prisma.operation.findMany({
+         where: {
+           userId: params.userId,
+-          ...(params.type ? { type: params.type } : {}),
++          ...typeFilter,
+           ...(params.status ? { status: params.status } : {}),
+         },
+         orderBy: { requestedAt: 'desc' },
+@@ -4280,6 +4343,7 @@ export class OperationService {
+           progressMessage: true,
+           cancelRequested: true,
+           createdBy: true,
++          idempotencyKey: true,
+           inputJson: true,
+           errorSummary: true,
+           leaseOwner: true,
+@@ -4343,11 +4407,17 @@ export class OperationService {
+         }]
+       }))
+ 
+-      const summaries = operations.map((operation) => this.toOperationSummaryDto({
+-        ...operation,
+-        resultPreview: previews.get(operation.id),
+-      }))
+-      if (epoch === this.summaryEpoch) {
++      const summaries = []
++      let containsSeal = false
++      for (const operation of operations) {
++        if (isProtected(operation.type)) {
++          containsSeal = true
++          summaries.push(await this.archiveDto(operation, scopes, true))
++        } else {
++          summaries.push(this.toOperationSummaryDto({ ...operation, resultPreview: previews.get(operation.id) }))
++        }
++      }
++      if (!containsSeal && epoch === this.summaryEpoch) {
+         this.operationSummaryCache.set(cacheKey, { expiresAt: timestamp + 3_000, value: summaries })
+       }
+       return summaries
+@@ -4356,7 +4426,7 @@ export class OperationService {
+     const operations = await prisma.operation.findMany({
+       where: {
+         userId: params.userId,
+-        ...(params.type ? { type: params.type } : {}),
++        ...typeFilter,
+         ...(params.status ? { status: params.status } : {}),
+       },
+       orderBy: { requestedAt: 'desc' },
+@@ -4364,7 +4434,11 @@ export class OperationService {
+       include: { tasks: { orderBy: [{ createdAt: 'asc' }, { chunkIndex: 'asc' }] } },
+     })
+ 
+-    return operations.map((operation) => this.toOperationDto(operation))
++    const results = []
++    for (const operation of operations) {
++      results.push(isProtected(operation.type) ? await this.archiveDto(operation, scopes) : this.toOperationDto(operation))
++    }
++    return results
+   }
+ }
+ 
+diff --git a/C/backend/src/services/review/dailyReviewService.ts b/C/backend/src/services/review/dailyReviewService.ts
+index 0f9e899..7af242d 100755
+--- a/C/backend/src/services/review/dailyReviewService.ts
++++ b/C/backend/src/services/review/dailyReviewService.ts
+@@ -687,6 +687,11 @@ class DailyReviewService {
+     const triggerSource = input.triggerSource || 'user'
+     const scheduledFor = input.scheduledFor || null
+     const idempotencyKey = input.idempotencyKey || null
++    const continuation = idempotencyKey?.startsWith('reanchor-continuation:')
++      || input.oneClickContext?.reanchorDecisionContext !== undefined
++    if (continuation && (!input.previousRunId || idempotencyKey !== `reanchor-continuation:${input.previousRunId}`
++      || input.executionMode !== 'queued' || !input.oneClickContext?.reanchorDecisionContext))
++      throw Object.assign(Error('REVIEW_BUDGET_UNRESOLVED'), { statusCode: 409 })
+     const inputJson = JSON.stringify({
+       sessionType, triggerSource, scheduledFor: scheduledFor?.toISOString() || null,
+       requireLlmSuccess: input.requireLlmSuccess === true, oneClickContext: input.oneClickContext || null,
+@@ -704,6 +709,10 @@ class DailyReviewService {
+         throw Object.assign(new Error('daily_review_idempotency_key_user_conflict'), { statusCode: 409 })
+       if (!existing.dailyReviewRun || existing.dailyReviewRun.userId !== input.userId
+         || existing.dailyReviewRun.operationId !== existing.id
++        || (continuation && (existing.dailyReviewRun.previousRunId !== input.previousRunId
++          || existing.dailyReviewRun.status !== existing.status || existing.cancelRequested
++          || !['queued', 'running', 'completed', 'partial', 'failed', 'cancelled',
++            'awaiting_reanchor_confirmation', 'reanchor_resolved'].includes(existing.status)))
+         || existing.createdBy !== triggerSource || existing.dailyReviewRun.triggerSource !== triggerSource
+         || existing.dailyReviewRun.sessionType !== sessionType
+         || existing.dailyReviewRun.scheduledFor?.getTime() !== scheduledFor?.getTime()
+@@ -719,7 +728,8 @@ class DailyReviewService {
+       ? await prisma.dailyReviewRun.findFirst({ where: { id: input.previousRunId, userId: input.userId } })
+       : null
+     if (input.previousRunId && !explicitPrevious) throw new Error('daily_review_previous_run_not_found')
+-    await ensureUser(prisma, input.userId)
++    // 续办必须已有同户父复盘，不能在核验预算前补建主体。
++    if (!continuation) await ensureUser(prisma, input.userId)
+     const previous = explicitPrevious || await prisma.dailyReviewRun.findFirst({
+       where: { userId: input.userId, ...(retired ? { id: { not: retired } } : {}),
+         status: { in: ['completed', 'partial', 'reanchor_resolved'] } },
+@@ -734,7 +744,8 @@ class DailyReviewService {
+       assertTaskExecutionAllowed()
+       const prior = await lookup(tx)
+       if (prior) return prior
+-      await assertReviewBudgetAvailable(tx, input.userId, input.brokerWorkflow === true ? 'broker' : input.oneClickContext ? 'alipay' : 'both')
++      await assertReviewBudgetAvailable(tx, input.userId, input.brokerWorkflow === true ? 'broker' : input.oneClickContext ? 'alipay' : 'both',
++        undefined, continuation ? { key: idempotencyKey!, inputJson } : undefined)
+       assertReviewOpen()
+       const createdOperation = await tx.operation.create({
+         data: {
+diff --git a/C/backend/src/services/review/volatilityWorkflowService.ts b/C/backend/src/services/review/volatilityWorkflowService.ts
+index 2b7bc46..3a6bc9b 100755
+--- a/C/backend/src/services/review/volatilityWorkflowService.ts
++++ b/C/backend/src/services/review/volatilityWorkflowService.ts
+@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
+ import { prisma } from '../../db/prisma.js'
+ import { brokerReviewReconciliationService, type BrokerRecoveryReader, type BrokerReviewReconciliationInput, type BrokerStrategyLineage } from './brokerReviewReconciliationService.js'
+ import type { DailyReviewSession } from './dailyReviewService.js'
+-import { downtrendReanchorService, type ReanchorDecisionInput } from '../strategy/downtrendReanchorService.js'
++import { downtrendReanchorService, normalizeReanchorDecision, type ReanchorDecisionInput } from '../strategy/downtrendReanchorService.js'
+ 
+ export const VOLATILITY_WORKFLOW_SCHEMA_VERSION = 'fams.volatility-workflow.v1' as const
+ 
+@@ -486,58 +486,125 @@ class VolatilityWorkflowService {
+     }
+   }
+ 
++  private readonly deciding = new Set<string>()
++
+   async decideReanchor(input: VolatilityReanchorDecisionInput) {
++    const key = JSON.stringify([input.userId, input.reviewId])
++    if (this.deciding.has(key)) throw Object.assign(Error('REANCHOR_DECISION_IN_PROGRESS'), { statusCode: 409 })
++    this.deciding.add(key)
++    try {
++      return await this.recordReanchor(input)
++    } finally {
++      this.deciding.delete(key)
++    }
++  }
++
++  private async recordReanchor(input: VolatilityReanchorDecisionInput) {
++    const { userId, reviewId } = input
++    const review = userId && reviewId ? await prisma.dailyReviewRun.findFirst({
++      where: { id: reviewId, userId },
++      include: { operation: true, advice: { select: { userId: true } }, gridPlans: { select: { userId: true } } },
++    }) : null
++    if (!review || review.operation?.userId !== userId || (review.advice && review.advice.userId !== userId)
++      || review.gridPlans.some(p => p.userId !== userId))
++      throw Object.assign(Error('Daily review run not found'), { statusCode: 404 })
++    const withoutContinuation = (decision: Record<string, any>) => ({
++      schemaVersion: 'fams.reanchor-decision-result.v1', reviewId, decision, continuation: null, executionBoundary,
++      nextActions: decision.status === 'awaiting_other_decisions'
++        ? [{ type: 'decide_remaining_candidates', tool: 'volatility_workflow.decide_reanchor', candidates: decision.remainingCandidates }]
++        : [{ type: 'rerun_workflow_with_fresh_evidence', tool: 'volatility_workflow.run' }],
++    })
++    const blocked = (code: string) => withoutContinuation({ status: 'blocked', code })
++    if (typeof input.confirmedBy !== 'string' || !input.confirmedBy.trim() || input.acknowledgedNoBrokerExecution !== true)
++      return withoutContinuation({ status: 'blocked', code: 'HUMAN_CONFIRMATION_REQUIRED', requiresHumanConfirmation: true })
++    // 原档用于局部更新；公开投影可能已脱敏，不能持久化回写。
++    const report = JSON.parse(review.reportJson)
++    const op = review.operation
++    const operationInput = JSON.parse(op.inputJson)
++    const currentGate = report?.reanchorGate
++    const resolved = review.status === 'reanchor_resolved'
++    if (op.type !== 'daily_portfolio_review' || op.cancelRequested || op.status !== review.status
++      || operationInput?.brokerWorkflow !== true || operationInput.currentAdviceIdentity != null
++      || [operationInput, operationInput.oneClickContext, report, report?.oneClickWorkflow].some(source =>
++        source?.currentAdvice != null || (source?.userId != null && source.userId !== userId)
++        || (source?.channel != null && source.channel !== 'tonghuashun')
++        || (source?.accountId != null && source.accountId !== 'tonghuashun'))
++      || report?.schemaVersion !== 'fams.daily-portfolio-review.v3' || report.reviewId !== reviewId
++      || currentGate?.ordersActionable !== false || !Array.isArray(currentGate.candidates)
++      || (resolved ? currentGate.state !== 'resolved'
++        : !['awaiting_reanchor_confirmation', 'completed', 'partial'].includes(review.status)
++          || !['awaiting_confirmation', 'suggestions_only'].includes(currentGate.state)))
++      return blocked('REANCHOR_REVIEW_NOT_FOUND')
++    const matches = currentGate.candidates.filter((c: any) => c?.candidateStrategyVersionId === input.versionId)
++    if (!input.versionId || matches.length !== 1) return blocked('REANCHOR_CANDIDATE_NOT_FOUND')
++    const candidate = matches[0]
++    if (!input.candidateHash || candidate.candidateHash !== input.candidateHash)
++      return blocked('REANCHOR_CANDIDATE_HASH_MISMATCH')
++    // 策略层按复盘汇总全部版本，不能让未列入原报告的版本参与整批激活。
++    const versions = await prisma.strategyVersion.findMany({
++      where: { strategy: { userId, type: 'grid_downtrend_defensive' },
++        validationJson: { contains: `"reviewId":"${reviewId}"` } },
++      select: { id: true, validationJson: true },
++    })
++    if (versions.length !== currentGate.candidates.length) return blocked('REANCHOR_CANDIDATE_NOT_FOUND')
++    for (const version of versions) {
++      const meta = JSON.parse(version.validationJson).reanchor
++      const row = currentGate.candidates.find((item: any) => item?.candidateStrategyVersionId === version.id)
++      if (!row || meta?.reviewId !== reviewId || meta.symbol !== row.symbol || !meta.candidateHash
++        || meta.candidateHash !== row.candidateHash) return blocked('REANCHOR_CANDIDATE_HASH_MISMATCH')
++      if (meta.state === 'stale') return blocked('REANCHOR_CANDIDATE_STALE')
++      if (resolved && !['resolved_confirmed', 'resolved_rejected'].includes(meta.state))
++        return blocked('REANCHOR_DECISION_CONFLICT')
++    }
++    const previous = candidate.decision
++    if (previous && (normalizeReanchorDecision(previous.value) !== normalizeReanchorDecision(input.decision)
++      || previous.confirmedBy?.trim() !== input.confirmedBy.trim()
++      || (previous.reason?.trim() || null) !== (input.reason?.trim() || null)))
++      return blocked('REANCHOR_DECISION_CONFLICT')
++    if (resolved && !previous) return blocked('REANCHOR_DECISION_CONFLICT')
++    const continuationKey = `reanchor-continuation:${review.id}`
++    if (resolved && (currentGate.continuationOperationId || currentGate.continuationReviewId)) {
++      if (!currentGate.continuationOperationId || !currentGate.continuationReviewId
++        || !await prisma.operation.findFirst({
++          where: { id: currentGate.continuationOperationId, userId, type: 'daily_portfolio_review',
++            idempotencyKey: continuationKey, dailyReviewRun: { id: currentGate.continuationReviewId, userId, previousRunId: reviewId } },
++          select: { id: true },
++        })) return blocked('REANCHOR_DECISION_CONFLICT')
++    }
++    if (!resolved && previous && currentGate.lastDecisionResult?.status === 'awaiting_other_decisions')
++      return withoutContinuation(currentGate.lastDecisionResult)
++    const decision: any = resolved ? {
++      status: 'resolved', decisions: currentGate.decisions, confirmedVersionIds: currentGate.confirmedVersionIds,
++      rejectedSymbols: currentGate.rejectedSymbols,
++    } : await downtrendReanchorService.decide(input)
++    if (decision.status === 'blocked') return withoutContinuation(decision)
+     const { dailyReviewService } = await import('./dailyReviewService.js')
+-    const decision: any = await downtrendReanchorService.decide(input)
+-    const review = await dailyReviewService.getReview(input.reviewId, input.userId)
+-    const report = review.report as any
+-    const operationInput = review.operation?.inputJson
+-      ? JSON.parse(review.operation.inputJson) as Record<string, any>
+-      : {}
+     const decidedAt = new Date()
+-    const currentGate = report.reanchorGate || {}
+-    const candidates = Array.isArray(currentGate.candidates)
+-      ? currentGate.candidates.map((candidate: any) => candidate.candidateStrategyVersionId === input.versionId
+-        ? {
+-            ...candidate,
+-            state: decision.status === 'blocked' ? candidate.state : 'decision_recorded',
+-            ...(decision.status === 'blocked' ? {} : {
+-              decision: {
+-                value: input.decision,
+-                confirmedBy: input.confirmedBy,
+-                reason: input.reason || null,
+-                decidedAt: decidedAt.toISOString(),
+-                acknowledgedNoBrokerExecution: input.acknowledgedNoBrokerExecution,
+-              },
+-            }),
+-          }
+-        : candidate)
+-      : []
++    const candidates = currentGate.candidates.map((row: any) => row === candidate ? {
++      ...row,
++      state: 'decision_recorded',
++      decision: {
++        value: input.decision, confirmedBy: input.confirmedBy, reason: input.reason || null,
++        decidedAt: decidedAt.toISOString(), acknowledgedNoBrokerExecution: true,
++      },
++    } : row)
++    const where = { id: review.id, userId, operationId: op.id, status: review.status, reportJson: review.reportJson }
+ 
+     if (decision.status !== 'resolved') {
+       const nextReport = {
+         ...report,
+         reanchorGate: {
+           ...currentGate,
+-          state: decision.status === 'blocked' ? 'blocked' : 'awaiting_confirmation',
++          state: 'awaiting_confirmation',
+           candidates,
+           lastDecisionResult: decision,
+         },
+       }
+-      await prisma.dailyReviewRun.update({ where: { id: review.id }, data: { reportJson: JSON.stringify(nextReport) } })
+-      return {
+-        schemaVersion: 'fams.reanchor-decision-result.v1',
+-        reviewId: review.id,
+-        decision,
+-        continuation: null,
+-        executionBoundary,
+-        nextActions: decision.status === 'awaiting_other_decisions'
+-          ? [{ type: 'decide_remaining_candidates', tool: 'volatility_workflow.decide_reanchor', candidates: decision.remainingCandidates }]
+-          : [{ type: 'rerun_workflow_with_fresh_evidence', tool: 'volatility_workflow.run' }],
+-      }
++      await prisma.dailyReviewRun.update({ where, data: { reportJson: JSON.stringify(nextReport) } })
++      return withoutContinuation(decision)
+     }
+ 
+-    const resolvedReport = {
++    const resolvedReport = resolved ? report : {
+       ...report,
+       reanchorGate: {
+         ...currentGate,
+@@ -552,13 +619,13 @@ class VolatilityWorkflowService {
+         continuationRequired: true,
+       },
+     }
+-    await prisma.$transaction([
++    if (!resolved) await prisma.$transaction([
+       prisma.dailyReviewRun.update({
+-        where: { id: review.id },
++        where,
+         data: { status: 'reanchor_resolved', completedAt: decidedAt, reportJson: JSON.stringify(resolvedReport) },
+       }),
+-      ...(review.operationId ? [prisma.operation.update({
+-        where: { id: review.operationId },
++      prisma.operation.update({
++        where: { id: op.id, userId, status: op.status, cancelRequested: false },
+         data: {
+           status: 'reanchor_resolved',
+           completedAt: decidedAt,
+@@ -566,14 +633,14 @@ class VolatilityWorkflowService {
+           progressMessage: '固定网格重锚决定已全部记录；旧拟单继续阻断，正在生成续跑复盘',
+           resultJson: JSON.stringify({ reviewId: review.id, status: 'reanchor_resolved', reanchorGate: resolvedReport.reanchorGate }),
+         },
+-      })] : []),
++      }),
+     ])
+ 
+     const continuation = await dailyReviewService.startReview({
+       userId: input.userId,
+       sessionType: review.sessionType as DailyReviewSession,
+       triggerSource: 'agent',
+-      idempotencyKey: `reanchor-continuation:${review.id}`,
++      idempotencyKey: continuationKey,
+       executionMode: 'queued',
+       previousRunId: review.id,
+       brokerWorkflow: operationInput.brokerWorkflow === true,
+@@ -600,7 +667,10 @@ class VolatilityWorkflowService {
+         continuationOperationId: continuation.operation?.id || null,
+       },
+     }
+-    await prisma.dailyReviewRun.update({ where: { id: review.id }, data: { reportJson: JSON.stringify(finalReport) } })
++    if (!resolved || !currentGate.continuationOperationId) await prisma.dailyReviewRun.update({
++      where: { id: review.id, userId, status: 'reanchor_resolved', reportJson: JSON.stringify(resolvedReport) },
++      data: { reportJson: JSON.stringify(finalReport) },
++    })
+     return {
+       schemaVersion: 'fams.reanchor-decision-result.v1',
+       reviewId: review.id,
+diff --git a/C/backend/src/services/runtime/reviewBudgetFence.ts b/C/backend/src/services/runtime/reviewBudgetFence.ts
+index 9936d3a..dd66551 100644
+--- a/C/backend/src/services/runtime/reviewBudgetFence.ts
++++ b/C/backend/src/services/runtime/reviewBudgetFence.ts
+@@ -1,4 +1,5 @@
+ import type { Prisma } from '@prisma/client'
++import { isDeepStrictEqual } from 'node:util'
+ 
+ type Channel = 'alipay' | 'broker' | 'both'
+ const daily = 'daily_portfolio_review'
+@@ -19,14 +20,145 @@ export function scope(row: { type: string; inputJson: string }): Channel {
+   return 'both'
+ }
+ 
++type Continuation = { key: string; inputJson: string }
++type ReviewTx = Pick<Prisma.TransactionClient, 'operation' | 'dailyReviewRun' | 'strategyVersion'>
++
++function refuse(): never {
++  throw Object.assign(Error('REVIEW_BUDGET_UNRESOLVED'), { statusCode: 409 })
++}
++
++function read(value: string) {
++  try { return JSON.parse(value) } catch { return refuse() }
++}
++
++// 只认原操作与原报告共同封存的决定，不能凭调用方给出的父 ID 释放预算。
++async function reanchorOwner(tx: ReviewTx, userId: string, continuation: Continuation,
++  completed?: { continuationReviewId: string; continuationOperationId: string }) {
++  const input = read(continuation.inputJson)
++  const context = input?.oneClickContext
++  const id = input?.previousRunId
++  if (typeof id !== 'string' || !id || continuation.key !== `reanchor-continuation:${id}`
++    || input.brokerWorkflow !== true || input.triggerSource !== 'agent' || input.scheduledFor !== null
++    || context?.reanchorDecisionContext?.sourceReviewId !== id) return refuse()
++  const review = await tx.dailyReviewRun.findFirst({ where: { id, userId, status: 'reanchor_resolved' },
++    include: { operation: true } })
++  const op = review?.operation
++  if (!review?.completedAt || !op || op.userId !== userId || op.type !== daily || op.status !== review.status
++    || op.completedAt?.getTime() !== review.completedAt.getTime() || op.cancelRequested || op.leaseToken
++    || op.leaseOwner || op.leaseExpiresAt || op.parentOperationId || scope(op) !== 'broker'
++    || op.errorSummary || op.recoveryJson !== '{}'
++    || review.sessionType !== input.sessionType) return refuse()
++  const source = read(op.inputJson), result = read(op.resultJson), report = read(review.reportJson)
++  const gate = report?.reanchorGate
++  // 操作回执先落库，续办两项 ID 仅在子任务入队后补入父报告。
++  const expectedGate = completed ? { ...result?.reanchorGate, ...completed } : result?.reanchorGate
++  if (report?.reviewId !== id || report.schemaVersion !== 'fams.daily-portfolio-review.v3'
++    || result?.reviewId !== id || result.status !== review.status || !isDeepStrictEqual(expectedGate, gate)
++    || result.reanchorGate?.continuationOperationId != null || result.reanchorGate?.continuationReviewId != null
++    || gate?.state !== 'resolved' || gate.resolvedAt !== review.completedAt.toISOString()
++    || gate.ordersActionable !== false || gate.originalDraftsRemainBlocked !== true || gate.continuationRequired !== true
++    || !Array.isArray(gate.candidates) || !gate.candidates.length
++    || !Array.isArray(gate.decisions) || gate.decisions.length !== gate.candidates.length
++    || !Array.isArray(gate.confirmedVersionIds) || !Array.isArray(gate.rejectedSymbols)) return refuse()
++  const { decisions, confirmedVersionIds, rejectedSymbols } = gate
++  const boundary = context.executionBoundary
++  if (source.brokerWorkflow !== true || source.currentAdviceIdentity != null || source.oneClickContext?.currentAdvice
++    || [source, source.oneClickContext, source.brokerReconciliationInput, report, report.oneClickWorkflow].some(row =>
++      (row?.userId != null && row.userId !== userId) || (row?.accountId != null && row.accountId !== 'tonghuashun')
++      || (row?.channel != null && row.channel !== 'tonghuashun'))
++    || (source.sessionType != null && source.sessionType !== review.sessionType)
++    || input.requireLlmSuccess !== (source.requireLlmSuccess === true)
++    || !isDeepStrictEqual(input.brokerReconciliationInput, source.brokerReconciliationInput ?? null)
++    || boundary?.mode !== 'monitor_and_draft_only' || boundary.brokerConnectionAvailable !== false
++    || boundary.userMustExecuteInBroker !== true || boundary.planDraftOnly !== true
++    || boundary.formalTradingUnlocked !== false || boundary.autoTradeUnlocked !== false
++    || boundary.canCreateOrder !== false || boundary.orderCreateAllowed !== false
++    || !isDeepStrictEqual(context, { ...source.oneClickContext, volatilityWorkflowSchemaVersion: 'fams.volatility-workflow.v1',
++      hostVisionOnly: true, executionBoundary: source.oneClickContext?.executionBoundary ?? boundary,
++      reanchorDecisionContext: { sourceReviewId: id, decisions, confirmedVersionIds, rejectedSymbols } })) return refuse()
++
++  const versions = await tx.strategyVersion.findMany({
++    where: { strategy: { userId, type: 'grid_downtrend_defensive' }, validationJson: { contains: `"reviewId":"${id}"` } },
++    select: { id: true, validationJson: true, isActive: true },
++  })
++  if (versions.length !== decisions.length) return refuse()
++  const confirmed: string[] = [], rejected: string[] = []
++  for (const entry of decisions) {
++    const version = versions.find(v => v.id === entry?.versionId)
++    const candidate = gate.candidates.find((c: any) => c?.candidateStrategyVersionId === entry?.versionId)
++    if (!version || !candidate?.candidateHash || candidate.state !== 'decision_recorded' || !entry.symbol) return refuse()
++    const meta = read(version.validationJson)?.reanchor
++    const decision = entry.decision, recorded = candidate.decision
++    if (meta?.reviewId !== id || meta.candidateHash !== candidate.candidateHash || meta.symbol !== entry.symbol
++      || candidate.symbol !== entry.symbol || !isDeepStrictEqual(meta.decision, decision)
++      || decision?.acknowledgedNoBrokerExecution !== true || recorded?.acknowledgedNoBrokerExecution !== true
++      || typeof decision.confirmedBy !== 'string' || !decision.confirmedBy.trim()
++      || typeof recorded.confirmedBy !== 'string' || recorded.confirmedBy.trim() !== decision.confirmedBy
++      || (recorded.reason?.trim() || null) !== decision.reason
++      || (recorded.value === 'accept' ? 'confirm' : recorded.value) !== decision.value) return refuse()
++    // 已完成的历史交接不要求策略今天仍为活跃版本。
++    if (decision.value === 'confirm' && meta.state === 'resolved_confirmed' && (completed || version.isActive)) confirmed.push(version.id)
++    else if (decision.value === 'reject' && meta.state === 'resolved_rejected' && !version.isActive) rejected.push(entry.symbol)
++    else return refuse()
++  }
++  if (new Set(decisions.map((d: any) => d.versionId)).size !== versions.length
++    || new Set(decisions.map((d: any) => d.symbol)).size !== versions.length
++    || !isDeepStrictEqual(confirmed, confirmedVersionIds) || !isDeepStrictEqual(rejected, rejectedSymbols)
++    || await tx.dailyReviewRun.findFirst({ where: { previousRunId: id,
++      ...(completed ? { id: { not: completed.continuationReviewId } } : {}) }, select: { id: true } })) return refuse()
++  return op.id
++}
++
++async function verifyCompletedHandoff(tx: ReviewTx, userId: string, parentId: string) {
++  const parent = await tx.dailyReviewRun.findFirst({
++    where: { operationId: parentId, userId, status: 'reanchor_resolved' }, select: { id: true, completedAt: true },
++  })
++  if (!parent?.completedAt) return refuse()
++  const key = `reanchor-continuation:${parent.id}`
++  const op = await tx.operation.findUnique({
++    where: { type_idempotencyKey: { type: daily, idempotencyKey: key } },
++    include: { dailyReviewRun: { include: { advice: { select: { userId: true, inputSnapshotJson: true } } } } },
++  })
++  const child = op?.dailyReviewRun
++  if (!op?.startedAt || !op.completedAt || op.userId !== userId || op.status !== 'completed'
++    || op.createdBy !== 'agent' || op.parentOperationId || op.cancelRequested || op.errorSummary || op.progressPct !== 100
++    || op.leaseOwner || op.leaseToken || op.leaseExpiresAt || op.recoveryJson !== '{}'
++    || op.startedAt < parent.completedAt || op.completedAt < op.startedAt || op.completedAt.getTime() > Date.now()
++    || !child || child.userId !== userId || child.operationId !== op.id || child.previousRunId !== parent.id
++    || child.triggerSource !== 'agent' || child.status !== 'completed' || child.advice?.userId !== userId
++    || child.generatedAt.getTime() !== op.startedAt.getTime() || child.completedAt?.getTime() !== op.completedAt.getTime())
++    return refuse()
++  const owner = await reanchorOwner(tx, userId, { key, inputJson: op.inputJson },
++    { continuationReviewId: child.id, continuationOperationId: op.id })
++  const input = read(op.inputJson), result = read(op.resultJson), report = read(child.reportJson)
++  const advice = read(child.advice.inputSnapshotJson), quality = read(child.dataQualityJson)
++  if (owner !== parentId || advice?.reviewId !== child.id || advice.previousRunId !== parent.id
++    || result?.reviewId !== child.id || result.adviceId !== child.adviceId || result.status !== 'completed'
++    || quality?.status !== 'completed' || quality.deterministicStatus !== 'completed'
++    || !isDeepStrictEqual(quality.errors, []) || !isDeepStrictEqual(read(op.errorJson)?.assetErrors, [])
++    || report?.reviewId !== child.id || report.schemaVersion !== 'fams.daily-portfolio-review.v3'
++    || report.userId !== userId || report.channel !== 'tonghuashun' || report.accountId !== 'tonghuashun'
++    || report.sessionType !== child.sessionType || child.sessionType !== input.sessionType || report.triggerSource !== 'agent'
++    || report.generatedAt !== op.startedAt.toISOString() || report.completedAt !== op.completedAt.toISOString()
++    || !isDeepStrictEqual(result.reanchorGate, report.reanchorGate) || !isDeepStrictEqual(result.llmGate, report.llmGate)
++    || (input.requireLlmSuccess && report.llmGate?.passed !== true)
++    || !isDeepStrictEqual(report.oneClickWorkflow?.reanchorDecisionContext, input.oneClickContext.reanchorDecisionContext)
++    || !isDeepStrictEqual(report.oneClickWorkflow?.singleConfirmation, input.oneClickContext.singleConfirmation)) return refuse()
++  const { projectVolatilityDrafts } = await import('../review/r4VolReport.js')
++  if (projectVolatilityDrafts(report).blockers.length) return refuse()
++}
++
+ // Run inside the transaction inserting a NEW operation, after idempotent readback.
+ // Expiry ends ownership; it never proves the prior budget effects were undone.
+ export async function assertReviewBudgetAvailable(
+-  tx: Pick<Prisma.TransactionClient, 'operation'>,
++  tx: ReviewTx,
+   userId: string,
+   channel: Channel,
+   parent?: { id: string; token: string },
++  continuation?: Continuation,
+ ) {
++  if (continuation && (channel !== 'broker' || parent)) return refuse()
++  const sourceId = continuation && await reanchorOwner(tx, userId, continuation)
+   const rows = await tx.operation.findMany({
+     where: { userId, type: { in: [daily, portfolio, restricted] },
+       status: { notIn: ['completed', 'succeeded', 'failed', 'partial', 'cancelled'] } },
+@@ -42,10 +174,14 @@ export async function assertReviewBudgetAvailable(
+     }
+   }
+   for (const row of rows) {
+-    if (row.id === parent?.id) continue
++    if (row.id === parent?.id || row.id === sourceId) continue
+     const held = scope(row)
+     if (channel === 'both' || held === 'both' || held === channel) {
+-      throw Object.assign(Error('REVIEW_BUDGET_UNRESOLVED'), { statusCode: 409 })
++      if (held === 'broker' && row.type === daily && row.status === 'reanchor_resolved') {
++        await verifyCompletedHandoff(tx, userId, row.id)
++        continue
++      }
++      return refuse()
+     }
+   }
+ }

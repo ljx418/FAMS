@@ -1,0 +1,281 @@
+diff --git a/ui6/live.sh b/ui6/live.sh
+new file mode 100644
+index 0000000..4b3609c
+--- /dev/null
++++ b/ui6/live.sh
+@@ -0,0 +1,7 @@
++#!/bin/bash
++set -eu
++cd "$(dirname "$0")/.."
++exec flock .serial unshare -Urn env -i PATH=/usr/bin:/bin HOME="$PWD/ui6" TMPDIR="$PWD/ui6" GOMAXPROCS=2 \
++  PLAYWRIGHT_MODULE="${PLAYWRIGHT_MODULE:-$HOME/.npm/_npx/9833c18b2d85bc59/node_modules/playwright}" \
++  ARCHIFY_CHROME="${ARCHIFY_CHROME:-$HOME/.cache/ms-playwright/chromium_headless_shell-1228/chrome-headless-shell-linux64/chrome-headless-shell}" \
++  timeout 240 node --max-old-space-size=2304 ui6/live.mjs "$@"
+diff --git a/ui6/live.mjs b/ui6/live.mjs
+new file mode 100644
+index 0000000..3e96f7c
+--- /dev/null
++++ b/ui6/live.mjs
+@@ -0,0 +1,97 @@
++import assert from 'node:assert/strict'
++import { createHash } from 'node:crypto'
++import { createRequire } from 'node:module'
++import { readFileSync } from 'node:fs'
++import { inflateSync } from 'node:zlib'
++const captures = [...readFileSync(0,'utf8').matchAll(/^# LIVE_HTTP=([A-Za-z0-9+/=]+)$/gm)]
++assert.equal(captures.length,1)
++const encoded = captures[0][1]
++
++const {chromium} = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE)
++const digest = data => createHash('sha256').update(data).digest('hex')
++const data = inflateSync(Buffer.from(encoded,'base64'))
++const records = JSON.parse(data)
++const origin = 'http://localhost:4000'
++const list = 'GET /api/v1/daily-reviews?userId=default&limit=50'
++const alerts = 'GET /api/v1/alerts/unread?userId=default&limit=30'
++const session = 'POST /api/v1/research-history/session'
++assert.equal(records[session].status,404)
++assert.equal(Object.keys(records).length,10)
++for (const [key,response] of Object.entries(records)) {
++  if (key !== session) assert.equal(response.status,200,key)
++}
++const browser = await chromium.launch({ executablePath:process.env.ARCHIFY_CHROME, headless:true })
++try {
++  for (const version of ['Nbaseline','Cguard']) {
++    const dir = new URL('./'+version+'/',import.meta.url)
++    const receipt = JSON.parse(readFileSync(new URL('receipt.json',dir)))
++    assert.equal(receipt.version,version)
++    const files = new Map()
++    for (const [name,hash] of Object.entries(receipt.hashes)) {
++      const bytes = readFileSync(new URL('dist/'+name,dir))
++      assert.equal(digest(bytes),hash)
++      files.set('/'+name,bytes)
++    }
++    const total = new Set()
++    for (const id of ['ui-legacy','ui-default','ui-ready','history']) {
++      const path = id==='history' ? '/strategy-research/history?strategy=permanent_portfolio&version=legacy' : '/daily-reviews/'+id
++      const context = await browser.newContext({serviceWorkers:'block',viewport:{width:1440,height:900}})
++      const errors = [], seen = new Set()
++      const page = await context.newPage()
++      page.setDefaultTimeout(8000)
++      page.on('pageerror',e=>errors.push(e.message))
++      page.on('crash',()=>errors.push('crash'))
++      await context.route('**/*', async route => {
++        const req = route.request()
++        const url = new URL(req.url())
++        const key = req.method()+' '+url.pathname+url.search
++        if (url.origin===origin && !req.postData() && !req.headers().authorization && !req.headers().cookie) {
++          const file = req.isNavigationRequest() && url.pathname+url.search===path ? '/index.html' : url.pathname
++          if (req.method()==='GET' && files.has(file)) {
++            return route.fulfill({body:files.get(file),contentType:file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html; charset=utf-8'})
++          }
++          if (Object.hasOwn(records,key)) {
++            await route.fulfill(records[key])
++            seen.add(key)
++            total.add(key)
++            return
++          }
++        }
++        errors.push(key)
++        await route.abort()
++      })
++      try {
++        await page.goto(origin+path)
++        if (id==='history') {
++          await page.getByTestId('research-history-error').first().waitFor()
++          assert.equal(await page.getByTestId('research-history-version').count(),0)
++        } else if (id==='ui-legacy') {
++          await page.getByTestId('daily-review-workbench').getByText(/R6-ui-legacy/).first().waitFor()
++        } else {
++          const card = page.getByTestId('alipay-current-advice-result')
++          await card.waitFor()
++          const content = await card.innerText()
++          if (id==='ui-default') {
++            assert.match(content,/复盘状态待核/)
++            assert.doesNotMatch(content,/R6-ui-default/)
++          } else {
++            for (const text of ['当期无调整建议','严格 LLM 汇总已通过','有效至','2099']) assert(content.includes(text),text)
++            assert.doesNotMatch(content,/待核/)
++          }
++          assert.equal(await page.getByTestId('alipay-one-click-result').count(),0)
++        }
++        await page.waitForLoadState('networkidle')
++        const base = 'GET /api/v1/daily-reviews/'+id
++        const required = id==='history' ? [session] : [list,alerts,base+'?userId=default',base+'/workflow?userId=default']
++        for (const key of required) assert(seen.has(key),key)
++        assert.deepEqual(errors,[])
++        console.log(JSON.stringify({version,path,mode:'HTTP_CAPTURE_REPLAY',captureSha256:digest(data),
++          result:id==='history'?'BLOCKED_404_ERROR_VISIBLE':'PASS',requests:[...seen]}))
++      } catch (e) {
++        console.error({version,path,errors,seen:[...seen]})
++        throw e
++      } finally { await context.close() }
++    }
++    assert.deepEqual(total,new Set(Object.keys(records)))
++  }
++} finally { await browser.close() }
+diff --git a/ui6/liveHistory.sh b/ui6/liveHistory.sh
+new file mode 100644
+index 0000000..138e29f
+--- /dev/null
++++ b/ui6/liveHistory.sh
+@@ -0,0 +1,7 @@
++#!/bin/bash
++set -eu
++cd "$(dirname "$0")/.."
++exec flock .serial unshare -Urn env -i PATH=/usr/bin:/bin HOME="$PWD/ui6" TMPDIR="$PWD/ui6" GOMAXPROCS=2 \
++  PLAYWRIGHT_MODULE="${PLAYWRIGHT_MODULE:-$HOME/.npm/_npx/9833c18b2d85bc59/node_modules/playwright}" \
++  ARCHIFY_CHROME="${ARCHIFY_CHROME:-$HOME/.cache/ms-playwright/chromium_headless_shell-1228/chrome-headless-shell-linux64/chrome-headless-shell}" \
++  timeout 240 node --max-old-space-size=2304 ui6/liveHistory.mjs "$@"
+diff --git a/ui6/liveHistory.mjs b/ui6/liveHistory.mjs
+new file mode 100644
+index 0000000..d95d7c7
+--- /dev/null
++++ b/ui6/liveHistory.mjs
+@@ -0,0 +1,139 @@
++import assert from 'node:assert/strict'
++import { createServer, request } from 'node:http'
++import { once } from 'node:events'
++import { readFileSync, realpathSync, readdirSync } from 'node:fs'
++import { createHash } from 'node:crypto'
++import { createRequire } from 'node:module'
++import { fileURLToPath } from 'node:url'
++
++const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE)
++const root = fileURLToPath(new URL('.',import.meta.url))
++const frontend = root+'liveHost'
++const sha = bytes => createHash('sha256').update(bytes).digest('hex')
++const runtime = '72c8e8be220dbdcc9dcf29d78ebc50721e065513cea317525875a8fb4f9ad92c'
++const plugin = 'a5c5c28bacc129fa4fd9d162f84e4082e371e5443a895f46f6c4fd0d60571ab1'
++assert.equal(process.env.HOME,root.slice(0,-1))
++assert.equal(process.env.FAMS_RESEARCH_SANDBOX,undefined)
++assert.deepEqual(readFileSync('/proc/net/dev','utf8').trim().split('\n').slice(2).map(s=>s.split(':')[0].trim()),['lo'])
++for (const [file,hash] of [['platform-readonly/runtime.mjs',runtime],['mainline-readonly-plugin.mjs',plugin]]) {
++  const path = frontend+'/'+file
++  assert.equal(realpathSync(path),path)
++  assert.equal(sha(readFileSync(path)),hash)
++}
++const repo = frontend+'/platform-readonly/repository'
++for (const [dir,name] of [['','docs'],['/docs','g1-input'],['/docs/g1-input','pp-history.json']]) {
++  assert.equal(realpathSync(repo+dir),repo+dir)
++  assert.deepEqual(readdirSync(repo+dir),[name])
++}
++const fixture = repo+'/docs/g1-input/pp-history.json'
++assert.equal(realpathSync(fixture),fixture)
++assert.deepEqual(JSON.parse(readFileSync(fixture)),{synthetic:true,id:'r6-integrity-negative-control'})
++const {mainlineReadonlyPlugin} = await import('./liveHost/mainline-readonly-plugin.mjs')
++const origin = 'http://localhost:3000'
++const base = '/api/v1/research-history'
++const session = base+'/session'
++const detail = base+'/permanent_portfolio?version=legacy'
++const target = '/strategy-research/history?strategy=permanent_portfolio&version=legacy'
++const socketPath = root+'live-'+process.pid+'.sock'
++let handler
++const server = createServer((req,res)=>handler(req,res,()=>{res.writeHead(502);res.end()}))
++await mainlineReadonlyPlugin(frontend).configurePreviewServer({httpServer:server,middlewares:{use(fn){handler=fn}}})
++server.listen(socketPath)
++await once(server,'listening')
++
++// Real HTTP over an isolated Unix socket. Forward Origin and cookies from Chromium only.
++function send(method,path,headers={}) {
++  return new Promise((resolve,reject)=>{
++    const req = request({socketPath,method,path,agent:false,headers:{host:new URL(origin).host,...headers}},res=>{
++      const chunks=[]
++      res.on('data',chunk=>chunks.push(chunk))
++      res.on('error',reject)
++      res.on('end',()=>resolve({status:res.statusCode,headers:res.headers,body:Buffer.concat(chunks)}))
++    })
++    req.on('error',reject)
++    req.setTimeout(5000,()=>req.destroy(Error('socket timeout')))
++    req.end()
++  })
++}
++let browser
++try {
++  for (const [method,path,headers,status] of [
++    ['GET',base,{},401],['GET',detail,{},401],['POST',session,{},403],
++    ['POST',session,{origin:'http://foreign.invalid'},403],['POST',session,{origin,host:'foreign.invalid'},403],
++    ['GET','/platform-readonly/repository/docs/g1-input/pp-history.json',{},404],
++  ]) {
++    const result=await send(method,path,headers)
++    assert.equal(result.status,status,path)
++    assert(!result.headers['set-cookie'])
++    console.log(method,path,status,JSON.parse(result.body).code)
++  }
++  browser=await chromium.launch({executablePath:process.env.ARCHIFY_CHROME,headless:true})
++  for (const version of ['Nbaseline','Cguard']) {
++    const dir=root+version+'/'
++    const receipt=JSON.parse(readFileSync(dir+'receipt.json'))
++    assert.equal(receipt.version,version)
++    const assets=new Map()
++    for (const [name,hash] of Object.entries(receipt.hashes)) {
++      const bytes=readFileSync(dir+'dist/'+name)
++      assert.equal(sha(bytes),hash)
++      assets.set('/'+name,bytes)
++    }
++    const context=await browser.newContext({serviceWorkers:'block',viewport:{width:1440,height:900}})
++    const page=await context.newPage()
++    page.setDefaultTimeout(8000)
++    const errors=[], seen=new Map()
++    page.on('pageerror',e=>errors.push(e.message))
++    page.on('crash',()=>errors.push('crash'))
++    await context.route('**/*',async route=>{
++      const req=route.request(), url=new URL(req.url()), path=url.pathname+url.search
++      try {
++        assert.equal(url.origin,origin)
++        const file=req.isNavigationRequest() && path===target ? '/index.html' : url.pathname
++        if (req.method()==='GET' && assets.has(file)) {
++          return await route.fulfill({body:assets.get(file),contentType:file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html; charset=utf-8'})
++        }
++        assert([session,base,detail].includes(path),path)
++        assert.equal(req.method(),path===session?'POST':'GET')
++        assert.equal(req.postData(),null)
++        const headers=await req.allHeaders()
++        assert(!headers.authorization)
++        if (path===session) assert.equal(headers.origin,origin)
++        else assert(/^fams_readonly=/.test(headers.cookie||''),'browser session missing')
++        const reply=await send(req.method(),path,headers)
++        assert.equal(reply.headers['x-fams-readonly-runtime-sha256'],runtime)
++        const json=JSON.parse(reply.body)
++        seen.set(path,reply.status)
++        console.log(version,path,reply.status,json.code||json.consumptionMode||json.scopes)
++        if (path===session) {
++          assert.deepEqual(json.scopes,['research-history:read'])
++          assert.equal(reply.headers['set-cookie'].length,1)
++          const cookie=reply.headers['set-cookie'][0]
++          assert(/HttpOnly/i.test(cookie) && /SameSite=Strict/i.test(cookie))
++          reply.headers['set-cookie']=cookie
++        } else if (path===base) {
++          assert.equal(json.consumptionMode,'read_only')
++          assert.equal(json.strategies.length,5)
++          assert(json.strategies.every(row=>row.executionEligible===false && row.versionCount===0))
++          assert.equal(json.strategies.find(row=>row.strategyKey==='permanent_portfolio').availabilityStatus,'invalid_integrity')
++        } else assert.equal(json.code,'INPUT_INTEGRITY_INVALID')
++        await route.fulfill(reply)
++      } catch(e) { errors.push(path+': '+e.message); await route.abort() }
++    })
++    try {
++      await page.goto(origin+target)
++      await page.waitForLoadState('networkidle')
++      assert.deepEqual(errors,[])
++      assert.deepEqual(seen,new Map([[session,200],[base,200],[detail,409]]))
++      await page.getByTestId('research-history-error').first().waitFor()
++      assert.equal(await page.getByTestId('research-history-version').count(),0)
++      assert.equal((await context.cookies(origin)).filter(c=>c.name==='fams_readonly').length,0)
++      assert.equal((await context.cookies(origin+base)).filter(c=>c.name==='fams_readonly' &&
++        c.path==='/api/v1/' && c.httpOnly && c.sameSite==='Strict').length,1)
++      console.log(version,'SESSION_CATALOG_PASS DETAIL_INTEGRITY_REJECTED',runtime)
++    } finally { await context.close() }
++  }
++} finally {
++  await browser?.close()
++  server.close()
++  await once(server,'close')
++}
+diff --git a/ui6/liveHost/platform-readonly/repository/docs/g1-input/pp-history.json b/ui6/liveHost/platform-readonly/repository/docs/g1-input/pp-history.json
+new file mode 100644
+index 0000000..730ea9e
+--- /dev/null
++++ b/ui6/liveHost/platform-readonly/repository/docs/g1-input/pp-history.json
+@@ -0,0 +1 @@
++{"synthetic":true,"id":"r6-integrity-negative-control"}

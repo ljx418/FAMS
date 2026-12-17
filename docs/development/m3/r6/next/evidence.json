@@ -1,0 +1,383 @@
+{
+  "scope": "isolated synthetic only, includes negative cases; no production qualification",
+  "date": "2026-12-17",
+  "initialFailures": [
+    "r6roundDrain: in-flight overlap not demonstrated",
+    "r6liveUi: /health modified profile; measured separately from workflow reads"
+  ],
+  "evidence": [
+    {
+      "name": "r6researchBuild",
+      "pass": 8,
+      "durationMs": 8710.066241,
+      "scenarios": []
+    },
+    {
+      "name": "r6planContinuity",
+      "pass": 8,
+      "durationMs": 1466.841943,
+      "scenarios": []
+    },
+    {
+      "name": "r6reanchor",
+      "pass": 15,
+      "durationMs": 2092.841978,
+      "scenarios": []
+    },
+    {
+      "name": "r6positionProof",
+      "pass": 1,
+      "durationMs": 8939.894969,
+      "scenarios": []
+    },
+    {
+      "name": "r6positionConsumer",
+      "pass": 2,
+      "durationMs": 8569.018535,
+      "scenarios": []
+    },
+    {
+      "name": "r6vol",
+      "pass": 1,
+      "durationMs": 2220.110455,
+      "scenarios": []
+    },
+    {
+      "name": "r6contractsRoutes",
+      "pass": 1,
+      "durationMs": 7629.203351,
+      "scenarios": []
+    },
+    {
+      "name": "r6task",
+      "pass": 5,
+      "durationMs": 5534.084516,
+      "scenarios": []
+    },
+    {
+      "name": "r6researchCompatibility",
+      "pass": 8,
+      "durationMs": 8858.138098,
+      "scenarios": []
+    },
+    {
+      "name": "r6isolatedRollback",
+      "pass": 1,
+      "durationMs": 1237.940115,
+      "scenarios": []
+    },
+    {
+      "name": "r6isolatedUnknown",
+      "pass": 1,
+      "durationMs": 1082.425257,
+      "scenarios": []
+    },
+    {
+      "name": "r6isolatedReceipt",
+      "pass": 1,
+      "durationMs": 4009.064876,
+      "scenarios": []
+    },
+    {
+      "name": "r6isolatedLock",
+      "pass": 1,
+      "durationMs": 1451.590026,
+      "scenarios": []
+    },
+    {
+      "name": "r6liveUi",
+      "pass": 1,
+      "durationMs": 18151.828754,
+      "scenarios": []
+    },
+    {
+      "name": "r6roundCold",
+      "pass": 1,
+      "durationMs": 67042.064859,
+      "scenarios": [
+        {
+          "scenario": "cold",
+          "mode": "installed",
+          "artifacts": [
+            {
+              "tree": "N",
+              "origin": "/rollback/N/backend/dist",
+              "entrySha256": "533b440e8cb66d42236757e2dd26ab214ef6506fb42a972690f09642b9d720b4",
+              "wrapperSha256": "6ee1fb858a884e2a7842eb6304b3a1a0dcad8a650f5e09123ed3a069d8944dc6",
+              "dailyReviewSha256": "611b9ce28bbee7f636d720ecd55112b63d6603976cfc7b20b5120b3fc87cfdb4"
+            },
+            {
+              "tree": "C",
+              "origin": "/build.ready",
+              "entrySha256": "09f6ff24bf0670302a7496aafaa9689986f1e6d5017a976010495047479dfc80",
+              "wrapperSha256": "6ee1fb858a884e2a7842eb6304b3a1a0dcad8a650f5e09123ed3a069d8944dc6",
+              "dailyReviewSha256": "627de644c9f911e5b5c4c9e149e2bc64c2ba82bbf4a9f21a2820f47813502820"
+            }
+          ]
+        },
+        {
+          "scenario": "cold",
+          "seedBackup": "4691e1950d7b0db49a5157ef33f1d7664a327a355775856fbfaa05518b9d8878",
+          "ledger": [
+            92,
+            182,
+            1797496660795.1848,
+            "85190b5dff77abdbd4829b47ef6f55dfa8b540ac78d805fb35197aaa3502d177"
+          ],
+          "createdAt": 1797496660795.1848
+        },
+        {
+          "scenario": "cold",
+          "tree": "N",
+          "pid": 393,
+          "startupMs": 15625,
+          "bothMs": 15635
+        },
+        {
+          "scenario": "cold",
+          "drainMs": 30
+        },
+        {
+          "scenario": "cold",
+          "tree": "N",
+          "pid": 483,
+          "startupMs": 16042,
+          "bothMs": 16051
+        },
+        {
+          "scenario": "cold",
+          "fault": "EADDRINUSE",
+          "abortMs": 16221,
+          "reverseMs": 16077,
+          "failedMs": 32298,
+          "review": "2631643f-e5fb-48c9-b7ba-15186da8838a"
+        },
+        {
+          "scenario": "cold",
+          "drainMs": 28
+        },
+        {
+          "scenario": "cold",
+          "tree": "C",
+          "pid": 528,
+          "startupMs": 16389,
+          "bothMs": 16414
+        },
+        {
+          "scenario": "cold",
+          "normalMs": 16471
+        },
+        {
+          "scenario": "cold",
+          "drainMs": 32
+        }
+      ]
+    },
+    {
+      "name": "r6roundDrain",
+      "pass": 1,
+      "durationMs": 43980.765105,
+      "scenarios": [
+        {
+          "scenario": "drain",
+          "mode": "installed",
+          "artifacts": [
+            {
+              "tree": "N",
+              "origin": "/rollback/N/backend/dist",
+              "entrySha256": "533b440e8cb66d42236757e2dd26ab214ef6506fb42a972690f09642b9d720b4",
+              "wrapperSha256": "6ee1fb858a884e2a7842eb6304b3a1a0dcad8a650f5e09123ed3a069d8944dc6",
+              "dailyReviewSha256": "611b9ce28bbee7f636d720ecd55112b63d6603976cfc7b20b5120b3fc87cfdb4"
+            },
+            {
+              "tree": "C",
+              "origin": "/build.ready",
+              "entrySha256": "09f6ff24bf0670302a7496aafaa9689986f1e6d5017a976010495047479dfc80",
+              "wrapperSha256": "6ee1fb858a884e2a7842eb6304b3a1a0dcad8a650f5e09123ed3a069d8944dc6",
+              "dailyReviewSha256": "627de644c9f911e5b5c4c9e149e2bc64c2ba82bbf4a9f21a2820f47813502820"
+            }
+          ]
+        },
+        {
+          "scenario": "drain",
+          "seedBackup": "ecfd52f7ec785edb86f5e6a14061483f70b43194b86d13604eceab8c04c32246",
+          "ledger": [
+            92,
+            182,
+            1797496762848.1323,
+            "85190b5dff77abdbd4829b47ef6f55dfa8b540ac78d805fb35197aaa3502d177"
+          ],
+          "createdAt": 1797496762848.1323
+        },
+        {
+          "scenario": "drain",
+          "tree": "C",
+          "pid": 392,
+          "startupMs": 20471,
+          "bothMs": 20640
+        },
+        {
+          "scenario": "drain",
+          "phase": "readback",
+          "paddingBytes": 6291456,
+          "responseBytes": 12592840,
+          "node": "v22.22.1"
+        },
+        {
+          "scenario": "drain",
+          "phase": "before-SIGTERM",
+          "ms": 219,
+          "listening": true,
+          "server": {
+            "state": "ESTABLISHED",
+            "tx": 4148929,
+            "rx": 0,
+            "inode": "10595064"
+          },
+          "client": {
+            "state": "ESTABLISHED",
+            "tx": 0,
+            "rx": 649163,
+            "inode": "10604798"
+          },
+          "sameOwner": true,
+          "read": 193536,
+          "buffered": 128000,
+          "ended": false,
+          "destroyed": false
+        },
+        {
+          "scenario": "drain",
+          "phase": "listener-closed",
+          "ms": 262,
+          "listening": false,
+          "server": {
+            "state": "ESTABLISHED",
+            "tx": 4148929,
+            "rx": 0,
+            "inode": "10595064"
+          },
+          "client": {
+            "state": "ESTABLISHED",
+            "tx": 0,
+            "rx": 649163,
+            "inode": "10604798"
+          },
+          "sameOwner": true,
+          "read": 193536,
+          "buffered": 128000,
+          "ended": false,
+          "destroyed": false
+        },
+        {
+          "scenario": "drain",
+          "drainMs": 86
+        },
+        {
+          "scenario": "drain",
+          "pendingBytes": 4148929,
+          "drainedBytes": 12593271,
+          "review": "10674a4c-a7d2-4d56-90f1-671e1b2667a2",
+          "ackConsumed": false,
+          "denied": 403
+        },
+        {
+          "scenario": "drain",
+          "tree": "N",
+          "pid": 437,
+          "startupMs": 19654,
+          "bothMs": 19770
+        },
+        {
+          "scenario": "drain",
+          "target": "N",
+          "restoredMs": 20336,
+          "duplicate": "same receipt",
+          "changed": "409"
+        },
+        {
+          "scenario": "drain",
+          "drainMs": 58
+        }
+      ]
+    },
+    {
+      "name": "r6roundHot",
+      "pass": 1,
+      "durationMs": 19277.128352,
+      "scenarios": [
+        {
+          "scenario": "hot",
+          "mode": "installed",
+          "artifacts": [
+            {
+              "tree": "N",
+              "origin": "/rollback/N/backend/dist",
+              "entrySha256": "533b440e8cb66d42236757e2dd26ab214ef6506fb42a972690f09642b9d720b4",
+              "wrapperSha256": "6ee1fb858a884e2a7842eb6304b3a1a0dcad8a650f5e09123ed3a069d8944dc6",
+              "dailyReviewSha256": "611b9ce28bbee7f636d720ecd55112b63d6603976cfc7b20b5120b3fc87cfdb4"
+            },
+            {
+              "tree": "C",
+              "origin": "/build.ready",
+              "entrySha256": "09f6ff24bf0670302a7496aafaa9689986f1e6d5017a976010495047479dfc80",
+              "wrapperSha256": "6ee1fb858a884e2a7842eb6304b3a1a0dcad8a650f5e09123ed3a069d8944dc6",
+              "dailyReviewSha256": "627de644c9f911e5b5c4c9e149e2bc64c2ba82bbf4a9f21a2820f47813502820"
+            }
+          ]
+        },
+        {
+          "scenario": "hot",
+          "seedBackup": "17e8a6ae0ef4f1b247d9eacaf8ba33077c11f3caaf7e2af317ce69fe03be9f1d",
+          "ledger": [
+            92,
+            182,
+            1797496842129.3813,
+            "85190b5dff77abdbd4829b47ef6f55dfa8b540ac78d805fb35197aaa3502d177"
+          ],
+          "createdAt": 1797496842129.3813
+        },
+        {
+          "scenario": "hot",
+          "tree": "C",
+          "pid": 394,
+          "startupMs": 16354,
+          "bothMs": 16390
+        },
+        {
+          "scenario": "hot",
+          "channel": "alipay",
+          "coldMs": 16.7894610000003
+        },
+        {
+          "scenario": "hot",
+          "channel": "alipay",
+          "hits": 30,
+          "p95Ms": 5.424770000001445,
+          "research": "offline throughout"
+        },
+        {
+          "scenario": "hot",
+          "channel": "tonghuashun",
+          "coldMs": 3.878688000000693
+        },
+        {
+          "scenario": "hot",
+          "channel": "tonghuashun",
+          "hits": 30,
+          "p95Ms": 4.697339999998803,
+          "research": "offline throughout"
+        },
+        {
+          "scenario": "hot",
+          "elapsedMs": 420,
+          "onlineToOfflineTransition": "not exercised"
+        },
+        {
+          "scenario": "hot",
+          "drainMs": 31
+        }
+      ]
+    }
+  ]
+}
