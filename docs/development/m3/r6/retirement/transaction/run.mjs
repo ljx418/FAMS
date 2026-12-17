@@ -30,8 +30,9 @@ assert.equal(scope,[
   'bc00cf47145d33f9857e3a7eec42817aef3bd038b1c4aa86d748e04c165dcab8',
   '3dc873406947c2914b400215d1a884f065e4a25435d0495ba6f9d1dcc64b48a9'
 ][i])
-const volume=process.argv[3]==='volume'
-if(volume){
+const kind=process.argv[3]
+const volume=kind==='volume'
+if(volume||kind==='stage'||kind==='swap'){
   assert.equal(i,1)
   const name=process.env.R6_PRIVATE_ROOT
   assert.match(name,/^fams-r6-[a-f0-9]{8}$/)
@@ -39,7 +40,14 @@ if(volume){
   assert.equal(mounts.length,1)
   assert.equal(mounts[0][3],'/Users/Administrator/AppData/Local/Temp/'+name)
   assert.equal(fs.statfsSync('/tmp').type,0x01021997)
-  assert.deepEqual(fs.readdirSync('/tmp'),[])
+  assert.deepEqual(fs.readdirSync('/tmp').sort(),kind==='swap'?['stage','target']:[])
+  if(!volume){
+    const {run}=await import('./staged.mjs')
+    run(kind,leg,rows,source)
+    // The staged runner emits its timing receipt synchronously.
+    // Do not fall through into the separate per-file recovery exercise.
+    process.exit(0)
+  }
   // Exercise actual mutation types before incurring a full 9p transaction.
   const selected=new Set([leg.changes[0],leg.changes.find(x=>!x.after),
     leg.changes.find(x=>!x.before),...leg.changes.slice(-2)].map(x=>x.path))
@@ -55,7 +63,6 @@ function source(v,p){
   if(p.startsWith('backend/dist/'))return '/work/inputs/'+v+'/'+p.slice(13)
   return '/work/inputs/'+(v==='C'?'new':'old')+'/'+p.slice(14)
 }
-const kind=process.argv[3]
 const crash=['index','add','foreign'].includes(kind)
 const child=process.argv[4]==='child'
 const service=kind==='service'||kind==='drain'

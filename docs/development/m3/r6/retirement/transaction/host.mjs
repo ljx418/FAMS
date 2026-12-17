@@ -4,8 +4,8 @@ import fs from 'node:fs'
 import {fileURLToPath} from 'node:url'
 import assert from 'node:assert/strict'
 
-const [work]=process.argv.slice(2)
-assert.equal(process.argv.length,3)
+const [work,mode='volume']=process.argv.slice(2)
+assert(process.argv.length<=4 && ['volume','staged'].includes(mode))
 assert.match(work,/^\/home\/administrator\/\.local\/state\/fams\/r2-replay\.[A-Za-z0-9]{8}$/)
 assert.equal(fs.realpathSync(work),work)
 function ps(file,...args){
@@ -33,13 +33,22 @@ function audit(){
   return counts
 }
 assert.deepEqual(audit(),{dirs:1,files:0})
-let end
-try{
-  execFileSync('systemd-run',['--user','--wait','--pipe','--collect','-p','CPUQuota=200%',
-    '-p','MemoryMax=4G','-p','MemorySwapMax=0','-p','TasksMax=192','-p','RuntimeMaxSec=330',
-    '-p','WorkingDirectory='+work,'flock','-n','.serial','bash','transaction26.sh',
-    '--private',name,...id,'node','tests/retire19/run.mjs','1','volume'],{stdio:'inherit'})
-}finally{
-  end=audit()
+function execute(phase){
+  const started=performance.now()
+  const unit=name+'-'+phase+'.service'
+  let counts
+  try{
+    execFileSync('systemd-run',['--user','--wait','--collect','--unit='+unit,'-p','CPUQuota=200%',
+      '-p','MemoryMax=4G','-p','MemorySwapMax=0','-p','TasksMax=192','-p','RuntimeMaxSec=330',
+      '-p','WorkingDirectory='+work,'flock','-n','.serial','bash','transaction27.sh',
+      '--private',name,...id,'node','tests/retire19/run.mjs','1',phase],{stdio:'inherit'})
+  }finally{
+    const done=performance.now()
+    counts=audit()
+    console.error(JSON.stringify({phase,unitMs:Math.ceil(done-started),auditMs:Math.ceil(performance.now()-done)}))
+    execFileSync('journalctl',['--user','-u',unit,'--no-pager','-o','cat','-n','35'],{stdio:'inherit'})
+  }
+  assert(counts.dirs>1&&counts.files>1)
+  if(mode==='staged')assert.equal(counts.files,4948)
 }
-assert(end.dirs>1&&end.files>1)
+for(const phase of mode==='staged'?['stage','swap']:['volume'])execute(phase)

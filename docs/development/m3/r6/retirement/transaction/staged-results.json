@@ -1,0 +1,73 @@
+{
+  "date": "2026-12-17",
+  "baseline": "bf476f6604133353905b08250827c2c7c13f85b5",
+  "scope": "private 9p synthetic trees only; milliseconds; no service or durable restart",
+  "invocations": [
+    "60d185675f2c4bc8b06fdf9dc7a33255",
+    "f1260dafc8dc459cbfbc96491d826812"
+  ],
+  "exit": [
+    0,
+    0
+  ],
+  "receipts": [
+    {
+      "name": "fams-r6-e4ca067d",
+      "id": [
+        "73",
+        "8444249302414898"
+      ],
+      "counts": {
+        "files": 4948,
+        "dirs": 231
+      }
+    },
+    {
+      "phase": "stage",
+      "unitMs": 28447,
+      "auditMs": 1099
+    },
+    {
+      "kind": "stage",
+      "from": "C",
+      "to": "R",
+      "changed": 1919,
+      "times": {
+        "populate": 14010,
+        "readback": 14192
+      }
+    },
+    {
+      "name": "fams-r6-e4ca067d",
+      "id": [
+        "73",
+        "8444249302414898"
+      ],
+      "counts": {
+        "files": 4948,
+        "dirs": 231
+      }
+    },
+    {
+      "phase": "swap",
+      "unitMs": 52721,
+      "auditMs": 1088
+    },
+    {
+      "kind": "swap",
+      "from": "C",
+      "to": "R",
+      "changed": 1919,
+      "times": {
+        "preflight": 14309,
+        "prepare": 10,
+        "install": 113,
+        "installedCheck": 8449,
+        "rollback": 119,
+        "restoredCheck": 14453,
+        "sixStops": 666,
+        "afterStopsCheck": 14372
+      }
+    }
+  ]
+}
