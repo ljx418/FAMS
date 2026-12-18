@@ -1,0 +1,733 @@
+{
+  "phase": "d47f-empty-root-acceptance",
+  "ok": true,
+  "unitIdentity": {
+    "phase": "d47f-unit-identity",
+    "ok": true,
+    "commands": "tar=/usr/bin/tar;sha256sum=/usr/bin/sha256sum;node=/usr/bin/node;patch=/usr/bin/patch;ip=/usr/sbin/ip;mount=/usr/bin/mount;umount=/usr/bin/umount;stat=/usr/bin/stat;awk=/usr/bin/awk;sleep=/usr/bin/sleep;readlink=/usr/bin/readlink;",
+    "node": "22.22.1",
+    "uidMap": " 0 1000 1",
+    "tmpfsCapacityBytes": 1879048192,
+    "tmpfsInodes": 200000,
+    "baseTmpMounts": "/tmp/.X11-unix",
+    "bundle": "168a155f2d05c3cd55e91c7fe14e5c2f1efb2e2b021b2d752a835f638071ae8b 23 233670416 88934 33c8f332c6772fd2ef582f8c42e68b0fb1cbb3d5b613cc9d6a46d36e73039fad 3db8706a483c5d52a39670966b84ff6614a2cd8921cd85b9da9a203e96b8c740"
+  },
+  "installReceipt": {
+    "phase": "d47f-install23",
+    "rootRealpath": "/tmp/root",
+    "bundleDigest": "168a155f2d05c3cd55e91c7fe14e5c2f1efb2e2b021b2d752a835f638071ae8b",
+    "archives": 23,
+    "payloadBytes": 233670416,
+    "entries": 88934,
+    "links": 5,
+    "escaping": 0,
+    "buildReadyDigest": "dc31947edd9ef69f228b7740beb8c40feaa1e74bb45b3142c59505e1d64f597b",
+    "buildReadyFiles": 2041,
+    "buildReadyBytes": 24909043,
+    "topLevel": [
+      "C",
+      "N",
+      "R2",
+      "R5",
+      "build.ready",
+      "candidate",
+      "check13",
+      "control46-v5.sh",
+      "d47-entry.sh",
+      "frontend_modules",
+      "interview_service",
+      "isolate6.sh",
+      "list42.sh",
+      "node_modules",
+      "rollback",
+      "transaction34.sh",
+      "ui6"
+    ]
+  },
+  "assembled": {
+    "schemaVersion": "fams.d47f.layers.v1",
+    "pins": {
+      "rows": "6c938ecf2a365ba00041df223d1a12c96c3107ec2097c03674342061f61f7684",
+      "legs": [
+        "bcd6449461b1000f82d0971a8ef9b848a9f3b34231cdc7925057be3967fa8341",
+        "4c801f2b2fafc42352bfb461f563bb93cff72d4a4b65b7486c55c55fc6224c71",
+        "0d6fec35361ed1122c9d4e79cdd1c24c53c9e8e022781e42220fb82912e69b61"
+      ],
+      "counts": [
+        1963,
+        1921,
+        1921
+      ],
+      "ledgerRows": 3123
+    },
+    "rowsDigest": "6c938ecf2a365ba00041df223d1a12c96c3107ec2097c03674342061f61f7684",
+    "inputDigests": {
+      "N/backend/dist": {
+        "digest": "396f09e3cba5ff534854df47f5fa1bb8a1a49255b33e5d55bbccda864ed9413c",
+        "files": 2704,
+        "bytes": 27999649,
+        "forbidden": false
+      },
+      "build.ready": {
+        "digest": "ace22aec8e2bb76e7aab7404442e179658dc10fc4a9aa1a4127844a1f310a615",
+        "files": 2042,
+        "bytes": 24920157,
+        "forbidden": false
+      },
+      "check13/rollback/N/backend/dist": {
+        "digest": "c41d8671fe62b68a3617e7f7a3d50decc8b2ffc0afe8a5b56d97c9d08b6b51ec",
+        "files": 2706,
+        "bytes": 28042039,
+        "forbidden": false
+      },
+      "rollback/N/backend/dist": {
+        "digest": "231f3b7e8abcd97d31b23b1e3dd0f750a06d4efa5a6549e6391fa9c748970181",
+        "files": 2705,
+        "bytes": 28022434,
+        "forbidden": true
+      },
+      "ui6/Cguard/dist": {
+        "digest": "9e62b21239ab7b3d9e6bd7a9222378699cbf6df780a353fe035f1e0371877144",
+        "files": 62,
+        "bytes": 6002780,
+        "forbidden": false
+      },
+      "ui6/Nbaseline/dist": {
+        "digest": "0186cb0d2cf38d422b253e7d0b484df653480e837dce6458c4bbb717ff9a0acc",
+        "files": 54,
+        "bytes": 5061126,
+        "forbidden": false
+      },
+      "C/backend/config": {
+        "digest": "bb0aadc06f635a15e19f27091d28d5441f86886246d72df448ade615e49dc6ab",
+        "files": 6,
+        "bytes": 44192,
+        "forbidden": false
+      },
+      "C/scripts": {
+        "digest": "809c6aa6065ad7843466d2c7c551752f62a2af2c9a097dc4cea05b7dcccb38c9",
+        "files": 9,
+        "bytes": 171470,
+        "forbidden": false
+      },
+      "N/scripts": {
+        "digest": "809c6aa6065ad7843466d2c7c551752f62a2af2c9a097dc4cea05b7dcccb38c9",
+        "files": 9,
+        "bytes": 171470,
+        "forbidden": false
+      }
+    },
+    "increments": {
+      "R": [
+        {
+          "rel": "normalServer.js",
+          "sha256": "7e6fa3a2fc613686615053e6c5b231d35187bd84f14c98107a96f945470658fc",
+          "bytes": 15175
+        },
+        {
+          "rel": "services/review/alipayResearchWorkflowScheduler.js",
+          "sha256": "85dbbce167a797eaba4f9ad647d2a00b2e6d46002c1c542413421157b26462a5",
+          "bytes": 8632
+        },
+        {
+          "rel": "services/review/alipayResearchWorkflowService.js",
+          "sha256": "d67a845e8c20932f8d4bf86afb3dbe2b2910e7b54797a46720a076619e277356",
+          "bytes": 35679
+        }
+      ]
+    },
+    "ledgerOnlyRows": {
+      "paths": [],
+      "reason": "3123 行账本全部来自实际字节；本装配器拒绝任何 ledgerOnly 行。"
+    },
+    "lifecycleScript": {
+      "path": "scripts/fams-task-recovery-lifecycle.mjs",
+      "installed": {
+        "C": {
+          "rel": "scripts/fams-task-recovery-lifecycle.mjs",
+          "sha256": "aa0ab1e177129b6dd9381ee514606bf0b49c5e84a112855b756cf2a806d35070",
+          "bytes": 45529,
+          "from": "C/backend/tests/retire19/new.mjs",
+          "base": "C/scripts"
+        },
+        "N": {
+          "rel": "scripts/fams-task-recovery-lifecycle.mjs",
+          "sha256": "12d3d22857c94a47bd6f837924a9931a5d4663ef9b56d570da9d2c3ae8ae0f0e",
+          "bytes": 45529,
+          "from": "C/backend/tests/retire19/old.mjs",
+          "base": "N/scripts"
+        },
+        "R": {
+          "rel": "scripts/fams-task-recovery-lifecycle.mjs",
+          "sha256": "12d3d22857c94a47bd6f837924a9931a5d4663ef9b56d570da9d2c3ae8ae0f0e",
+          "bytes": 45529,
+          "from": "C/backend/tests/retire19/old.mjs",
+          "base": "N/scripts"
+        }
+      }
+    },
+    "perVersion": {
+      "N": {
+        "real": 2759,
+        "ledgerOnly": 0
+      },
+      "C": {
+        "real": 2105,
+        "ledgerOnly": 0
+      },
+      "R": {
+        "real": 2761,
+        "ledgerOnly": 0
+      }
+    },
+    "layers": {
+      "N/backend/dist": {
+        "dir": "/tmp/root/N/backend/dist",
+        "files": 2704,
+        "links": 0,
+        "bytes": 27999649,
+        "digest": "396f09e3cba5ff534854df47f5fa1bb8a1a49255b33e5d55bbccda864ed9413c",
+        "path": "/tmp/root/N/backend/dist",
+        "origin": "新根只读输入（未复制）"
+      },
+      "C/backend/dist": {
+        "dir": "/tmp/assembled/C/build.ready",
+        "files": 2042,
+        "links": 0,
+        "bytes": 24920157,
+        "digest": "ace22aec8e2bb76e7aab7404442e179658dc10fc4a9aa1a4127844a1f310a615",
+        "path": "/tmp/assembled/C/build.ready",
+        "origin": "新根 build.ready（已含 16 项增补与 phase-read）"
+      },
+      "R/backend/dist": {
+        "dir": "/tmp/assembled/R/rollback/N/backend/dist",
+        "files": 2706,
+        "links": 0,
+        "bytes": 28043067,
+        "digest": "6396e1a304758af01c12461e14b20be403120bae33aceced6bbb1e7fdc3f6d62",
+        "path": "/tmp/assembled/R/rollback/N/backend/dist",
+        "origin": "新根 check13 真实回退 + 3 项真实增量"
+      },
+      "C/frontend/dist": {
+        "dir": "/tmp/assembled/C/frontend/dist",
+        "files": 62,
+        "links": 0,
+        "bytes": 6002780,
+        "digest": "9e62b21239ab7b3d9e6bd7a9222378699cbf6df780a353fe035f1e0371877144",
+        "path": "/tmp/assembled/C/frontend/dist",
+        "origin": "ui6/Cguard/dist"
+      },
+      "N/frontend/dist": {
+        "dir": "/tmp/assembled/N/frontend/dist",
+        "files": 54,
+        "links": 0,
+        "bytes": 5061126,
+        "digest": "0186cb0d2cf38d422b253e7d0b484df653480e837dce6458c4bbb717ff9a0acc",
+        "path": "/tmp/assembled/N/frontend/dist",
+        "origin": "ui6/Nbaseline/dist"
+      },
+      "R/frontend/dist": {
+        "dir": "/tmp/assembled/R/frontend/dist",
+        "files": 54,
+        "links": 0,
+        "bytes": 5061126,
+        "digest": "0186cb0d2cf38d422b253e7d0b484df653480e837dce6458c4bbb717ff9a0acc",
+        "path": "/tmp/assembled/R/frontend/dist",
+        "origin": "ui6/Nbaseline/dist"
+      },
+      "C/backend/config": {
+        "dir": "/tmp/assembled/C/backend/config",
+        "files": 6,
+        "links": 0,
+        "bytes": 44192,
+        "digest": "bb0aadc06f635a15e19f27091d28d5441f86886246d72df448ade615e49dc6ab",
+        "path": "/tmp/assembled/C/backend/config",
+        "origin": "C/backend/config（含封存合同）"
+      },
+      "C/scripts": {
+        "dir": "/tmp/assembled/C/scripts",
+        "files": 10,
+        "links": 0,
+        "bytes": 216999,
+        "digest": "b0d27b44b129d9b131767e14e69db180e9da994785725511f25a6ea51d3289c8",
+        "path": "/tmp/assembled/C/scripts",
+        "origin": "C/scripts + 真实装入的 lifecycle（new.mjs）"
+      },
+      "N/scripts": {
+        "dir": "/tmp/assembled/N/scripts",
+        "files": 10,
+        "links": 0,
+        "bytes": 216999,
+        "digest": "0a65ee8d5316dbf2be71d4256aec10b96ff5fc6f3a52cd933bdb51008c3e0cc2",
+        "path": "/tmp/assembled/N/scripts",
+        "origin": "N/scripts + 真实装入的 lifecycle（old.mjs）"
+      },
+      "R/scripts": {
+        "dir": "/tmp/assembled/R/scripts",
+        "files": 10,
+        "links": 0,
+        "bytes": 216999,
+        "digest": "0a65ee8d5316dbf2be71d4256aec10b96ff5fc6f3a52cd933bdb51008c3e0cc2",
+        "path": "/tmp/assembled/R/scripts",
+        "origin": "N/scripts 字节 + 真实装入的 lifecycle（old.mjs）"
+      }
+    },
+    "mountPaths": {
+      "candidateDist": "/tmp/assembled/C/build.ready",
+      "rollbackDist": "/tmp/assembled/R/rollback/N/backend/dist",
+      "candidateConfig": "/tmp/assembled/C/backend/config",
+      "candidateScripts": "/tmp/assembled/C/scripts",
+      "nScripts": "/tmp/assembled/N/scripts",
+      "rScripts": "/tmp/assembled/R/scripts",
+      "note": "受测进程按 mountinfo root 末段识别层：候选须为 .../build.ready，回退须为 .../rollback/N/backend/dist"
+    }
+  },
+  "verifyTrees": {
+    "phase": "d47f-verify-trees",
+    "ok": true,
+    "layers": [
+      {
+        "label": "root/N/backend/dist",
+        "digest": "396f09e3cba5ff534854df47f5fa1bb8a1a49255b33e5d55bbccda864ed9413c",
+        "files": 2704,
+        "bytes": 27999649
+      },
+      {
+        "label": "root/build.ready",
+        "digest": "ace22aec8e2bb76e7aab7404442e179658dc10fc4a9aa1a4127844a1f310a615",
+        "files": 2042,
+        "bytes": 24920157
+      },
+      {
+        "label": "root/check13/rollback/N/backend/dist",
+        "digest": "c41d8671fe62b68a3617e7f7a3d50decc8b2ffc0afe8a5b56d97c9d08b6b51ec",
+        "files": 2706,
+        "bytes": 28042039
+      },
+      {
+        "label": "root/C/backend/config",
+        "digest": "bb0aadc06f635a15e19f27091d28d5441f86886246d72df448ade615e49dc6ab",
+        "files": 6,
+        "bytes": 44192
+      },
+      {
+        "label": "asm/C/build.ready",
+        "digest": "ace22aec8e2bb76e7aab7404442e179658dc10fc4a9aa1a4127844a1f310a615",
+        "files": 2042,
+        "bytes": 24920157
+      },
+      {
+        "label": "asm/R/rollback/N/backend/dist",
+        "digest": "6396e1a304758af01c12461e14b20be403120bae33aceced6bbb1e7fdc3f6d62",
+        "files": 2706,
+        "bytes": 28043067
+      },
+      {
+        "label": "asm/C/frontend/dist",
+        "digest": "9e62b21239ab7b3d9e6bd7a9222378699cbf6df780a353fe035f1e0371877144",
+        "files": 62,
+        "bytes": 6002780
+      },
+      {
+        "label": "asm/N/frontend/dist",
+        "digest": "0186cb0d2cf38d422b253e7d0b484df653480e837dce6458c4bbb717ff9a0acc",
+        "files": 54,
+        "bytes": 5061126
+      },
+      {
+        "label": "asm/R/frontend/dist",
+        "digest": "0186cb0d2cf38d422b253e7d0b484df653480e837dce6458c4bbb717ff9a0acc",
+        "files": 54,
+        "bytes": 5061126
+      },
+      {
+        "label": "asm/C/backend/config",
+        "digest": "bb0aadc06f635a15e19f27091d28d5441f86886246d72df448ade615e49dc6ab",
+        "files": 6,
+        "bytes": 44192
+      },
+      {
+        "label": "asm/C/scripts",
+        "digest": "b0d27b44b129d9b131767e14e69db180e9da994785725511f25a6ea51d3289c8",
+        "files": 10,
+        "bytes": 216999
+      },
+      {
+        "label": "asm/N/scripts",
+        "digest": "0a65ee8d5316dbf2be71d4256aec10b96ff5fc6f3a52cd933bdb51008c3e0cc2",
+        "files": 10,
+        "bytes": 216999
+      },
+      {
+        "label": "asm/R/scripts",
+        "digest": "0a65ee8d5316dbf2be71d4256aec10b96ff5fc6f3a52cd933bdb51008c3e0cc2",
+        "files": 10,
+        "bytes": 216999
+      }
+    ],
+    "lifecycleScript": {
+      "C": {
+        "sha256": "aa0ab1e177129b6dd9381ee514606bf0b49c5e84a112855b756cf2a806d35070",
+        "bytes": 45529
+      },
+      "N": {
+        "sha256": "12d3d22857c94a47bd6f837924a9931a5d4663ef9b56d570da9d2c3ae8ae0f0e",
+        "bytes": 45529
+      },
+      "R": {
+        "sha256": "12d3d22857c94a47bd6f837924a9931a5d4663ef9b56d570da9d2c3ae8ae0f0e",
+        "bytes": 45529
+      }
+    }
+  },
+  "ownerAudit": {
+    "phase": "d47f-owner-audit",
+    "ok": true,
+    "root": "/tmp/root",
+    "counts": {
+      "entries": 88938,
+      "files": 81957,
+      "dirs": 6976,
+      "links": 5,
+      "odd": 0,
+      "nonZeroOwner": 0,
+      "setuidSetgid": 0,
+      "sticky": 0,
+      "multiLink": 0,
+      "bytes": 1082630317
+    },
+    "offenders": []
+  },
+  "boot": {
+    "phase": "d47f-empty-root-boot",
+    "ok": true,
+    "indexSha256": "c8eb98412b126a2449074d8a05f27d3736f2009721002b7e5b45f8d39a272d67",
+    "planSha256": "1ce214946ada8e2fd9ae6be41918f58e29d84dbc76fd62e36c099feb80aef6e5",
+    "databaseSha256": "a7e03c728b2faf25472bbc25c594a9f30922e53e397a7e19b35a0a9b2e82cb72",
+    "backup": {
+      "phase": "d47f-boot-backup",
+      "backupPath": "/tmp/boot/backups/test-20261218T010329300Z.db",
+      "sha256": "da029fe47d894489bf2f4dca06ccbfdd99b301e35c76fb4f547e8c530b382e68",
+      "integrityCheck": "ok",
+      "foreignKeyViolationCount": 0,
+      "createdAt": "2026-12-18T01:03:29.300Z"
+    },
+    "serverCwd": "/tmp/root/C/backend",
+    "serverExe": "/usr/bin/node",
+    "probe": {
+      "phase": "d47f-boot-probe",
+      "ok": true,
+      "attempts": 9,
+      "scheduler": {
+        "name": "factset_refresh",
+        "enabled": false
+      },
+      "templates": {
+        "schemaVersion": "portfolio.strategy_backtest.templates.v1",
+        "runtimeHealth": {
+          "status": "healthy",
+          "sqliteHealthy": true,
+          "decision": {
+            "largeDividendLowVolScanAllowed": true,
+            "largeBacktestPersistenceAllowed": true,
+            "validationPromotionAllowed": false,
+            "fullValidationEvidenceComplete": false,
+            "blockedActions": [
+              "formal_validation_promotion"
+            ],
+            "allowedActions": [
+              "research_scan",
+              "operation_backtest",
+              "audit_package"
+            ],
+            "reason": "sqlite_operational_health_passed_formal_validation_promotion_requires_explicit_full_live_integrity_checks",
+            "requiredFollowup": [
+              "Run an explicit non-lightweight full integrity and quick check before formal validation promotion."
+            ]
+          }
+        }
+      },
+      "recovery": {
+        "msg": "Startup recovery scans completed",
+        "pid": 559,
+        "scans": {
+          "operations": {
+            "status": "completed",
+            "recoveredCount": 0,
+            "expiredCount": 0
+          },
+          "dailyReviews": {
+            "status": "completed",
+            "recoveredCount": 0,
+            "expiredCount": 0
+          },
+          "portfolioMcpReviews": {
+            "status": "completed",
+            "recoveredCount": 0,
+            "expiredCount": 0
+          }
+        }
+      }
+    },
+    "serverExitRc": "0",
+    "termSent": "1",
+    "terminateRc": "0"
+  },
+  "exitCheck": {
+    "phase": "d47f-exit-check",
+    "ok": true,
+    "port": {
+      "free": true,
+      "code": null,
+      "message": null
+    },
+    "backendProcesses": [],
+    "checkedAt": "2026-12-18T01:03:30.444Z"
+  },
+  "negativesPost": {
+    "phase": "d47f-negatives-post",
+    "mode": "post",
+    "ok": true,
+    "cases": 17,
+    "failed": 0,
+    "results": [
+      {
+        "id": "C0_CONTROL_CLEAN_APPLY",
+        "desc": "未布置时应用器必须成功且不出现任何根侧拒绝标记（证明后续标记确由布置引起）",
+        "ok": true,
+        "expectCode": 0,
+        "gotCode": 0,
+        "markers": []
+      },
+      {
+        "id": "R1_TARGET_SYMLINK",
+        "desc": "前置目标被替换为符号链接",
+        "ok": true,
+        "expectCode": 4,
+        "gotCode": 4,
+        "markers": [
+          "PRE_TARGET_SYMLINK"
+        ]
+      },
+      {
+        "id": "R2_TARGET_DIR",
+        "desc": "前置目标被替换为目录",
+        "ok": true,
+        "expectCode": 4,
+        "gotCode": 4,
+        "markers": [
+          "PRE_TARGET_NOT_FILE"
+        ]
+      },
+      {
+        "id": "R3_TARGET_HARDLINK",
+        "desc": "前置目标存在额外硬链接",
+        "ok": true,
+        "expectCode": 4,
+        "gotCode": 4,
+        "markers": [
+          "PRE_TARGET_HARDLINK"
+        ]
+      },
+      {
+        "id": "R4_PRE_BYTES",
+        "desc": "前置旧字节与合同不符（混版）",
+        "ok": true,
+        "expectCode": 4,
+        "gotCode": 4,
+        "markers": [
+          "PRE_BYTES"
+        ]
+      },
+      {
+        "id": "R5_NEW_TARGET_EXISTS",
+        "desc": "声明为新增的目标已存在",
+        "ok": true,
+        "expectCode": 4,
+        "gotCode": 4,
+        "markers": [
+          "NEW_TARGET_EXISTS"
+        ]
+      },
+      {
+        "id": "R6_LEFTOVER_TEMP",
+        "desc": "目标目录存在上一轮遗留临时文件",
+        "ok": true,
+        "expectCode": 4,
+        "gotCode": 4,
+        "markers": [
+          "LEFTOVER_TEMP"
+        ]
+      },
+      {
+        "id": "R7_ANCESTOR_SYMLINK",
+        "desc": "目标祖先被替换为符号链接",
+        "ok": true,
+        "expectCode": 4,
+        "gotCode": 4,
+        "markers": [
+          "ANCESTOR_SYMLINK"
+        ]
+      },
+      {
+        "id": "R8_ANCESTOR_NOT_DIR",
+        "desc": "目标祖先被替换为普通文件",
+        "ok": true,
+        "expectCode": 4,
+        "gotCode": 4,
+        "markers": [
+          "ANCESTOR_NOT_DIR"
+        ]
+      },
+      {
+        "id": "R9_PRE_LAYER",
+        "desc": "整层前置摘要与合同不符",
+        "ok": true,
+        "expectCode": 4,
+        "gotCode": 4,
+        "markers": [
+          "PRE_LAYER"
+        ]
+      },
+      {
+        "id": "R10_ROOT_TOPLEVEL",
+        "desc": "根顶层条目集与合同不符",
+        "ok": true,
+        "expectCode": 4,
+        "gotCode": 4,
+        "markers": [
+          "ROOT_TOPLEVEL"
+        ]
+      },
+      {
+        "id": "R11_RECEIPT_LAYER",
+        "desc": "回执 build.ready 层摘要不符",
+        "ok": true,
+        "expectCode": 9,
+        "gotCode": 9,
+        "markers": [
+          "RECEIPT_LAYER"
+        ]
+      },
+      {
+        "id": "R13_REAPPLY_FROM_PREINC",
+        "desc": "从增补前状态真实复现增补必须成功",
+        "ok": true,
+        "expectCode": 0,
+        "gotCode": 0,
+        "markers": []
+      },
+      {
+        "id": "R14_MODE_DRIFT",
+        "desc": "复现增补后 16 项目标权限位与写前原像一致",
+        "ok": true,
+        "expectCode": 0,
+        "gotCode": null,
+        "markers": []
+      },
+      {
+        "id": "R12_NOOP_ON_FROZEN",
+        "desc": "根已处于冻结态时应用器必须拒绝且不得改写任何字节",
+        "ok": true,
+        "expectCode": 4,
+        "gotCode": 4,
+        "markers": [
+          "PRE_BYTES"
+        ]
+      },
+      {
+        "id": "R12_BYTE_UNCHANGED",
+        "desc": "冻结态上被拒绝时目标字节未变化",
+        "ok": true,
+        "expectCode": 0,
+        "gotCode": null,
+        "markers": []
+      },
+      {
+        "id": "POST_RESTORE",
+        "desc": "负例结束后根回到冻结状态",
+        "ok": true
+      }
+    ]
+  },
+  "checks": [
+    {
+      "name": "回执齐全",
+      "ok": true
+    },
+    {
+      "name": "单元身份 ok",
+      "ok": true
+    },
+    {
+      "name": "安装回执绑定",
+      "ok": true
+    },
+    {
+      "name": "账本 rows 摘要",
+      "ok": true
+    },
+    {
+      "name": "账本行数",
+      "ok": true
+    },
+    {
+      "name": "三段 legs",
+      "ok": true
+    },
+    {
+      "name": "三段 counts",
+      "ok": true
+    },
+    {
+      "name": "0 ledgerOnly",
+      "ok": true
+    },
+    {
+      "name": "层复核 ok",
+      "ok": true
+    },
+    {
+      "name": "属主权限审计 ok",
+      "ok": true
+    },
+    {
+      "name": "离线启动 ok",
+      "ok": true
+    },
+    {
+      "name": "启动探针 ok",
+      "ok": true
+    },
+    {
+      "name": "启动前备份回执",
+      "ok": true
+    },
+    {
+      "name": "TERM 已发送",
+      "ok": true
+    },
+    {
+      "name": "后端退出码正常",
+      "ok": true
+    },
+    {
+      "name": "子进程与端口确已退出",
+      "ok": true
+    },
+    {
+      "name": "根侧负例 ok",
+      "ok": true
+    }
+  ],
+  "_sanitized": {
+    "from": "empty-root-r5/empty-root-acceptance.json",
+    "originalSha256": "db845e910cbb9fe15434727d90c57ef899660b5e0efa44639ee395b549522bb1",
+    "originalBytes": 28269,
+    "dropped": [
+      "probeError",
+      "serverLogTail",
+      "tail"
+    ]
+  }
+}

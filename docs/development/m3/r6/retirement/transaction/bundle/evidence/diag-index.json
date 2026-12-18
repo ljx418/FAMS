@@ -1,0 +1,287 @@
+{
+  "phase": "d47g-export-diag-index",
+  "note": "47g 最小诊断的围栏单元判定字段与入包回执；完整回执留在工作区。",
+  "units": [
+    {
+      "unit": "fams-d47g-diag-r1-20261218T015029Z-4078881",
+      "rc": 6,
+      "result": "exit-code",
+      "mainTerm": "code=exited/status=6",
+      "peakBytes": "147341312",
+      "unitSwapPeak": "0B",
+      "runtime": "1.642s",
+      "firstFailure": "WF_ACCEPTANCE_FAILED stage=boot rc=6",
+      "logSha256": "a4d2a0d1cd15c625146c68adbc8b169f82d0aaee8c5f543c54181ee4edb20c12",
+      "pipeSha256": "604c99d1a754d43b0974ab871cde200a44d818a7aa3040184b775978cfca3793"
+    },
+    {
+      "unit": "fams-d47g-diag-r2-20261218T015108Z-4079486",
+      "rc": 9,
+      "result": "exit-code",
+      "mainTerm": "code=exited/status=9",
+      "peakBytes": "228167680",
+      "unitSwapPeak": "0B",
+      "runtime": "14.928s",
+      "firstFailure": "REFUSE: 未取得新业务 ID，无法读取结果面",
+      "logSha256": "359a56e63ab10a25235c3f307ed801480308466c235a668c7654133ff91492b6",
+      "pipeSha256": "a97b44f0ccc6143f234d82a1374b432b80f1ea64f2f0a21920da0c809a4b7111"
+    },
+    {
+      "unit": "fams-d47g-diag-r3-20261218T015204Z-4080244",
+      "rc": 0,
+      "result": "success",
+      "mainTerm": "code=exited/status=0",
+      "peakBytes": "233058304",
+      "unitSwapPeak": "0B",
+      "runtime": "15.482s",
+      "firstFailure": null,
+      "logSha256": "3b7c3548caef007b47c7836d113f9d5f3739c92ba5a7c538438cfab4b4d3026e",
+      "pipeSha256": "3d296578620b0536579589fb0d8dcf01ef9226f663e778d58444323c017ff97e"
+    },
+    {
+      "unit": "fams-d47g-diag-r4-20261218T015308Z-4081050",
+      "rc": 0,
+      "result": "success",
+      "mainTerm": "code=exited/status=0",
+      "peakBytes": "241942528",
+      "unitSwapPeak": "0B",
+      "runtime": "15.546s",
+      "firstFailure": null,
+      "logSha256": "1a74d7b3ec2d6a3bdc5235ef3a255f0e374a33e107fd0eee4945c42344fac9ec",
+      "pipeSha256": "b24165a4e3150817354d4d8d480f3d5b06a2f5b296052de6a7ee532b792b1c94"
+    }
+  ],
+  "inPackageReceipts": [
+    {
+      "rel": "receipts/diag-r4/boot.sanitized.json",
+      "bytes": 2594,
+      "sha256": "1821f1ea0a43ce301d724bf31cdc91dca1940b9108ea7ba25e2e1eb749b38a1b",
+      "mode": "脱敏投影（原件 sha256=a197e73489237bba2e33f9546d55eab8cee6b4635effa8cc6e49e9487726898d）"
+    },
+    {
+      "rel": "receipts/diag-r4/diag-acceptance.sanitized.json",
+      "bytes": 75061,
+      "sha256": "cc7c270bd42b440b52baac3ae96e9ac63378cf21592e33a00c14100566cec0ed",
+      "mode": "脱敏投影（原件 sha256=f89da4227c736b1def6b47f7ac27b84bcbf99b73324b76a88ccd625cebd44611）"
+    },
+    {
+      "rel": "receipts/diag-r4/diag-alipay.json",
+      "bytes": 2471,
+      "sha256": "6e8b12eacf3194a908f8d6075e505b91669fb1d9296e256ad4f9fed2b74e163f",
+      "mode": "原样"
+    },
+    {
+      "rel": "receipts/diag-r4/diag-ths.json",
+      "bytes": 47406,
+      "sha256": "c2c756802d2d32c8b97c748a735cac51dd86e775525091c97710ba9e2664f33b",
+      "mode": "原样"
+    },
+    {
+      "rel": "receipts/diag-r4/diag-volatility-result.json",
+      "bytes": 4708,
+      "sha256": "8ceb94072b13009c2cf7f4a8fb6c3fd9b2caf604d7964dc2ca07c60c132e4598",
+      "mode": "原样"
+    },
+    {
+      "rel": "receipts/diag-r4/diag-workflow-raw.json",
+      "bytes": 2468,
+      "sha256": "e1e6b46e0c0ee8f87f8fd9508be8d199bbc051602c1cb6547d7fd0c254318fdd",
+      "mode": "原样"
+    },
+    {
+      "rel": "receipts/diag-r4/exit-check.json",
+      "bytes": 189,
+      "sha256": "12a2435085a8c0c3f827dd4686b5e93eddc85330cc82c04da735586dad47ffd8",
+      "mode": "原样"
+    },
+    {
+      "rel": "receipts/diag-r4/overlay-verify.json",
+      "bytes": 7478,
+      "sha256": "56d85dbabfe303ada5808f3d154b07ca04ccddbdc1fff5b65729ece782d82d4d",
+      "mode": "原样"
+    },
+    {
+      "rel": "receipts/diag-r4/stage-diagresult.txt",
+      "bytes": 134,
+      "sha256": "98ade05e70947f03d885f1f76df7e3a72c3678a832120fde2cbe504f468fdb67",
+      "mode": "原样",
+      "projectedFrom": "receipts/diag-r4/stage-diagresult.log",
+      "sourceSha256": "98ade05e70947f03d885f1f76df7e3a72c3678a832120fde2cbe504f468fdb67",
+      "sourceBytes": 134
+    },
+    {
+      "rel": "receipts/diag-r4/stage-diagsummary.txt",
+      "bytes": 105,
+      "sha256": "f3432fcca393187c3b647a4500cd5b8fad288c7a4832396f33c08970fe7dc87f",
+      "mode": "原样",
+      "projectedFrom": "receipts/diag-r4/stage-diagsummary.log",
+      "sourceSha256": "f3432fcca393187c3b647a4500cd5b8fad288c7a4832396f33c08970fe7dc87f",
+      "sourceBytes": 105
+    },
+    {
+      "rel": "receipts/diag-r4/stage-exitcheck.txt",
+      "bytes": 75,
+      "sha256": "6f834c95240138472736fa201676087a6073be9f7051dba936cdf6934ca419bc",
+      "mode": "原样",
+      "projectedFrom": "receipts/diag-r4/stage-exitcheck.log",
+      "sourceSha256": "6f834c95240138472736fa201676087a6073be9f7051dba936cdf6934ca419bc",
+      "sourceBytes": 75
+    },
+    {
+      "rel": "receipts/diag-r4/stage-linkapply.txt",
+      "bytes": 847,
+      "sha256": "3e5bff487fdf0e63617624e173f761fe061b7799b02fb76f4e09537c86325256",
+      "mode": "原样",
+      "projectedFrom": "receipts/diag-r4/stage-linkapply.log",
+      "sourceSha256": "3e5bff487fdf0e63617624e173f761fe061b7799b02fb76f4e09537c86325256",
+      "sourceBytes": 847
+    },
+    {
+      "rel": "receipts/diag-r4/stage-linkaudit.txt",
+      "bytes": 51,
+      "sha256": "abce43051fbd28c2347620c213e132bf6446b31f7e96505030ec41b32e8d9e64",
+      "mode": "原样",
+      "projectedFrom": "receipts/diag-r4/stage-linkaudit.log",
+      "sourceSha256": "abce43051fbd28c2347620c213e132bf6446b31f7e96505030ec41b32e8d9e64",
+      "sourceBytes": 51
+    },
+    {
+      "rel": "receipts/diag-r4/stage-overlayverify.txt",
+      "bytes": 84,
+      "sha256": "a6959fddecdc9ac75e8422039de3c982f08a30c874470942b1cba768a5994aa4",
+      "mode": "原样",
+      "projectedFrom": "receipts/diag-r4/stage-overlayverify.log",
+      "sourceSha256": "a6959fddecdc9ac75e8422039de3c982f08a30c874470942b1cba768a5994aa4",
+      "sourceBytes": 84
+    },
+    {
+      "rel": "receipts/diag-r4/stage-seed.txt",
+      "bytes": 69,
+      "sha256": "c86ec7c027a7079ff2f9edddbd282cf1f5a68e9808761d85fea3e56ed4a85b6a",
+      "mode": "原样",
+      "projectedFrom": "receipts/diag-r4/stage-seed.log",
+      "sourceSha256": "c86ec7c027a7079ff2f9edddbd282cf1f5a68e9808761d85fea3e56ed4a85b6a",
+      "sourceBytes": 69
+    },
+    {
+      "rel": "receipts/diag-r4/unit-identity.json",
+      "bytes": 731,
+      "sha256": "9ae7eefa0b50f9949e4a079dfbe79ab82b32b77d66f77e751e1f6c405a974e1b",
+      "mode": "原样"
+    },
+    {
+      "rel": "receipts/diag-r4/unmount.json",
+      "bytes": 190,
+      "sha256": "82a06690385f1ef20771ad6c1b268da2954b167f21bfdd306547decb6b04ba8c",
+      "mode": "原样"
+    },
+    {
+      "rel": "receipts/diag-r4/wf-seed.json",
+      "bytes": 837,
+      "sha256": "d76548f2b0855296bf616f7f6b6ad5d8abfd5284c902f56dedff810613428bdf",
+      "mode": "原样"
+    },
+    {
+      "rel": "receipts/diag-failures.json",
+      "bytes": 2430,
+      "sha256": "b0af32e55f01c2d529fc5bbb0335e8bdf4ff0f17e0d7fcc77e2f8e251438862a",
+      "mode": "原样"
+    }
+  ],
+  "summaryOnlyReceipts": [],
+  "tools": [
+    {
+      "rel": "tools/d47g-diag-entry.sh",
+      "bytes": 1584,
+      "sha256": "a14be421e456e0cb8431aa59e598458d736318772c9fc23d4e1dee75fef5acdc"
+    },
+    {
+      "rel": "tools/d47g-diag-isolate.sh",
+      "bytes": 18059,
+      "sha256": "0e074e16f60cd9f18b0411bbf8cd89833aeaa42d7370a56dc918a512d41f8dee"
+    },
+    {
+      "rel": "tools/d47g-diag-result.mjs",
+      "bytes": 4262,
+      "sha256": "fa186303c5e3e438214cde79bc9fa73a88b2e5f3473a4078453dffba767ff330"
+    },
+    {
+      "rel": "tools/d47g-diag-summary.mjs",
+      "bytes": 3825,
+      "sha256": "0ca09d919e2b94dd6c33382483dc969934b2461c422a4b90f55731c58819f4e8"
+    },
+    {
+      "rel": "tools/d47g-diag-verify.mjs",
+      "bytes": 26144,
+      "sha256": "fbefb971a3ac8891b8124f30cdce8103773c84c2cf545970a6f7657337d3256b"
+    },
+    {
+      "rel": "tools/d47g-heavy.sh",
+      "bytes": 4298,
+      "sha256": "292b2b1c9b2079fe1e8018d0e373dd5df9b6dd62e58bc98d6f1f7822ab3d5da5"
+    },
+    {
+      "rel": "tools/d47g-overlay-verify.mjs",
+      "bytes": 5937,
+      "sha256": "23ff23129f3da106286089b8add3781ab48091023e881454bd5a072111af8986"
+    },
+    {
+      "rel": "tools/d47g-peak.sh",
+      "bytes": 222,
+      "sha256": "ba566e8a2f3b5ddbfd2c8d45f568f62c91a00743e6cda5e88ce2f871fa9eb6c2"
+    }
+  ],
+  "regression": [
+    {
+      "rel": "regression/REGRESS-106.json",
+      "bytes": 91558,
+      "sha256": "c3143b92da0669d52bc7d35b4d8ae9d87a25e07cc4e6db2184e4576e183af873"
+    },
+    {
+      "rel": "regression/REGRESS-106.md",
+      "bytes": 16994,
+      "sha256": "4b48ddd09f8e5ad0ff13e7ab8e24be2dbc2f78cf33a774e777cd1ec543e1ab0c"
+    },
+    {
+      "rel": "regression/d47e-formal-dual.test.ts",
+      "bytes": 28759,
+      "sha256": "84c018a43ac6f69ae1df56b14ed355a286e0bcc86e3673d627c0f37659465abf"
+    },
+    {
+      "rel": "regression/d47e-queue-control.test.ts",
+      "bytes": 5611,
+      "sha256": "8bffc2fcc6b03b2ac1d91b4742ab1e824f018e7742df31a0c79ab37dcd36fb19"
+    },
+    {
+      "rel": "regression/d47e-queue.test.ts",
+      "bytes": 19672,
+      "sha256": "b0e4c7651b3e8a4e90f4175f2c241f4a8f00187062d383399a002b6deb2697a4"
+    },
+    {
+      "rel": "regression/full-regress.txt",
+      "bytes": 133680,
+      "sha256": "9a7bc637764c86d6876f1acef08875a79e31beb85f1f58be014f1f871396bbdf",
+      "projectedFrom": "regression/full-regress.log",
+      "sourceSha256": "42fdcfac85177c4c5dd61881a3bcae075e6ee76bb1fdcb2b17a42655f8521d3c",
+      "sourceBytes": 133866
+    },
+    {
+      "rel": "regression/full-regress.log.report.json",
+      "bytes": 1325,
+      "sha256": "614946358112356c6bf1ed943c7f9007bdf5ff32ceb0023c112f1f89bd84549e"
+    },
+    {
+      "rel": "regression/regress-106-recompute.mjs",
+      "bytes": 2497,
+      "sha256": "1cf68e9988afe5d14c7575eeac1afc9631915b059916cd70924318359815bc82"
+    }
+  ],
+  "projection": {
+    "phase": "d47g-export-v3",
+    "from": "export-v2",
+    "renamed": 8,
+    "prefixReplacements": 6,
+    "referenceRewrites": 29,
+    "note": "rel 为投影名；projectedFrom / sourceSha256 / sourceBytes 为 v2 来源。"
+  }
+}

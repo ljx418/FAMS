@@ -1,0 +1,56 @@
+{
+  "phase": "d47g-diag-failures",
+  "note": "47g 最小诊断的全部单元（含失败与已通过但有缺陷者）原样保留；不得以后续通过件覆盖。",
+  "units": [
+    {
+      "unit": "fams-d47g-diag-r1-20261218T015029Z-4078881",
+      "rc": 6,
+      "result": "exit-code",
+      "mainTerm": "code=exited/status=6",
+      "peakBytes": 147341312,
+      "unitSwapPeak": "0B",
+      "runtime": "1.642s",
+      "firstFailure": "后端启动失败：Cannot find package '@earendil-works/pi-ai'（已安装态的 vendor 链接为封版悬空原值，未物化）",
+      "disposition": "在内层加入与 47f 安装器同一契约工具的根内物化与全量无逃逸审计步骤后重跑"
+    },
+    {
+      "unit": "fams-d47g-diag-r2-20261218T015108Z-4079486",
+      "rc": 9,
+      "result": "exit-code",
+      "mainTerm": "code=exited/status=9",
+      "peakBytes": 228167680,
+      "unitSwapPeak": "0B",
+      "runtime": "14.928s",
+      "firstFailure": "诊断脚本按错误字段名查询库表（no such column: dailyReviewRunId）；覆盖层同版证明与链接审计当时已 ok",
+      "disposition": "改为按实际 schema 的防御式查询（Advice 由 DailyReviewRun.adviceId 反查、GridOrderDraft 挂在 GridPlan 下）后重跑"
+    },
+    {
+      "unit": "fams-d47g-diag-r3-20261218T015204Z-4080244",
+      "rc": 0,
+      "result": "success",
+      "mainTerm": "code=exited/status=0",
+      "peakBytes": 233058304,
+      "unitSwapPeak": "0B",
+      "runtime": "15.482s",
+      "firstFailure": null,
+      "defect": "通过但有缺陷：发现项 F3 判定为 false，原因是证据取自顶层 captures（实际位于 readiness.captures），属诊断脚本取证据路径错误，非业务事实",
+      "disposition": "修正取证据路径并补齐报告关键子对象后重跑为 r4；r3 回执不作为结论依据"
+    },
+    {
+      "unit": "fams-d47g-diag-r4-20261218T015308Z-4081050",
+      "rc": 0,
+      "result": "success",
+      "mainTerm": "code=exited/status=0",
+      "peakBytes": 241942528,
+      "unitSwapPeak": "0B",
+      "runtime": "15.546s",
+      "firstFailure": null,
+      "disposition": "本包结论采用的单元"
+    }
+  ],
+  "hostSideInvocationErrors": [
+    {
+      "note": "一次宿主侧调用把工作根变量替换错，导致围栏以 REFUSE（工作根不是普通目录）退出，未进入围栏、未产生 unit；已改正后重跑"
+    }
+  ]
+}

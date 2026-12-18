@@ -1,0 +1,33 @@
+{
+  "phase": "d47f-preflight",
+  "ok": true,
+  "memAvailableKiB": 10659712,
+  "rootAvailKiB": 6164828,
+  "dDiskKiB": 1745480,
+  "commands": "unshare=/usr/bin/unshare;systemd-run=/usr/bin/systemd-run;flock=/usr/bin/flock;taskset=/usr/bin/taskset;tar=/usr/bin/tar;sha256sum=/usr/bin/sha256sum;node=/usr/bin/node;patch=/usr/bin/patch;",
+  "nodeVersion": "22.22.1",
+  "tarVersion": "tar (GNU tar) 1.35",
+  "unit": "fams-d47f-preflight-r2-20261218T005343Z-4044848",
+  "cgroup": {
+    "phase": "d47f-cgroup-probe",
+    "cgroup": "/user.slice/user-1000.slice/user@1000.service/app.slice/fams-d47f-preflight-r2-20261218T005343Z-4044848.service",
+    "memoryMax": "4294967296",
+    "memorySwapMax": "0",
+    "cpuMax": "200000 100000",
+    "pidsMax": "192",
+    "memoryPeak": "12881920",
+    "memorySwapPeak": "0"
+  },
+  "tmpfsProbe": "TMPFS_PROBE type=tmpfs bsize=4096 blocks=458752 capacityBytes=1879048192 inodes=200000\nTMPFS_PROBE_OK unmounted=1 network=lo-only",
+  "bundle": [
+    "168a155f2d05c3cd55e91c7fe14e5c2f1efb2e2b021b2d752a835f638071ae8b",
+    "23",
+    "233670416",
+    "88934"
+  ],
+  "package": [
+    "33c8f332c6772fd2ef582f8c42e68b0fb1cbb3d5b613cc9d6a46d36e73039fad",
+    "3db8706a483c5d52a39670966b84ff6614a2cd8921cd85b9da9a203e96b8c740"
+  ],
+  "contractSha256": "5721f1fdf69b46dbb1f70bca4d26a901c73ed1b90e24ae3405da4ae20d3d07ff"
+}

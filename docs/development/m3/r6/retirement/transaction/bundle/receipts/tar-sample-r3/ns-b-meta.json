@@ -1,0 +1,55 @@
+{
+  "phase": "d47f-tree-meta",
+  "root": "/tmp/b",
+  "count": 5,
+  "entries": [
+    {
+      "rel": ".bin",
+      "type": "d",
+      "mode": "0775",
+      "uid": 0,
+      "gid": 0,
+      "nlink": 2,
+      "size": 60
+    },
+    {
+      "rel": ".bin/pi-ai",
+      "type": "l",
+      "mode": "0777",
+      "uid": 0,
+      "gid": 0,
+      "nlink": 1,
+      "size": 36,
+      "target": "../@earendil-works/pi-ai/dist/cli.js"
+    },
+    {
+      "rel": "@earendil-works",
+      "type": "d",
+      "mode": "0775",
+      "uid": 0,
+      "gid": 0,
+      "nlink": 2,
+      "size": 80
+    },
+    {
+      "rel": "@earendil-works/pi-agent-core",
+      "type": "l",
+      "mode": "0777",
+      "uid": 0,
+      "gid": 0,
+      "nlink": 1,
+      "size": 70,
+      "target": "../../../../interview_service/vendor/earendil_pi_source/packages/agent"
+    },
+    {
+      "rel": "@earendil-works/pi-ai",
+      "type": "l",
+      "mode": "0777",
+      "uid": 0,
+      "gid": 0,
+      "nlink": 1,
+      "size": 67,
+      "target": "../../../../interview_service/vendor/earendil_pi_source/packages/ai"
+    }
+  ]
+}

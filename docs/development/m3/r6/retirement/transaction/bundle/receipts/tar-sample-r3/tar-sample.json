@@ -1,0 +1,40 @@
+{
+  "phase": "d47f-tar-sample",
+  "ok": true,
+  "problems": [],
+  "notes": [
+    "A 归档条目=15 其中 uid/gid 1000=15",
+    "A 命名空间条目=15 宿主参考条目=15",
+    "B 符号链接成员=3 命名空间条目=5",
+    "负例 rc=2",
+    "uid_map= 0 1000 1 capEff=000001ffffffffff capBnd=000001ffffffffff"
+  ],
+  "archiveA": {
+    "entries": 15,
+    "uid1000": 15
+  },
+  "nsA": {
+    "entries": 15
+  },
+  "refA": {
+    "entries": 15
+  },
+  "membersB": [
+    ".bin/pi-ai",
+    "@earendil-works/pi-agent-core",
+    "@earendil-works/pi-ai"
+  ],
+  "nsB": {
+    "entries": 5
+  },
+  "identity": {
+    "uid_map": "         0       1000          1",
+    "gid_map": "         0       1000          1",
+    "idU": "0",
+    "idG": "0",
+    "tmpfsCapacityBytes": 268435456,
+    "tmpfsInodes": 40000,
+    "capEff": "000001ffffffffff",
+    "capBnd": "000001ffffffffff"
+  }
+}

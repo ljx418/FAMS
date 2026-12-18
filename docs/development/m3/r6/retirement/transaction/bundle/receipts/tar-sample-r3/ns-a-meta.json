@@ -1,0 +1,153 @@
+{
+  "phase": "d47f-tree-meta",
+  "root": "/tmp/a",
+  "count": 15,
+  "entries": [
+    {
+      "rel": "candidate",
+      "type": "d",
+      "mode": "0755",
+      "uid": 0,
+      "gid": 0,
+      "nlink": 3,
+      "size": 80
+    },
+    {
+      "rel": "candidate/increments",
+      "type": "d",
+      "mode": "0755",
+      "uid": 0,
+      "gid": 0,
+      "nlink": 3,
+      "size": 100
+    },
+    {
+      "rel": "candidate/increments/normalServer.js",
+      "type": "f",
+      "mode": "0600",
+      "uid": 0,
+      "gid": 0,
+      "nlink": 1,
+      "size": 14601,
+      "sha256": "a35c4fc9499ff502679f0600860da13f2c7e6431112de3b935b8971030c01007"
+    },
+    {
+      "rel": "candidate/increments/normalServer.js.map",
+      "type": "f",
+      "mode": "0600",
+      "uid": 0,
+      "gid": 0,
+      "nlink": 1,
+      "size": 12153,
+      "sha256": "45eab49d4ee362b8cf3ffa2526742cd0ca70ae90259a1c7f37dfc070b83697f0"
+    },
+    {
+      "rel": "candidate/increments/services",
+      "type": "d",
+      "mode": "0755",
+      "uid": 0,
+      "gid": 0,
+      "nlink": 3,
+      "size": 60
+    },
+    {
+      "rel": "candidate/increments/services/review",
+      "type": "d",
+      "mode": "0755",
+      "uid": 0,
+      "gid": 0,
+      "nlink": 2,
+      "size": 200
+    },
+    {
+      "rel": "candidate/increments/services/review/alipayResearchWorkflowScheduler.d.ts",
+      "type": "f",
+      "mode": "0600",
+      "uid": 0,
+      "gid": 0,
+      "nlink": 1,
+      "size": 1798,
+      "sha256": "5a9c50440133e295889b0d3d67bd66caa42721a4fd34a0d8f611f345b2660e59"
+    },
+    {
+      "rel": "candidate/increments/services/review/alipayResearchWorkflowScheduler.d.ts.map",
+      "type": "f",
+      "mode": "0600",
+      "uid": 0,
+      "gid": 0,
+      "nlink": 1,
+      "size": 584,
+      "sha256": "9b307763988e28ad8a99f4df6ab24649dd5760277e6ee783eaa169801673a8ef"
+    },
+    {
+      "rel": "candidate/increments/services/review/alipayResearchWorkflowScheduler.js",
+      "type": "f",
+      "mode": "0600",
+      "uid": 0,
+      "gid": 0,
+      "nlink": 1,
+      "size": 8703,
+      "sha256": "d0b347526b38c5d57ae702ce19a5e949edc3728f8604b81d6d47eba6263910de"
+    },
+    {
+      "rel": "candidate/increments/services/review/alipayResearchWorkflowScheduler.js.map",
+      "type": "f",
+      "mode": "0600",
+      "uid": 0,
+      "gid": 0,
+      "nlink": 1,
+      "size": 8341,
+      "sha256": "1a0472a7f0c80bc76ec89982373ac20768472eafe1a47c51a77dc6b2e268f6ea"
+    },
+    {
+      "rel": "candidate/increments/services/review/alipayResearchWorkflowService.d.ts",
+      "type": "f",
+      "mode": "0600",
+      "uid": 0,
+      "gid": 0,
+      "nlink": 1,
+      "size": 24069,
+      "sha256": "6b576a3b6512e80d3c289393625188599a2e710a16b9363371df2ee69c01ae78"
+    },
+    {
+      "rel": "candidate/increments/services/review/alipayResearchWorkflowService.d.ts.map",
+      "type": "f",
+      "mode": "0600",
+      "uid": 0,
+      "gid": 0,
+      "nlink": 1,
+      "size": 2692,
+      "sha256": "625a8cafb5eff1ed8add6896fb40515ade9630727900b6148929a2fbc5502768"
+    },
+    {
+      "rel": "candidate/increments/services/review/alipayResearchWorkflowService.js",
+      "type": "f",
+      "mode": "0600",
+      "uid": 0,
+      "gid": 0,
+      "nlink": 1,
+      "size": 48392,
+      "sha256": "99dba9108675f994452eb33fa53dcab8d6514a7aff5ae4485ed3e364c36c1a40"
+    },
+    {
+      "rel": "candidate/increments/services/review/alipayResearchWorkflowService.js.map",
+      "type": "f",
+      "mode": "0600",
+      "uid": 0,
+      "gid": 0,
+      "nlink": 1,
+      "size": 38356,
+      "sha256": "ab249a8df6cd0fd8621f5db89b20c685a13c4c526c8ff07a0acec1a4c79f5ffb"
+    },
+    {
+      "rel": "candidate/manifest.json",
+      "type": "f",
+      "mode": "0644",
+      "uid": 0,
+      "gid": 0,
+      "nlink": 1,
+      "size": 2882,
+      "sha256": "013a606b6cd66e3486735e0cba2e1192c213999c8e2524416bd939482e8d243a"
+    }
+  ]
+}

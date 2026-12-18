@@ -1,0 +1,18 @@
+{
+  "phase": "d47f-owner-audit",
+  "ok": true,
+  "root": "/tmp/root",
+  "counts": {
+    "entries": 88938,
+    "files": 81957,
+    "dirs": 6976,
+    "links": 5,
+    "odd": 0,
+    "nonZeroOwner": 0,
+    "setuidSetgid": 0,
+    "sticky": 0,
+    "multiLink": 0,
+    "bytes": 1082630317
+  },
+  "offenders": []
+}

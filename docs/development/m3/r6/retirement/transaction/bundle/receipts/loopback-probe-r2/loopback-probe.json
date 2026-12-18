@@ -1,0 +1,38 @@
+{
+  "phase": "d47f-loopback-probe",
+  "ok": true,
+  "down": {
+    "listen": {
+      "ok": true,
+      "port": 18099
+    },
+    "fetch": {
+      "ok": false,
+      "message": "fetch failed",
+      "causeCode": "ENETUNREACH"
+    },
+    "note": "服务已在 127.0.0.1 监听，但回环未启用时 fetch 仍失败（cause.code=ENETUNREACH），与 r3 首错同形"
+  },
+  "up": {
+    "listen": {
+      "ok": true,
+      "port": 18099
+    },
+    "fetch": {
+      "ok": true,
+      "status": 200,
+      "body": "{\"probe\":\"loopback\",\"path\":\"/api/v1/operations/schedulers/factset-refresh\"}"
+    },
+    "closedPort": {
+      "ok": false,
+      "message": "fetch failed",
+      "causeCode": "ECONNREFUSED"
+    },
+    "external": {
+      "ok": false,
+      "message": "fetch failed",
+      "causeCode": "ENETUNREACH"
+    },
+    "problems": []
+  }
+}

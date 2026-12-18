@@ -1,0 +1,79 @@
+{
+  "phase": "d47g-export-v3-finalize",
+  "ok": true,
+  "files": 109,
+  "totalBytes": 1078989,
+  "checks": {
+    "hygiene": "无二进制、无超限、无行尾空白、全部以换行结尾",
+    "hostMarkers": "未出现宿主家目录、主机名与随机根标识",
+    "logFiles": "包内 .log 文件数 = 0",
+    "oldNameReferences": "旧名引用只出现在来源记录载体（projection/diag-index/REGRESS-106/三份文档）",
+    "danglingReferences": "md 内 tools/ receipts/ src/ evidence/ regression/ 引用全部存在（v2 来源路径按投影证据放行）",
+    "exporterExcluded": "公开包不含 d47f-export-* 与 d47g-export-* 工具",
+    "d47fToolsIdenticalToBase": "包内 tools/d47f-* 与 47f 基线逐字节相同",
+    "patch": {
+      "inMemoryRestoreOk": true,
+      "beforeSha256": "8397eccfcb43658ef9d0820b3c5deba84270970775d7f1a00a8cea3541280dbe",
+      "afterSha256": "77e38df3dbc257f3533d0f76d7126a196da312865bf302616aba03fafe6b950c",
+      "contextLines": 0,
+      "patchDryRunOk": true
+    },
+    "keyReceipts": {
+      "receipts/wf-r1/workflow-ths.json": "ok",
+      "receipts/wf-r1/workflow-alipay.json": "ok",
+      "receipts/wf-r1/wf-acceptance.sanitized.json": "ok",
+      "receipts/empty-root-r5/empty-root-acceptance.sanitized.json": "ok",
+      "receipts/wf-r1/verify-trees.json": "ok",
+      "receipts/wf-r1/owner-audit.json": "ok",
+      "receipts/wf-r1/exit-check.json": "ok",
+      "receipts/empty-root-r5/verify-trees.json": "ok",
+      "receipts/empty-root-r5/owner-audit.json": "ok",
+      "receipts/empty-root-r5/exit-check.json": "ok",
+      "receipts/empty-root-r5/negatives-post.json": "ok",
+      "receipts/diag-r4/diag-ths.json": "ok",
+      "receipts/diag-r4/diag-alipay.json": "ok",
+      "receipts/diag-r4/diag-volatility-result.json": "ok",
+      "receipts/diag-r4/overlay-verify.json": "ok",
+      "receipts/diag-r4/diag-acceptance.sanitized.json": "ok",
+      "receipts/diag-r4/exit-check.json": "ok",
+      "receipts/diag-r4/unmount.json": "ok"
+    },
+    "unchangedWorkflowChecks": {
+      "receipts/wf-r1/workflow-ths.json": {
+        "checks": 21,
+        "failedChecks": 0,
+        "want": 21
+      },
+      "receipts/wf-r1/workflow-alipay.json": {
+        "checks": 15,
+        "failedChecks": 0,
+        "want": 15
+      }
+    },
+    "regress106": {
+      "phase": "d47g-regress-106-recompute",
+      "ok": true,
+      "aggregates": {
+        "units": 106,
+        "uniqueUnits": 106,
+        "tests": 513,
+        "pass": 513,
+        "fail": 0,
+        "skipped": 0,
+        "todo": 0,
+        "maxPeakBytes": 813666304
+      },
+      "layersAbsent": 4,
+      "problems": []
+    },
+    "projection": {
+      "files": 108,
+      "renamed": 8,
+      "affected": 16,
+      "identicalToV2": 92,
+      "prefixReplacements": 6,
+      "referenceRewrites": 29,
+      "evidenceTableRowsFixed": 1
+    }
+  }
+}

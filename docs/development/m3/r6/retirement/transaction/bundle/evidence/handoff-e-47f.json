@@ -1,0 +1,14 @@
+{
+  "phase": "d47g-handoff-e-47f",
+  "note": "47f 版 HANDOFF-E.md 未被覆盖；此处只记原件摘要。",
+  "files": {
+    "ui47f/docs/HANDOFF-E.md": {
+      "bytes": 3765,
+      "sha256": "24e68d29f1a35ba6743fcaef7ebe659fd7765776e056545c994d5875782b52ac"
+    },
+    "ui47f/export/HANDOFF-E.md": {
+      "bytes": 3765,
+      "sha256": "24e68d29f1a35ba6743fcaef7ebe659fd7765776e056545c994d5875782b52ac"
+    }
+  }
+}

@@ -1,0 +1,195 @@
+{
+  "phase": "d47g-overlay-verify",
+  "ok": true,
+  "method": "只读已安装态为 lower、增补包 payload/root 为 upper 的 overlayfs；不复制整树、不写已安装态",
+  "increment": {
+    "schemaVersion": "fams.d47f.increment.v1",
+    "rootEntries": 16,
+    "totalEntries": 19
+  },
+  "rootEntries": [
+    {
+      "path": "C/backend/src/services/trade-ledger/planExecutionService.ts",
+      "role": "source",
+      "expectAfter": "77e38df3dbc257f3533d0f76d7126a196da312865bf302616aba03fafe6b950c",
+      "expectBytes": 23803,
+      "afterOk": true,
+      "expectBefore": "8397eccfcb43658ef9d0820b3c5deba84270970775d7f1a00a8cea3541280dbe",
+      "beforeOk": true
+    },
+    {
+      "path": "C/backend/tests/retire19/rows.json",
+      "role": "ledger",
+      "expectAfter": "6c938ecf2a365ba00041df223d1a12c96c3107ec2097c03674342061f61f7684",
+      "expectBytes": 1113996,
+      "afterOk": true,
+      "expectBefore": "2f17d527c92f0b7299e856349af491d127bb2f6eabbb885c8534c2ca72999401",
+      "beforeOk": true
+    },
+    {
+      "path": "build.ready/normalServer.js",
+      "role": "baseline",
+      "expectAfter": "a35c4fc9499ff502679f0600860da13f2c7e6431112de3b935b8971030c01007",
+      "expectBytes": 14601,
+      "afterOk": true,
+      "expectBefore": "57ace431812b156fec6febe8badb47c7633bcffc5c565595dfbc82746182dcaa",
+      "beforeOk": true
+    },
+    {
+      "path": "build.ready/normalServer.js.map",
+      "role": "baseline",
+      "expectAfter": "45eab49d4ee362b8cf3ffa2526742cd0ca70ae90259a1c7f37dfc070b83697f0",
+      "expectBytes": 12153,
+      "afterOk": true,
+      "expectBefore": "5f5903396a4fe17ea5713e0af32a4216481d3e70f9d624558a9a019fe8d7dcca",
+      "beforeOk": true
+    },
+    {
+      "path": "build.ready/phase-read-manifest.json",
+      "role": "phase-read",
+      "expectAfter": "6aed268bbbcf82acd718ccb0849493c4b6363a69814617cb4ab7d9f2fc5a3403",
+      "expectBytes": 1873,
+      "afterOk": true,
+      "expectBefore": null,
+      "beforeOk": true
+    },
+    {
+      "path": "build.ready/services/review/alipayResearchWorkflowScheduler.d.ts",
+      "role": "baseline",
+      "expectAfter": "5a9c50440133e295889b0d3d67bd66caa42721a4fd34a0d8f611f345b2660e59",
+      "expectBytes": 1798,
+      "afterOk": true,
+      "expectBefore": "2b6031e57a23dd01c2c4953121484ab59c50938b13b7255d2aac719d2082c73c",
+      "beforeOk": true
+    },
+    {
+      "path": "build.ready/services/review/alipayResearchWorkflowScheduler.d.ts.map",
+      "role": "baseline",
+      "expectAfter": "9b307763988e28ad8a99f4df6ab24649dd5760277e6ee783eaa169801673a8ef",
+      "expectBytes": 584,
+      "afterOk": true,
+      "expectBefore": "77b982a73772213d3f6e735446422db1ae905763ffc335a0d1810696b5a75e11",
+      "beforeOk": true
+    },
+    {
+      "path": "build.ready/services/review/alipayResearchWorkflowScheduler.js",
+      "role": "baseline",
+      "expectAfter": "d0b347526b38c5d57ae702ce19a5e949edc3728f8604b81d6d47eba6263910de",
+      "expectBytes": 8703,
+      "afterOk": true,
+      "expectBefore": "e94eab162c0e36910b7512e5a9d7c5a8b959bbbfc5167f45ff1836655fbba2e7",
+      "beforeOk": true
+    },
+    {
+      "path": "build.ready/services/review/alipayResearchWorkflowScheduler.js.map",
+      "role": "baseline",
+      "expectAfter": "1a0472a7f0c80bc76ec89982373ac20768472eafe1a47c51a77dc6b2e268f6ea",
+      "expectBytes": 8341,
+      "afterOk": true,
+      "expectBefore": "b56e31e9290b80cc65d2b144065b187d4f0ce2b41195888af09f36b78a817aa2",
+      "beforeOk": true
+    },
+    {
+      "path": "build.ready/services/review/alipayResearchWorkflowService.d.ts",
+      "role": "baseline",
+      "expectAfter": "6b576a3b6512e80d3c289393625188599a2e710a16b9363371df2ee69c01ae78",
+      "expectBytes": 24069,
+      "afterOk": true,
+      "expectBefore": "ccf34837456197706c0be98fafcdb8773f225684caa1bb22918cccea136a8ea3",
+      "beforeOk": true
+    },
+    {
+      "path": "build.ready/services/review/alipayResearchWorkflowService.d.ts.map",
+      "role": "baseline",
+      "expectAfter": "625a8cafb5eff1ed8add6896fb40515ade9630727900b6148929a2fbc5502768",
+      "expectBytes": 2692,
+      "afterOk": true,
+      "expectBefore": "b0974fb2fad969fbf0f1f41369da548114b2a6175256ba55a2033981c94d72ca",
+      "beforeOk": true
+    },
+    {
+      "path": "build.ready/services/review/alipayResearchWorkflowService.js",
+      "role": "baseline",
+      "expectAfter": "99dba9108675f994452eb33fa53dcab8d6514a7aff5ae4485ed3e364c36c1a40",
+      "expectBytes": 48392,
+      "afterOk": true,
+      "expectBefore": "d66d9bd6ff0b5ae8ecd98d61fe8f25abe6abd942589cf5a0cb800b38beb058e4",
+      "beforeOk": true
+    },
+    {
+      "path": "build.ready/services/review/alipayResearchWorkflowService.js.map",
+      "role": "baseline",
+      "expectAfter": "ab249a8df6cd0fd8621f5db89b20c685a13c4c526c8ff07a0acec1a4c79f5ffb",
+      "expectBytes": 38356,
+      "afterOk": true,
+      "expectBefore": "73a81e3fba20955bd59d0617a89be7666938431853df73981f4ce3e5d40190ed",
+      "beforeOk": true
+    },
+    {
+      "path": "build.ready/services/trade-ledger/planExecutionService.d.ts.map",
+      "role": "plan",
+      "expectAfter": "2f4cbb08aeca9f530aa0c7ae782e636ab0777dd443ef68eccd9ff271c34a54f8",
+      "expectBytes": 2263,
+      "afterOk": true,
+      "expectBefore": "3161725d84fc9315d2304e15436efd532306f79a7c9e15c952f6d60ba9d017a4",
+      "beforeOk": true
+    },
+    {
+      "path": "build.ready/services/trade-ledger/planExecutionService.js",
+      "role": "plan",
+      "expectAfter": "1ce214946ada8e2fd9ae6be41918f58e29d84dbc76fd62e36c099feb80aef6e5",
+      "expectBytes": 22842,
+      "afterOk": true,
+      "expectBefore": "e51884c76169f66b0f124c185b86c98882662fbc451e1e8a2c1bc671f042b050",
+      "beforeOk": true
+    },
+    {
+      "path": "build.ready/services/trade-ledger/planExecutionService.js.map",
+      "role": "plan",
+      "expectAfter": "e74a488e9ea4aaf0b4b05668e3e10048cf27dc9ea29c48a74897a1b4c89473c0",
+      "expectBytes": 20969,
+      "afterOk": true,
+      "expectBefore": "b2de2b454fc92184e9bbf4ab58da5beb3c91770c7c2d48a13e7355778fa9cbb3",
+      "beforeOk": true
+    }
+  ],
+  "layers": [
+    {
+      "label": "root/build.ready（合并后）",
+      "digest": "ace22aec8e2bb76e7aab7404442e179658dc10fc4a9aa1a4127844a1f310a615",
+      "files": 2042,
+      "bytes": 24920157,
+      "wantDigest": "ace22aec8e2bb76e7aab7404442e179658dc10fc4a9aa1a4127844a1f310a615",
+      "wantFiles": 2042,
+      "wantBytes": 24920157,
+      "ok": true
+    },
+    {
+      "label": "root/build.ready（合并前/已安装态）",
+      "digest": "dc31947edd9ef69f228b7740beb8c40feaa1e74bb45b3142c59505e1d64f597b",
+      "files": 2041,
+      "bytes": 24909043,
+      "wantDigest": "dc31947edd9ef69f228b7740beb8c40feaa1e74bb45b3142c59505e1d64f597b",
+      "wantFiles": 2041,
+      "wantBytes": 24909043,
+      "ok": true
+    },
+    {
+      "label": "root/C/backend/config（合并后）",
+      "digest": "bb0aadc06f635a15e19f27091d28d5441f86886246d72df448ade615e49dc6ab",
+      "files": 6,
+      "bytes": 44192,
+      "wantDigest": "bb0aadc06f635a15e19f27091d28d5441f86886246d72df448ade615e49dc6ab",
+      "wantFiles": 6,
+      "wantBytes": 44192,
+      "ok": true
+    }
+  ],
+  "runtime": {
+    "entry": "build.ready/index.js",
+    "entrySha256": "c8eb98412b126a2449074d8a05f27d3736f2009721002b7e5b45f8d39a272d67",
+    "plan": "build.ready/services/trade-ledger/planExecutionService.js",
+    "planSha256": "1ce214946ada8e2fd9ae6be41918f58e29d84dbc76fd62e36c099feb80aef6e5"
+  },
+  "problems": []
+}

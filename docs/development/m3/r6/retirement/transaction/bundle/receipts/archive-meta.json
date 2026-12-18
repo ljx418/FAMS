@@ -1,0 +1,707 @@
+{
+  "phase": "d47f-archive-meta",
+  "ok": true,
+  "bundleDigest": "168a155f2d05c3cd55e91c7fe14e5c2f1efb2e2b021b2d752a835f638071ae8b",
+  "components": 23,
+  "totals": {
+    "entries": 88934,
+    "extractedBytes": 1082615363,
+    "uid1000Entries": 88934,
+    "nonZeroUidEntries": 88934,
+    "setuid": 0,
+    "setgid": 0,
+    "sticky": 0,
+    "symlinkAbs": 0,
+    "symlinkDotDot": 5,
+    "hardlinks": 0,
+    "oddTypes": 0,
+    "nameEscape": 0
+  },
+  "findings": [
+    "存在非 0 属主条目：count=88934（解包必须 --no-same-owner）"
+  ],
+  "archives": [
+    {
+      "order": 0,
+      "archive": "payload/C.tar.xz",
+      "tag": "C",
+      "dest": ".",
+      "declaredEntries": 4296,
+      "entries": 4296,
+      "extractedBytes": 58195299,
+      "types": {
+        "d": 299,
+        "-": 3997
+      },
+      "uids": {
+        "1000": 4296
+      },
+      "gids": {
+        "1000": 4296
+      },
+      "nonZeroUidEntries": 4296,
+      "uid1000Entries": 4296,
+      "setuid": 0,
+      "setgid": 0,
+      "sticky": 0,
+      "symlinkAbs": 0,
+      "symlinkDotDot": 0,
+      "hardlinks": 0,
+      "oddTypes": 0,
+      "nameEscape": 0,
+      "samples": []
+    },
+    {
+      "order": 1,
+      "archive": "payload/N.tar.xz",
+      "dest": ".",
+      "declaredEntries": 3812,
+      "entries": 3812,
+      "extractedBytes": 50098818,
+      "types": {
+        "d": 240,
+        "-": 3572
+      },
+      "uids": {
+        "1000": 3812
+      },
+      "gids": {
+        "1000": 3812
+      },
+      "nonZeroUidEntries": 3812,
+      "uid1000Entries": 3812,
+      "setuid": 0,
+      "setgid": 0,
+      "sticky": 0,
+      "symlinkAbs": 0,
+      "symlinkDotDot": 0,
+      "hardlinks": 0,
+      "oddTypes": 0,
+      "nameEscape": 0,
+      "samples": []
+    },
+    {
+      "order": 2,
+      "archive": "payload/R2.tar.xz",
+      "dest": ".",
+      "declaredEntries": 3819,
+      "entries": 3819,
+      "extractedBytes": 50082518,
+      "types": {
+        "d": 240,
+        "-": 3579
+      },
+      "uids": {
+        "1000": 3819
+      },
+      "gids": {
+        "1000": 3819
+      },
+      "nonZeroUidEntries": 3819,
+      "uid1000Entries": 3819,
+      "setuid": 0,
+      "setgid": 0,
+      "sticky": 0,
+      "symlinkAbs": 0,
+      "symlinkDotDot": 0,
+      "hardlinks": 0,
+      "oddTypes": 0,
+      "nameEscape": 0,
+      "samples": []
+    },
+    {
+      "order": 3,
+      "archive": "payload/R5.tar.xz",
+      "dest": ".",
+      "declaredEntries": 4097,
+      "entries": 4097,
+      "extractedBytes": 54201814,
+      "types": {
+        "d": 282,
+        "-": 3815
+      },
+      "uids": {
+        "1000": 4097
+      },
+      "gids": {
+        "1000": 4097
+      },
+      "nonZeroUidEntries": 4097,
+      "uid1000Entries": 4097,
+      "setuid": 0,
+      "setgid": 0,
+      "sticky": 0,
+      "symlinkAbs": 0,
+      "symlinkDotDot": 0,
+      "hardlinks": 0,
+      "oddTypes": 0,
+      "nameEscape": 0,
+      "samples": []
+    },
+    {
+      "order": 4,
+      "archive": "payload/candidate.tar.xz",
+      "tag": "candidate",
+      "dest": ".",
+      "declaredEntries": 15,
+      "entries": 15,
+      "extractedBytes": 162571,
+      "types": {
+        "d": 4,
+        "-": 11
+      },
+      "uids": {
+        "1000": 15
+      },
+      "gids": {
+        "1000": 15
+      },
+      "nonZeroUidEntries": 15,
+      "uid1000Entries": 15,
+      "setuid": 0,
+      "setgid": 0,
+      "sticky": 0,
+      "symlinkAbs": 0,
+      "symlinkDotDot": 0,
+      "hardlinks": 0,
+      "oddTypes": 0,
+      "nameEscape": 0,
+      "samples": []
+    },
+    {
+      "order": 5,
+      "archive": "payload/deps-backend-0.tar.xz",
+      "tag": "deps-backend-0",
+      "dest": "node_modules",
+      "declaredEntries": 7818,
+      "entries": 7818,
+      "extractedBytes": 197612213,
+      "types": {
+        "d": 740,
+        "-": 7075,
+        "l": 3
+      },
+      "uids": {
+        "1000": 7818
+      },
+      "gids": {
+        "1000": 7818
+      },
+      "nonZeroUidEntries": 7818,
+      "uid1000Entries": 7818,
+      "setuid": 0,
+      "setgid": 0,
+      "sticky": 0,
+      "symlinkAbs": 0,
+      "symlinkDotDot": 3,
+      "hardlinks": 0,
+      "oddTypes": 0,
+      "nameEscape": 0,
+      "samples": []
+    },
+    {
+      "order": 6,
+      "archive": "payload/deps-backend-1.tar.xz",
+      "tag": "deps-backend-1",
+      "dest": "node_modules",
+      "declaredEntries": 1283,
+      "entries": 1283,
+      "extractedBytes": 18352225,
+      "types": {
+        "d": 181,
+        "-": 1102
+      },
+      "uids": {
+        "1000": 1283
+      },
+      "gids": {
+        "1000": 1283
+      },
+      "nonZeroUidEntries": 1283,
+      "uid1000Entries": 1283,
+      "setuid": 0,
+      "setgid": 0,
+      "sticky": 0,
+      "symlinkAbs": 0,
+      "symlinkDotDot": 0,
+      "hardlinks": 0,
+      "oddTypes": 0,
+      "nameEscape": 0,
+      "samples": []
+    },
+    {
+      "order": 7,
+      "archive": "payload/deps-backend-2.tar.xz",
+      "tag": "deps-backend-2",
+      "dest": "node_modules",
+      "declaredEntries": 3127,
+      "entries": 3127,
+      "extractedBytes": 10947255,
+      "types": {
+        "d": 529,
+        "-": 2598
+      },
+      "uids": {
+        "1000": 3127
+      },
+      "gids": {
+        "1000": 3127
+      },
+      "nonZeroUidEntries": 3127,
+      "uid1000Entries": 3127,
+      "setuid": 0,
+      "setgid": 0,
+      "sticky": 0,
+      "symlinkAbs": 0,
+      "symlinkDotDot": 0,
+      "hardlinks": 0,
+      "oddTypes": 0,
+      "nameEscape": 0,
+      "samples": []
+    },
+    {
+      "order": 8,
+      "archive": "payload/deps-backend-3.tar.xz",
+      "tag": "deps-backend-3",
+      "dest": "node_modules",
+      "declaredEntries": 2166,
+      "entries": 2166,
+      "extractedBytes": 11509683,
+      "types": {
+        "d": 177,
+        "-": 1989
+      },
+      "uids": {
+        "1000": 2166
+      },
+      "gids": {
+        "1000": 2166
+      },
+      "nonZeroUidEntries": 2166,
+      "uid1000Entries": 2166,
+      "setuid": 0,
+      "setgid": 0,
+      "sticky": 0,
+      "symlinkAbs": 0,
+      "symlinkDotDot": 0,
+      "hardlinks": 0,
+      "oddTypes": 0,
+      "nameEscape": 0,
+      "samples": []
+    },
+    {
+      "order": 9,
+      "archive": "payload/deps-backend-4.tar.xz",
+      "tag": "deps-backend-4",
+      "dest": "node_modules",
+      "declaredEntries": 1159,
+      "entries": 1159,
+      "extractedBytes": 68574474,
+      "types": {
+        "d": 195,
+        "-": 964
+      },
+      "uids": {
+        "1000": 1159
+      },
+      "gids": {
+        "1000": 1159
+      },
+      "nonZeroUidEntries": 1159,
+      "uid1000Entries": 1159,
+      "setuid": 0,
+      "setgid": 0,
+      "sticky": 0,
+      "symlinkAbs": 0,
+      "symlinkDotDot": 0,
+      "hardlinks": 0,
+      "oddTypes": 0,
+      "nameEscape": 0,
+      "samples": []
+    },
+    {
+      "order": 10,
+      "archive": "payload/deps-backend-5.tar.xz",
+      "tag": "deps-backend-5",
+      "dest": "node_modules",
+      "declaredEntries": 2065,
+      "entries": 2065,
+      "extractedBytes": 41296395,
+      "types": {
+        "d": 203,
+        "-": 1862
+      },
+      "uids": {
+        "1000": 2065
+      },
+      "gids": {
+        "1000": 2065
+      },
+      "nonZeroUidEntries": 2065,
+      "uid1000Entries": 2065,
+      "setuid": 0,
+      "setgid": 0,
+      "sticky": 0,
+      "symlinkAbs": 0,
+      "symlinkDotDot": 0,
+      "hardlinks": 0,
+      "oddTypes": 0,
+      "nameEscape": 0,
+      "samples": []
+    },
+    {
+      "order": 11,
+      "archive": "payload/deps-frontend-0.tar.xz",
+      "tag": "deps-frontend-0",
+      "dest": "frontend_modules",
+      "declaredEntries": 19799,
+      "entries": 19799,
+      "extractedBytes": 179775715,
+      "types": {
+        "d": 962,
+        "-": 18837
+      },
+      "uids": {
+        "1000": 19799
+      },
+      "gids": {
+        "1000": 19799
+      },
+      "nonZeroUidEntries": 19799,
+      "uid1000Entries": 19799,
+      "setuid": 0,
+      "setgid": 0,
+      "sticky": 0,
+      "symlinkAbs": 0,
+      "symlinkDotDot": 0,
+      "hardlinks": 0,
+      "oddTypes": 0,
+      "nameEscape": 0,
+      "samples": []
+    },
+    {
+      "order": 12,
+      "archive": "payload/deps-frontend-1.tar.xz",
+      "tag": "deps-frontend-1",
+      "dest": "frontend_modules",
+      "declaredEntries": 3318,
+      "entries": 3318,
+      "extractedBytes": 78640894,
+      "types": {
+        "d": 388,
+        "-": 2930
+      },
+      "uids": {
+        "1000": 3318
+      },
+      "gids": {
+        "1000": 3318
+      },
+      "nonZeroUidEntries": 3318,
+      "uid1000Entries": 3318,
+      "setuid": 0,
+      "setgid": 0,
+      "sticky": 0,
+      "symlinkAbs": 0,
+      "symlinkDotDot": 0,
+      "hardlinks": 0,
+      "oddTypes": 0,
+      "nameEscape": 0,
+      "samples": []
+    },
+    {
+      "order": 13,
+      "archive": "payload/deps-frontend-2.tar.xz",
+      "tag": "deps-frontend-2",
+      "dest": "frontend_modules",
+      "declaredEntries": 554,
+      "entries": 554,
+      "extractedBytes": 4571716,
+      "types": {
+        "d": 109,
+        "-": 445
+      },
+      "uids": {
+        "1000": 554
+      },
+      "gids": {
+        "1000": 554
+      },
+      "nonZeroUidEntries": 554,
+      "uid1000Entries": 554,
+      "setuid": 0,
+      "setgid": 0,
+      "sticky": 0,
+      "symlinkAbs": 0,
+      "symlinkDotDot": 0,
+      "hardlinks": 0,
+      "oddTypes": 0,
+      "nameEscape": 0,
+      "samples": []
+    },
+    {
+      "order": 14,
+      "archive": "payload/deps-frontend-3.tar.xz",
+      "tag": "deps-frontend-3",
+      "dest": "frontend_modules",
+      "declaredEntries": 711,
+      "entries": 711,
+      "extractedBytes": 2189025,
+      "types": {
+        "d": 100,
+        "-": 611
+      },
+      "uids": {
+        "1000": 711
+      },
+      "gids": {
+        "1000": 711
+      },
+      "nonZeroUidEntries": 711,
+      "uid1000Entries": 711,
+      "setuid": 0,
+      "setgid": 0,
+      "sticky": 0,
+      "symlinkAbs": 0,
+      "symlinkDotDot": 0,
+      "hardlinks": 0,
+      "oddTypes": 0,
+      "nameEscape": 0,
+      "samples": []
+    },
+    {
+      "order": 15,
+      "archive": "payload/deps-frontend-4.tar.xz",
+      "tag": "deps-frontend-4",
+      "dest": "frontend_modules",
+      "declaredEntries": 3743,
+      "entries": 3743,
+      "extractedBytes": 16257334,
+      "types": {
+        "d": 389,
+        "-": 3354
+      },
+      "uids": {
+        "1000": 3743
+      },
+      "gids": {
+        "1000": 3743
+      },
+      "nonZeroUidEntries": 3743,
+      "uid1000Entries": 3743,
+      "setuid": 0,
+      "setgid": 0,
+      "sticky": 0,
+      "symlinkAbs": 0,
+      "symlinkDotDot": 0,
+      "hardlinks": 0,
+      "oddTypes": 0,
+      "nameEscape": 0,
+      "samples": []
+    },
+    {
+      "order": 16,
+      "archive": "payload/deps-frontend-5.tar.xz",
+      "tag": "deps-frontend-5",
+      "dest": "frontend_modules",
+      "declaredEntries": 2477,
+      "entries": 2477,
+      "extractedBytes": 53057694,
+      "types": {
+        "d": 264,
+        "-": 2213
+      },
+      "uids": {
+        "1000": 2477
+      },
+      "gids": {
+        "1000": 2477
+      },
+      "nonZeroUidEntries": 2477,
+      "uid1000Entries": 2477,
+      "setuid": 0,
+      "setgid": 0,
+      "sticky": 0,
+      "symlinkAbs": 0,
+      "symlinkDotDot": 0,
+      "hardlinks": 0,
+      "oddTypes": 0,
+      "nameEscape": 0,
+      "samples": []
+    },
+    {
+      "order": 17,
+      "archive": "payload/entries.tar.xz",
+      "dest": ".",
+      "declaredEntries": 4,
+      "entries": 4,
+      "extractedBytes": 30289,
+      "types": {
+        "-": 4
+      },
+      "uids": {
+        "1000": 4
+      },
+      "gids": {
+        "1000": 4
+      },
+      "nonZeroUidEntries": 4,
+      "uid1000Entries": 4,
+      "setuid": 0,
+      "setgid": 0,
+      "sticky": 0,
+      "symlinkAbs": 0,
+      "symlinkDotDot": 0,
+      "hardlinks": 0,
+      "oddTypes": 0,
+      "nameEscape": 0,
+      "samples": []
+    },
+    {
+      "order": 18,
+      "archive": "payload/frozen.tar.xz",
+      "dest": ".",
+      "declaredEntries": 8782,
+      "entries": 8782,
+      "extractedBytes": 103072685,
+      "types": {
+        "d": 462,
+        "-": 8320
+      },
+      "uids": {
+        "1000": 8782
+      },
+      "gids": {
+        "1000": 8782
+      },
+      "nonZeroUidEntries": 8782,
+      "uid1000Entries": 8782,
+      "setuid": 0,
+      "setgid": 0,
+      "sticky": 0,
+      "symlinkAbs": 0,
+      "symlinkDotDot": 0,
+      "hardlinks": 0,
+      "oddTypes": 0,
+      "nameEscape": 0,
+      "samples": []
+    },
+    {
+      "order": 19,
+      "archive": "payload/overlay.tar.xz",
+      "tag": "overlay",
+      "dest": ".",
+      "declaredEntries": 1,
+      "entries": 1,
+      "extractedBytes": 9525,
+      "types": {
+        "-": 1
+      },
+      "uids": {
+        "1000": 1
+      },
+      "gids": {
+        "1000": 1
+      },
+      "nonZeroUidEntries": 1,
+      "uid1000Entries": 1,
+      "setuid": 0,
+      "setgid": 0,
+      "sticky": 0,
+      "symlinkAbs": 0,
+      "symlinkDotDot": 0,
+      "hardlinks": 0,
+      "oddTypes": 0,
+      "nameEscape": 0,
+      "samples": []
+    },
+    {
+      "order": 20,
+      "archive": "payload/ui6.tar.xz",
+      "dest": ".",
+      "declaredEntries": 121,
+      "entries": 121,
+      "extractedBytes": 11063906,
+      "types": {
+        "d": 5,
+        "-": 116
+      },
+      "uids": {
+        "1000": 121
+      },
+      "gids": {
+        "1000": 121
+      },
+      "nonZeroUidEntries": 121,
+      "uid1000Entries": 121,
+      "setuid": 0,
+      "setgid": 0,
+      "sticky": 0,
+      "symlinkAbs": 0,
+      "symlinkDotDot": 0,
+      "hardlinks": 0,
+      "oddTypes": 0,
+      "nameEscape": 0,
+      "samples": []
+    },
+    {
+      "order": 21,
+      "archive": "payload/vendor-deps.tar.xz",
+      "dest": ".",
+      "declaredEntries": 15160,
+      "entries": 15160,
+      "extractedBytes": 64470894,
+      "types": {
+        "d": 1155,
+        "-": 14003,
+        "l": 2
+      },
+      "uids": {
+        "1000": 15160
+      },
+      "gids": {
+        "1000": 15160
+      },
+      "nonZeroUidEntries": 15160,
+      "uid1000Entries": 15160,
+      "setuid": 0,
+      "setgid": 0,
+      "sticky": 0,
+      "symlinkAbs": 0,
+      "symlinkDotDot": 2,
+      "hardlinks": 0,
+      "oddTypes": 0,
+      "nameEscape": 0,
+      "samples": []
+    },
+    {
+      "order": 22,
+      "archive": "payload/vendor-packages.tar.xz",
+      "dest": ".",
+      "declaredEntries": 607,
+      "entries": 607,
+      "extractedBytes": 8442421,
+      "types": {
+        "d": 49,
+        "-": 558
+      },
+      "uids": {
+        "1000": 607
+      },
+      "gids": {
+        "1000": 607
+      },
+      "nonZeroUidEntries": 607,
+      "uid1000Entries": 607,
+      "setuid": 0,
+      "setgid": 0,
+      "sticky": 0,
+      "symlinkAbs": 0,
+      "symlinkDotDot": 0,
+      "hardlinks": 0,
+      "oddTypes": 0,
+      "nameEscape": 0,
+      "samples": []
+    }
+  ]
+}

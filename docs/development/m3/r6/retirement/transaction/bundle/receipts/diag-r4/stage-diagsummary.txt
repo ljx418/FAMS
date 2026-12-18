@@ -1,0 +1,1 @@
+{"phase":"d47g-diag-acceptance","ok":true,"missing":[],"failedChecks":[],"hostMarkerHits":["boot.json"]}

@@ -1,0 +1,93 @@
+--- a/C/backend/src/services/trade-ledger/planExecutionService.ts
++++ b/C/backend/src/services/trade-ledger/planExecutionService.ts
+@@ -0,0 +1 @@
++import { AsyncLocalStorage } from 'node:async_hooks'
+@@ -2 +3 @@
+-import { prisma } from '../../db/prisma.js'
++import { databaseConfig, prisma } from '../../db/prisma.js'
+@@ -43,0 +45,73 @@
++/**
++ * Interactive transactions of this service are queued per Prisma client and per SQLite
++ * database file, so that the competing entry points of one service writer start their
++ * transaction one at a time instead of colliding on the single SQLite write lock.
++ *
++ * The scope is deliberately narrow:
++ *
++ *  - SQLite only. Any other datasource keeps the historical behaviour unchanged.
++ *  - One queue per Prisma client object, so two clients never wait for each other.
++ *  - One chain per resolved database path, so two databases never wait for each other.
++ *  - Every interactive transaction of this service takes the queue, not only the ones
++ *    a caller happens to know about.
++ *  - The queue is taken before the transaction starts and released in `finally`, so a
++ *    failed, cancelled or timed-out transaction releases it as well.
++ *  - A genuine re-entry on a chain that this call stack still holds is a type conflict:
++ *    it fails immediately with an explicit code and never opens a second independent
++ *    transaction, which could only time out on the single SQLite write lock.
++ *  - The hold marker is invalidated in `finally`, so asynchronous descendants that
++ *    inherited the finished context queue normally instead of being treated as re-entrant.
++ *  - Nothing is caught, rewritten, delayed or retried: the request validation, the
++ *    conflict checks, the same-key original answer and the audit receipts all stay
++ *    inside the transaction body, and the queue never widens a timeout.
++ *  - The helper is a module function, so no entry point gains a new `this` dependency.
++ */
++type InteractiveTransactionHold = { active: boolean }
++type InteractiveTransactionQueue = {
++  chains: Map<string, Promise<void>>
++  held: AsyncLocalStorage<ReadonlyMap<string, InteractiveTransactionHold>>
++}
++
++const INTERACTIVE_TRANSACTION_QUEUES = Symbol.for('fams.plan-execution.interactive-transaction-queues.v1')
++
++function interactiveTransactionQueue(client: object): InteractiveTransactionQueue {
++  const scope = globalThis as unknown as Record<symbol, WeakMap<object, InteractiveTransactionQueue> | undefined>
++  const registry = scope[INTERACTIVE_TRANSACTION_QUEUES]
++    || (scope[INTERACTIVE_TRANSACTION_QUEUES] = new WeakMap<object, InteractiveTransactionQueue>())
++  let queue = registry.get(client)
++  if (!queue) {
++    queue = { chains: new Map(), held: new AsyncLocalStorage<ReadonlyMap<string, InteractiveTransactionHold>>() }
++    registry.set(client, queue)
++  }
++  return queue
++}
++
++async function runInteractiveTransaction<T>(run: () => Promise<T>): Promise<T> {
++  if (databaseConfig.kind !== 'sqlite' || !databaseConfig.sqlitePath) return run()
++  const queue = interactiveTransactionQueue(prisma)
++  const key = databaseConfig.sqlitePath
++  const inherited = queue.held.getStore()
++  const own = inherited?.get(key)
++  // A call stack that still owns this chain must not open a second independent
++  // transaction: that could only time out on the single SQLite write lock.
++  if (own?.active) {
++    throw conflict('Interactive transaction re-entry on the same database chain',
++      'PLAN_EXECUTION_INTERACTIVE_TRANSACTION_REENTRANT')
++  }
++  const previous = queue.chains.get(key) ?? Promise.resolve()
++  let release!: () => void
++  const gate = new Promise<void>((resolve) => { release = () => resolve() })
++  const next = previous.then(() => gate)
++  queue.chains.set(key, next)
++  await previous
++  const hold: InteractiveTransactionHold = { active: true }
++  const holds = new Map(inherited ?? [])
++  holds.set(key, hold)
++  try {
++    return await queue.held.run(holds, run)
++  } finally {
++    hold.active = false
++    release()
++    if (queue.chains.get(key) === next) queue.chains.delete(key)
++  }
++}
+@@ -194 +268 @@
+-    return prisma.$transaction(async tx => {
++    return runInteractiveTransaction(() => prisma.$transaction(async tx => {
+@@ -283 +357 @@
+-    })
++    }))
+@@ -299 +373 @@
+-    return prisma.$transaction(async tx => {
++    return runInteractiveTransaction(() => prisma.$transaction(async tx => {
+@@ -335 +409 @@
+-    })
++    }))

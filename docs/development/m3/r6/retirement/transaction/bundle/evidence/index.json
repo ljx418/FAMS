@@ -1,0 +1,642 @@
+{
+  "phase": "d47f-export-evidence",
+  "note": "本索引只含判定字段与摘要；完整回执留在工作区，未入包者仅给 sha256。",
+  "units": [
+    {
+      "unit": "fams-d47f-archive-meta-20261218T004022Z-4038985",
+      "rc": 0,
+      "result": "success",
+      "mainTerm": "code=exited/status=0",
+      "peakBytes": "44793856",
+      "unitSwapPeak": "0B",
+      "runtime": "9.723s",
+      "firstFailure": null,
+      "logSha256": "90db0ffc1ebd23c7bbcab42c738b052273c0f43cb2818b6a28fc140330cbb0f7",
+      "pipeSha256": "b3bb1a6da351ca8e8c2719d9b14f76662cb9fd21b6842c7b0e06d5a96b1188e0"
+    },
+    {
+      "unit": "fams-d47f-archive-paths-20261218T005553Z-4046913",
+      "rc": 0,
+      "result": "success",
+      "mainTerm": "code=exited/status=0",
+      "peakBytes": "30601216",
+      "unitSwapPeak": "0B",
+      "runtime": "2.938s",
+      "firstFailure": null,
+      "logSha256": "87393ca5b03611f5ba2633d2c7cbd8148d16c0b15ba0223dd92a756a587ac5a3",
+      "pipeSha256": "d3feb13d24426c251d7f45ee7e127dba8a2ac3d757035dc7f9b7de4be8cab520"
+    },
+    {
+      "unit": "fams-d47f-build-increment-20261218T001836Z-4026932",
+      "rc": 0,
+      "result": "success",
+      "mainTerm": "code=exited/status=0",
+      "peakBytes": "15310848",
+      "unitSwapPeak": null,
+      "runtime": "33ms",
+      "firstFailure": null,
+      "logSha256": "25c21b1c7e5d06643b2da543f4c0a68f2145e8e97c28cc76f4c25d6c1e2a141b",
+      "pipeSha256": "364f9c408e2d3190d43e1726591b6fe1c8b66d0b7edc8057b1aaa58b79f5b97c"
+    },
+    {
+      "unit": "fams-d47f-empty-root-20261218T003046Z-4033017",
+      "rc": 6,
+      "result": "exit-code",
+      "mainTerm": "code=exited/status=6",
+      "peakBytes": "79089664",
+      "unitSwapPeak": "0B",
+      "runtime": "3.426s",
+      "firstFailure": "REFUSE: 解包失败：payload/C.tar.xz",
+      "logSha256": "8bef9aa3c077a4d40bd035bc830a62e2e169911d13d0d0dba60630c5a46025ea",
+      "pipeSha256": "fb4736b49fa38b7fd2e41d340aec5049d616ba796053e2b8d2c5ddb69c2352b8"
+    },
+    {
+      "unit": "fams-d47f-empty-root-r2-20261218T005415Z-4045742",
+      "rc": 5,
+      "result": "exit-code",
+      "mainTerm": "code=exited/status=5",
+      "peakBytes": "1443020800",
+      "unitSwapPeak": "0B",
+      "runtime": "22.746s",
+      "firstFailure": "EMPTY_ROOT_INSTALL_FAILED stage=increment rc=5",
+      "logSha256": "0354fcf28940688371e6fd93eb5aa844e7ededf430ad75154a00accbd30b6ee3",
+      "pipeSha256": "aa3f064fb851cb39b61b73c03cb3e33c0364a7f9231f7f118f77a9d12bea5dfc"
+    },
+    {
+      "unit": "fams-d47f-empty-root-r3-20261218T005647Z-4047310",
+      "rc": 6,
+      "result": "exit-code",
+      "mainTerm": "code=exited/status=6",
+      "peakBytes": "1597272064",
+      "unitSwapPeak": "0B",
+      "runtime": "24.330s",
+      "firstFailure": "EMPTY_ROOT_ACCEPTANCE_FAILED stage=boot rc=6",
+      "logSha256": "7e24201ee455cc2a568153954aabd4ae090eed0f7b53d8dbb22c63cda401652a",
+      "pipeSha256": "8281194cf8d76044fff9b7ec69158b5e4e7c8b634031f58574c20ea632119f87"
+    },
+    {
+      "unit": "fams-d47f-empty-root-r4-20261218T005801Z-4048887",
+      "rc": 0,
+      "result": "success",
+      "mainTerm": "code=exited/status=0",
+      "peakBytes": "1685573632",
+      "unitSwapPeak": "0B",
+      "runtime": "26.970s",
+      "firstFailure": null,
+      "logSha256": "0bed0d00ec620b7bc0c6233ebbd61ad22446dc299cc812f52f9378077113a4d5",
+      "pipeSha256": "eb8632df832bc8357c8465a9c32228d79cf55ec6ac6ac8f4722744145a17c716"
+    },
+    {
+      "unit": "fams-d47f-empty-root-r5-20261218T010305Z-4052541",
+      "rc": 0,
+      "result": "success",
+      "mainTerm": "code=exited/status=0",
+      "peakBytes": "1690480640",
+      "unitSwapPeak": "0B",
+      "runtime": "27.086s",
+      "firstFailure": null,
+      "logSha256": "a575b543d5025724c01fa21bf6e444cf89e9b0af39d51535729c942d24f70ced",
+      "pipeSha256": "e61caf1cae4ee74253041ce7e443255b0028090485f19637f43f16e22ecc91d3"
+    },
+    {
+      "unit": "fams-d47f-loopback-probe-20261218T010206Z-4051881",
+      "rc": 6,
+      "result": "exit-code",
+      "mainTerm": "code=exited/status=6",
+      "peakBytes": "18219008",
+      "unitSwapPeak": null,
+      "runtime": "67ms",
+      "firstFailure": "REFUSE: 回环未启用时竟然可以绑定 127.0.0.1",
+      "logSha256": "0a36591ad0693608036afecf47e24f713608ad682a34289c78e20bde081bf101",
+      "pipeSha256": "adb4fbfc1f8250810f6c06b01ceb4a0c5eb593cc8f86eccb33752db67dee847e"
+    },
+    {
+      "unit": "fams-d47f-loopback-probe-r2-20261218T010226Z-4052082",
+      "rc": 0,
+      "result": "success",
+      "mainTerm": "code=exited/status=0",
+      "peakBytes": "18157568",
+      "unitSwapPeak": null,
+      "runtime": "162ms",
+      "firstFailure": null,
+      "logSha256": "1f5f3157a11fd5e15578e37816462570ed90412e147c46e89949605d935e6aa4",
+      "pipeSha256": "30dcafa117941ea21a9593a990e371b664bb8a7ad0b8570258766e1d97b3a421"
+    },
+    {
+      "unit": "fams-d47f-negatives-pre-r3-20261218T005348Z-4045062",
+      "rc": 0,
+      "result": "success",
+      "mainTerm": "code=exited/status=0",
+      "peakBytes": "77160448",
+      "unitSwapPeak": "0B",
+      "runtime": "1.073s",
+      "firstFailure": null,
+      "logSha256": "8aa0792da6a156aa2483e302df7bee1677722fce966c5bc77ffa955d868a83ed",
+      "pipeSha256": "637614533ad0deb35023f822bdad3fff4fe4ee67182fbd1431e4da50471d4ab5"
+    },
+    {
+      "unit": "fams-d47f-negatives-small-20261218T002804Z-4030917",
+      "rc": 1,
+      "result": "exit-code",
+      "mainTerm": "code=exited/status=1",
+      "peakBytes": "79495168",
+      "unitSwapPeak": null,
+      "runtime": "1.029s",
+      "firstFailure": "REFUSE: 清单自述摘要与重算不符：440d8931796f231d409487f6520fd8aed57e9f434f883a5ecba1e07ca60b96c9",
+      "logSha256": "a64f09171a056cd3b96aaf3df547840c3bfaec173ef513e0e37ea000ffa17984",
+      "pipeSha256": "9d92cc235e47a1d7fe9908f9d3ca873d4df9b5bd260968db4d1935bb04e73348"
+    },
+    {
+      "unit": "fams-d47f-negatives-small-r2-20261218T002829Z-4031619",
+      "rc": 0,
+      "result": "success",
+      "mainTerm": "code=exited/status=0",
+      "peakBytes": "69865472",
+      "unitSwapPeak": null,
+      "runtime": "1.050s",
+      "firstFailure": null,
+      "logSha256": "8f5141a7bb237d7da45302710f691f7dcf408ccbfd09466aa6a7aa12bccca4ec",
+      "pipeSha256": "dea3e60250ac8487f18d89f4432e8ecd94601b07338164916809b2df8f94e5d6"
+    },
+    {
+      "unit": "fams-d47f-preflight-20261218T002343Z-4028956",
+      "rc": 9,
+      "result": "exit-code",
+      "mainTerm": "code=exited/status=9",
+      "peakBytes": "2981888",
+      "unitSwapPeak": null,
+      "runtime": "10ms",
+      "firstFailure": "REFUSE: /proc/filesystems 不含 tmpfs",
+      "logSha256": "5706c507f3daf55ceb1c4d79d94324d2324bd302f37c07a2af03ca339e2e3bbd",
+      "pipeSha256": "831f550471c80af80131f50adf7e7a9d8bec5b4a6ac150ab7aa027fdff674db2"
+    },
+    {
+      "unit": "fams-d47f-preflight-20261218T002400Z-4029157",
+      "rc": 0,
+      "result": "success",
+      "mainTerm": "code=exited/status=0",
+      "peakBytes": "17653760",
+      "unitSwapPeak": null,
+      "runtime": "318ms",
+      "firstFailure": null,
+      "logSha256": "3127d77de6147acc8573edbf8314b55b659fcc8c8da77e6946c4abe8436cf386",
+      "pipeSha256": "d9b87725490a3866c5855276bb0d835f51a9468de80f9df590b4ff5451d893e8"
+    },
+    {
+      "unit": "fams-d47f-preflight-r2-20261218T005343Z-4044848",
+      "rc": 0,
+      "result": "success",
+      "mainTerm": "code=exited/status=0",
+      "peakBytes": "18894848",
+      "unitSwapPeak": null,
+      "runtime": "330ms",
+      "firstFailure": null,
+      "logSha256": "fb4993787265066ef94e1c115b5bd78bb9c9a6851dfae035b0570f19baeb0a09",
+      "pipeSha256": "0b4ed8217a71b12d51054663aa860f7729d0bfeb010daa7c25f70b3d16340895"
+    },
+    {
+      "unit": "fams-d47f-preimage-mk-check-20261218T005553Z-4046866",
+      "rc": 0,
+      "result": "success",
+      "mainTerm": "code=exited/status=0",
+      "peakBytes": "10674176",
+      "unitSwapPeak": null,
+      "runtime": "25ms",
+      "firstFailure": null,
+      "logSha256": "01d412a17e3d13a9944ee927d46c427ca638dae6e44bcb7e5c1b7c704c327eb8",
+      "pipeSha256": "69c50c2825b989de563f2c3e5788146d164aea7c1e83dca251384315ddd62a28"
+    },
+    {
+      "unit": "fams-d47f-small-sample-20261218T003036Z-4032883",
+      "rc": 9,
+      "result": "exit-code",
+      "mainTerm": "code=exited/status=9",
+      "peakBytes": "13664256",
+      "unitSwapPeak": null,
+      "runtime": "90ms",
+      "firstFailure": "REFUSE: 包身份校验失败",
+      "logSha256": "4abfc70a0ade16408b1e6efcd646d6b895f666adc3d219c4a9cf7a32fac5898c",
+      "pipeSha256": "ee095f5cf21a87ec69ff97d9aaaa76bb12100d63a929373cc08c43e26bc07b17"
+    },
+    {
+      "unit": "fams-d47f-tar-sample-20261218T004418Z-4040788",
+      "rc": 9,
+      "result": "exit-code",
+      "mainTerm": "code=exited/status=9",
+      "peakBytes": "3760128",
+      "unitSwapPeak": null,
+      "runtime": "17ms",
+      "firstFailure": "REFUSE: uid_map 非单一映射（不得新增 uid 映射）：         0       1000          1",
+      "logSha256": "ba87f9863c44ef7d82f0b8c213fbaaf4686f53d7b2042e4f726ed91498021d02",
+      "pipeSha256": "36203d9a6b1f6643b1046498f8ace61ed2d36a733650077b5d7f8583dc757665"
+    },
+    {
+      "unit": "fams-d47f-tar-sample-r2-20261218T004449Z-4041023",
+      "rc": 9,
+      "result": "exit-code",
+      "mainTerm": "code=exited/status=9",
+      "peakBytes": "14954496",
+      "unitSwapPeak": "0B",
+      "runtime": "4.990s",
+      "firstFailure": "REFUSE: 仍有 /tmp 挂载：1",
+      "logSha256": "a67a30080c15f10d471ae6800c3758f4c3bf39f1b842b6643dc67045357b77ce",
+      "pipeSha256": "1d4348751c871eb05f4f1261827bda49825c75f49933b62c8504cd1012521f3c"
+    },
+    {
+      "unit": "fams-d47f-tar-sample-r3-20261218T004544Z-4041564",
+      "rc": 0,
+      "result": "success",
+      "mainTerm": "code=exited/status=0",
+      "peakBytes": "20385792",
+      "unitSwapPeak": "0B",
+      "runtime": "9.738s",
+      "firstFailure": null,
+      "logSha256": "a86b691a850267a39a8606eda9422a1ca8d31a34a60cfb30ae0f8bc686c2e3f6",
+      "pipeSha256": "cd85521408f3ec2d247c8d674163daae3e1a2e098eaa8fe29dfbb8a7712a48bf"
+    },
+    {
+      "unit": "fams-d47f-wf-r1-20261218T012216Z-4061516",
+      "rc": 0,
+      "result": "success",
+      "mainTerm": "code=exited/status=0",
+      "peakBytes": "1714814976",
+      "unitSwapPeak": "0B",
+      "runtime": "37.790s",
+      "firstFailure": null,
+      "logSha256": "396c84fd25878bf61eb5183ae3c6f97e7f4a83a6104a006697e689207d6c78aa",
+      "pipeSha256": "e217abe2afec48ae4bb1c2941cb01a196376c80c7a1ee75e91f9b5ea1379f7be"
+    }
+  ],
+  "inPackageReceipts": [
+    {
+      "rel": "receipts/archive-meta.json",
+      "bytes": 14740,
+      "sha256": "5acb458361560688230558b9bf0113db9d44ed2ec65b94ba55fff1883c823787",
+      "mode": "原样"
+    },
+    {
+      "rel": "receipts/preflight-r2.json",
+      "bytes": 1341,
+      "sha256": "69f158d8c09c14b4f630286f0ee02ff9823aff5ea5da4c1880832dc71f8c013a",
+      "mode": "原样"
+    },
+    {
+      "rel": "receipts/empty-root-r5/unit-identity.json",
+      "bytes": 634,
+      "sha256": "a6a9b0143d2c9dc4029494f9619bacc8a5c629c38ec545190bbc94981ed8d03b",
+      "mode": "原样"
+    },
+    {
+      "rel": "receipts/empty-root-r5/install/install-receipt.json",
+      "bytes": 703,
+      "sha256": "3737b160a09f441f795b44e888c9b05b503bc6e871df34632cdd52bab990bf4f",
+      "mode": "原样"
+    },
+    {
+      "rel": "receipts/empty-root-r5/verify-trees.json",
+      "bytes": 2777,
+      "sha256": "27a55dd5d271a0b8b853460105d6f7cb1bd85237948e57b9383c2730e9200473",
+      "mode": "原样"
+    },
+    {
+      "rel": "receipts/empty-root-r5/owner-audit.json",
+      "bytes": 306,
+      "sha256": "5c6bbf5f28517aaf79ebf2f08bae1cc4d2198f452519336b7ad92a62c773e6e5",
+      "mode": "原样"
+    },
+    {
+      "rel": "receipts/empty-root-r5/exit-check.json",
+      "bytes": 189,
+      "sha256": "7de2b92b7f8065279b2133a9d04a934659e99109d78379db4089988194ddf604",
+      "mode": "原样"
+    },
+    {
+      "rel": "receipts/empty-root-r5/negatives-post.json",
+      "bytes": 8893,
+      "sha256": "ec1e0141328cca777483e3bbd0c55bd61666e65119003f3ca949c6e0fcb5bcb8",
+      "mode": "原样"
+    },
+    {
+      "rel": "receipts/empty-root-r5/unmount.json",
+      "bytes": 183,
+      "sha256": "2375292e97eafbebfa79ba5d138deb43f07fd9806ee2dffcec26f6a8cd4f94e1",
+      "mode": "原样"
+    },
+    {
+      "rel": "receipts/empty-root-r5/empty-root-acceptance.sanitized.json",
+      "bytes": 21360,
+      "sha256": "84728182b7fc560075a985ab6f2fecdca5bfbc67564a00feeb999e3a8a25d00e",
+      "mode": "脱敏投影（原件 sha256=db845e910cbb9fe15434727d90c57ef899660b5e0efa44639ee395b549522bb1）"
+    },
+    {
+      "rel": "receipts/wf-r1/unit-identity.json",
+      "bytes": 634,
+      "sha256": "a6a9b0143d2c9dc4029494f9619bacc8a5c629c38ec545190bbc94981ed8d03b",
+      "mode": "原样"
+    },
+    {
+      "rel": "receipts/wf-r1/install/install-receipt.json",
+      "bytes": 703,
+      "sha256": "3737b160a09f441f795b44e888c9b05b503bc6e871df34632cdd52bab990bf4f",
+      "mode": "原样"
+    },
+    {
+      "rel": "receipts/wf-r1/verify-trees.json",
+      "bytes": 2777,
+      "sha256": "27a55dd5d271a0b8b853460105d6f7cb1bd85237948e57b9383c2730e9200473",
+      "mode": "原样"
+    },
+    {
+      "rel": "receipts/wf-r1/owner-audit.json",
+      "bytes": 306,
+      "sha256": "5c6bbf5f28517aaf79ebf2f08bae1cc4d2198f452519336b7ad92a62c773e6e5",
+      "mode": "原样"
+    },
+    {
+      "rel": "receipts/wf-r1/exit-check.json",
+      "bytes": 189,
+      "sha256": "016d7b53818d8c5aa2fd192d29a9bd37fa6cc959b838e3bcf875a4734179b824",
+      "mode": "原样"
+    },
+    {
+      "rel": "receipts/wf-r1/wf-seed.json",
+      "bytes": 837,
+      "sha256": "d76548f2b0855296bf616f7f6b6ad5d8abfd5284c902f56dedff810613428bdf",
+      "mode": "原样"
+    },
+    {
+      "rel": "receipts/wf-r1/workflow-ths.json",
+      "bytes": 10313,
+      "sha256": "9644d79af48830b5d894c688a73e06ba04e5c9a92514b88892ca1842d0fb6000",
+      "mode": "原样"
+    },
+    {
+      "rel": "receipts/wf-r1/workflow-alipay.json",
+      "bytes": 8203,
+      "sha256": "8448dbe24b40f8289cd59b5af9368a9b25b15581211717540a5cf33bda5d8b4e",
+      "mode": "原样"
+    },
+    {
+      "rel": "receipts/wf-r1/unmount.json",
+      "bytes": 183,
+      "sha256": "2375292e97eafbebfa79ba5d138deb43f07fd9806ee2dffcec26f6a8cd4f94e1",
+      "mode": "原样"
+    },
+    {
+      "rel": "receipts/wf-r1/wf-acceptance.sanitized.json",
+      "bytes": 29736,
+      "sha256": "d83bb9c1c85b9b601ae01f51857241d960dd18989ac258960eeda325ae272352",
+      "mode": "脱敏投影（原件 sha256=a7631e198cc9403a0b12f90ecec54b3eb2cac3b43f81c62350c47ac1041c9abe）"
+    },
+    {
+      "rel": "receipts/tar-sample-r3/ns-a-meta.json",
+      "bytes": 3885,
+      "sha256": "538e7707f37f331b92b06602434886e9ac5f0574df88725af7419ca1861f39ba",
+      "mode": "原样"
+    },
+    {
+      "rel": "receipts/tar-sample-r3/ns-b-meta.json",
+      "bytes": 1087,
+      "sha256": "c6bb64736cc63e3d7475b3d1bce0d808a5181df4832e7a0afbc840ae73929501",
+      "mode": "原样"
+    },
+    {
+      "rel": "receipts/tar-sample-r3/ns-identity.json",
+      "bytes": 219,
+      "sha256": "8881a6dc7999d8211e793a135dc998e110874b378660e4ffb8aaca4b6675fca3",
+      "mode": "原样"
+    },
+    {
+      "rel": "receipts/tar-sample-r3/tar-sample.json",
+      "bytes": 875,
+      "sha256": "b71261481937d6f2ad13cd66a2c16d25d4bb55c1d967f85b9b14ac3f031392ae",
+      "mode": "原样"
+    },
+    {
+      "rel": "receipts/loopback-probe-r2/loopback-down.json",
+      "bytes": 333,
+      "sha256": "a8bdb4c217ba7b5d009b60d6440b3d87ec256e2c0f553748e1e1566780e8f0d8",
+      "mode": "原样"
+    },
+    {
+      "rel": "receipts/loopback-probe-r2/loopback-probe.json",
+      "bytes": 849,
+      "sha256": "9748685036e200c8c5ce9789d3bb0d9d8f14934e2d714f89ed97e418e2f894d6",
+      "mode": "原样"
+    },
+    {
+      "rel": "receipts/loopback-probe-r2/loopback-up.json",
+      "bytes": 473,
+      "sha256": "3822caafdfa1bd68d87979ec3e32f84d08e5bafe0ccd8981f3b594c0f3b0729b",
+      "mode": "原样"
+    }
+  ],
+  "summaryOnlyReceipts": [
+    {
+      "rel": "tar-sample-r3/ref-a-meta.json",
+      "sha256": "94280c47343edc8edf8e74fe26a4125a72835499e86006ef17aebc5b57210357",
+      "bytes": 4088,
+      "reason": "含宿主绝对路径或主机名"
+    },
+    {
+      "rel": "tar-sample-r3/ref-b-meta.json",
+      "sha256": "1098780566a2ec6a90682782c9d76af5ef2d948687307568efc3748c7116d392",
+      "bytes": 1228,
+      "reason": "含宿主绝对路径或主机名"
+    }
+  ],
+  "tools": [
+    {
+      "name": "d47f-archive-meta.mjs",
+      "bytes": 6888,
+      "sha256": "e3eb26364a4aeb2e45ff3d812c0795d4f7dee3b0176414d4368f6eff0bb289ab"
+    },
+    {
+      "name": "d47f-archive-paths-probe.mjs",
+      "bytes": 2504,
+      "sha256": "7375d63ebe0d644f8ba0cc82ba13855f18de0786eea2ce0b2b6a4d3e28656177"
+    },
+    {
+      "name": "d47f-assemble.mjs",
+      "bytes": 20166,
+      "sha256": "9e0bfd1d4ca16a35b020b7ada2659b6d8c2377c182c871b77b3ef0b575b8ad6c"
+    },
+    {
+      "name": "d47f-boot-backup.mjs",
+      "bytes": 1011,
+      "sha256": "2df50027070289580f84b7bb3cf4029ce7da800e0ed1e5418708ae940e33e742"
+    },
+    {
+      "name": "d47f-boot-probe.mjs",
+      "bytes": 4593,
+      "sha256": "e1baf1da9471e4e7a6b550caf471d28a283ffd5cb1aa013885c74602808d53d8"
+    },
+    {
+      "name": "d47f-cgroup-probe.mjs",
+      "bytes": 852,
+      "sha256": "6a29fe360a55fcc9f6b21fa28f84b09f9ae462143ac8dc4e647f0d97aa8e97bc"
+    },
+    {
+      "name": "d47f-contract.mjs",
+      "bytes": 12542,
+      "sha256": "5721f1fdf69b46dbb1f70bca4d26a901c73ed1b90e24ae3405da4ae20d3d07ff"
+    },
+    {
+      "name": "d47f-entry.sh",
+      "bytes": 1368,
+      "sha256": "5f4dc35a1be6eeede0e885eeff50fbefd0c5e68ad27e1df190f54caf7ba5e5bc"
+    },
+    {
+      "name": "d47f-exit-check.mjs",
+      "bytes": 2645,
+      "sha256": "76c76e6d0e5ff88a3ed8811e19d55dba81616cbbc2a5f9e340761cdec5076f0c"
+    },
+    {
+      "name": "d47f-heavy.sh",
+      "bytes": 4139,
+      "sha256": "0b2990248f8c2841334857832d5228a3a551fbf1f295c51607832050acedaf77"
+    },
+    {
+      "name": "d47f-increment-apply.mjs",
+      "bytes": 20020,
+      "sha256": "a1a8502a9084a22237e5c39ed0e89a11231faabe8cccaa13f5ff0cf4eb081eb0"
+    },
+    {
+      "name": "d47f-increment-build.mjs",
+      "bytes": 5724,
+      "sha256": "237010d4e34f0a808353809279b764e7ce1feb861062014fc7d3406d2484b5e5"
+    },
+    {
+      "name": "d47f-install-empty-root.sh",
+      "bytes": 2850,
+      "sha256": "507962203e050ed89dc815f37f6b9d4156a99a420c1ed44d6b4f9f963c455a1f"
+    },
+    {
+      "name": "d47f-install23.sh",
+      "bytes": 10070,
+      "sha256": "543734bca446b35705199e5b6831b598298a527544a0b000701fa0e7c2688d0e"
+    },
+    {
+      "name": "d47f-isolate.sh",
+      "bytes": 19549,
+      "sha256": "407464f5b8a4c972baee1e3049a4aa7c106df9241aee44f6cf61b79bd60f1482"
+    },
+    {
+      "name": "d47f-layer.mjs",
+      "bytes": 1713,
+      "sha256": "3fe9b7575e2122028728ff0aecfc72e12f791025301d5593cf880d424143940e"
+    },
+    {
+      "name": "d47f-linkaudit.mjs",
+      "bytes": 8072,
+      "sha256": "53889607cae7b2950e43ec5ffc375112638ea8f8d138db24f3df539e6c7e6c70"
+    },
+    {
+      "name": "d47f-loopback-check.mjs",
+      "bytes": 4546,
+      "sha256": "d31d7e1a10d5752991beb13e808773e202db3cda5ecc71d19c83b6a9bd1e20e2"
+    },
+    {
+      "name": "d47f-loopback-inner.sh",
+      "bytes": 3379,
+      "sha256": "86e0b52530795aa3d845bc27251258be1e161318c81036adfad5f923b1d76115"
+    },
+    {
+      "name": "d47f-loopback-probe.sh",
+      "bytes": 2297,
+      "sha256": "04daa68e3d848ede3d2733cba30829aa19f964285af71e80bed3dbc3997e9792"
+    },
+    {
+      "name": "d47f-negatives-post.mjs",
+      "bytes": 14124,
+      "sha256": "8e1cb222ab6eb7dbef8e70717a76321967b04c28b68a6f90f4a89c18b11163b6"
+    },
+    {
+      "name": "d47f-negatives.mjs",
+      "bytes": 27423,
+      "sha256": "c59ac02fba361f334566223b96499f3288ea59029f61516b175b03a5e65bf728"
+    },
+    {
+      "name": "d47f-owneraudit.mjs",
+      "bytes": 3855,
+      "sha256": "0c280267a790848505d3ad022bf1ad79b6e8c5e55e0c50b42837a86b36973168"
+    },
+    {
+      "name": "d47f-peak.sh",
+      "bytes": 222,
+      "sha256": "31805aa5cceebd80963379c5f8194cefea24b39e6943db2dada979c2f13709fc"
+    },
+    {
+      "name": "d47f-preflight.sh",
+      "bytes": 5541,
+      "sha256": "4cbb7f8b712bd2f7f4f7893f1510775395b6f33489c47ff524cdf2beea6316b9"
+    },
+    {
+      "name": "d47f-tar-ns-inner.sh",
+      "bytes": 6596,
+      "sha256": "67618b5383f0cf6c6721ee6e7de62b703d8836d272bf9f8e32db822386e1bb14"
+    },
+    {
+      "name": "d47f-tar-sample-compare.mjs",
+      "bytes": 9833,
+      "sha256": "2e110d7528edf78190ab1071818c2108ab97a0c8cb0aa03860d2b8c9352525d6"
+    },
+    {
+      "name": "d47f-tar-sample.sh",
+      "bytes": 3588,
+      "sha256": "67688680fe83b5b7ac48e0eab25c0a663aee23e8553ee01c27c14bf805615aec"
+    },
+    {
+      "name": "d47f-tmpfs-probe.sh",
+      "bytes": 1521,
+      "sha256": "5a59ff092bb9f560a750a6760364fcc510ae87df10f8b3a29a6234810a970102"
+    },
+    {
+      "name": "d47f-tree-meta.mjs",
+      "bytes": 1901,
+      "sha256": "9fb1bc4a3e623de5e1511cac9099f00c9ebb0dd18a42b8a2825072639adf703e"
+    },
+    {
+      "name": "d47f-verify-trees.mjs",
+      "bytes": 5112,
+      "sha256": "6aa0131d8f36dfac34badd079e997b1e82300de938199f452b7fa2f21b998a5d"
+    },
+    {
+      "name": "d47f-wf-entry.sh",
+      "bytes": 1383,
+      "sha256": "5b501e79912f9a3452dac3b1fb634ac2fc4c10136b893493a5612602a51758b8"
+    },
+    {
+      "name": "d47f-wf-isolate.sh",
+      "bytes": 19589,
+      "sha256": "df8f18a01271e5ffc5db4c26b0d7525d9eb330e44f7c278e7a5a973fa5c870cc"
+    },
+    {
+      "name": "d47f-wf-seed.mjs",
+      "bytes": 5145,
+      "sha256": "5d45f3d1ff87b87216799307ab40900d2cbbfca4fcbc7910fcad4ab2615e8d8e"
+    },
+    {
+      "name": "d47f-wf-verify.mjs",
+      "bytes": 17434,
+      "sha256": "6b592a98ab9303c1e868ccf78b525a0f007aadf7252d1e32602f740717a29fbc"
+    }
+  ],
+  "sourceDiff": [
+    {
+      "name": "src/planExecutionService.before.ts",
+      "bytes": 19971,
+      "sha256": "8397eccfcb43658ef9d0820b3c5deba84270970775d7f1a00a8cea3541280dbe"
+    },
+    {
+      "name": "src/planExecutionService.ts",
+      "bytes": 23803,
+      "sha256": "77e38df3dbc257f3533d0f76d7126a196da312865bf302616aba03fafe6b950c"
+    },
+    {
+      "name": "src/planExecutionService.diff",
+      "bytes": 4453,
+      "sha256": "34a1dc3eda16398c6b96902adf01673a848511a019f283ce3eb594156668362f"
+    }
+  ]
+}

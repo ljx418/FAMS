@@ -1,0 +1,15 @@
+{
+  "phase": "d47f-unmount",
+  "ok": true,
+  "umountRc": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "baseTmpMounts": "/tmp/.X11-unix",
+  "currentTmpMounts": "/tmp/.X11-unix"
+}

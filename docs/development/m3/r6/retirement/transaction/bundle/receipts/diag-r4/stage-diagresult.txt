@@ -1,0 +1,1 @@
+{"phase":"d47g-diag-volatility-result","ok":true,"status":"completed","drafts":0,"blockers":["VOL_LEDGER_REQUIRED"],"nextActions":[]}

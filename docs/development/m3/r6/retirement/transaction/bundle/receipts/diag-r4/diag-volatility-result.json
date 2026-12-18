@@ -1,0 +1,198 @@
+{
+  "phase": "d47g-diag-volatility-result",
+  "ok": true,
+  "note": "getResult 的只读投影；HTTP 无此路由，故在同库只读调用",
+  "reviewId": "b21e9c9a-c464-47f5-9c25-b89f506bf387",
+  "topLevelKeys": [
+    "artifacts",
+    "executionBoundary",
+    "kind",
+    "nextActions",
+    "operation",
+    "review",
+    "schemaVersion",
+    "status"
+  ],
+  "skeleton": {
+    "artifacts": {
+      "html": "null",
+      "jsonResourceUri": "string(62)"
+    },
+    "executionBoundary": {
+      "autoTradeUnlocked": "boolean",
+      "brokerConnectionAvailable": "boolean",
+      "canCreateOrder": "boolean",
+      "formalTradingUnlocked": "boolean",
+      "mode": "string(22)",
+      "orderCreateAllowed": "boolean",
+      "planDraftOnly": "boolean",
+      "userMustExecuteInBroker": "boolean"
+    },
+    "kind": "string(15)",
+    "nextActions": {
+      "_array": 0,
+      "of": null
+    },
+    "operation": {
+      "artifactRefs": {
+        "_array": 0,
+        "of": null
+      },
+      "cancelRequested": "boolean",
+      "completedAt": {
+        "_object": 0
+      },
+      "createdBy": "string(5)",
+      "error": {
+        "_object": 2
+      },
+      "errorSummary": "null",
+      "heartbeatAt": "null",
+      "id": "string(36)",
+      "input": {
+        "_object": 8
+      },
+      "leaseExpiresAt": "null",
+      "leaseOwner": "null",
+      "leaseToken": "null",
+      "nextActions": {
+        "_array": 0,
+        "of": null
+      },
+      "operationId": "string(36)",
+      "operation_id": "string(36)",
+      "outcomeCategory": "string(39)",
+      "parentOperationId": "null",
+      "progressCurrent": "number",
+      "progressMessage": "string(9)",
+      "progressPct": "number",
+      "progressTotal": "number",
+      "recovery": {
+        "_object": 0
+      },
+      "requestedAt": {
+        "_object": 0
+      },
+      "result": {
+        "_object": 7
+      },
+      "resultAvailability": "string(9)",
+      "startedAt": {
+        "_object": 0
+      },
+      "status": "string(9)",
+      "taskGroup": "string(9)",
+      "tasks": {
+        "_array": 0,
+        "of": null
+      },
+      "type": "string(22)",
+      "userId": "string(7)"
+    },
+    "review": {
+      "completedAt": {
+        "_object": 0
+      },
+      "dataQuality": {
+        "_object": 6
+      },
+      "draftHistory": {
+        "_object": 3
+      },
+      "generatedAt": {
+        "_object": 0
+      },
+      "id": "string(36)",
+      "operationId": "string(36)",
+      "report": {
+        "_object": 26
+      },
+      "sessionType": "string(6)",
+      "strategyVersionIds": {
+        "_array": 0,
+        "of": null
+      }
+    },
+    "schemaVersion": "string(27)",
+    "status": "string(9)"
+  },
+  "schemaVersion": "fams.volatility-workflow.v1",
+  "kind": "workflow_result",
+  "status": "completed",
+  "operation": {
+    "id": "e195f1fe-9dc8-49fb-9f24-74126f371d51",
+    "type": "daily_portfolio_review",
+    "status": "completed"
+  },
+  "review": {
+    "id": "b21e9c9a-c464-47f5-9c25-b89f506bf387",
+    "operationId": "e195f1fe-9dc8-49fb-9f24-74126f371d51",
+    "sessionType": "manual",
+    "dataQuality": {
+      "status": "completed",
+      "deterministicStatus": "completed",
+      "reviewedAssets": 0,
+      "failedAssets": 0,
+      "errors": [],
+      "llmGate": {
+        "required": false,
+        "passed": false,
+        "status": "fallback",
+        "source": "deterministic",
+        "attemptCount": 0,
+        "failureCode": "llm_not_configured_or_disabled"
+      }
+    },
+    "strategyVersionIds": [],
+    "reportKeys": [
+      "allocation",
+      "amountDisclosure",
+      "assets",
+      "attentionCandidates",
+      "completedAt",
+      "decisionSummary",
+      "disclaimer",
+      "errors",
+      "executionBoundary",
+      "generatedAt",
+      "llmGate",
+      "llmSynthesis",
+      "manualOrderDrafts",
+      "oneClickWorkflow",
+      "portfolio",
+      "precisionRedacted",
+      "reanchorGate",
+      "reconciliation",
+      "relativeRotation",
+      "reviewId",
+      "riskConclusion",
+      "schemaVersion",
+      "sessionType",
+      "strategy",
+      "triggerSource",
+      "volatilityAudit"
+    ],
+    "draftHistory": {
+      "drafts": [],
+      "blockers": [
+        "VOL_LEDGER_REQUIRED"
+      ],
+      "validUntil": null
+    }
+  },
+  "artifacts": {
+    "jsonResourceUri": "fams://volatility/reviews/b21e9c9a-c464-47f5-9c25-b89f506bf387",
+    "htmlPresent": false
+  },
+  "executionBoundary": {
+    "mode": "monitor_and_draft_only",
+    "planDraftOnly": true,
+    "formalTradingUnlocked": false,
+    "autoTradeUnlocked": false,
+    "canCreateOrder": false,
+    "orderCreateAllowed": false,
+    "brokerConnectionAvailable": false,
+    "userMustExecuteInBroker": true
+  },
+  "nextActions": []
+}

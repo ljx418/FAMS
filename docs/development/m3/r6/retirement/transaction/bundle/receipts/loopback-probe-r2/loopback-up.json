@@ -1,0 +1,24 @@
+{
+  "phase": "d47f-loopback-up",
+  "ok": true,
+  "listen": {
+    "ok": true,
+    "port": 18099
+  },
+  "fetch": {
+    "ok": true,
+    "status": 200,
+    "body": "{\"probe\":\"loopback\",\"path\":\"/api/v1/operations/schedulers/factset-refresh\"}"
+  },
+  "closedPort": {
+    "ok": false,
+    "message": "fetch failed",
+    "causeCode": "ECONNREFUSED"
+  },
+  "external": {
+    "ok": false,
+    "message": "fetch failed",
+    "causeCode": "ENETUNREACH"
+  },
+  "problems": []
+}

@@ -1,0 +1,98 @@
+{
+  "phase": "d47f-verify-trees",
+  "ok": true,
+  "layers": [
+    {
+      "label": "root/N/backend/dist",
+      "digest": "396f09e3cba5ff534854df47f5fa1bb8a1a49255b33e5d55bbccda864ed9413c",
+      "files": 2704,
+      "bytes": 27999649
+    },
+    {
+      "label": "root/build.ready",
+      "digest": "ace22aec8e2bb76e7aab7404442e179658dc10fc4a9aa1a4127844a1f310a615",
+      "files": 2042,
+      "bytes": 24920157
+    },
+    {
+      "label": "root/check13/rollback/N/backend/dist",
+      "digest": "c41d8671fe62b68a3617e7f7a3d50decc8b2ffc0afe8a5b56d97c9d08b6b51ec",
+      "files": 2706,
+      "bytes": 28042039
+    },
+    {
+      "label": "root/C/backend/config",
+      "digest": "bb0aadc06f635a15e19f27091d28d5441f86886246d72df448ade615e49dc6ab",
+      "files": 6,
+      "bytes": 44192
+    },
+    {
+      "label": "asm/C/build.ready",
+      "digest": "ace22aec8e2bb76e7aab7404442e179658dc10fc4a9aa1a4127844a1f310a615",
+      "files": 2042,
+      "bytes": 24920157
+    },
+    {
+      "label": "asm/R/rollback/N/backend/dist",
+      "digest": "6396e1a304758af01c12461e14b20be403120bae33aceced6bbb1e7fdc3f6d62",
+      "files": 2706,
+      "bytes": 28043067
+    },
+    {
+      "label": "asm/C/frontend/dist",
+      "digest": "9e62b21239ab7b3d9e6bd7a9222378699cbf6df780a353fe035f1e0371877144",
+      "files": 62,
+      "bytes": 6002780
+    },
+    {
+      "label": "asm/N/frontend/dist",
+      "digest": "0186cb0d2cf38d422b253e7d0b484df653480e837dce6458c4bbb717ff9a0acc",
+      "files": 54,
+      "bytes": 5061126
+    },
+    {
+      "label": "asm/R/frontend/dist",
+      "digest": "0186cb0d2cf38d422b253e7d0b484df653480e837dce6458c4bbb717ff9a0acc",
+      "files": 54,
+      "bytes": 5061126
+    },
+    {
+      "label": "asm/C/backend/config",
+      "digest": "bb0aadc06f635a15e19f27091d28d5441f86886246d72df448ade615e49dc6ab",
+      "files": 6,
+      "bytes": 44192
+    },
+    {
+      "label": "asm/C/scripts",
+      "digest": "b0d27b44b129d9b131767e14e69db180e9da994785725511f25a6ea51d3289c8",
+      "files": 10,
+      "bytes": 216999
+    },
+    {
+      "label": "asm/N/scripts",
+      "digest": "0a65ee8d5316dbf2be71d4256aec10b96ff5fc6f3a52cd933bdb51008c3e0cc2",
+      "files": 10,
+      "bytes": 216999
+    },
+    {
+      "label": "asm/R/scripts",
+      "digest": "0a65ee8d5316dbf2be71d4256aec10b96ff5fc6f3a52cd933bdb51008c3e0cc2",
+      "files": 10,
+      "bytes": 216999
+    }
+  ],
+  "lifecycleScript": {
+    "C": {
+      "sha256": "aa0ab1e177129b6dd9381ee514606bf0b49c5e84a112855b756cf2a806d35070",
+      "bytes": 45529
+    },
+    "N": {
+      "sha256": "12d3d22857c94a47bd6f837924a9931a5d4663ef9b56d570da9d2c3ae8ae0f0e",
+      "bytes": 45529
+    },
+    "R": {
+      "sha256": "12d3d22857c94a47bd6f837924a9931a5d4663ef9b56d570da9d2c3ae8ae0f0e",
+      "bytes": 45529
+    }
+  }
+}

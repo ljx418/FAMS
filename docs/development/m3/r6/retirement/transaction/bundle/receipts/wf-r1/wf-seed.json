@@ -1,0 +1,28 @@
+{
+  "phase": "d47f-wf-seed",
+  "ok": true,
+  "root": "本单元 tmpfs 内的新根（非宿主路径）",
+  "seededReviews": [
+    {
+      "reviewId": "buy",
+      "userId": "default",
+      "operationId": "op-buy"
+    },
+    {
+      "reviewId": "foreign",
+      "userId": "foreign",
+      "operationId": "op-foreign"
+    }
+  ],
+  "holdingsCaptureId": "d47f-wf-hold",
+  "skipped": [
+    {
+      "fixture": "tests/r4volFixture.ts:syntheticVolatilityReport",
+      "reason": "该夹具硬编码断言 cwd=/work/C/backend 与 DATABASE_URL=file:/work/C/test.db；宿主不存在 /work，且不得在宿主根文件系统新建挂载点，故不布置 vol 历史行。同花顺正式入口本身仍被真实执行并生成新业务 ID。"
+    }
+  ],
+  "syntheticOnly": true,
+  "realAccount": false,
+  "realService": false,
+  "trade": false
+}

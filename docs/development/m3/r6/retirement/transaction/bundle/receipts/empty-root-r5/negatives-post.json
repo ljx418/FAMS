@@ -1,0 +1,182 @@
+{
+  "phase": "d47f-negatives-post",
+  "mode": "post",
+  "ok": true,
+  "cases": 17,
+  "failed": 0,
+  "results": [
+    {
+      "id": "C0_CONTROL_CLEAN_APPLY",
+      "desc": "未布置时应用器必须成功且不出现任何根侧拒绝标记（证明后续标记确由布置引起）",
+      "ok": true,
+      "expectCode": 0,
+      "gotCode": 0,
+      "markers": [],
+      "tail": "{\"phase\":\"d47f-increment-applied\",\"root\":\"/tmp/root\",\"written\":16,\"layerBefore\":\"dc31947edd9ef69f228b7740beb8c40feaa1e74bb45b3142c59505e1d64f597b\",\"layerAfter\":\"ace22aec8e2bb76e7aab7404442e179658dc10fc4a9aa1a4127844a1f310a615\",\"sourceAfter\":\"77e38df3dbc257f3533d0f76d7126a196da312865bf302616aba03fafe6b950c\",\"rowsAfter\":\"6c938ecf2a365ba00041df223d1a12c96c3107ec2097c03674342061f61f7684\",\"roles\":{\"source\":1,\"ledger\":1,\"baseline\":10,\"phase-read\":1,\"plan\":3},\"receiptBound\":\"/tmp/out/install/install-receipt.json\"}\n"
+    },
+    {
+      "id": "R1_TARGET_SYMLINK",
+      "desc": "前置目标被替换为符号链接",
+      "ok": true,
+      "expectCode": 4,
+      "gotCode": 4,
+      "markers": [
+        "PRE_TARGET_SYMLINK"
+      ],
+      "tail": "REFUSE[4] PRE_LAYER: 前置 C 层摘要与硬编码合同不符：67a4088140110122a7bd3ee60fa984ab74fe32593d84928849062466c9980e21\nREFUSE[4] PRE_TARGET_SYMLINK: 前置目标是符号链接（软链替换）：build.ready/normalServer.js\n"
+    },
+    {
+      "id": "R2_TARGET_DIR",
+      "desc": "前置目标被替换为目录",
+      "ok": true,
+      "expectCode": 4,
+      "gotCode": 4,
+      "markers": [
+        "PRE_TARGET_NOT_FILE"
+      ],
+      "tail": "REFUSE[4] PRE_LAYER: 前置 C 层摘要与硬编码合同不符：5e21b552f0957901bbbe57d07e89e1e1a843b94469737a8d2e1f981d8d5db805\nREFUSE[4] PRE_TARGET_NOT_FILE: 前置目标不是普通文件（目录/文件替换）：build.ready/normalServer.js\n"
+    },
+    {
+      "id": "R3_TARGET_HARDLINK",
+      "desc": "前置目标存在额外硬链接",
+      "ok": true,
+      "expectCode": 4,
+      "gotCode": 4,
+      "markers": [
+        "PRE_TARGET_HARDLINK"
+      ],
+      "tail": "REFUSE[4] PRE_LAYER: 前置 C 层摘要与硬编码合同不符：741bf9d72cb11982448a441d8d030d00361c77192fa1274e029c222e7974c65c\nREFUSE[4] PRE_TARGET_HARDLINK: 前置目标存在额外硬链接（硬链替换）：build.ready/normalServer.js\n"
+    },
+    {
+      "id": "R4_PRE_BYTES",
+      "desc": "前置旧字节与合同不符（混版）",
+      "ok": true,
+      "expectCode": 4,
+      "gotCode": 4,
+      "markers": [
+        "PRE_BYTES"
+      ],
+      "tail": "REFUSE[4] PRE_LAYER: 前置 C 层摘要与硬编码合同不符：fb645abbde99e50c70463d9a1b581ec4da74445c7f805a750718e1c49cb8d905\nREFUSE[4] PRE_BYTES: 前置旧字节与硬编码合同不符（混版）：build.ready/normalServer.js\n"
+    },
+    {
+      "id": "R5_NEW_TARGET_EXISTS",
+      "desc": "声明为新增的目标已存在",
+      "ok": true,
+      "expectCode": 4,
+      "gotCode": 4,
+      "markers": [
+        "NEW_TARGET_EXISTS"
+      ],
+      "tail": "REFUSE[4] PRE_LAYER: 前置 C 层摘要与硬编码合同不符：4c2aaf7be653b979dc0abeffc8dca8fcdd68047ea66b1bf33613145bd07042d9\nREFUSE[4] NEW_TARGET_EXISTS: 声明为新增的目标已存在（占用或类型替换）：build.ready/phase-read-manifest.json\n"
+    },
+    {
+      "id": "R6_LEFTOVER_TEMP",
+      "desc": "目标目录存在上一轮遗留临时文件",
+      "ok": true,
+      "expectCode": 4,
+      "gotCode": 4,
+      "markers": [
+        "LEFTOVER_TEMP"
+      ],
+      "tail": "REFUSE[4] PRE_LAYER: 前置 C 层摘要与硬编码合同不符：7307f05720e68865c06234830e9fad7410261036fb2ec1a0cfc32381e138a24c\nREFUSE[4] LEFTOVER_TEMP: 目标目录存在上一轮遗留临时文件：/tmp/root/build.ready/.d47f-apply-0\nREFUSE[4] LEFTOVER_TEMP: 目标目录存在上一轮遗留临时文件：/tmp/root/build.ready/.d47f-apply-0\nREFUSE[4] LEFTOVER_TEMP: 目标目录存在上一轮遗留临时文件：/tmp/root/build.ready/.d47f-apply-0\n"
+    },
+    {
+      "id": "R7_ANCESTOR_SYMLINK",
+      "desc": "目标祖先被替换为符号链接",
+      "ok": true,
+      "expectCode": 4,
+      "gotCode": 4,
+      "markers": [
+        "ANCESTOR_SYMLINK"
+      ],
+      "tail": "REFUSE[4] ANCESTOR_SYMLINK: 目标祖先为符号链接（软链替换）：build.ready/services/review\nREFUSE[4] ANCESTOR_SYMLINK: 目标祖先为符号链接（软链替换）：build.ready/services/review\nREFUSE[4] ANCESTOR_SYMLINK: 目标祖先为符号链接（软链替换）：build.ready/services/review\nREFUSE[4] ANCESTOR_SYMLINK: 目标祖先为符号链接（软链替换）：build.ready/services/review\nREFUSE[4] ANCESTOR_SYMLINK: 目标祖先为符号链接（软链替换）：build.ready/services/review\n"
+    },
+    {
+      "id": "R8_ANCESTOR_NOT_DIR",
+      "desc": "目标祖先被替换为普通文件",
+      "ok": true,
+      "expectCode": 4,
+      "gotCode": 4,
+      "markers": [
+        "ANCESTOR_NOT_DIR"
+      ],
+      "tail": "REFUSE[4] ANCESTOR_NOT_DIR: 目标祖先不是目录（目录/文件替换）：build.ready/services/review\nREFUSE[4] ANCESTOR_NOT_DIR: 目标祖先不是目录（目录/文件替换）：build.ready/services/review\nREFUSE[4] ANCESTOR_NOT_DIR: 目标祖先不是目录（目录/文件替换）：build.ready/services/review\nREFUSE[4] ANCESTOR_NOT_DIR: 目标祖先不是目录（目录/文件替换）：build.ready/services/review\nREFUSE[4] ANCESTOR_NOT_DIR: 目标祖先不是目录（目录/文件替换）：build.ready/services/review\n"
+    },
+    {
+      "id": "R9_PRE_LAYER",
+      "desc": "整层前置摘要与合同不符",
+      "ok": true,
+      "expectCode": 4,
+      "gotCode": 4,
+      "markers": [
+        "PRE_LAYER"
+      ],
+      "tail": "REFUSE[4] PRE_LAYER: 前置 C 层摘要与硬编码合同不符：8c93675e380b5217e88e059b5ca2b14307563d2d866b72a167530b58b0456720\n"
+    },
+    {
+      "id": "R10_ROOT_TOPLEVEL",
+      "desc": "根顶层条目集与合同不符",
+      "ok": true,
+      "expectCode": 4,
+      "gotCode": 4,
+      "markers": [
+        "ROOT_TOPLEVEL"
+      ],
+      "tail": "REFUSE[4] ROOT_TOPLEVEL: 根顶层条目集与硬编码合同不符（拒绝盲信目标根）\nREFUSE[9] RECEIPT_TOPLEVEL: 安装回执顶层条目集与实际不符\n"
+    },
+    {
+      "id": "R11_RECEIPT_LAYER",
+      "desc": "回执 build.ready 层摘要不符",
+      "ok": true,
+      "expectCode": 9,
+      "gotCode": 9,
+      "markers": [
+        "RECEIPT_LAYER"
+      ],
+      "tail": "REFUSE[9] RECEIPT_LAYER: 安装回执 build.ready 层摘要不符\n"
+    },
+    {
+      "id": "R13_REAPPLY_FROM_PREINC",
+      "desc": "从增补前状态真实复现增补必须成功",
+      "ok": true,
+      "expectCode": 0,
+      "gotCode": 0,
+      "markers": [],
+      "tail": "{\"phase\":\"d47f-increment-applied\",\"root\":\"/tmp/root\",\"written\":16,\"layerBefore\":\"dc31947edd9ef69f228b7740beb8c40feaa1e74bb45b3142c59505e1d64f597b\",\"layerAfter\":\"ace22aec8e2bb76e7aab7404442e179658dc10fc4a9aa1a4127844a1f310a615\",\"sourceAfter\":\"77e38df3dbc257f3533d0f76d7126a196da312865bf302616aba03fafe6b950c\",\"rowsAfter\":\"6c938ecf2a365ba00041df223d1a12c96c3107ec2097c03674342061f61f7684\",\"roles\":{\"source\":1,\"ledger\":1,\"baseline\":10,\"phase-read\":1,\"plan\":3},\"receiptBound\":\"/tmp/out/install/install-receipt.json\"}\n"
+    },
+    {
+      "id": "R14_MODE_DRIFT",
+      "desc": "复现增补后 16 项目标权限位与写前原像一致",
+      "ok": true,
+      "expectCode": 0,
+      "gotCode": null,
+      "markers": [],
+      "tail": ""
+    },
+    {
+      "id": "R12_NOOP_ON_FROZEN",
+      "desc": "根已处于冻结态时应用器必须拒绝且不得改写任何字节",
+      "ok": true,
+      "expectCode": 4,
+      "gotCode": 4,
+      "markers": [
+        "PRE_BYTES"
+      ],
+      "tail": "REFUSE[4] PRE_BYTES: 前置旧字节与硬编码合同不符（混版）：build.ready/services/review/alipayResearchWorkflowService.js\nREFUSE[4] PRE_BYTES: 前置旧字节与硬编码合同不符（混版）：build.ready/services/review/alipayResearchWorkflowService.js.map\nREFUSE[4] PRE_BYTES: 前置旧字节与硬编码合同不符（混版）：build.ready/services/trade-ledger/planExecutionService.d.ts.map\nREFUSE[4] PRE_BYTES: 前置旧字节与硬编码合同不符（混版）：build.ready/services/trade-ledger/planExecutionService.js\nREFUSE[4] PRE_BYTES: 前置旧字节与硬编码合同不符（混版）：build.ready/services/trade-ledger/planExecutionService.js.map\n"
+    },
+    {
+      "id": "R12_BYTE_UNCHANGED",
+      "desc": "冻结态上被拒绝时目标字节未变化",
+      "ok": true,
+      "expectCode": 0,
+      "gotCode": null,
+      "markers": [],
+      "tail": ""
+    },
+    {
+      "id": "POST_RESTORE",
+      "desc": "负例结束后根回到冻结状态",
+      "ok": true
+    }
+  ]
+}

@@ -1,0 +1,84 @@
+{
+  "phase": "d47f-empty-root-boot",
+  "ok": true,
+  "indexSha256": "c8eb98412b126a2449074d8a05f27d3736f2009721002b7e5b45f8d39a272d67",
+  "planSha256": "1ce214946ada8e2fd9ae6be41918f58e29d84dbc76fd62e36c099feb80aef6e5",
+  "databaseSha256": "a7e03c728b2faf25472bbc25c594a9f30922e53e397a7e19b35a0a9b2e82cb72",
+  "backup": {
+    "phase": "d47f-boot-backup",
+    "backupPath": "/tmp/boot/backups/test-20261218T015309543Z.db",
+    "sha256": "c4bc53e23a2b42a17e27ab44ff7f956d2175a08892740b9b24d75a26f1402ded",
+    "integrityCheck": "ok",
+    "foreignKeyViolationCount": 0,
+    "createdAt": "2026-12-18T01:53:09.543Z"
+  },
+  "serverCwd": "/tmp/root/C/backend",
+  "serverExe": "/usr/bin/node",
+  "probe": {
+    "phase": "d47f-boot-probe",
+    "ok": true,
+    "attempts": 9,
+    "scheduler": {
+      "name": "factset_refresh",
+      "enabled": false
+    },
+    "templates": {
+      "schemaVersion": "portfolio.strategy_backtest.templates.v1",
+      "runtimeHealth": {
+        "status": "healthy",
+        "sqliteHealthy": true,
+        "decision": {
+          "largeDividendLowVolScanAllowed": true,
+          "largeBacktestPersistenceAllowed": true,
+          "validationPromotionAllowed": false,
+          "fullValidationEvidenceComplete": false,
+          "blockedActions": [
+            "formal_validation_promotion"
+          ],
+          "allowedActions": [
+            "research_scan",
+            "operation_backtest",
+            "audit_package"
+          ],
+          "reason": "sqlite_operational_health_passed_formal_validation_promotion_requires_explicit_full_live_integrity_checks",
+          "requiredFollowup": [
+            "Run an explicit non-lightweight full integrity and quick check before formal validation promotion."
+          ]
+        }
+      }
+    },
+    "recovery": {
+      "msg": "Startup recovery scans completed",
+      "pid": 223,
+      "scans": {
+        "operations": {
+          "status": "completed",
+          "recoveredCount": 0,
+          "expiredCount": 0
+        },
+        "dailyReviews": {
+          "status": "completed",
+          "recoveredCount": 0,
+          "expiredCount": 0
+        },
+        "portfolioMcpReviews": {
+          "status": "completed",
+          "recoveredCount": 0,
+          "expiredCount": 0
+        }
+      }
+    }
+  },
+  "serverExitRc": "0",
+  "termSent": "1",
+  "terminateRc": "0",
+  "_sanitized": {
+    "from": "receipts/diag-r4/boot.json",
+    "originalSha256": "a197e73489237bba2e33f9546d55eab8cee6b4635effa8cc6e49e9487726898d",
+    "originalBytes": 9461,
+    "dropped": [
+      "probeError",
+      "serverLogTail"
+    ]
+  }
+}

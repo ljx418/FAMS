@@ -1,0 +1,104 @@
+{
+  "phase": "d47g-diag-alipay",
+  "purpose": "最小诊断：在同一版本上复核支付宝负例（严格 LLM 不可用 → 必须明确拒绝且零写）",
+  "environment": {
+    "network": "仅本单元私有回环 lo，无默认路由、无外联",
+    "database": "本单元 tmpfs 合成账本（非宿主路径、非真实账户数据）",
+    "realAccount": false,
+    "realService": false,
+    "trade": false,
+    "llm": "严格 LLM 在本隔离账本内不可用（不得伪造供应商）",
+    "note": "本轮为最小诊断：不复跑全量回归、不复跑 r5、不复跑 wf-r1、不接生产"
+  },
+  "synthetic": {
+    "userId": "default",
+    "idempotencyKey": "d47g-diag-alipay"
+  },
+  "statusCodes": {
+    "preflight": 200,
+    "run": 409,
+    "duplicate": 409
+  },
+  "preflight": {
+    "code": "status:blocked",
+    "status": "blocked",
+    "canRun": false,
+    "llm": {
+      "configured": false,
+      "chatAgentEnabled": false,
+      "enabled": false,
+      "supportedProvider": false,
+      "provider": "disabled",
+      "model": "disabled",
+      "failoverAvailable": false,
+      "maximumAttempts": 1,
+      "failureCode": "llm_not_configured_or_disabled"
+    },
+    "currentAdvice": {
+      "status": "blocked_external",
+      "manualReviewEligible": false,
+      "executionEligible": false
+    },
+    "warnings": [],
+    "blockers": [
+      "CURRENT_ADVICE_CONSUMER_NOT_READY",
+      "strict_llm_unavailable"
+    ]
+  },
+  "run": {
+    "code": null,
+    "status": null,
+    "started": false,
+    "id": null,
+    "blockers": [
+      "CURRENT_ADVICE_CONSUMER_NOT_READY",
+      "strict_llm_unavailable"
+    ],
+    "message": null,
+    "sideEffects": {
+      "perTable": {},
+      "total": 0
+    }
+  },
+  "duplicate": {
+    "code": null,
+    "id": null,
+    "sideEffects": {
+      "perTable": {},
+      "total": 0
+    }
+  },
+  "thsStillReadable": 200,
+  "checks": [
+    {
+      "name": "preflight 已应答并给出业务状态",
+      "ok": true
+    },
+    {
+      "name": "正式 run 明确拒绝（409）",
+      "ok": true
+    },
+    {
+      "name": "拒绝不得返回业务 ID",
+      "ok": true
+    },
+    {
+      "name": "拒绝带真实阻断项",
+      "ok": true
+    },
+    {
+      "name": "拒绝零业务写入",
+      "ok": true
+    },
+    {
+      "name": "重复提交仍明确拒绝（409）",
+      "ok": true
+    },
+    {
+      "name": "重复提交零新增",
+      "ok": true
+    }
+  ],
+  "failedChecks": [],
+  "ok": true
+}

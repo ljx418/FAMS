@@ -1,0 +1,36 @@
+{
+  "phase": "d47e-report-clean",
+  "units": 106,
+  "uniqueUnits": 106,
+  "duplicateUnits": 0,
+  "tests": 513,
+  "pass": 513,
+  "fail": 0,
+  "skipped": 0,
+  "todo": 0,
+  "maxPeakBytes": 813666304,
+  "layers": [
+    "396f09e3cba5ff534854df47f5fa1bb8a1a49255b33e5d55bbccda864ed9413c",
+    "6396e1a304758af01c12461e14b20be403120bae33aceced6bbb1e7fdc3f6d62"
+  ],
+  "candidateLayers": [
+    "ace22aec8e2bb76e7aab7404442e179658dc10fc4a9aa1a4127844a1f310a615",
+    "f351e65863e12edfa6a5188aa361b5acc6700a31929c1f101b67ba15ec4a1582",
+    "7e5faf50865434e577660b5d4bb65c07155c96ddccbf4ad8c87a0f31446b7f98"
+  ],
+  "frozenDigests": [
+    "ace22aec8e2bb76e7aab7404442e179658dc10fc4a9aa1a4127844a1f310a615",
+    "7e5faf50865434e577660b5d4bb65c07155c96ddccbf4ad8c87a0f31446b7f98"
+  ],
+  "pins": {
+    "candidateByPatch": {
+      "frozen": "ace22aec8e2bb76e7aab7404442e179658dc10fc4a9aa1a4127844a1f310a615",
+      "control": "7e5faf50865434e577660b5d4bb65c07155c96ddccbf4ad8c87a0f31446b7f98",
+      "none": "f351e65863e12edfa6a5188aa361b5acc6700a31929c1f101b67ba15ec4a1582"
+    },
+    "n": "396f09e3cba5ff534854df47f5fa1bb8a1a49255b33e5d55bbccda864ed9413c",
+    "r": "6396e1a304758af01c12461e14b20be403120bae33aceced6bbb1e7fdc3f6d62",
+    "config": "bb0aadc06f635a15e19f27091d28d5441f86886246d72df448ade615e49dc6ab"
+  },
+  "notClean": []
+}

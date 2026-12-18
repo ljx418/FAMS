@@ -1,0 +1,14 @@
+{
+  "phase": "d47f-loopback-down",
+  "ok": true,
+  "listen": {
+    "ok": true,
+    "port": 18099
+  },
+  "fetch": {
+    "ok": false,
+    "message": "fetch failed",
+    "causeCode": "ENETUNREACH"
+  },
+  "note": "服务已在 127.0.0.1 监听，但回环未启用时 fetch 仍失败（cause.code=ENETUNREACH），与 r3 首错同形"
+}

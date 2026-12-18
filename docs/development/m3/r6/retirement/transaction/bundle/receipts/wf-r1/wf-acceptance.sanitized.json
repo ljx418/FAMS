@@ -1,0 +1,1051 @@
+{
+  "phase": "d47f-workflow-acceptance",
+  "ok": true,
+  "unitIdentity": {
+    "phase": "d47f-unit-identity",
+    "ok": true,
+    "commands": "tar=/usr/bin/tar;sha256sum=/usr/bin/sha256sum;node=/usr/bin/node;patch=/usr/bin/patch;ip=/usr/sbin/ip;mount=/usr/bin/mount;umount=/usr/bin/umount;stat=/usr/bin/stat;awk=/usr/bin/awk;sleep=/usr/bin/sleep;readlink=/usr/bin/readlink;",
+    "node": "22.22.1",
+    "uidMap": " 0 1000 1",
+    "tmpfsCapacityBytes": 1879048192,
+    "tmpfsInodes": 200000,
+    "baseTmpMounts": "/tmp/.X11-unix",
+    "bundle": "168a155f2d05c3cd55e91c7fe14e5c2f1efb2e2b021b2d752a835f638071ae8b 23 233670416 88934 33c8f332c6772fd2ef582f8c42e68b0fb1cbb3d5b613cc9d6a46d36e73039fad 3db8706a483c5d52a39670966b84ff6614a2cd8921cd85b9da9a203e96b8c740"
+  },
+  "installReceipt": {
+    "phase": "d47f-install23",
+    "rootRealpath": "/tmp/root",
+    "bundleDigest": "168a155f2d05c3cd55e91c7fe14e5c2f1efb2e2b021b2d752a835f638071ae8b",
+    "archives": 23,
+    "payloadBytes": 233670416,
+    "entries": 88934,
+    "links": 5,
+    "escaping": 0,
+    "buildReadyDigest": "dc31947edd9ef69f228b7740beb8c40feaa1e74bb45b3142c59505e1d64f597b",
+    "buildReadyFiles": 2041,
+    "buildReadyBytes": 24909043,
+    "topLevel": [
+      "C",
+      "N",
+      "R2",
+      "R5",
+      "build.ready",
+      "candidate",
+      "check13",
+      "control46-v5.sh",
+      "d47-entry.sh",
+      "frontend_modules",
+      "interview_service",
+      "isolate6.sh",
+      "list42.sh",
+      "node_modules",
+      "rollback",
+      "transaction34.sh",
+      "ui6"
+    ]
+  },
+  "verifyTrees": {
+    "phase": "d47f-verify-trees",
+    "ok": true,
+    "layers": [
+      {
+        "label": "root/N/backend/dist",
+        "digest": "396f09e3cba5ff534854df47f5fa1bb8a1a49255b33e5d55bbccda864ed9413c",
+        "files": 2704,
+        "bytes": 27999649
+      },
+      {
+        "label": "root/build.ready",
+        "digest": "ace22aec8e2bb76e7aab7404442e179658dc10fc4a9aa1a4127844a1f310a615",
+        "files": 2042,
+        "bytes": 24920157
+      },
+      {
+        "label": "root/check13/rollback/N/backend/dist",
+        "digest": "c41d8671fe62b68a3617e7f7a3d50decc8b2ffc0afe8a5b56d97c9d08b6b51ec",
+        "files": 2706,
+        "bytes": 28042039
+      },
+      {
+        "label": "root/C/backend/config",
+        "digest": "bb0aadc06f635a15e19f27091d28d5441f86886246d72df448ade615e49dc6ab",
+        "files": 6,
+        "bytes": 44192
+      },
+      {
+        "label": "asm/C/build.ready",
+        "digest": "ace22aec8e2bb76e7aab7404442e179658dc10fc4a9aa1a4127844a1f310a615",
+        "files": 2042,
+        "bytes": 24920157
+      },
+      {
+        "label": "asm/R/rollback/N/backend/dist",
+        "digest": "6396e1a304758af01c12461e14b20be403120bae33aceced6bbb1e7fdc3f6d62",
+        "files": 2706,
+        "bytes": 28043067
+      },
+      {
+        "label": "asm/C/frontend/dist",
+        "digest": "9e62b21239ab7b3d9e6bd7a9222378699cbf6df780a353fe035f1e0371877144",
+        "files": 62,
+        "bytes": 6002780
+      },
+      {
+        "label": "asm/N/frontend/dist",
+        "digest": "0186cb0d2cf38d422b253e7d0b484df653480e837dce6458c4bbb717ff9a0acc",
+        "files": 54,
+        "bytes": 5061126
+      },
+      {
+        "label": "asm/R/frontend/dist",
+        "digest": "0186cb0d2cf38d422b253e7d0b484df653480e837dce6458c4bbb717ff9a0acc",
+        "files": 54,
+        "bytes": 5061126
+      },
+      {
+        "label": "asm/C/backend/config",
+        "digest": "bb0aadc06f635a15e19f27091d28d5441f86886246d72df448ade615e49dc6ab",
+        "files": 6,
+        "bytes": 44192
+      },
+      {
+        "label": "asm/C/scripts",
+        "digest": "b0d27b44b129d9b131767e14e69db180e9da994785725511f25a6ea51d3289c8",
+        "files": 10,
+        "bytes": 216999
+      },
+      {
+        "label": "asm/N/scripts",
+        "digest": "0a65ee8d5316dbf2be71d4256aec10b96ff5fc6f3a52cd933bdb51008c3e0cc2",
+        "files": 10,
+        "bytes": 216999
+      },
+      {
+        "label": "asm/R/scripts",
+        "digest": "0a65ee8d5316dbf2be71d4256aec10b96ff5fc6f3a52cd933bdb51008c3e0cc2",
+        "files": 10,
+        "bytes": 216999
+      }
+    ],
+    "lifecycleScript": {
+      "C": {
+        "sha256": "aa0ab1e177129b6dd9381ee514606bf0b49c5e84a112855b756cf2a806d35070",
+        "bytes": 45529
+      },
+      "N": {
+        "sha256": "12d3d22857c94a47bd6f837924a9931a5d4663ef9b56d570da9d2c3ae8ae0f0e",
+        "bytes": 45529
+      },
+      "R": {
+        "sha256": "12d3d22857c94a47bd6f837924a9931a5d4663ef9b56d570da9d2c3ae8ae0f0e",
+        "bytes": 45529
+      }
+    }
+  },
+  "ownerAudit": {
+    "phase": "d47f-owner-audit",
+    "ok": true,
+    "root": "/tmp/root",
+    "counts": {
+      "entries": 88938,
+      "files": 81957,
+      "dirs": 6976,
+      "links": 5,
+      "odd": 0,
+      "nonZeroOwner": 0,
+      "setuidSetgid": 0,
+      "sticky": 0,
+      "multiLink": 0,
+      "bytes": 1082630317
+    },
+    "offenders": []
+  },
+  "boot": {
+    "phase": "d47f-empty-root-boot",
+    "ok": true,
+    "indexSha256": "c8eb98412b126a2449074d8a05f27d3736f2009721002b7e5b45f8d39a272d67",
+    "planSha256": "1ce214946ada8e2fd9ae6be41918f58e29d84dbc76fd62e36c099feb80aef6e5",
+    "databaseSha256": "a7e03c728b2faf25472bbc25c594a9f30922e53e397a7e19b35a0a9b2e82cb72",
+    "backup": {
+      "phase": "d47f-boot-backup",
+      "backupPath": "/tmp/boot/backups/test-20261218T012240738Z.db",
+      "sha256": "97ecb83f7c46da723e3561cd20ffeb4a1c09eb4832dfd902ac4d46b1702c8917",
+      "integrityCheck": "ok",
+      "foreignKeyViolationCount": 0,
+      "createdAt": "2026-12-18T01:22:40.738Z"
+    },
+    "serverCwd": "/tmp/root/C/backend",
+    "serverExe": "/usr/bin/node",
+    "probe": {
+      "phase": "d47f-boot-probe",
+      "ok": true,
+      "attempts": 9,
+      "scheduler": {
+        "name": "factset_refresh",
+        "enabled": false
+      },
+      "templates": {
+        "schemaVersion": "portfolio.strategy_backtest.templates.v1",
+        "runtimeHealth": {
+          "status": "healthy",
+          "sqliteHealthy": true,
+          "decision": {
+            "largeDividendLowVolScanAllowed": true,
+            "largeBacktestPersistenceAllowed": true,
+            "validationPromotionAllowed": false,
+            "fullValidationEvidenceComplete": false,
+            "blockedActions": [
+              "formal_validation_promotion"
+            ],
+            "allowedActions": [
+              "research_scan",
+              "operation_backtest",
+              "audit_package"
+            ],
+            "reason": "sqlite_operational_health_passed_formal_validation_promotion_requires_explicit_full_live_integrity_checks",
+            "requiredFollowup": [
+              "Run an explicit non-lightweight full integrity and quick check before formal validation promotion."
+            ]
+          }
+        }
+      },
+      "recovery": {
+        "msg": "Startup recovery scans completed",
+        "pid": 601,
+        "scans": {
+          "operations": {
+            "status": "completed",
+            "recoveredCount": 0,
+            "expiredCount": 0
+          },
+          "dailyReviews": {
+            "status": "completed",
+            "recoveredCount": 0,
+            "expiredCount": 0
+          },
+          "portfolioMcpReviews": {
+            "status": "completed",
+            "recoveredCount": 0,
+            "expiredCount": 0
+          }
+        }
+      }
+    },
+    "serverExitRc": "0",
+    "termSent": "1",
+    "terminateRc": "0"
+  },
+  "exitCheck": {
+    "phase": "d47f-exit-check",
+    "ok": true,
+    "port": {
+      "free": true,
+      "code": null,
+      "message": null
+    },
+    "backendProcesses": [],
+    "checkedAt": "2026-12-18T01:22:54.070Z"
+  },
+  "wfSeed": {
+    "phase": "d47f-wf-seed",
+    "ok": true,
+    "root": "本单元 tmpfs 内的新根（非宿主路径）",
+    "seededReviews": [
+      {
+        "reviewId": "buy",
+        "userId": "default",
+        "operationId": "op-buy"
+      },
+      {
+        "reviewId": "foreign",
+        "userId": "foreign",
+        "operationId": "op-foreign"
+      }
+    ],
+    "holdingsCaptureId": "d47f-wf-hold",
+    "skipped": [
+      {
+        "fixture": "tests/r4volFixture.ts:syntheticVolatilityReport",
+        "reason": "该夹具硬编码断言 cwd=/work/C/backend 与 DATABASE_URL=file:/work/C/test.db；宿主不存在 /work，且不得在宿主根文件系统新建挂载点，故不布置 vol 历史行。同花顺正式入口本身仍被真实执行并生成新业务 ID。"
+      }
+    ],
+    "syntheticOnly": true,
+    "realAccount": false,
+    "realService": false,
+    "trade": false
+  },
+  "workflowThs": {
+    "phase": "d47f-workflow-ths",
+    "workflow": "同花顺波动（brokerWorkflow 正式入口，dailyReviewRoutes）",
+    "rootOriginal": {
+      "seal": {
+        "bundleDigest": "168a155f2d05c3cd55e91c7fe14e5c2f1efb2e2b021b2d752a835f638071ae8b",
+        "archives": 23,
+        "entries": 88934,
+        "payloadBytes": 233670416,
+        "links": 5,
+        "escaping": 0
+      },
+      "buildReady": {
+        "digest": "dc31947edd9ef69f228b7740beb8c40feaa1e74bb45b3142c59505e1d64f597b",
+        "files": 2041,
+        "bytes": 24909043
+      },
+      "layers": [
+        {
+          "label": "root/N/backend/dist",
+          "digest": "396f09e3cba5ff534854df47f5fa1bb8a1a49255b33e5d55bbccda864ed9413c",
+          "files": 2704,
+          "bytes": 27999649
+        },
+        {
+          "label": "root/build.ready",
+          "digest": "ace22aec8e2bb76e7aab7404442e179658dc10fc4a9aa1a4127844a1f310a615",
+          "files": 2042,
+          "bytes": 24920157
+        },
+        {
+          "label": "root/check13/rollback/N/backend/dist",
+          "digest": "c41d8671fe62b68a3617e7f7a3d50decc8b2ffc0afe8a5b56d97c9d08b6b51ec",
+          "files": 2706,
+          "bytes": 28042039
+        },
+        {
+          "label": "root/C/backend/config",
+          "digest": "bb0aadc06f635a15e19f27091d28d5441f86886246d72df448ade615e49dc6ab",
+          "files": 6,
+          "bytes": 44192
+        },
+        {
+          "label": "asm/C/build.ready",
+          "digest": "ace22aec8e2bb76e7aab7404442e179658dc10fc4a9aa1a4127844a1f310a615",
+          "files": 2042,
+          "bytes": 24920157
+        },
+        {
+          "label": "asm/R/rollback/N/backend/dist",
+          "digest": "6396e1a304758af01c12461e14b20be403120bae33aceced6bbb1e7fdc3f6d62",
+          "files": 2706,
+          "bytes": 28043067
+        },
+        {
+          "label": "asm/C/frontend/dist",
+          "digest": "9e62b21239ab7b3d9e6bd7a9222378699cbf6df780a353fe035f1e0371877144",
+          "files": 62,
+          "bytes": 6002780
+        },
+        {
+          "label": "asm/N/frontend/dist",
+          "digest": "0186cb0d2cf38d422b253e7d0b484df653480e837dce6458c4bbb717ff9a0acc",
+          "files": 54,
+          "bytes": 5061126
+        },
+        {
+          "label": "asm/R/frontend/dist",
+          "digest": "0186cb0d2cf38d422b253e7d0b484df653480e837dce6458c4bbb717ff9a0acc",
+          "files": 54,
+          "bytes": 5061126
+        },
+        {
+          "label": "asm/C/backend/config",
+          "digest": "bb0aadc06f635a15e19f27091d28d5441f86886246d72df448ade615e49dc6ab",
+          "files": 6,
+          "bytes": 44192
+        },
+        {
+          "label": "asm/C/scripts",
+          "digest": "b0d27b44b129d9b131767e14e69db180e9da994785725511f25a6ea51d3289c8",
+          "files": 10,
+          "bytes": 216999
+        },
+        {
+          "label": "asm/N/scripts",
+          "digest": "0a65ee8d5316dbf2be71d4256aec10b96ff5fc6f3a52cd933bdb51008c3e0cc2",
+          "files": 10,
+          "bytes": 216999
+        },
+        {
+          "label": "asm/R/scripts",
+          "digest": "0a65ee8d5316dbf2be71d4256aec10b96ff5fc6f3a52cd933bdb51008c3e0cc2",
+          "files": 10,
+          "bytes": 216999
+        }
+      ],
+      "runtime": {
+        "entry": "C/backend/dist/index.js",
+        "entrySha256": "c8eb98412b126a2449074d8a05f27d3736f2009721002b7e5b45f8d39a272d67",
+        "plan": "C/backend/dist/services/trade-ledger/planExecutionService.js",
+        "planSha256": "1ce214946ada8e2fd9ae6be41918f58e29d84dbc76fd62e36c099feb80aef6e5",
+        "distIsBuildReady": true
+      },
+      "sameVersionProof": "d47f-verify-trees ok:true；13 层层摘要逐项等于钉死值（独立于源码重算）",
+      "unitIdentity": "ok"
+    },
+    "environment": {
+      "network": "仅本单元私有回环 lo，无默认路由、无外联",
+      "database": "本单元 tmpfs 合成账本（非宿主路径、非真实账户数据）",
+      "realAccount": false,
+      "realService": false,
+      "trade": false,
+      "llm": "严格 LLM 在本隔离账本内不可用（不得伪造供应商）"
+    },
+    "synthetic": {
+      "userId": "default",
+      "holdingsCaptureId": "d47f-wf-hold",
+      "idempotencyKey": "d47f-wf-ths",
+      "symbols": [
+        "510000",
+        "510001"
+      ]
+    },
+    "statusCodes": {
+      "reconcile": 200,
+      "runFirst": 200,
+      "runConfirmed": 200,
+      "readback": 200,
+      "historySeeded": 200,
+      "duplicate": 200,
+      "singleConstraint": 409
+    },
+    "calls": [
+      {
+        "method": "POST",
+        "path": "/api/v1/daily-reviews/reconcile",
+        "status": 200,
+        "code": "status:blocked",
+        "business": {
+          "id": null,
+          "operationId": null,
+          "kind": "reconciliation",
+          "status": "blocked",
+          "confirmationError": null,
+          "reused": null,
+          "blockers": null
+        }
+      },
+      {
+        "method": "POST",
+        "path": "/api/v1/daily-reviews/run",
+        "status": 200,
+        "code": "status:confirmation_required",
+        "business": {
+          "id": null,
+          "operationId": null,
+          "kind": "workflow_confirmation_required",
+          "status": "confirmation_required",
+          "confirmationError": "missing_confirmation",
+          "reused": null,
+          "blockers": null
+        }
+      },
+      {
+        "method": "POST",
+        "path": "/api/v1/daily-reviews/run",
+        "status": 200,
+        "code": "status:queued",
+        "business": {
+          "id": "7aeabf51-ea1d-41e3-b0be-bf5481a9ab88",
+          "operationId": "1d978178-d2b6-4915-8c97-c62993392204",
+          "kind": "workflow_run",
+          "status": "queued",
+          "confirmationError": null,
+          "reused": false,
+          "blockers": null
+        }
+      }
+    ],
+    "checkHashPresent": true,
+    "newBusinessId": "7aeabf51-ea1d-41e3-b0be-bf5481a9ab88",
+    "confirmedSideEffects": {
+      "perTable": {
+        "Operation": 1,
+        "DailyReviewRun": 1
+      },
+      "total": 2
+    },
+    "legSideEffects": {
+      "perTable": {
+        "Operation": 1,
+        "DailyReviewRun": 1
+      },
+      "total": 2
+    },
+    "finalSideEffects": {
+      "perTable": {
+        "Operation": 1,
+        "DailyReviewRun": 1,
+        "Advice": 1,
+        "Alert": 1
+      },
+      "total": 4
+    },
+    "settle": {
+      "attempts": [
+        {
+          "i": 0,
+          "httpStatus": 200,
+          "status": "running"
+        },
+        {
+          "i": 1,
+          "httpStatus": 200,
+          "status": "running"
+        },
+        {
+          "i": 2,
+          "httpStatus": 200,
+          "status": "running"
+        },
+        {
+          "i": 3,
+          "httpStatus": 200,
+          "status": "running"
+        },
+        {
+          "i": 4,
+          "httpStatus": 200,
+          "status": "running"
+        },
+        {
+          "i": 5,
+          "httpStatus": 200,
+          "status": "running"
+        },
+        {
+          "i": 6,
+          "httpStatus": 200,
+          "status": "completed"
+        }
+      ],
+      "settled": "completed"
+    },
+    "readback": {
+      "id": "7aeabf51-ea1d-41e3-b0be-bf5481a9ab88",
+      "http": {
+        "status": 200
+      },
+      "business": {
+        "reviewId": "7aeabf51-ea1d-41e3-b0be-bf5481a9ab88",
+        "operationId": "1d978178-d2b6-4915-8c97-c62993392204",
+        "operationStatus": "completed",
+        "status": "completed",
+        "userId": "default"
+      }
+    },
+    "history": [
+      {
+        "id": "buy",
+        "http": {
+          "status": 200
+        },
+        "business": {
+          "reviewId": "buy",
+          "operationId": "op-buy",
+          "operationStatus": "completed",
+          "status": "completed",
+          "userId": "default"
+        }
+      },
+      {
+        "id": "7aeabf51-ea1d-41e3-b0be-bf5481a9ab88",
+        "http": {
+          "status": 200
+        },
+        "business": {
+          "reviewId": "7aeabf51-ea1d-41e3-b0be-bf5481a9ab88",
+          "operationId": "1d978178-d2b6-4915-8c97-c62993392204",
+          "operationStatus": "completed",
+          "status": "completed",
+          "userId": "default"
+        }
+      }
+    ],
+    "duplicate": {
+      "note": "首次原始确认体（含首次 confirmedAt 与 checkHash）原样重放，同一幂等键",
+      "http": {
+        "status": 200
+      },
+      "business": {
+        "id": "7aeabf51-ea1d-41e3-b0be-bf5481a9ab88",
+        "operationId": "1d978178-d2b6-4915-8c97-c62993392204",
+        "reused": true,
+        "code": "status:completed"
+      },
+      "sideEffects": {
+        "perTable": {},
+        "total": 0
+      },
+      "expectedId": "7aeabf51-ea1d-41e3-b0be-bf5481a9ab88",
+      "usedOriginalConfirmedAt": "2026-12-18T01:22:41.694Z"
+    },
+    "riskRefusal": {
+      "changed": "confirmation.confirmedBy: default → d47f-wf-second-operator（其余字段与首次原始确认体逐字相同）",
+      "http": {
+        "status": 409
+      },
+      "business": {
+        "code": "CONFLICT",
+        "message": "\"daily_review_idempotency_key_conflict\"",
+        "id": null,
+        "reused": null
+      },
+      "sideEffects": {
+        "perTable": {},
+        "total": 0
+      }
+    },
+    "checks": [
+      {
+        "name": "对账入口已应答（2xx）",
+        "ok": true
+      },
+      {
+        "name": "首次 run 未带确认时返回确认闸门（2xx 且无业务 ID）",
+        "ok": true
+      },
+      {
+        "name": "取得 checkHash",
+        "ok": true
+      },
+      {
+        "name": "带确认的 run 产生真实业务 ID",
+        "ok": true
+      },
+      {
+        "name": "整段恰好新增一条 DailyReviewRun（47e 口径）",
+        "ok": true
+      },
+      {
+        "name": "新业务 ID 伴随真实副作用",
+        "ok": true
+      },
+      {
+        "name": "结算到 completed",
+        "ok": true
+      },
+      {
+        "name": "同 ID 读回 HTTP 200",
+        "ok": true
+      },
+      {
+        "name": "同 ID 读回 reviewId 一致",
+        "ok": true
+      },
+      {
+        "name": "同 ID 读回含 operationId",
+        "ok": true
+      },
+      {
+        "name": "同 ID 读回 status=completed",
+        "ok": true
+      },
+      {
+        "name": "同 ID 读回 operation.status=completed",
+        "ok": true
+      },
+      {
+        "name": "同 ID 读回 userId=default",
+        "ok": true
+      },
+      {
+        "name": "既有历史读回 200 且 completed",
+        "ok": true
+      },
+      {
+        "name": "重复提交复用原答（同 ID）",
+        "ok": true
+      },
+      {
+        "name": "重复提交标记 reused=true",
+        "ok": true
+      },
+      {
+        "name": "重复提交零新增副作用",
+        "ok": true
+      },
+      {
+        "name": "单改约束返回 409",
+        "ok": true
+      },
+      {
+        "name": "单改约束业务码 CONFLICT",
+        "ok": true
+      },
+      {
+        "name": "单改约束零写",
+        "ok": true
+      },
+      {
+        "name": "单改约束不得返回业务 ID",
+        "ok": true
+      }
+    ],
+    "failedChecks": [],
+    "ok": true
+  },
+  "workflowAlipay": {
+    "phase": "d47f-workflow-alipay",
+    "workflow": "支付宝仓位（alipay-one-click 正式入口，dailyReviewRoutes）",
+    "rootOriginal": {
+      "seal": {
+        "bundleDigest": "168a155f2d05c3cd55e91c7fe14e5c2f1efb2e2b021b2d752a835f638071ae8b",
+        "archives": 23,
+        "entries": 88934,
+        "payloadBytes": 233670416,
+        "links": 5,
+        "escaping": 0
+      },
+      "buildReady": {
+        "digest": "dc31947edd9ef69f228b7740beb8c40feaa1e74bb45b3142c59505e1d64f597b",
+        "files": 2041,
+        "bytes": 24909043
+      },
+      "layers": [
+        {
+          "label": "root/N/backend/dist",
+          "digest": "396f09e3cba5ff534854df47f5fa1bb8a1a49255b33e5d55bbccda864ed9413c",
+          "files": 2704,
+          "bytes": 27999649
+        },
+        {
+          "label": "root/build.ready",
+          "digest": "ace22aec8e2bb76e7aab7404442e179658dc10fc4a9aa1a4127844a1f310a615",
+          "files": 2042,
+          "bytes": 24920157
+        },
+        {
+          "label": "root/check13/rollback/N/backend/dist",
+          "digest": "c41d8671fe62b68a3617e7f7a3d50decc8b2ffc0afe8a5b56d97c9d08b6b51ec",
+          "files": 2706,
+          "bytes": 28042039
+        },
+        {
+          "label": "root/C/backend/config",
+          "digest": "bb0aadc06f635a15e19f27091d28d5441f86886246d72df448ade615e49dc6ab",
+          "files": 6,
+          "bytes": 44192
+        },
+        {
+          "label": "asm/C/build.ready",
+          "digest": "ace22aec8e2bb76e7aab7404442e179658dc10fc4a9aa1a4127844a1f310a615",
+          "files": 2042,
+          "bytes": 24920157
+        },
+        {
+          "label": "asm/R/rollback/N/backend/dist",
+          "digest": "6396e1a304758af01c12461e14b20be403120bae33aceced6bbb1e7fdc3f6d62",
+          "files": 2706,
+          "bytes": 28043067
+        },
+        {
+          "label": "asm/C/frontend/dist",
+          "digest": "9e62b21239ab7b3d9e6bd7a9222378699cbf6df780a353fe035f1e0371877144",
+          "files": 62,
+          "bytes": 6002780
+        },
+        {
+          "label": "asm/N/frontend/dist",
+          "digest": "0186cb0d2cf38d422b253e7d0b484df653480e837dce6458c4bbb717ff9a0acc",
+          "files": 54,
+          "bytes": 5061126
+        },
+        {
+          "label": "asm/R/frontend/dist",
+          "digest": "0186cb0d2cf38d422b253e7d0b484df653480e837dce6458c4bbb717ff9a0acc",
+          "files": 54,
+          "bytes": 5061126
+        },
+        {
+          "label": "asm/C/backend/config",
+          "digest": "bb0aadc06f635a15e19f27091d28d5441f86886246d72df448ade615e49dc6ab",
+          "files": 6,
+          "bytes": 44192
+        },
+        {
+          "label": "asm/C/scripts",
+          "digest": "b0d27b44b129d9b131767e14e69db180e9da994785725511f25a6ea51d3289c8",
+          "files": 10,
+          "bytes": 216999
+        },
+        {
+          "label": "asm/N/scripts",
+          "digest": "0a65ee8d5316dbf2be71d4256aec10b96ff5fc6f3a52cd933bdb51008c3e0cc2",
+          "files": 10,
+          "bytes": 216999
+        },
+        {
+          "label": "asm/R/scripts",
+          "digest": "0a65ee8d5316dbf2be71d4256aec10b96ff5fc6f3a52cd933bdb51008c3e0cc2",
+          "files": 10,
+          "bytes": 216999
+        }
+      ],
+      "runtime": {
+        "entry": "C/backend/dist/index.js",
+        "entrySha256": "c8eb98412b126a2449074d8a05f27d3736f2009721002b7e5b45f8d39a272d67",
+        "plan": "C/backend/dist/services/trade-ledger/planExecutionService.js",
+        "planSha256": "1ce214946ada8e2fd9ae6be41918f58e29d84dbc76fd62e36c099feb80aef6e5",
+        "distIsBuildReady": true
+      },
+      "sameVersionProof": "d47f-verify-trees ok:true；13 层层摘要逐项等于钉死值（独立于源码重算）",
+      "unitIdentity": "ok"
+    },
+    "environment": {
+      "network": "仅本单元私有回环 lo，无默认路由、无外联",
+      "database": "本单元 tmpfs 合成账本（非宿主路径、非真实账户数据）",
+      "realAccount": false,
+      "realService": false,
+      "trade": false,
+      "llm": "严格 LLM 在本隔离账本内不可用（不得伪造供应商）"
+    },
+    "synthetic": {
+      "userId": "default",
+      "idempotencyKey": "d47f-wf-alipay"
+    },
+    "statusCodes": {
+      "preflight": 200,
+      "run": 409,
+      "duplicate": 409,
+      "historyAfterRefusal": [
+        {
+          "id": "7aeabf51-ea1d-41e3-b0be-bf5481a9ab88",
+          "status": 200
+        },
+        {
+          "id": "buy",
+          "status": 200
+        }
+      ]
+    },
+    "calls": [
+      {
+        "method": "POST",
+        "path": "/api/v1/daily-reviews/alipay-one-click/preflight",
+        "status": 200,
+        "code": "status:blocked",
+        "business": {
+          "id": null,
+          "operationId": null,
+          "kind": null,
+          "status": "blocked",
+          "confirmationError": null,
+          "reused": null,
+          "blockers": "[\"CURRENT_ADVICE_CONSUMER_NOT_READY\",\"strict_llm_unavailable\"]"
+        }
+      },
+      {
+        "method": "POST",
+        "path": "/api/v1/daily-reviews/alipay-one-click/run",
+        "status": 409,
+        "code": null,
+        "business": {
+          "id": null,
+          "operationId": null,
+          "kind": null,
+          "status": null,
+          "confirmationError": null,
+          "reused": null,
+          "blockers": "[\"CURRENT_ADVICE_CONSUMER_NOT_READY\",\"strict_llm_unavailable\"]"
+        }
+      }
+    ],
+    "context": {
+      "preflightStatus": "blocked",
+      "canRun": false,
+      "llm": "{\"configured\":false,\"chatAgentEnabled\":false,\"enabled\":false,\"supportedProvider\":false,\"provider\":\"disabled\",\"model\":\"disabled\",\"failoverAvailable\":false,\"maximumAttempts\":1,\"failureCode\":\"llm_not_configured_or_disabled\"}",
+      "llmEnabled": false,
+      "llmFailureCode": "llm_not_configured_or_disabled",
+      "currentAdviceStatus": "blocked_external",
+      "warnings": "[]",
+      "runStarted": false
+    },
+    "riskRefusal": {
+      "note": "本隔离账本内严格 LLM 不可用，入口必须明确拒绝；不得伪造资格",
+      "http": {
+        "status": 409
+      },
+      "code": null,
+      "message": null,
+      "blockers": "[\"CURRENT_ADVICE_CONSUMER_NOT_READY\",\"strict_llm_unavailable\"]",
+      "businessId": null,
+      "sideEffects": {
+        "perTable": {},
+        "total": 0
+      },
+      "effectsDigestUnchanged": true
+    },
+    "duplicate": {
+      "note": "同一幂等键与同一请求体重复提交：未合格必须再次明确拒绝且零新增",
+      "http": {
+        "status": 409
+      },
+      "business": {
+        "id": null,
+        "code": null
+      },
+      "sideEffects": {
+        "perTable": {},
+        "total": 0
+      }
+    },
+    "historyAfterRefusal": [
+      {
+        "id": "7aeabf51-ea1d-41e3-b0be-bf5481a9ab88",
+        "http": {
+          "status": 200
+        },
+        "business": {
+          "reviewId": "7aeabf51-ea1d-41e3-b0be-bf5481a9ab88",
+          "operationId": "1d978178-d2b6-4915-8c97-c62993392204",
+          "operationStatus": "completed",
+          "status": "completed",
+          "userId": "default"
+        }
+      },
+      {
+        "id": "buy",
+        "http": {
+          "status": 200
+        },
+        "business": {
+          "reviewId": "buy",
+          "operationId": "op-buy",
+          "operationStatus": "completed",
+          "status": "completed",
+          "userId": "default"
+        }
+      }
+    ],
+    "checks": [
+      {
+        "name": "preflight 已应答并给出业务状态",
+        "ok": true
+      },
+      {
+        "name": "正式 run 明确拒绝（409）",
+        "ok": true
+      },
+      {
+        "name": "拒绝不得返回业务 ID",
+        "ok": true
+      },
+      {
+        "name": "拒绝带真实阻断项",
+        "ok": true
+      },
+      {
+        "name": "拒绝零业务写入",
+        "ok": true
+      },
+      {
+        "name": "拒绝前后业务状态摘要不变",
+        "ok": true
+      },
+      {
+        "name": "preflight status=blocked",
+        "ok": true
+      },
+      {
+        "name": "preflight canRun=false",
+        "ok": true
+      },
+      {
+        "name": "run started=false",
+        "ok": true
+      },
+      {
+        "name": "严格 LLM 不可用（enabled=false）",
+        "ok": true
+      },
+      {
+        "name": "LLM 就绪失败码如实",
+        "ok": true
+      },
+      {
+        "name": "当期建议状态 blocked_external",
+        "ok": true
+      },
+      {
+        "name": "重复提交仍明确拒绝（409）",
+        "ok": true
+      },
+      {
+        "name": "重复提交零新增副作用",
+        "ok": true
+      },
+      {
+        "name": "拒绝后历史仍可读回（200 且 completed）",
+        "ok": true
+      }
+    ],
+    "failedChecks": [],
+    "ok": true
+  },
+  "checks": [
+    {
+      "name": "回执齐全",
+      "ok": true
+    },
+    {
+      "name": "单元身份 ok",
+      "ok": true
+    },
+    {
+      "name": "安装回执绑定",
+      "ok": true
+    },
+    {
+      "name": "层复核 ok（与已核 D 安装态同版）",
+      "ok": true
+    },
+    {
+      "name": "属主权限审计 ok",
+      "ok": true
+    },
+    {
+      "name": "离线启动 ok",
+      "ok": true
+    },
+    {
+      "name": "启动探针 ok",
+      "ok": true
+    },
+    {
+      "name": "启动前备份回执",
+      "ok": true
+    },
+    {
+      "name": "TERM 已发送",
+      "ok": true
+    },
+    {
+      "name": "后端退出码正常",
+      "ok": true
+    },
+    {
+      "name": "子进程与端口确已退出",
+      "ok": true
+    },
+    {
+      "name": "合成种子 ok",
+      "ok": true
+    },
+    {
+      "name": "同花顺波动入口复验 ok",
+      "ok": true
+    },
+    {
+      "name": "支付宝仓位入口复验 ok",
+      "ok": true
+    }
+  ],
+  "_sanitized": {
+    "from": "wf-r1/wf-acceptance.json",
+    "originalSha256": "a7631e198cc9403a0b12f90ecec54b3eb2cac3b43f81c62350c47ac1041c9abe",
+    "originalBytes": 37148,
+    "dropped": [
+      "probeError",
+      "serverLogTail"
+    ]
+  }
+}

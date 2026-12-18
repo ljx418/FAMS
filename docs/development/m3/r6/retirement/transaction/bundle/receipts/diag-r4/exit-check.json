@@ -1,0 +1,11 @@
+{
+  "phase": "d47f-exit-check",
+  "ok": true,
+  "port": {
+    "free": true,
+    "code": null,
+    "message": null
+  },
+  "backendProcesses": [],
+  "checkedAt": "2026-12-18T01:53:23.718Z"
+}

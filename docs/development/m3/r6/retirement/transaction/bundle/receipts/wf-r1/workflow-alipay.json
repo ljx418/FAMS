@@ -1,0 +1,298 @@
+{
+  "phase": "d47f-workflow-alipay",
+  "workflow": "支付宝仓位（alipay-one-click 正式入口，dailyReviewRoutes）",
+  "rootOriginal": {
+    "seal": {
+      "bundleDigest": "168a155f2d05c3cd55e91c7fe14e5c2f1efb2e2b021b2d752a835f638071ae8b",
+      "archives": 23,
+      "entries": 88934,
+      "payloadBytes": 233670416,
+      "links": 5,
+      "escaping": 0
+    },
+    "buildReady": {
+      "digest": "dc31947edd9ef69f228b7740beb8c40feaa1e74bb45b3142c59505e1d64f597b",
+      "files": 2041,
+      "bytes": 24909043
+    },
+    "layers": [
+      {
+        "label": "root/N/backend/dist",
+        "digest": "396f09e3cba5ff534854df47f5fa1bb8a1a49255b33e5d55bbccda864ed9413c",
+        "files": 2704,
+        "bytes": 27999649
+      },
+      {
+        "label": "root/build.ready",
+        "digest": "ace22aec8e2bb76e7aab7404442e179658dc10fc4a9aa1a4127844a1f310a615",
+        "files": 2042,
+        "bytes": 24920157
+      },
+      {
+        "label": "root/check13/rollback/N/backend/dist",
+        "digest": "c41d8671fe62b68a3617e7f7a3d50decc8b2ffc0afe8a5b56d97c9d08b6b51ec",
+        "files": 2706,
+        "bytes": 28042039
+      },
+      {
+        "label": "root/C/backend/config",
+        "digest": "bb0aadc06f635a15e19f27091d28d5441f86886246d72df448ade615e49dc6ab",
+        "files": 6,
+        "bytes": 44192
+      },
+      {
+        "label": "asm/C/build.ready",
+        "digest": "ace22aec8e2bb76e7aab7404442e179658dc10fc4a9aa1a4127844a1f310a615",
+        "files": 2042,
+        "bytes": 24920157
+      },
+      {
+        "label": "asm/R/rollback/N/backend/dist",
+        "digest": "6396e1a304758af01c12461e14b20be403120bae33aceced6bbb1e7fdc3f6d62",
+        "files": 2706,
+        "bytes": 28043067
+      },
+      {
+        "label": "asm/C/frontend/dist",
+        "digest": "9e62b21239ab7b3d9e6bd7a9222378699cbf6df780a353fe035f1e0371877144",
+        "files": 62,
+        "bytes": 6002780
+      },
+      {
+        "label": "asm/N/frontend/dist",
+        "digest": "0186cb0d2cf38d422b253e7d0b484df653480e837dce6458c4bbb717ff9a0acc",
+        "files": 54,
+        "bytes": 5061126
+      },
+      {
+        "label": "asm/R/frontend/dist",
+        "digest": "0186cb0d2cf38d422b253e7d0b484df653480e837dce6458c4bbb717ff9a0acc",
+        "files": 54,
+        "bytes": 5061126
+      },
+      {
+        "label": "asm/C/backend/config",
+        "digest": "bb0aadc06f635a15e19f27091d28d5441f86886246d72df448ade615e49dc6ab",
+        "files": 6,
+        "bytes": 44192
+      },
+      {
+        "label": "asm/C/scripts",
+        "digest": "b0d27b44b129d9b131767e14e69db180e9da994785725511f25a6ea51d3289c8",
+        "files": 10,
+        "bytes": 216999
+      },
+      {
+        "label": "asm/N/scripts",
+        "digest": "0a65ee8d5316dbf2be71d4256aec10b96ff5fc6f3a52cd933bdb51008c3e0cc2",
+        "files": 10,
+        "bytes": 216999
+      },
+      {
+        "label": "asm/R/scripts",
+        "digest": "0a65ee8d5316dbf2be71d4256aec10b96ff5fc6f3a52cd933bdb51008c3e0cc2",
+        "files": 10,
+        "bytes": 216999
+      }
+    ],
+    "runtime": {
+      "entry": "C/backend/dist/index.js",
+      "entrySha256": "c8eb98412b126a2449074d8a05f27d3736f2009721002b7e5b45f8d39a272d67",
+      "plan": "C/backend/dist/services/trade-ledger/planExecutionService.js",
+      "planSha256": "1ce214946ada8e2fd9ae6be41918f58e29d84dbc76fd62e36c099feb80aef6e5",
+      "distIsBuildReady": true
+    },
+    "sameVersionProof": "d47f-verify-trees ok:true；13 层层摘要逐项等于钉死值（独立于源码重算）",
+    "unitIdentity": "ok"
+  },
+  "environment": {
+    "network": "仅本单元私有回环 lo，无默认路由、无外联",
+    "database": "本单元 tmpfs 合成账本（非宿主路径、非真实账户数据）",
+    "realAccount": false,
+    "realService": false,
+    "trade": false,
+    "llm": "严格 LLM 在本隔离账本内不可用（不得伪造供应商）"
+  },
+  "synthetic": {
+    "userId": "default",
+    "idempotencyKey": "d47f-wf-alipay"
+  },
+  "statusCodes": {
+    "preflight": 200,
+    "run": 409,
+    "duplicate": 409,
+    "historyAfterRefusal": [
+      {
+        "id": "7aeabf51-ea1d-41e3-b0be-bf5481a9ab88",
+        "status": 200
+      },
+      {
+        "id": "buy",
+        "status": 200
+      }
+    ]
+  },
+  "calls": [
+    {
+      "method": "POST",
+      "path": "/api/v1/daily-reviews/alipay-one-click/preflight",
+      "status": 200,
+      "code": "status:blocked",
+      "business": {
+        "id": null,
+        "operationId": null,
+        "kind": null,
+        "status": "blocked",
+        "confirmationError": null,
+        "reused": null,
+        "blockers": "[\"CURRENT_ADVICE_CONSUMER_NOT_READY\",\"strict_llm_unavailable\"]"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/daily-reviews/alipay-one-click/run",
+      "status": 409,
+      "code": null,
+      "business": {
+        "id": null,
+        "operationId": null,
+        "kind": null,
+        "status": null,
+        "confirmationError": null,
+        "reused": null,
+        "blockers": "[\"CURRENT_ADVICE_CONSUMER_NOT_READY\",\"strict_llm_unavailable\"]"
+      }
+    }
+  ],
+  "context": {
+    "preflightStatus": "blocked",
+    "canRun": false,
+    "llm": "{\"configured\":false,\"chatAgentEnabled\":false,\"enabled\":false,\"supportedProvider\":false,\"provider\":\"disabled\",\"model\":\"disabled\",\"failoverAvailable\":false,\"maximumAttempts\":1,\"failureCode\":\"llm_not_configured_or_disabled\"}",
+    "llmEnabled": false,
+    "llmFailureCode": "llm_not_configured_or_disabled",
+    "currentAdviceStatus": "blocked_external",
+    "warnings": "[]",
+    "runStarted": false
+  },
+  "riskRefusal": {
+    "note": "本隔离账本内严格 LLM 不可用，入口必须明确拒绝；不得伪造资格",
+    "http": {
+      "status": 409
+    },
+    "code": null,
+    "message": null,
+    "blockers": "[\"CURRENT_ADVICE_CONSUMER_NOT_READY\",\"strict_llm_unavailable\"]",
+    "businessId": null,
+    "sideEffects": {
+      "perTable": {},
+      "total": 0
+    },
+    "effectsDigestUnchanged": true
+  },
+  "duplicate": {
+    "note": "同一幂等键与同一请求体重复提交：未合格必须再次明确拒绝且零新增",
+    "http": {
+      "status": 409
+    },
+    "business": {
+      "id": null,
+      "code": null
+    },
+    "sideEffects": {
+      "perTable": {},
+      "total": 0
+    }
+  },
+  "historyAfterRefusal": [
+    {
+      "id": "7aeabf51-ea1d-41e3-b0be-bf5481a9ab88",
+      "http": {
+        "status": 200
+      },
+      "business": {
+        "reviewId": "7aeabf51-ea1d-41e3-b0be-bf5481a9ab88",
+        "operationId": "1d978178-d2b6-4915-8c97-c62993392204",
+        "operationStatus": "completed",
+        "status": "completed",
+        "userId": "default"
+      }
+    },
+    {
+      "id": "buy",
+      "http": {
+        "status": 200
+      },
+      "business": {
+        "reviewId": "buy",
+        "operationId": "op-buy",
+        "operationStatus": "completed",
+        "status": "completed",
+        "userId": "default"
+      }
+    }
+  ],
+  "checks": [
+    {
+      "name": "preflight 已应答并给出业务状态",
+      "ok": true
+    },
+    {
+      "name": "正式 run 明确拒绝（409）",
+      "ok": true
+    },
+    {
+      "name": "拒绝不得返回业务 ID",
+      "ok": true
+    },
+    {
+      "name": "拒绝带真实阻断项",
+      "ok": true
+    },
+    {
+      "name": "拒绝零业务写入",
+      "ok": true
+    },
+    {
+      "name": "拒绝前后业务状态摘要不变",
+      "ok": true
+    },
+    {
+      "name": "preflight status=blocked",
+      "ok": true
+    },
+    {
+      "name": "preflight canRun=false",
+      "ok": true
+    },
+    {
+      "name": "run started=false",
+      "ok": true
+    },
+    {
+      "name": "严格 LLM 不可用（enabled=false）",
+      "ok": true
+    },
+    {
+      "name": "LLM 就绪失败码如实",
+      "ok": true
+    },
+    {
+      "name": "当期建议状态 blocked_external",
+      "ok": true
+    },
+    {
+      "name": "重复提交仍明确拒绝（409）",
+      "ok": true
+    },
+    {
+      "name": "重复提交零新增副作用",
+      "ok": true
+    },
+    {
+      "name": "拒绝后历史仍可读回（200 且 completed）",
+      "ok": true
+    }
+  ],
+  "failedChecks": [],
+  "ok": true
+}

@@ -1,0 +1,32 @@
+{
+  "phase": "d47f-install23",
+  "rootRealpath": "/tmp/root",
+  "bundleDigest": "168a155f2d05c3cd55e91c7fe14e5c2f1efb2e2b021b2d752a835f638071ae8b",
+  "archives": 23,
+  "payloadBytes": 233670416,
+  "entries": 88934,
+  "links": 5,
+  "escaping": 0,
+  "buildReadyDigest": "dc31947edd9ef69f228b7740beb8c40feaa1e74bb45b3142c59505e1d64f597b",
+  "buildReadyFiles": 2041,
+  "buildReadyBytes": 24909043,
+  "topLevel": [
+    "C",
+    "N",
+    "R2",
+    "R5",
+    "build.ready",
+    "candidate",
+    "check13",
+    "control46-v5.sh",
+    "d47-entry.sh",
+    "frontend_modules",
+    "interview_service",
+    "isolate6.sh",
+    "list42.sh",
+    "node_modules",
+    "rollback",
+    "transaction34.sh",
+    "ui6"
+  ]
+}

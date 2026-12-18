@@ -1,0 +1,93 @@
+{
+  "phase": "d47g-diag-workflow-raw",
+  "note": "GET /:id/workflow 的结构骨架与关键字段；完整响应体积过大，此处只留脱敏投影",
+  "view": {
+    "httpStatus": 200,
+    "topLevelKeys": [
+      "attentionCandidates",
+      "captureSummary",
+      "edges",
+      "executionBoundary",
+      "generatedAt",
+      "nodes",
+      "reviewGeneratedAt",
+      "reviewId",
+      "reviewStatus",
+      "schemaVersion",
+      "sessionType",
+      "snapshotCounts"
+    ],
+    "skeleton": {
+      "attentionCandidates": {
+        "_array": 0,
+        "of": null
+      },
+      "captureSummary": {
+        "confirmedCaptureCount": "number",
+        "confirmedRowCount": "number",
+        "latestCaptureRef": "string(20)",
+        "latestConfirmedAt": "string(24)",
+        "latestDocumentType": "string(6)",
+        "latestVisionProvider": "null"
+      },
+      "edges": {
+        "_array": 17,
+        "of": {
+          "_object": 3
+        }
+      },
+      "executionBoundary": {
+        "autoTradeUnlocked": "boolean",
+        "canCreateOrder": "boolean",
+        "formalTradingUnlocked": "boolean",
+        "orderCreateAllowed": "boolean",
+        "planDraftOnly": "boolean"
+      },
+      "generatedAt": "string(24)",
+      "nodes": {
+        "_array": 10,
+        "of": {
+          "_object": 11
+        }
+      },
+      "reviewGeneratedAt": "string(24)",
+      "reviewId": "string(36)",
+      "reviewStatus": "string(9)",
+      "schemaVersion": "string(35)",
+      "sessionType": "string(6)",
+      "snapshotCounts": {
+        "gridOrderDrafts": "number",
+        "gridPlans": "number",
+        "marketSnapshots": "number",
+        "positionSnapshots": "number"
+      }
+    },
+    "status": null,
+    "snapshotCounts": {
+      "positionSnapshots": 0,
+      "marketSnapshots": 0,
+      "gridPlans": 0,
+      "gridOrderDrafts": 0
+    },
+    "captureSummary": {
+      "confirmedCaptureCount": 1,
+      "confirmedRowCount": 3,
+      "latestConfirmedAt": "2026-12-18T01:53:09.508Z",
+      "latestDocumentType": "broker",
+      "latestVisionProvider": null,
+      "latestCaptureRef": "capture:d47f-wf-hold"
+    },
+    "reviewStatus": "completed",
+    "marketSnapshots": null,
+    "positionSnapshots": null,
+    "drafts": null,
+    "executionBoundary": {
+      "planDraftOnly": true,
+      "formalTradingUnlocked": false,
+      "autoTradeUnlocked": false,
+      "canCreateOrder": false,
+      "orderCreateAllowed": false
+    },
+    "nextActions": null
+  }
+}

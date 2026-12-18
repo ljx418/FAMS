@@ -1,0 +1,1582 @@
+{
+  "phase": "d47g-diag-ths",
+  "purpose": "最小诊断：解释 reconcile=blocked 与 run 确认后 completed 并存的原因，并取出完成后的关键项",
+  "environment": {
+    "network": "仅本单元私有回环 lo，无默认路由、无外联",
+    "database": "本单元 tmpfs 合成账本（非宿主路径、非真实账户数据）",
+    "realAccount": false,
+    "realService": false,
+    "trade": false,
+    "llm": "严格 LLM 在本隔离账本内不可用（不得伪造供应商）",
+    "note": "本轮为最小诊断：不复跑全量回归、不复跑 r5、不复跑 wf-r1、不接生产"
+  },
+  "synthetic": {
+    "userId": "default",
+    "holdingsCaptureId": "d47f-wf-hold",
+    "idempotencyKey": "d47g-diag-ths",
+    "symbols": [
+      "510000",
+      "510001"
+    ]
+  },
+  "statusCodes": {
+    "reconcileBefore": 200,
+    "runFirst": 200,
+    "runConfirmed": 200,
+    "readback": 200,
+    "workflow": 200,
+    "reportHtml": 200,
+    "latest": 200,
+    "reconcileAfter": 200
+  },
+  "reconcileBefore": {
+    "code": "status:blocked",
+    "status": "blocked",
+    "readiness": {
+      "researchAllowed": true,
+      "requiredInputsReady": false,
+      "holdingsFieldsComplete": true,
+      "ordersFullyReconciled": false,
+      "draftStatus": "blocked",
+      "captures": {
+        "holdings": {
+          "captureId": "d47f-wf-hold",
+          "status": "fresh",
+          "asOf": "2026-12-18T01:53:09.508Z",
+          "ageSeconds": 1,
+          "fresh": true
+        },
+        "trades": {
+          "captureId": null,
+          "status": "zero_confirmation_requested",
+          "asOf": null,
+          "ageSeconds": null,
+          "fresh": false,
+          "explicitZeroConfirmation": true,
+          "explicitZeroConfirmationAccepted": false
+        },
+        "ordinaryOrders": {
+          "captureId": null,
+          "status": "zero_confirmation_requested",
+          "asOf": null,
+          "ageSeconds": null,
+          "fresh": false,
+          "required": false,
+          "explicitZeroConfirmation": true,
+          "explicitZeroConfirmationAccepted": false
+        },
+        "conditionalOrders": {
+          "captureId": null,
+          "status": "zero_confirmation_requested",
+          "asOf": null,
+          "ageSeconds": null,
+          "fresh": false,
+          "required": false,
+          "explicitZeroConfirmation": true,
+          "explicitZeroConfirmationAccepted": false
+        }
+      },
+      "actionDraftsAllowed": false
+    },
+    "captures": {
+      "holdings": {
+        "captureId": "d47f-wf-hold",
+        "status": "fresh",
+        "asOf": "2026-12-18T01:53:09.508Z",
+        "ageSeconds": 1,
+        "fresh": true
+      },
+      "trades": {
+        "captureId": null,
+        "status": "zero_confirmation_requested",
+        "asOf": null,
+        "ageSeconds": null,
+        "fresh": false,
+        "explicitZeroConfirmation": true,
+        "explicitZeroConfirmationAccepted": false
+      },
+      "ordinaryOrders": {
+        "captureId": null,
+        "status": "zero_confirmation_requested",
+        "asOf": null,
+        "ageSeconds": null,
+        "fresh": false,
+        "required": false,
+        "explicitZeroConfirmation": true,
+        "explicitZeroConfirmationAccepted": false
+      },
+      "conditionalOrders": {
+        "captureId": null,
+        "status": "zero_confirmation_requested",
+        "asOf": null,
+        "ageSeconds": null,
+        "fresh": false,
+        "required": false,
+        "explicitZeroConfirmation": true,
+        "explicitZeroConfirmationAccepted": false
+      }
+    },
+    "nextActions": [
+      {
+        "type": "provide_structured_capture",
+        "tool": "capture.apply_extraction",
+        "missingRoles": [
+          "trades"
+        ],
+        "message": "宿主完成视觉识别后，先预览并人工确认行，再重新对账。"
+      }
+    ],
+    "topLevelKeys": [
+      "confirmationRequest",
+      "executionBoundary",
+      "fivePartReport",
+      "generatedAt",
+      "hostVision",
+      "kind",
+      "nextActions",
+      "readiness",
+      "schemaVersion",
+      "sessionType",
+      "source",
+      "status"
+    ]
+  },
+  "runFirst": {
+    "code": "status:confirmation_required",
+    "status": "confirmation_required",
+    "confirmationError": "missing_confirmation",
+    "checkHashPresent": true,
+    "readiness": {
+      "researchAllowed": true,
+      "requiredInputsReady": false,
+      "holdingsFieldsComplete": true,
+      "ordersFullyReconciled": false,
+      "draftStatus": "blocked",
+      "captures": {
+        "holdings": {
+          "captureId": "d47f-wf-hold",
+          "status": "fresh",
+          "asOf": "2026-12-18T01:53:09.508Z",
+          "ageSeconds": 1,
+          "fresh": true
+        },
+        "trades": {
+          "captureId": null,
+          "status": "zero_confirmation_requested",
+          "asOf": null,
+          "ageSeconds": null,
+          "fresh": false,
+          "explicitZeroConfirmation": true,
+          "explicitZeroConfirmationAccepted": false
+        },
+        "ordinaryOrders": {
+          "captureId": null,
+          "status": "zero_confirmation_requested",
+          "asOf": null,
+          "ageSeconds": null,
+          "fresh": false,
+          "required": false,
+          "explicitZeroConfirmation": true,
+          "explicitZeroConfirmationAccepted": false
+        },
+        "conditionalOrders": {
+          "captureId": null,
+          "status": "zero_confirmation_requested",
+          "asOf": null,
+          "ageSeconds": null,
+          "fresh": false,
+          "required": false,
+          "explicitZeroConfirmation": true,
+          "explicitZeroConfirmationAccepted": false
+        }
+      },
+      "actionDraftsAllowed": false
+    },
+    "nextActions": [
+      {
+        "type": "confirm_once_and_run",
+        "tool": "volatility_workflow.run",
+        "checkHash": "2a30c4140c5e8ed9af0f291537ad899cf99edb0f4d5afb88f83d75a608011426"
+      }
+    ]
+  },
+  "runConfirmed": {
+    "code": "status:queued",
+    "status": "queued",
+    "id": "b21e9c9a-c464-47f5-9c25-b89f506bf387",
+    "operationId": "e195f1fe-9dc8-49fb-9f24-74126f371d51",
+    "readiness": {
+      "researchAllowed": true,
+      "requiredInputsReady": true,
+      "holdingsFieldsComplete": true,
+      "ordersFullyReconciled": true,
+      "draftStatus": "reconciled_draft",
+      "captures": {
+        "holdings": {
+          "captureId": "d47f-wf-hold",
+          "status": "single_confirmation",
+          "asOf": "2026-12-18T01:53:10.490Z",
+          "ageSeconds": 0,
+          "fresh": true
+        },
+        "trades": {
+          "captureId": null,
+          "status": "explicit_zero_confirmation",
+          "asOf": "2026-12-18T01:53:10.490Z",
+          "ageSeconds": 0,
+          "fresh": true,
+          "explicitZeroConfirmation": true,
+          "explicitZeroConfirmationAccepted": true
+        },
+        "ordinaryOrders": {
+          "captureId": null,
+          "status": "explicit_zero_confirmation",
+          "asOf": "2026-12-18T01:53:10.490Z",
+          "ageSeconds": 0,
+          "fresh": true,
+          "required": false,
+          "explicitZeroConfirmation": true,
+          "explicitZeroConfirmationAccepted": true
+        },
+        "conditionalOrders": {
+          "captureId": null,
+          "status": "explicit_zero_confirmation",
+          "asOf": "2026-12-18T01:53:10.490Z",
+          "ageSeconds": 0,
+          "fresh": true,
+          "required": false,
+          "explicitZeroConfirmation": true,
+          "explicitZeroConfirmationAccepted": true
+        }
+      },
+      "actionDraftsAllowed": true
+    },
+    "sideEffects": {
+      "perTable": {
+        "Operation": 1,
+        "DailyReviewRun": 1
+      },
+      "total": 2
+    }
+  },
+  "settle": {
+    "attempts": [
+      {
+        "i": 0,
+        "httpStatus": 200,
+        "status": "queued"
+      },
+      {
+        "i": 1,
+        "httpStatus": 200,
+        "status": "running"
+      },
+      {
+        "i": 2,
+        "httpStatus": 200,
+        "status": "running"
+      },
+      {
+        "i": 3,
+        "httpStatus": 200,
+        "status": "running"
+      },
+      {
+        "i": 4,
+        "httpStatus": 200,
+        "status": "running"
+      },
+      {
+        "i": 5,
+        "httpStatus": 200,
+        "status": "running"
+      },
+      {
+        "i": 6,
+        "httpStatus": 200,
+        "status": "completed"
+      }
+    ],
+    "settled": "completed"
+  },
+  "readback": {
+    "httpStatus": 200,
+    "topLevelKeys": [
+      "advice",
+      "adviceId",
+      "completedAt",
+      "createdAt",
+      "dataQuality",
+      "dataQualityJson",
+      "generatedAt",
+      "gridPlans",
+      "id",
+      "operation",
+      "operationId",
+      "portfolioExposureSnapshotId",
+      "previousRunId",
+      "report",
+      "reportJson",
+      "scheduledFor",
+      "sessionType",
+      "status",
+      "strategyVersionIds",
+      "strategyVersionIdsJson",
+      "triggerSource",
+      "updatedAt",
+      "userId"
+    ],
+    "id": "b21e9c9a-c464-47f5-9c25-b89f506bf387",
+    "status": "completed",
+    "operationStatus": "completed",
+    "operationId": "e195f1fe-9dc8-49fb-9f24-74126f371d51"
+  },
+  "workflow": {
+    "httpStatus": 200,
+    "topLevelKeys": [
+      "attentionCandidates",
+      "captureSummary",
+      "edges",
+      "executionBoundary",
+      "generatedAt",
+      "nodes",
+      "reviewGeneratedAt",
+      "reviewId",
+      "reviewStatus",
+      "schemaVersion",
+      "sessionType",
+      "snapshotCounts"
+    ],
+    "skeleton": {
+      "attentionCandidates": {
+        "_array": 0,
+        "of": null
+      },
+      "captureSummary": {
+        "confirmedCaptureCount": "number",
+        "confirmedRowCount": "number",
+        "latestCaptureRef": "string(20)",
+        "latestConfirmedAt": "string(24)",
+        "latestDocumentType": "string(6)",
+        "latestVisionProvider": "null"
+      },
+      "edges": {
+        "_array": 17,
+        "of": {
+          "_object": 3
+        }
+      },
+      "executionBoundary": {
+        "autoTradeUnlocked": "boolean",
+        "canCreateOrder": "boolean",
+        "formalTradingUnlocked": "boolean",
+        "orderCreateAllowed": "boolean",
+        "planDraftOnly": "boolean"
+      },
+      "generatedAt": "string(24)",
+      "nodes": {
+        "_array": 10,
+        "of": {
+          "_object": 11
+        }
+      },
+      "reviewGeneratedAt": "string(24)",
+      "reviewId": "string(36)",
+      "reviewStatus": "string(9)",
+      "schemaVersion": "string(35)",
+      "sessionType": "string(6)",
+      "snapshotCounts": {
+        "gridOrderDrafts": "number",
+        "gridPlans": "number",
+        "marketSnapshots": "number",
+        "positionSnapshots": "number"
+      }
+    },
+    "status": null,
+    "snapshotCounts": {
+      "positionSnapshots": 0,
+      "marketSnapshots": 0,
+      "gridPlans": 0,
+      "gridOrderDrafts": 0
+    },
+    "captureSummary": {
+      "confirmedCaptureCount": 1,
+      "confirmedRowCount": 3,
+      "latestConfirmedAt": "2026-12-18T01:53:09.508Z",
+      "latestDocumentType": "broker",
+      "latestVisionProvider": null,
+      "latestCaptureRef": "capture:d47f-wf-hold"
+    },
+    "reviewStatus": "completed",
+    "marketSnapshots": null,
+    "positionSnapshots": null,
+    "drafts": null,
+    "executionBoundary": {
+      "planDraftOnly": true,
+      "formalTradingUnlocked": false,
+      "autoTradeUnlocked": false,
+      "canCreateOrder": false,
+      "orderCreateAllowed": false
+    },
+    "nextActions": null
+  },
+  "reportHtml": {
+    "status": 200,
+    "contentType": "text/html; charset=utf-8",
+    "bytes": 7952,
+    "mentionsBlocked": true,
+    "mentionsManual": true
+  },
+  "latest": {
+    "httpStatus": 200,
+    "id": "b21e9c9a-c464-47f5-9c25-b89f506bf387",
+    "status": "completed"
+  },
+  "reconcileAfter": {
+    "code": "status:blocked",
+    "status": "blocked",
+    "readiness": {
+      "researchAllowed": true,
+      "requiredInputsReady": false,
+      "holdingsFieldsComplete": true,
+      "ordersFullyReconciled": false,
+      "draftStatus": "blocked",
+      "captures": {
+        "holdings": {
+          "captureId": "d47f-wf-hold",
+          "status": "fresh",
+          "asOf": "2026-12-18T01:53:09.508Z",
+          "ageSeconds": 13,
+          "fresh": true
+        },
+        "trades": {
+          "captureId": null,
+          "status": "zero_confirmation_requested",
+          "asOf": null,
+          "ageSeconds": null,
+          "fresh": false,
+          "explicitZeroConfirmation": true,
+          "explicitZeroConfirmationAccepted": false
+        },
+        "ordinaryOrders": {
+          "captureId": null,
+          "status": "zero_confirmation_requested",
+          "asOf": null,
+          "ageSeconds": null,
+          "fresh": false,
+          "required": false,
+          "explicitZeroConfirmation": true,
+          "explicitZeroConfirmationAccepted": false
+        },
+        "conditionalOrders": {
+          "captureId": null,
+          "status": "zero_confirmation_requested",
+          "asOf": null,
+          "ageSeconds": null,
+          "fresh": false,
+          "required": false,
+          "explicitZeroConfirmation": true,
+          "explicitZeroConfirmationAccepted": false
+        }
+      },
+      "actionDraftsAllowed": false
+    }
+  },
+  "database": {
+    "runRow": {
+      "id": "b21e9c9a-c464-47f5-9c25-b89f506bf387",
+      "status": "completed",
+      "operationId": "e195f1fe-9dc8-49fb-9f24-74126f371d51",
+      "sessionType": "manual",
+      "triggerSource": "agent",
+      "adviceId": "b86a3e3c-4869-4f2b-a7e8-56a82ef49369",
+      "reportJsonLength": 15199,
+      "dataQualityJson": "{\"status\":\"completed\",\"deterministicStatus\":\"completed\",\"reviewedAssets\":0,\"failedAssets\":0,\"errors\":[],\"llmGate\":{\"required\":false,\"passed\":false,\"status\":\"fallback\",\"source\":\"deterministic\",\"attemptCount\":0,\"failureCode\":\"llm_not_configured_or_disabled\"}}",
+      "strategyVersionIdsJson": "[]"
+    },
+    "operationRow": {
+      "id": "e195f1fe-9dc8-49fb-9f24-74126f371d51",
+      "type": "daily_portfolio_review",
+      "status": "completed",
+      "inputJson": "{\"sessionType\":\"manual\",\"triggerSource\":\"agent\",\"scheduledFor\":null,\"requireLlmSuccess\":false,\"oneClickContext\":{\"volatilityWorkflowSchemaVersion\":\"fams.volatility-workflow.v1\",\"hostVisionOnly\":true,\"singleConfirmationMode\":true,\"singleConfirmation\":{\"confirmedBy\":\"default\",\"confirmedAt\":\"2026-12-18T01:53:10.490Z\",\"checkHash\":\"2a30c4140c5e8ed9af0f291537ad899cf99edb0f4d5afb88f83d75a608011426\"},\"executionBoundary\":{\"mode\":\"monitor_and_draft_only\",\"planDraftOnly\":true,\"formalTradingUnlocked\":false,\"autoTradeUnlocked\":false,\"canCreateOrder\":false,\"orderCreateAllowed\":false,\"brokerConnectionAvailable\":false,\"userMustExecuteInBroker\":true}},\"previousRunId\":null,\"brokerWorkflow\":true,\"brokerReconciliationInput\":{\"holdingsCaptureId\":\"d47f-wf-hold\",\"zeroNewTradesConfirmed\":true,\"zeroOrdinaryOrdersConfirmed\":true,\"zeroConditionalOrdersConfirmed\":true,\"singleConfirmation\":{\"confirmedBy\":\"default\",\"confirmedAt\":\"2026-12-18T01:53:10.490Z\"},\"persist\":false}}",
+      "resultJson": "{\"reviewId\":\"b21e9c9a-c464-47f5-9c25-b89f506bf387\",\"adviceId\":\"b86a3e3c-4869-4f2b-a7e8-56a82ef49369\",\"status\":\"completed\",\"attentionCandidates\":[],\"llmGate\":{\"required\":false,\"passed\":false,\"status\":\"fallback\",\"source\":\"deterministic\",\"attemptCount\":0,\"failureCode\":\"llm_not_configured_or_disabled\"},\"reanchorGate\":{\"schemaVersion\":\"fams.reanchor-gate.v1\",\"state\":\"clear\",\"scope\":\"portfolio\",\"rulesVersion\":\"fams.auto-reanchor.20261112.v2\",\"ordersActionable\":true,\"requiresAdditionalConfirmation\":false,\"candidateAutoActivationAllowed\":true,\"automaticReanchors\":[],\"notifications\":[],\"previousAutomaticNotifications\":[],\"candidates\":[],\"rejectedSymbols\":[]},\"portfolioComparison\":null}"
+    },
+    "advice": [
+      {
+        "id": "b86a3e3c-4869-4f2b-a7e8-56a82ef49369",
+        "status": "proposed",
+        "riskLevel": "medium",
+        "createdAt": 1797558801168,
+        "summaryText": "手动复盘：完成 0/0 个资产分析。",
+        "rationaleText": "基于当前持仓、最近30个完整交易日收盘价、MA5/MA10/MA30、已有基本面与消息面证据及已激活策略版本生成。",
+        "keys": [
+          "adviceInputSnapshotId",
+          "createdAt",
+          "disclaimerText",
+          "generatedAt",
+          "id",
+          "inputSnapshotJson",
+          "rationaleText",
+          "recommendationJson",
+          "riskLevel",
+          "schemaVersion",
+          "status",
+          "summaryText",
+          "updatedAt",
+          "userId"
+        ]
+      }
+    ],
+    "adviceActions": [],
+    "adviceExecutions": 0,
+    "gridPlans": [],
+    "gridOrderDrafts": [],
+    "gridOrderDraftEvents": 0,
+    "marketSnapshots": {
+      "rows": 0,
+      "error": null,
+      "sample": []
+    },
+    "positionSnapshots": {
+      "rows": 0,
+      "error": null
+    },
+    "transactionsTotal": 0,
+    "transactionsQueryError": null
+  },
+  "report": {
+    "topLevelKeys": [
+      "assets",
+      "attentionCandidates",
+      "completedAt",
+      "decisionSummary",
+      "disclaimer",
+      "errors",
+      "executionBoundary",
+      "generatedAt",
+      "llmGate",
+      "llmSynthesis",
+      "manualOrderDrafts",
+      "oneClickWorkflow",
+      "portfolio",
+      "reanchorGate",
+      "reconciliation",
+      "relativeRotation",
+      "reviewId",
+      "riskConclusion",
+      "schemaVersion",
+      "sessionType",
+      "strategy",
+      "triggerSource",
+      "volatilityAudit"
+    ],
+    "reportJsonLength": 15199,
+    "skeleton": {
+      "assets": {
+        "_array": 0,
+        "of": null
+      },
+      "attentionCandidates": {
+        "_array": 0,
+        "of": null
+      },
+      "completedAt": "string(24)",
+      "decisionSummary": {
+        "assets": {
+          "_array": 0,
+          "of": null
+        },
+        "counts": {
+          "_object": 5
+        },
+        "executionMode": "string(22)",
+        "headline": "string(29)",
+        "highPrioritySymbols": {
+          "_array": 0,
+          "of": null
+        },
+        "portfolioActionSummary": {
+          "_object": 7
+        },
+        "schemaVersion": "string(37)",
+        "status": "string(8)"
+      },
+      "disclaimer": "string(35)",
+      "errors": {
+        "_array": 0,
+        "of": null
+      },
+      "executionBoundary": {
+        "autoTradeUnlocked": "boolean",
+        "canCreateOrder": "boolean",
+        "formalTradingUnlocked": "boolean",
+        "orderCreateAllowed": "boolean",
+        "planDraftOnly": "boolean"
+      },
+      "generatedAt": "string(24)",
+      "llmGate": {
+        "attemptCount": "number",
+        "failureCode": "string(30)",
+        "passed": "boolean",
+        "required": "boolean",
+        "source": "string(13)",
+        "status": "string(8)"
+      },
+      "llmSynthesis": {
+        "attemptCount": "number",
+        "attempted": "boolean",
+        "attentionSummaries": {
+          "_array": 0,
+          "of": null
+        },
+        "failureCode": "string(30)",
+        "generatedAt": "string(24)",
+        "headline": "string(29)",
+        "model": "null",
+        "orderExplanations": {
+          "_array": 0,
+          "of": null
+        },
+        "overview": "string(30)",
+        "providerAttempts": {
+          "_array": 0,
+          "of": null
+        },
+        "schemaVersion": "string(34)",
+        "source": "string(13)",
+        "status": "string(8)",
+        "validationDiagnostics": "null"
+      },
+      "manualOrderDrafts": {
+        "actionableOrders": {
+          "_array": 0,
+          "of": null
+        },
+        "assets": {
+          "_array": 0,
+          "of": null
+        },
+        "blockedReconciliationCandidates": {
+          "_array": 0,
+          "of": null
+        },
+        "existingOrders": {
+          "_array": 0,
+          "of": null
+        },
+        "nonActionableLevels": {
+          "_array": 0,
+          "of": null
+        }
+      },
+      "oneClickWorkflow": {
+        "draftAvailability": "string(27)",
+        "executionBoundary": {
+          "_object": 8
+        },
+        "hostVisionOnly": "boolean",
+        "readyForHumanReview": "boolean",
+        "singleConfirmation": {
+          "_object": 3
+        },
+        "singleConfirmationMode": "boolean",
+        "tradeDrafts": {
+          "_array": 0,
+          "of": null
+        },
+        "volatilityWorkflowSchemaVersion": "string(27)"
+      },
+      "portfolio": {
+        "cashBudget": "number",
+        "immediateBuyBudget": {
+          "_object": 9
+        },
+        "positions": "number",
+        "pricing": {
+          "_object": 5
+        },
+        "reviewedAssets": "number",
+        "totalValue": "number"
+      },
+      "reanchorGate": {
+        "automaticReanchors": {
+          "_array": 0,
+          "of": null
+        },
+        "candidateAutoActivationAllowed": "boolean",
+        "candidates": {
+          "_array": 0,
+          "of": null
+        },
+        "notifications": {
+          "_array": 0,
+          "of": null
+        },
+        "ordersActionable": "boolean",
+        "previousAutomaticNotifications": {
+          "_array": 0,
+          "of": null
+        },
+        "rejectedSymbols": {
+          "_array": 0,
+          "of": null
+        },
+        "requiresAdditionalConfirmation": "boolean",
+        "rulesVersion": "string(30)",
+        "schemaVersion": "string(21)",
+        "scope": "string(9)",
+        "state": "string(5)"
+      },
+      "reconciliation": {
+        "confirmedFacts": {
+          "_object": 13
+        },
+        "executionPermission": {
+          "_object": 8
+        },
+        "generatedAt": "string(24)",
+        "ingestionBatchId": "null",
+        "pendingRules": {
+          "_array": 1,
+          "of": {
+            "_object": 3
+          }
+        },
+        "proposedOrders": {
+          "_object": 8
+        },
+        "readiness": {
+          "_object": 6
+        },
+        "reconciliationDifferences": {
+          "_array": 0,
+          "of": null
+        },
+        "reconciliationReused": "boolean",
+        "reconciliationRunId": "null",
+        "reconciliationStatus": "string(7)",
+        "schemaVersion": "string(35)",
+        "sessionType": "string(6)",
+        "strategyState": {
+          "_object": 5
+        }
+      },
+      "relativeRotation": {
+        "cacheStatus": "string(8)",
+        "coverage": {
+          "_object": 7
+        },
+        "dataPolicy": {
+          "_object": 8
+        },
+        "formulaVersion": "string(32)",
+        "frequency": "string(5)",
+        "freshnessAfterCloseMinutes": "number",
+        "freshnessReferenceDate": "string(10)",
+        "freshnessTimezone": "string(13)",
+        "generatedAt": "string(24)",
+        "groups": {
+          "_array": 6,
+          "of": {
+            "_object": 9
+          }
+        },
+        "notTradingAdvice": "boolean",
+        "observedThrough": "null",
+        "refresh": {
+          "_object": 6
+        },
+        "requestedYears": "number",
+        "schemaVersion": "string(44)",
+        "sourceRevision": "string(64)",
+        "universe": "string(20)"
+      },
+      "reviewId": "string(36)",
+      "riskConclusion": {
+        "items": {
+          "_array": 0,
+          "of": null
+        },
+        "status": "string(5)",
+        "summary": "string(8)"
+      },
+      "schemaVersion": "string(30)",
+      "sessionType": "string(6)",
+      "strategy": {
+        "activeStrategyVersionIds": {
+          "_array": 0,
+          "of": null
+        },
+        "assessment": {
+          "_object": 3
+        },
+        "fallback": {
+          "_array": 1,
+          "of": "string(15)"
+        }
+      },
+      "triggerSource": "string(5)",
+      "volatilityAudit": {
+        "denied": "string(19)",
+        "version": "number"
+      }
+    },
+    "reconciliation": {
+      "schemaVersion": "fams.daily-review-reconciliation.v1",
+      "generatedAt": "2026-12-18T01:53:10.506Z",
+      "sessionType": "manual",
+      "strategyState": {
+        "version": null,
+        "preparedOn": null,
+        "sourcePath": "/tmp/root/C/波动交易工作流迁移-20260908/strategy_state.json",
+        "authorization": null,
+        "gridMode": null
+      },
+      "readiness": {
+        "researchAllowed": true,
+        "requiredInputsReady": true,
+        "holdingsFieldsComplete": true,
+        "ordersFullyReconciled": true,
+        "draftStatus": "reconciled_draft",
+        "captures": {
+          "holdings": {
+            "captureId": "d47f-wf-hold",
+            "status": "single_confirmation",
+            "asOf": "2026-12-18T01:53:10.490Z",
+            "ageSeconds": 0,
+            "fresh": true
+          },
+          "trades": {
+            "captureId": null,
+            "status": "explicit_zero_confirmation",
+            "asOf": "2026-12-18T01:53:10.490Z",
+            "ageSeconds": 0,
+            "fresh": true,
+            "explicitZeroConfirmation": true,
+            "explicitZeroConfirmationAccepted": true
+          },
+          "ordinaryOrders": {
+            "captureId": null,
+            "status": "explicit_zero_confirmation",
+            "asOf": "2026-12-18T01:53:10.490Z",
+            "ageSeconds": 0,
+            "fresh": true,
+            "required": false,
+            "explicitZeroConfirmation": true,
+            "explicitZeroConfirmationAccepted": true
+          },
+          "conditionalOrders": {
+            "captureId": null,
+            "status": "explicit_zero_confirmation",
+            "asOf": "2026-12-18T01:53:10.490Z",
+            "ageSeconds": 0,
+            "fresh": true,
+            "required": false,
+            "explicitZeroConfirmation": true,
+            "explicitZeroConfirmationAccepted": true
+          }
+        }
+      },
+      "confirmedFacts": {
+        "authority": "screenshot_fact",
+        "fallbackUsed": false,
+        "account": {
+          "cashBalance": "120000",
+          "availableCash": "118195",
+          "withdrawableCash": null,
+          "securitiesMarketValue": "11000",
+          "totalAssets": "500000",
+          "authority": "screenshot_fact",
+          "sourceRef": "screenshot_capture:d47f-wf-hold:row:2"
+        },
+        "positions": [
+          {
+            "symbol": "510000",
+            "name": "",
+            "quantity": "500",
+            "sellableQuantity": "500",
+            "frozenQuantity": "0",
+            "unavailableQuantity": "0",
+            "quantityBalanceStatus": "additive",
+            "avgCost": null,
+            "screenshotPrice": null,
+            "marketValue": "10000",
+            "authority": "screenshot_fact",
+            "sourceRef": "screenshot_capture:d47f-wf-hold:row:0"
+          },
+          {
+            "symbol": "510001",
+            "name": "",
+            "quantity": "100",
+            "sellableQuantity": "0",
+            "frozenQuantity": "100",
+            "unavailableQuantity": "0",
+            "quantityBalanceStatus": "additive",
+            "avgCost": null,
+            "screenshotPrice": null,
+            "marketValue": "1000",
+            "authority": "screenshot_fact",
+            "sourceRef": "screenshot_capture:d47f-wf-hold:row:1"
+          }
+        ],
+        "userRules": [],
+        "cashPolicy": null,
+        "downtrendGrids": {},
+        "downtrendGridSources": {},
+        "openGridPairs": [],
+        "completedGridCycles": [],
+        "completedGridCyclesEvidenceAvailable": false,
+        "historicalFillsAlreadyIncludedInSnapshot": true,
+        "doNotReplayHistoricalFills": true
+      },
+      "reconciliationDifferences": [],
+      "pendingRules": [
+        {
+          "message": "策略交接文件读取失败：ENOENT: no such file or directory, open '/tmp/root/C/波动交易工作流迁移-20260908/strategy_state.json'",
+          "authority": "pending_confirmation",
+          "status": "blocking"
+        }
+      ],
+      "proposedOrders": {
+        "retained": [],
+        "cancelCandidates": [],
+        "addCandidates": [],
+        "blocked": [],
+        "observedOrdinaryOrders": [],
+        "observedConditionalOrders": [],
+        "missingOrderScreenshotsRequireManualDedup": false,
+        "legacyGridSuperseded": false
+      },
+      "executionPermission": {
+        "mode": "monitor_and_draft_only",
+        "planDraftOnly": true,
+        "formalTradingUnlocked": false,
+        "autoTradeUnlocked": false,
+        "canCreateOrder": false,
+        "orderCreateAllowed": false,
+        "brokerConnectionAvailable": false,
+        "userMustExecuteInBroker": true
+      },
+      "reconciliationRunId": null,
+      "reconciliationStatus": "blocked",
+      "reconciliationReused": false,
+      "ingestionBatchId": null
+    },
+    "oneClickWorkflow": {
+      "volatilityWorkflowSchemaVersion": "fams.volatility-workflow.v1",
+      "hostVisionOnly": true,
+      "singleConfirmationMode": true,
+      "singleConfirmation": {
+        "confirmedBy": "default",
+        "confirmedAt": "2026-12-18T01:53:10.490Z",
+        "checkHash": "2a30c4140c5e8ed9af0f291537ad899cf99edb0f4d5afb88f83d75a608011426"
+      },
+      "executionBoundary": {
+        "mode": "monitor_and_draft_only",
+        "planDraftOnly": true,
+        "formalTradingUnlocked": false,
+        "autoTradeUnlocked": false,
+        "canCreateOrder": false,
+        "orderCreateAllowed": false,
+        "brokerConnectionAvailable": false,
+        "userMustExecuteInBroker": true
+      },
+      "readyForHumanReview": false,
+      "draftAvailability": "blocked_by_volatility_audit",
+      "tradeDrafts": []
+    },
+    "decisionSummary": {
+      "schemaVersion": "fams.daily-review-decision-summary.v1",
+      "status": "maintain",
+      "headline": "未识别出足以改变原策略的重大事实，继续按现有研究计划观察。",
+      "highPrioritySymbols": [],
+      "counts": {
+        "assets": 0,
+        "buyDrafts": 0,
+        "sellDrafts": 0,
+        "conditionalBuybackDrafts": 0,
+        "observeAssets": 0
+      },
+      "assets": [],
+      "executionMode": "manual_plan_draft_only",
+      "portfolioActionSummary": {
+        "account": "alipay",
+        "sourceSnapshot": null,
+        "allocation": null,
+        "tradeDrafts": [],
+        "recentLedger": null,
+        "relativeRotation": null,
+        "executionBoundary": {
+          "mode": "monitor_and_draft_only",
+          "planDraftOnly": true,
+          "formalTradingUnlocked": false,
+          "autoTradeUnlocked": false,
+          "canCreateOrder": false,
+          "orderCreateAllowed": false,
+          "brokerConnectionAvailable": false,
+          "userMustExecuteInBroker": true
+        }
+      }
+    },
+    "riskConclusion": {
+      "status": "clear",
+      "summary": "无已降级风险项。",
+      "items": []
+    },
+    "portfolio": {
+      "totalValue": 500000,
+      "cashBudget": 118195,
+      "positions": 0,
+      "reviewedAssets": 0,
+      "pricing": {
+        "basis": "review_quote_price",
+        "livePricedAssets": [],
+        "fallbackPricedAssets": [],
+        "marketValueTotalAssets": [],
+        "cashBasis": "open_cash_position_market_value"
+      },
+      "immediateBuyBudget": {
+        "cashFloorPercent": 0,
+        "initial": 118195,
+        "used": 0,
+        "remaining": 118195,
+        "cashSpendLimit": 118195,
+        "feeReserve": 0,
+        "immediateCashCommitment": 0,
+        "compilation": {
+          "principalLimit": 118195,
+          "cashSpendLimit": 118195,
+          "activeBuyPrincipal": 0,
+          "feeReserve": 0,
+          "immediateCashCommitment": 0,
+          "remainingPrincipalBudget": 118195,
+          "remainingCashSpendBudget": 118195,
+          "slept": [],
+          "ordering": "distanceAtr_desc,symbol_asc,level_asc",
+          "status": "passed"
+        },
+        "conditionalBuybackExcludedUntilParentFill": true
+      }
+    },
+    "strategy": {
+      "activeStrategyVersionIds": [],
+      "fallback": [
+        "observe_only_v1"
+      ],
+      "assessment": {
+        "status": "maintain",
+        "conclusion": "未识别出足以改变原策略的重大事实，继续按现有研究计划观察。",
+        "reasons": [
+          "本轮事实变化未达到重大变化阈值。"
+        ]
+      }
+    },
+    "volatilityAudit": {
+      "version": 1,
+      "denied": "VOL_LEDGER_REQUIRED"
+    },
+    "llmGate": {
+      "required": false,
+      "passed": false,
+      "status": "fallback",
+      "source": "deterministic",
+      "attemptCount": 0,
+      "failureCode": "llm_not_configured_or_disabled"
+    },
+    "llmSynthesis": {
+      "schemaVersion": "fams.daily-review-llm-synthesis.v1",
+      "status": "fallback",
+      "source": "deterministic",
+      "model": null,
+      "generatedAt": "2026-12-18T01:53:21.167Z",
+      "attempted": false,
+      "attemptCount": 0,
+      "providerAttempts": [],
+      "failureCode": "llm_not_configured_or_disabled",
+      "validationDiagnostics": null,
+      "headline": "未识别出足以改变原策略的重大事实，继续按现有研究计划观察。",
+      "overview": "本轮共有 0 个资产进入复盘；所有买卖内容均为人工计划草案。",
+      "attentionSummaries": [],
+      "orderExplanations": []
+    },
+    "relativeRotation": {
+      "cacheStatus": "computed",
+      "coverage": {
+        "positionCount": 0,
+        "representedCount": 0,
+        "plottedCount": 0,
+        "notApplicableCount": 0,
+        "verifiedCount": 0,
+        "limitedCount": 0,
+        "insufficientCount": 0
+      },
+      "refresh": {
+        "schemaVersion": "fams.relative_rotation.portfolio_refresh.v1",
+        "generatedAt": "2026-12-18T01:53:21.157Z",
+        "targetKeys": [],
+        "requestedTargets": 4,
+        "completedTargets": 0,
+        "results": [
+          {
+            "symbol": "000300.SH",
+            "source": "canonical_market_bar_refresh",
+            "records": 0,
+            "lastDate": null,
+            "status": "failed"
+          },
+          {
+            "symbol": "518880",
+            "source": "canonical_market_bar_refresh",
+            "records": 0,
+            "lastDate": null,
+            "status": "failed"
+          },
+          {
+            "symbol": "511010",
+            "source": "canonical_market_bar_refresh",
+            "records": 0,
+            "lastDate": null,
+            "status": "failed"
+          },
+          {
+            "symbol": "^HSI",
+            "source": "tencent_hk_price_index",
+            "records": 0,
+            "status": "failed",
+            "error": "curl: (6) Could not resolve host: web.ifzq.gtimg.cn"
+          }
+        ]
+      },
+      "dataPolicy": {
+        "fundSeries": "eastmoney_cumulative_nav, stored by assetId and source",
+        "exchangeSeries": "canonical adjusted close / qfq",
+        "freshness": "0=fresh, 1=delayed, >=2=stale; benchmark is gated independently",
+        "coordinateThreshold": "91 aligned days",
+        "verifiedThreshold": "756 aligned daily observations",
+        "commonBenchmark": "10% CNY fixed 1% proxy + 30% 518880 + 30% 511010 + 30% CSI300, daily fixed-weight compounding",
+        "allocationGateGroup": "all",
+        "goldTrackingGroup": "diagnostic_only_never_allocation_gate"
+      },
+      "observedThrough": null,
+      "notTradingAdvice": true,
+      "groupCount": 6
+    },
+    "dataQuality": null,
+    "warnings": null,
+    "errors": [],
+    "marketish": {},
+    "draftsLike": {
+      "manualOrderDrafts": {
+        "actionableOrders": [],
+        "nonActionableLevels": [],
+        "existingOrders": [],
+        "blockedReconciliationCandidates": [],
+        "assets": []
+      }
+    }
+  },
+  "sideEffects": {
+    "total": {
+      "perTable": {
+        "Operation": 1,
+        "DailyReviewRun": 1,
+        "Advice": 1,
+        "Alert": 1
+      },
+      "total": 4
+    }
+  },
+  "newBusinessId": "b21e9c9a-c464-47f5-9c25-b89f506bf387",
+  "findings": [
+    {
+      "id": "F1",
+      "statement": "确认前 POST reconcile 的业务状态是 blocked",
+      "evidence": {
+        "httpStatus": 200,
+        "code": "status:blocked",
+        "status": "blocked"
+      },
+      "verdict": true
+    },
+    {
+      "id": "F2",
+      "statement": "确认前 requiredInputsReady 为 false（输入未齐备）",
+      "evidence": {
+        "readiness": {
+          "researchAllowed": true,
+          "requiredInputsReady": false,
+          "holdingsFieldsComplete": true,
+          "ordersFullyReconciled": false,
+          "draftStatus": "blocked",
+          "captures": {
+            "holdings": {
+              "captureId": "d47f-wf-hold",
+              "status": "fresh",
+              "asOf": "2026-12-18T01:53:09.508Z",
+              "ageSeconds": 1,
+              "fresh": true
+            },
+            "trades": {
+              "captureId": null,
+              "status": "zero_confirmation_requested",
+              "asOf": null,
+              "ageSeconds": null,
+              "fresh": false,
+              "explicitZeroConfirmation": true,
+              "explicitZeroConfirmationAccepted": false
+            },
+            "ordinaryOrders": {
+              "captureId": null,
+              "status": "zero_confirmation_requested",
+              "asOf": null,
+              "ageSeconds": null,
+              "fresh": false,
+              "required": false,
+              "explicitZeroConfirmation": true,
+              "explicitZeroConfirmationAccepted": false
+            },
+            "conditionalOrders": {
+              "captureId": null,
+              "status": "zero_confirmation_requested",
+              "asOf": null,
+              "ageSeconds": null,
+              "fresh": false,
+              "required": false,
+              "explicitZeroConfirmation": true,
+              "explicitZeroConfirmationAccepted": false
+            }
+          },
+          "actionDraftsAllowed": false
+        }
+      },
+      "verdict": true
+    },
+    {
+      "id": "F3",
+      "statement": "零确认角色仅「请求零确认」，尚未被接受",
+      "evidence": {
+        "zeroRoles": [
+          {
+            "role": "trades",
+            "status": "zero_confirmation_requested",
+            "fresh": false,
+            "explicitZeroConfirmation": true,
+            "explicitZeroConfirmationAccepted": false,
+            "required": null
+          },
+          {
+            "role": "ordinaryOrders",
+            "status": "zero_confirmation_requested",
+            "fresh": false,
+            "explicitZeroConfirmation": true,
+            "explicitZeroConfirmationAccepted": false,
+            "required": false
+          },
+          {
+            "role": "conditionalOrders",
+            "status": "zero_confirmation_requested",
+            "fresh": false,
+            "explicitZeroConfirmation": true,
+            "explicitZeroConfirmationAccepted": false,
+            "required": false
+          }
+        ]
+      },
+      "verdict": true
+    },
+    {
+      "id": "F4",
+      "statement": "确认前不允许产出动作草案（actionDraftsAllowed=false）",
+      "evidence": {
+        "actionDraftsAllowed": false,
+        "draftStatus": "blocked"
+      },
+      "verdict": true
+    },
+    {
+      "id": "F5",
+      "statement": "首次 run 被确认闸门拦下（confirmation_required，无业务 ID）",
+      "evidence": {
+        "httpStatus": 200,
+        "code": "status:confirmation_required",
+        "id": null
+      },
+      "verdict": true
+    },
+    {
+      "id": "F6",
+      "statement": "带 singleConfirmation 的 run 以确认包重新对账后就绪态翻转",
+      "evidence": {
+        "before": {
+          "researchAllowed": true,
+          "requiredInputsReady": false,
+          "holdingsFieldsComplete": true,
+          "ordersFullyReconciled": false,
+          "draftStatus": "blocked",
+          "captures": {
+            "holdings": {
+              "captureId": "d47f-wf-hold",
+              "status": "fresh",
+              "asOf": "2026-12-18T01:53:09.508Z",
+              "ageSeconds": 1,
+              "fresh": true
+            },
+            "trades": {
+              "captureId": null,
+              "status": "zero_confirmation_requested",
+              "asOf": null,
+              "ageSeconds": null,
+              "fresh": false,
+              "explicitZeroConfirmation": true,
+              "explicitZeroConfirmationAccepted": false
+            },
+            "ordinaryOrders": {
+              "captureId": null,
+              "status": "zero_confirmation_requested",
+              "asOf": null,
+              "ageSeconds": null,
+              "fresh": false,
+              "required": false,
+              "explicitZeroConfirmation": true,
+              "explicitZeroConfirmationAccepted": false
+            },
+            "conditionalOrders": {
+              "captureId": null,
+              "status": "zero_confirmation_requested",
+              "asOf": null,
+              "ageSeconds": null,
+              "fresh": false,
+              "required": false,
+              "explicitZeroConfirmation": true,
+              "explicitZeroConfirmationAccepted": false
+            }
+          },
+          "actionDraftsAllowed": false
+        },
+        "after": {
+          "researchAllowed": true,
+          "requiredInputsReady": true,
+          "holdingsFieldsComplete": true,
+          "ordersFullyReconciled": true,
+          "draftStatus": "reconciled_draft",
+          "captures": {
+            "holdings": {
+              "captureId": "d47f-wf-hold",
+              "status": "single_confirmation",
+              "asOf": "2026-12-18T01:53:10.490Z",
+              "ageSeconds": 0,
+              "fresh": true
+            },
+            "trades": {
+              "captureId": null,
+              "status": "explicit_zero_confirmation",
+              "asOf": "2026-12-18T01:53:10.490Z",
+              "ageSeconds": 0,
+              "fresh": true,
+              "explicitZeroConfirmation": true,
+              "explicitZeroConfirmationAccepted": true
+            },
+            "ordinaryOrders": {
+              "captureId": null,
+              "status": "explicit_zero_confirmation",
+              "asOf": "2026-12-18T01:53:10.490Z",
+              "ageSeconds": 0,
+              "fresh": true,
+              "required": false,
+              "explicitZeroConfirmation": true,
+              "explicitZeroConfirmationAccepted": true
+            },
+            "conditionalOrders": {
+              "captureId": null,
+              "status": "explicit_zero_confirmation",
+              "asOf": "2026-12-18T01:53:10.490Z",
+              "ageSeconds": 0,
+              "fresh": true,
+              "required": false,
+              "explicitZeroConfirmation": true,
+              "explicitZeroConfirmationAccepted": true
+            }
+          },
+          "actionDraftsAllowed": true
+        }
+      },
+      "verdict": true
+    },
+    {
+      "id": "F7",
+      "statement": "复核任务收敛为 completed（任务级完成，不等于对账通过/行情成功/建议可用）",
+      "evidence": {
+        "settle": {
+          "attempts": [
+            {
+              "i": 0,
+              "httpStatus": 200,
+              "status": "queued"
+            },
+            {
+              "i": 1,
+              "httpStatus": 200,
+              "status": "running"
+            },
+            {
+              "i": 2,
+              "httpStatus": 200,
+              "status": "running"
+            },
+            {
+              "i": 3,
+              "httpStatus": 200,
+              "status": "running"
+            },
+            {
+              "i": 4,
+              "httpStatus": 200,
+              "status": "running"
+            },
+            {
+              "i": 5,
+              "httpStatus": 200,
+              "status": "running"
+            },
+            {
+              "i": 6,
+              "httpStatus": 200,
+              "status": "completed"
+            }
+          ],
+          "settled": "completed"
+        }
+      },
+      "verdict": true
+    },
+    {
+      "id": "F8",
+      "statement": "完成后再次 POST reconcile 的业务状态（如实记录，不作通过判定）",
+      "evidence": {
+        "httpStatus": 200,
+        "code": "status:blocked",
+        "status": "blocked",
+        "readiness": {
+          "researchAllowed": true,
+          "requiredInputsReady": false,
+          "holdingsFieldsComplete": true,
+          "ordersFullyReconciled": false,
+          "draftStatus": "blocked",
+          "captures": {
+            "holdings": {
+              "captureId": "d47f-wf-hold",
+              "status": "fresh",
+              "asOf": "2026-12-18T01:53:09.508Z",
+              "ageSeconds": 13,
+              "fresh": true
+            },
+            "trades": {
+              "captureId": null,
+              "status": "zero_confirmation_requested",
+              "asOf": null,
+              "ageSeconds": null,
+              "fresh": false,
+              "explicitZeroConfirmation": true,
+              "explicitZeroConfirmationAccepted": false
+            },
+            "ordinaryOrders": {
+              "captureId": null,
+              "status": "zero_confirmation_requested",
+              "asOf": null,
+              "ageSeconds": null,
+              "fresh": false,
+              "required": false,
+              "explicitZeroConfirmation": true,
+              "explicitZeroConfirmationAccepted": false
+            },
+            "conditionalOrders": {
+              "captureId": null,
+              "status": "zero_confirmation_requested",
+              "asOf": null,
+              "ageSeconds": null,
+              "fresh": false,
+              "required": false,
+              "explicitZeroConfirmation": true,
+              "explicitZeroConfirmationAccepted": false
+            }
+          },
+          "actionDraftsAllowed": false
+        }
+      },
+      "verdict": null
+    },
+    {
+      "id": "F9",
+      "statement": "没有任何真实成交或委托落库（AdviceExecution 行数为 0）",
+      "evidence": {
+        "adviceExecutionRows": 0,
+        "gridOrderDraftRows": 0,
+        "gridPlanRows": 0,
+        "transactionsTotal": 0,
+        "transactionDelta": 0
+      },
+      "verdict": true
+    },
+    {
+      "id": "F10",
+      "statement": "本单元是否取得行情快照（如实记录来源，不作成功判定）",
+      "evidence": {
+        "marketSnapshots": null,
+        "serverLogSignals": {
+          "available": false,
+          "hits": [],
+          "totalLines": 0
+        }
+      },
+      "verdict": null
+    }
+  ],
+  "checks": [
+    {
+      "name": "对账入口已应答（2xx）",
+      "ok": true
+    },
+    {
+      "name": "取得 checkHash",
+      "ok": true
+    },
+    {
+      "name": "带确认的 run 产生真实业务 ID",
+      "ok": true
+    },
+    {
+      "name": "结算到 completed",
+      "ok": true
+    },
+    {
+      "name": "同 ID 读回 HTTP 200",
+      "ok": true
+    },
+    {
+      "name": "workflow 结果面已取到（2xx）",
+      "ok": true
+    },
+    {
+      "name": "report.html 已取到（2xx）",
+      "ok": true
+    },
+    {
+      "name": "完成后复查对账已应答",
+      "ok": true
+    },
+    {
+      "name": "数据库封存报告已解析",
+      "ok": true
+    },
+    {
+      "name": "零成交/零委托（AdviceExecution 为 0 且本轮无 Transaction 新增）",
+      "ok": true
+    },
+    {
+      "name": "诊断发现项已全部判定",
+      "ok": true
+    }
+  ],
+  "failedChecks": [],
+  "ok": true
+}
