@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { read } from '../performance/history/files.mjs'
+import { k11Identity } from '../release/identity.mjs'
 
 const ledger = 'ce453abcebfa5cb49e211b78ba00a7610c0fa6b34aaa9e897583cc1ea90cea0e'
 const prior = '5ab7a8626d00b48efdef452c680747ae9b475706243f354a508353430f8ddb73'
@@ -31,7 +32,7 @@ export function refusals() {
   }
 }
 
-// Line anchors are tied to the entire Q8 output digest. They are a source
+// Line anchors are tied to the entire selected output digest. They are a source
 // index, not evidence that production reached any particular branch.
 const anchors = {
   "services/investment-workflow/platformWorkflowComposition.js": {
@@ -79,21 +80,29 @@ const anchors = {
     "110": "PARENT_ALREADY_OVERBOOKED"
   }
 }
-export function locate(w) {
+export function locate(w, target = 'Q8') {
+  assert(['Q8','K11'].includes(target), 'unknown business build')
   assert.equal(fs.realpathSync(w), w)
-  const q8 = path.join(w,'e48/plan-a-integration/history-01')
+  const k11 = target === 'K11'
+  const root = path.join(w,'e48/plan-a-integration',k11 ? 'k11-run-01' : 'history-01')
   const exact = (file, digest) => {
     assert.equal(fs.realpathSync(file), file)
     return read(file,digest)
   }
-  const rows = JSON.parse(exact(q8+'/rows.json',ledger))
+  const rows = JSON.parse(exact(root+'/rows.json',k11 ? k11Identity().ledger : ledger))
+  const selected = k11 ? {...anchors, 'services/review/dailyReviewService.js': {
+    660: "await import('./r4VolReport.js')",
+    1034: "applicable?.config || (brokerWorkflow ? brokerObserveOnlyConfig()",
+    1134: "applicable?.config || (brokerWorkflow ? brokerObserveOnlyConfig()",
+    1238: "quoteFresh: trend.quote.freshnessStatus === 'fresh'"
+  }} : anchors
   const index = []
-  for (const [name, targets] of Object.entries(anchors)) {
+  for (const [name, targets] of Object.entries(selected)) {
     const matches = rows.filter(r => r.path === 'backend/dist/'+name)
     assert.equal(matches.length, 1)
     const pin = matches[0].C
     const patch = ['services/review/alipayOneClickReviewService.js','services/review/dailyReviewService.js'].includes(name)
-    const base = patch ? q8+'/payload/root/build.ready' : w+'/d47/final/build.ready'
+    const base = patch ? root+'/payload/root/build.ready' : w+'/d47/final/build.ready'
     const bytes = exact(base+'/'+name,pin.sha256)
     assert.equal(bytes.length,pin.bytes)
     const lines = bytes.toString('utf8').split('\n')
@@ -105,6 +114,10 @@ export function locate(w) {
   return index
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  assert.equal(process.argv.length,3)
-  console.log(JSON.stringify({observed:refusals(), sourceOnly:locate(process.argv[2])},null,2))
+  assert([3,4].includes(process.argv.length))
+  const [, , work, target = 'Q8'] = process.argv
+  const sourceOnly = locate(work,target)
+  const report = target === 'Q8' ? {observed:refusals(),sourceOnly} :
+    {target, ledger:k11Identity().ledger, sourceOnly, observed:null}
+  console.log(JSON.stringify(report,null,2))
 }

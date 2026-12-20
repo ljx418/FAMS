@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { api, origin, pages, ledgerSha } from './guard.mjs'
+import { api, origin, pages, navigationBuild } from './guard.mjs'
 import { positionChecks } from './position-checks.mjs'
 
 const widths = [390, 768, 1440]
@@ -14,7 +14,8 @@ const evidence = [
 
 // Within each width five NC and five CN pairs. Cold starts use separate
 // profiles, and are not included in warm-up or hot samples.
-export function plan() {
+export function plan(target) {
+  const {ledger:ledgerSha} = navigationBuild(target)
   const rows = []
   for (const phase of ['cold', 'hot']) {
     for (let pass = 0; pass < (phase === 'hot' ? 10 : 1); pass++) {
@@ -40,8 +41,8 @@ function p95(xs) {
 
 // Scores the time budget only. A trace ID must be independently matched
 // against actual browser evidence; this function cannot approve a release.
-export function score(rows, expectedSnapshot) {
-  const targets = plan()
+export function score(rows, expectedSnapshot, target) {
+  const targets = plan(target)
   assert(Array.isArray(rows))
   assert.equal(rows.length, targets.length)
   const traces = new Set()

@@ -1,8 +1,14 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { k11Identity } from '../release/identity.mjs'
 
 // Source-review policy only. Binding is not a grant to launch a browser.
 export const ledgerSha = 'ce453abcebfa5cb49e211b78ba00a7610c0fa6b34aaa9e897583cc1ea90cea0e'
+export function navigationBuild(target = 'Q8') {
+  if (target === 'Q8') return {folder:'history-01', ledger:ledgerSha}
+  assert.equal(target,'K11','unknown navigation build')
+  return {folder:'k11-run-01', ledger:k11Identity().ledger}
+}
 export const origin = 'http://localhost:3000'
 export const api = 'http://localhost:4000'
 export const pages = Object.freeze([
@@ -33,9 +39,9 @@ const types = { js: 'script', css: 'stylesheet' }
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 const version = key => assert(versions.includes(key), 'unknown build')
 
-function staticMap(bytes, client) {
+function staticMap(bytes, client, ledger) {
   assert(Buffer.isBuffer(bytes))
-  assert.equal(digest(bytes), ledgerSha, 'unreviewed ledger')
+  assert.equal(digest(bytes), ledger, 'unreviewed ledger')
   const assets = new Map()
   for (const row of JSON.parse(bytes.toString('utf8'))) {
     if (!row[client] || !row.path.startsWith('frontend/dist/')) continue
@@ -76,13 +82,14 @@ function valid(request) {
   return !Object.keys(headers).some(k => /^(authorization|proxy-authorization|cookie|forwarded|x-forwarded-.*|x-fams-.*|x-user-id|x-account-id|x-http-method-override)$/i.test(k))
 }
 
-export function bindNavigation({ rows, client, server, page, subject, manual = false }) {
+export function bindNavigation({ rows, client, server, page, subject, manual = false, target }) {
   version(client)
   version(server)
   assert.equal(subject, 'synthetic:default')
   assert(pages.includes(page) && typeof manual === 'boolean')
   assert(!manual || page === '/daily-reviews/buy' || page === '/daily-reviews/vol')
-  const assets = staticMap(rows, client)
+  const {ledger} = navigationBuild(target)
+  const assets = staticMap(rows, client, ledger)
   const calls = scope(page, manual)
   const describe = request => {
     if (!valid(request)) return null
@@ -95,7 +102,7 @@ export function bindNavigation({ rows, client, server, page, subject, manual = f
     return assets.get(path) ?? null
   }
   return Object.freeze({
-    binding: Object.freeze({ client, server, subject, page, manual, origin, api, ledgerSha }),
+    binding: Object.freeze({ client, server, subject, page, manual, origin, api, ledgerSha:ledger }),
     allowed: request => describe(request) !== null,
     // The driver must separately check content and identity for API reads.
     staticMatch(request, response) {

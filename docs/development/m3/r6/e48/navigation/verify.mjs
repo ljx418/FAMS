@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
-import { bindNavigation, ledgerSha, origin, api, pages } from './guard.mjs'
+import { bindNavigation, navigationBuild, origin, api, pages } from './guard.mjs'
 
 export function read(file, expected) {
   assert.equal(fs.realpathSync(file), file)
@@ -12,7 +12,7 @@ export function read(file, expected) {
   return data
 }
 
-export function inputs(w, m) {
+export function inputs(w, m, target) {
   assert.equal(fs.realpathSync(w), w)
   assert.equal(fs.realpathSync(m), m)
   const base = w + '/d47/final'
@@ -22,7 +22,8 @@ export function inputs(w, m) {
     '95f9a545af60ee0f2a964bba67c9c7f1224a521053418cb927a72bd2995923bd'))
   const original = guard + '/guard.mjs'
   read(original, '26ec0d4a6f6da2235db2d8094425f61f220e1122aaeac2974ed7df97fa2646f5')
-  const rows = read(g + '/history-01/rows.json', ledgerSha)
+  const {folder, ledger} = navigationBuild(target)
+  const rows = read(g + '/' + folder + '/rows.json', ledger)
   return { navigation, rows, guard, original, dirs: { N: base + '/ui6/Nbaseline/dist',
     R: base + '/ui6/Nbaseline/dist', C: g + '/stage-01/frontend/dist' } }
 }
@@ -30,22 +31,22 @@ export function inputs(w, m) {
 export const request = (url, resourceType = 'fetch', overrides = {}) => ({
   method: 'GET', url, resourceType, headers: {}, redirectedFrom: null, postData: null, ...overrides,
 })
-export function policies(rows) {
+export function policies(rows, target) {
   const subject = 'synthetic:default'
   const list = []
   for (const page of pages) {
-    list.push(bindNavigation({ rows, client: 'C', server: 'C', page, subject }))
+    list.push(bindNavigation({ rows, target, client: 'C', server: 'C', page, subject }))
     if (page.endsWith('/buy') || page.endsWith('/vol'))
-      list.push(bindNavigation({ rows, client: 'C', server: 'C', page, subject, manual: true }))
+      list.push(bindNavigation({ rows, target, client: 'C', server: 'C', page, subject, manual: true }))
   }
   return list
 }
 
-export async function check(w, m) {
-  const { navigation, rows, original, dirs } = inputs(w, m)
+export async function check(w, m, target = 'Q8') {
+  const { navigation, rows, original, dirs } = inputs(w, m, target)
   const legacy = (await import(pathToFileURL(original))).allowed
-  const evidence = { ledger: ledgerSha, scope: 'static binding only', requests: [], assets: {}, rejected: 0 }
-  const all = policies(rows)
+  const all = policies(rows, target)
+  const evidence = { ledger: all[0].binding.ledgerSha, scope: 'static binding only', requests: [], assets: {}, rejected: 0 }
   const allowed = r => all.some(p => p.allowed(r))
   const reject = r => { assert(!allowed(r), String(r.url)); evidence.rejected++ }
   const combined = Object.entries(navigation.checks).flatMap(([key,items]) =>
@@ -104,7 +105,8 @@ export async function check(w, m) {
   ]) reject(request(api + '/api/v1/' + p))
   const manual = request(api + extra[0][0])
   for (const p of all) assert.equal(p.allowed(manual), p.binding.manual)
-  const spec = { rows, client:'N', server:'C', subject:'synthetic:default', page:pages[0] }
+  const spec = { rows, target, client:'N', server:'C', subject:'synthetic:default', page:pages[0] }
+  assert.throws(() => bindNavigation({ ...spec, target:target === 'K11' ? 'Q8' : 'K11' }), /unreviewed ledger/)
   for (const bad of [{rows:Buffer.concat([rows, Buffer.of(32)])}, {client:'x'}, {server:''}, {subject:'default'},
     {page:'/unknown'}, {manual:true}]) assert.throws(() => bindNavigation({ ...spec, ...bad }), assert.AssertionError)
   for (const client of ['N','C','R']) {
@@ -135,5 +137,6 @@ export async function check(w, m) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  assert([4,5].includes(process.argv.length))
   console.log(JSON.stringify(await check(...process.argv.slice(2)), null, 2))
 }

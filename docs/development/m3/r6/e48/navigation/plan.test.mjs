@@ -11,16 +11,29 @@ function position() {
   return { capabilities, result, visibleRows }
 }
 // Offline controls only; no browser requests.
-function inputs() {
+function inputs(build) {
   const checks = Object.fromEntries(('noReplay identity zeroWrite assetsVerified cleanExit freshProfile warmed boundAccount '
     + 'holdingsVisible listAndDetail workflowSameId buyIdentity volIdentity taskList scheduler freshness opBuyDetail '
     + 'reviewList firstVisibleId').split(' ').map(key => [key, true]))
-  return plan().map(target => ({
+  return plan(build).map(target => ({
     position:target.page === pages[0] ? position() : undefined,
     target, traceId:'control-' + target.seq, error:null, checks:{...checks},
     readyMs:20, contentMs:target.client === 'N' ? 100 : 120,
   }))
 }
+
+test('the caller selects the build, not the trace; reject mixing either direction', () => {
+  assert.throws(()=>plan('latest'), /unknown navigation build/)
+  const old = inputs()
+  const next = inputs('K11')
+  assert.equal(next.length,330)
+  assert(next.every(r=>r.target.ledgerSha.startsWith('2be785a9')))
+  assert.throws(()=>evaluate(next,pin))
+  assert.throws(()=>evaluate(old,pin,'K11'))
+  assert.equal(evaluate(next,pin,'K11').metrics.length,5)
+  next[329] = old[329]
+  assert.throws(()=>evaluate(next,pin,'K11'))
+})
 
 test('each width has a separate cold pair and ten balanced hot pairs per page', () => {
   const rows = plan()

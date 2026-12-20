@@ -3,8 +3,9 @@ import assert from 'node:assert/strict'
 import { inputs, request, read } from './verify.mjs'
 import { bindNavigation, origin, api } from './guard.mjs'
 
-const [w, m] = process.argv.slice(2)
-const { rows, dirs, guard: preview } = inputs(w, m)
+assert([4,5].includes(process.argv.length))
+const [w, m, target] = process.argv.slice(2)
+const { rows, dirs, guard: preview } = inputs(w, m, target)
 const index = JSON.parse(rows.toString('utf8'))
 const prefix = '/api/v1/platform-workflow'
 const path = prefix + '/v2/capabilities'
@@ -87,7 +88,7 @@ for (const client of ['N', 'C', 'R']) {
 
   const url = new URL(path, origin + '/positions').href
   for (const server of ['N', 'C', 'R']) {
-    const policy = bindNavigation({ rows, client, server, subject: 'synthetic:default', page: '/positions' })
+    const policy = bindNavigation({ rows, target, client, server, subject: 'synthetic:default', page: '/positions' })
     assert.equal(policy.allowed(request(api + path)), true, 'inventory only')
     assert.equal(policy.allowed(request(url)), false, 'actual relative path')
     assert.equal(policy.allowed(request(api + '/api/v1/alerts/unread?userId=default&limit=30')), true)

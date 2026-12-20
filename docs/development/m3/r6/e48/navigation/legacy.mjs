@@ -7,7 +7,9 @@ import assert from 'node:assert/strict'
 import { read, inputs, request, policies } from './verify.mjs'
 import { configure, calls } from './observe.mjs'
 
-const { original, guard, rows } = inputs(...process.argv.slice(2))
+assert([4,5].includes(process.argv.length))
+const [work, space, target] = process.argv.slice(2)
+const { original, guard, rows } = inputs(work, space, target)
 const tests = [
   ['guard.test.mjs','262d01cae2ad00e266a70eeaed99bfa64fd1b87192cba9f016555b73caa54376'],
   ['direct.test.mjs','e6e223cd0617e638655e55987349bf75ccad7a53adb861d6824157db37208d82'],
@@ -16,7 +18,7 @@ const tests = [
   return pathToFileURL(guard + '/' + name).href
 })
 const legacy = (await import(pathToFileURL(original))).allowed
-const profiles = policies(rows)
+const profiles = policies(rows, target)
 configure(legacy, (method, url) => {
   for (const type of ['document','xhr','fetch','script','stylesheet']) {
     assert(!profiles.some(p => p.allowed(request(url,type,{method}))), String(url))
