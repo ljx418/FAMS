@@ -8,7 +8,8 @@ const target = process.env.E48_PROFILE ?? 'G6'
 const verify = bytes => check(bytes, target)
 test('reject unknown or different candidate', () => {
   assert.throws(() => check(raw, 'AUTO'))
-  assert.throws(() => check(raw, target === 'G6' ? 'Q8' : 'G6'))
+  for (const profile of ['G6', 'Q8', 'Q8_MAPPING', 'Q8_STORAGE'])
+    if (profile !== target) assert.throws(() => check(raw, profile))
 })
 const lines = raw.toString().split('\n')
 const prefix = 'E48_PLAN_A_RECEIPT '
@@ -31,6 +32,13 @@ for (const [kind, alter] of Object.entries({
   'missing denial': c => { c.projections.detail.auditDenied = null },
   'missing inner blocker': c => { c.alipay.run.innerBlockers.pop() },
   'forced exit': c => { c.exit.forcedKill = true },
+  'unexpected plan': c => { c.tableCounts.after.counts.PortfolioAllocationPlanVersion = 1 },
+  ...(target.startsWith('Q8_') ? {
+    'additional authority': c => { c.evidence.grants++ },
+    'wrong capture': c => { c.evidence.sourceRef = 'screenshot-capture:other' },
+    'writable source': c => { c.mounts.observation = 'rw' },
+    'erased identifier': c => { delete c.evidence.source },
+  } : {}),
 })) {
   test(kind + ' rejects even when the old verdict is retained', () => {
     const copy = structuredClone(source)

@@ -11,6 +11,24 @@
 | 同花顺 V | `VOL_FACTS_REQUIRED`。在 r4VolReport.ts:75–78、:163，先验对账和报告阻塞，再调用台账。 | 逐项拆解；未证明抵达后面的父成交、日历与跨批分支。 |
 | 支付宝 | 绑定的两格均预检 200、不可运行，首次和重复共四次 409、未开始、无 ID、未改变合成库。 | currentAdvice.ts:32–46 要求唯一有效的 legacyAdviceBinding，观察源不等于事实授权；alipayOneClickReviewService.ts:268 另要求严格模型。 |
 
+## 支付宝绑定与空计划差分
+
+[Q8 审计摘要](mapping-evidence.json) · [准备驱动](mapping.mjs) · [复核](verify.mjs)。合成、断网、临时账本；不代表生产缺表。无模型调用，不把预检或拒绝当零操作通过。三次仅在首格比较以下差异：
+
+| 原始管道 | 账户来源和表 | 预检第一阻断 |
+| --- | --- | --- |
+| [e5a9a2fd](../release/acceptance.json) | 原观察两户，99 表，不提供建议账户对应关系 | ADVICE_ACCOUNT_BINDING_UNPROVEN |
+| 860fa206 | 观察 + 只读 record_facts，99 表 | CURRENT_ADVICE_CONSUMER_NOT_READY |
+| ae7daf95 | 同口径新观察和绑定，正式初始化 4 张空表后共 103 表 | CURRENT_ADVICE_ACTIVE_PLAN_REQUIRED |
+
+三组同时保留 strict_llm_unavailable。第二格仅有支付宝观察、未加建议绑定，仍为原错；第三格错主体 403。每组已绑定渠道的两格各自首次和重复均 409、未启动、无操作与业务 ID；逐项核表、内容摘要和 data_version 不变。H 独立正常，V 仍被拒。**零写只指拒绝请求，不含事先建表和 H 的合成业务写入。**
+
+- 只从该次 cap-alipay、采集用户、manifest.json 摘要生成映射，时效不超过 15 分钟。沿用附加模式的正式只读挂载，正常 loadNormalSources 解析；不改变旧证明时间，不增加策略、执行、资金、市场或资格授权。
+- 安装层 currentAdviceReadKernel.js:639–642 调 getActiveRowUsing；portfolioAllocationPlanService.ts:482–491 直接读版本表。在第三组建表前实测 P2010 指向缺失的 PortfolioAllocationPlanVersion。alipayOneClickReviewService.ts:64–68 把非业务异常归入通用错误。调用同一服务的 ensureStorage 后验查询为空，四张表均为空；没有补造 active 行。建议将空库初始化作为可弃合成环境准备，**不得把 DDL 放入只读预检**。
+- [Q8 回归](../release/README.md#同版功能验收) 069 的旧 R4 计划含 tradeAdvice，不含 currentAdviceBinding，正式内核仍拒绝。057、058、070 仅证明固定时点的合成链；不能平移日期或用 reference_only 代当期。正式链还需要同户有效策略、过渡阶段、实际净到账和来源证据，经应用预览、保存并读回当期建议，且严格模型可用。后者受隔离边界限制，不能因注册一个桩就放行。
+
+复查：从本目录运行 `node mapping.mjs "$W" mapping-NN mapping` 或末参 `storage` 到新空目的地。保持 [Q8 入口](../release/README.md#同版功能验收) 的原围栏，用对应 11 件工具只读挂载、原隔离命令中的脚本换为 attached-mapping.mjs。mapping-02 在运行前发现转义错误，未启动；实际为 mapping-01 和 mapping-03。用相应 Q8_MAPPING 或 Q8_STORAGE 作为 P，执行 `node verify.mjs "$PIPE" "$P"`、`E48_PROFILE="$P" E48_H6_LOG="$PIPE" node --test verify.test.mjs`。两个原档各 12/12，新档各 16/16；不接受误选版本、跨组、写挂载、额外授权、过度证明。
+
 ## 复核
 
 1. 以固定 H4 工具和原 E48 工具为只读输入：`node prepare.mjs "$H4" "$TOOLS" "$NEW_EXTRAS"`。

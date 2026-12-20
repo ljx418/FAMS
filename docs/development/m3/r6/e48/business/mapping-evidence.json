@@ -1,0 +1,147 @@
+{
+  "date": "2026-12-21",
+  "scope": "Q8 isolated diagnostics; not a qualified plan or approval",
+  "unmodified": "e5a9a2fdf5bf66d59428afb96644278cede9b1475094aec6af077091636ac92f",
+  "regression": "048d146d079d5563e8c288d1a1c5208ebff5b9204a0b90744ca83cccb5d05472",
+  "controls": {
+    "057": "1c21662488ca3750e80a3dff751135f552f1d3a0bb8fc8d4d4721abccfe81693",
+    "058": "dead4743d49b2e2e43e2f3d7662f5b5af58492660aa550b1149cdcf2b34244cd",
+    "069": "87a7384e010905d29730ce7e874527aa0933acc64f7bb844e2d6b9541f60b16c",
+    "070": "b86d967ee97de99e8a553726ba413369c44ad1b45186899b8e2794e71a51c2b9"
+  },
+  "reports": {
+    "Q8_MAPPING": {
+      "driver": "f2d5d2f52faefd22c1b91998216cec1ade747b6c336c8c525cea4153e77f8011",
+      "scope": "synthetic-attached-observation-only",
+      "rawSha256": "860fa206d603ab782abbde97da50af2259bcb9dddececf68bd9d7e0fe9a9a3a4",
+      "rows": {
+        "sha256": "ce453abcebfa5cb49e211b78ba00a7610c0fa6b34aaa9e897583cc1ea90cea0e",
+        "bytes": 1113999
+      },
+      "cells": [
+        "bound-both",
+        "bound-alipay-only",
+        "wrong-principal"
+      ],
+      "normalExits": 3,
+      "identityRefusals": 12,
+      "historyReads": 3,
+      "tables": 99,
+      "mapping": {
+        "profile": "Q8_MAPPING",
+        "controlBlockers": [
+          "ADVICE_ACCOUNT_BINDING_UNPROVEN",
+          "strict_llm_unavailable"
+        ],
+        "grants": 0
+      },
+      "alipay": {
+        "status": "not-started",
+        "blockers": [
+          "CURRENT_ADVICE_CONSUMER_NOT_READY",
+          "strict_llm_unavailable"
+        ],
+        "refusedRuns": 4,
+        "extraWrites": 0
+      },
+      "broker": {
+        "generatedReadback": "same review and operation",
+        "projections": 3,
+        "status": [
+          200,
+          200,
+          200,
+          200,
+          409
+        ],
+        "duplicate": "reused",
+        "changed": "CONFLICT",
+        "confirmationGrowth": {
+          "DailyReviewRun": 1,
+          "Operation": 1
+        },
+        "settledGrowth": {
+          "Advice": 1,
+          "AdviceInputSnapshot": 1,
+          "Alert": 1,
+          "DailyReviewRun": 1,
+          "Operation": 1,
+          "ProviderHealth": 4
+        },
+        "vol": "not established",
+        "denial": "VOL_FACTS_REQUIRED"
+      },
+      "memoryPeakBytes": 505225216,
+      "swapPeakBytes": 0
+    },
+    "Q8_STORAGE": {
+      "driver": "c9adcc559d8ec5f5c2a17a90bbd58a8660ff4ccb2eda5b8ae256cb3419cdf813",
+      "scope": "synthetic-attached-observation-only",
+      "rawSha256": "ae7daf95bfe6f25f7b4aa32e0b366630769ff660e0f98f07594925df08f8e43c",
+      "rows": {
+        "sha256": "ce453abcebfa5cb49e211b78ba00a7610c0fa6b34aaa9e897583cc1ea90cea0e",
+        "bytes": 1113999
+      },
+      "cells": [
+        "bound-both",
+        "bound-alipay-only",
+        "wrong-principal"
+      ],
+      "normalExits": 3,
+      "identityRefusals": 12,
+      "historyReads": 3,
+      "tables": 103,
+      "mapping": {
+        "profile": "Q8_STORAGE",
+        "controlBlockers": [
+          "ADVICE_ACCOUNT_BINDING_UNPROVEN",
+          "strict_llm_unavailable"
+        ],
+        "grants": 0,
+        "storage": {
+          "missing": true,
+          "initialized": true,
+          "empty": true
+        }
+      },
+      "alipay": {
+        "status": "not-started",
+        "blockers": [
+          "CURRENT_ADVICE_ACTIVE_PLAN_REQUIRED",
+          "strict_llm_unavailable"
+        ],
+        "refusedRuns": 4,
+        "extraWrites": 0
+      },
+      "broker": {
+        "generatedReadback": "same review and operation",
+        "projections": 3,
+        "status": [
+          200,
+          200,
+          200,
+          200,
+          409
+        ],
+        "duplicate": "reused",
+        "changed": "CONFLICT",
+        "confirmationGrowth": {
+          "DailyReviewRun": 1,
+          "Operation": 1
+        },
+        "settledGrowth": {
+          "Advice": 1,
+          "AdviceInputSnapshot": 1,
+          "Alert": 1,
+          "DailyReviewRun": 1,
+          "Operation": 1,
+          "ProviderHealth": 4
+        },
+        "vol": "not established",
+        "denial": "VOL_FACTS_REQUIRED"
+      },
+      "memoryPeakBytes": 528449536,
+      "swapPeakBytes": 0
+    }
+  }
+}

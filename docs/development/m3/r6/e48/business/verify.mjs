@@ -23,9 +23,12 @@ function mismatch(result) {
   unchanged(result.change)
 }
 export function verify(bytes, target = 'G6') {
-  assert(['G6', 'Q8'].includes(target), 'expected G6 or Q8')
-  const rows = target === 'Q8' ? { sha256: q8.ledger, bytes: contract.after.rows.bytes } : contract.after.rows
-  const backend = target === 'Q8' ? q8.C : contract.layers.C.digest
+  assert(['G6', 'Q8', 'Q8_MAPPING', 'Q8_STORAGE'].includes(target), 'unknown evidence profile')
+  const storageOnly = target === 'Q8_STORAGE'
+  const mapped = storageOnly || target === 'Q8_MAPPING'
+  const tables = storageOnly ? 103 : 99
+  const rows = target !== 'G6' ? { sha256: q8.ledger, bytes: contract.after.rows.bytes } : contract.after.rows
+  const backend = target !== 'G6' ? q8.C : contract.layers.C.digest
   const lines = bytes.toString().split('\n')
   function unique(prefix) {
     const found = lines.filter(line => line.startsWith(prefix))
@@ -46,6 +49,10 @@ export function verify(bytes, target = 'G6') {
     assert.equal(ui.digest, role === 'C' ? contract.layers.frontendC : contract.layers.frontendN)
   }
   const receipt = JSON.parse(unique('E48_PLAN_A_RECEIPT '))
+  const expectedPhase = storageOnly ? 'e48-q8-empty-plan-storage'
+    : mapped ? 'e48-q8-observed-mapping' : 'e48-plan-a-attached'
+  assert.equal(receipt.phase, expectedPhase)
+  assert.deepEqual(receipt.planState, storageOnly ? { missing: true, initialized: true, empty: true } : undefined)
   assert.deepEqual(receipt.isolation.network.devices, ['lo'])
   assert.equal(receipt.isolation.network.defaultRoutes, 0)
   assert.equal(receipt.isolation.database.privateTmpfsDb, true)
@@ -60,10 +67,24 @@ export function verify(bytes, target = 'G6') {
   assert(storage.initClosed === true && storage.attachClosed === true && storage.after.ok === true)
   assert.equal(storage.after.layout, 'prisma')
   const ids = ['bound-both', 'bound-alipay-only', 'wrong-principal']
-  const blockers = ['ADVICE_ACCOUNT_BINDING_UNPROVEN', 'strict_llm_unavailable']
+  const original = ['ADVICE_ACCOUNT_BINDING_UNPROVEN', 'strict_llm_unavailable']
+  const first = storageOnly ? 'CURRENT_ADVICE_ACTIVE_PLAN_REQUIRED' : 'CURRENT_ADVICE_CONSUMER_NOT_READY'
+  const blockers = mapped ? [first, 'strict_llm_unavailable'] : original
   assert.deepEqual(receipt.cells.map(cell => cell.id), ids)
   for (const cell of receipt.cells) {
-    const { exit, history, alipay } = cell
+    const { exit, history, alipay, evidence } = cell
+    const primary = cell.id === ids[0]
+    const expectedBlockers = primary ? blockers : original
+    if (primary && mapped) {
+      assert.equal(evidence.scope, 'record_facts')
+      assert.equal(evidence.grants, 0)
+      assert.equal(evidence.account, 'alipay')
+      assert.equal(evidence.sourceRef, 'screenshot-capture:cap-alipay')
+      assert.match(evidence.source, /^[a-f0-9]{64}$/)
+      assert.match(evidence.declaration, /^[a-f0-9]{64}$/)
+      assert.notEqual(evidence.source, evidence.declaration)
+      for (const key of ['config', 'observation']) assert(cell.mounts[key].split(',').includes('ro'))
+    } else assert.equal(evidence, mapped ? null : undefined)
     assert.equal(cell.contractOk, true)
     assert.equal(cell.boot.booted, true)
     assert.deepEqual(cell.attachedStorage, storage.after)
@@ -91,14 +112,14 @@ export function verify(bytes, target = 'G6') {
     }
     assert.equal(alipay.preflight.status, 200)
     assert.equal(alipay.preflight.canRun, false)
-    assert.deepEqual(alipay.preflight.blockers, blockers)
+    assert.deepEqual(alipay.preflight.blockers, expectedBlockers)
     unchanged(alipay.preflight.change)
     for (const entry of [alipay.run, alipay.duplicate]) {
       assert.equal(entry.status, 409)
       assert.equal(entry.started, false)
       assert.equal(entry.innerBlocked, 'blocked')
       assert.equal(entry.innerCanRun, false)
-      assert.deepEqual(entry.innerBlockers, blockers)
+      assert.deepEqual(entry.innerBlockers, expectedBlockers)
       for (const field of ['businessId', 'operationId', 'innerBusinessId', 'innerOperationId']) assert.equal(entry[field], null)
       unchanged(entry.change)
     }
@@ -115,7 +136,13 @@ export function verify(bytes, target = 'G6') {
   assert.equal(tableCounts.change.perTable.DailyReviewRun, 1)
   assert.equal(tableCounts.change.perTable.Operation, 1)
   assert.deepEqual(tableCounts.change.unreadable, [])
-  assert.equal(Object.keys(tableCounts.before.counts).length, 99)
+  assert.equal(Object.keys(tableCounts.before.counts).length, tables)
+  const emptyPlans = { PortfolioAllocationPlanApprovalEvent: 0, PortfolioAllocationPlanVersion: 0,
+    PortfolioAllocationPlanVersionFloor: 0, PortfolioAllocationPlanVersionFloorEvent: 0 }
+  for (const counts of [tableCounts.before.counts, tableCounts.after.counts]) {
+    const planTables = Object.entries(counts).filter(([key]) => key.startsWith('PortfolioAllocationPlan'))
+    assert.deepEqual(Object.fromEntries(planTables), storageOnly ? emptyPlans : {})
+  }
   assert.deepEqual(Object.keys(tableCounts.before.counts), Object.keys(tableCounts.after.counts))
   const confirmed = flow.calls[2].business
   const { id, operationId } = confirmed
@@ -163,7 +190,8 @@ export function verify(bytes, target = 'G6') {
   assert.equal(unique('Finished with result: '), 'success')
   assert.equal(unique('Main processes terminated with: '), 'code=exited/status=0')
   return { scope: 'synthetic-attached-observation-only', rawSha256: sha(bytes), rows,
-    cells: ids, normalExits: 3, identityRefusals: 12, historyReads: 3, tables: 99,
+    cells: ids, normalExits: 3, identityRefusals: 12, historyReads: 3, tables,
+    ...(mapped ? { mapping: { profile: target, controlBlockers: original, grants: 0, storage: receipt.planState } } : {}),
     alipay: { status: 'not-started', blockers, refusedRuns: 4, extraWrites: 0 },
     broker: { generatedReadback: 'same review and operation', projections: 3,
       status: observedPosts.map(r => r.status), duplicate: 'reused', changed: 'CONFLICT',
@@ -172,6 +200,6 @@ export function verify(bytes, target = 'G6') {
     memoryPeakBytes: usage.memoryPeakBytes, swapPeakBytes: usage.swapPeakBytes }
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  assert([3, 4].includes(process.argv.length), 'expected: isolated log.pipe [G6|Q8]')
+  assert([3, 4].includes(process.argv.length), 'expected: isolated log.pipe [G6|Q8|Q8_MAPPING|Q8_STORAGE]')
   console.log(JSON.stringify(verify(read(path.resolve(process.argv[2])), process.argv[3])))
 }
