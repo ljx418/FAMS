@@ -10,6 +10,14 @@ const one = array => { assert.equal(array.length, 1); return array[0] }
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 function target(batch) {
   if (batch === 'p7') return { layers: initial, sources: '3' }
+  if (batch === 'k9') {
+    const candidate = JSON.parse(fs.readFileSync(new URL('./reads/candidate.json', import.meta.url)))
+    assert.equal(candidate.previous, target('q8').layers.ledger)
+    assert.equal(candidate.rows.sha256, '57be8f241ec454f01ae7462842f5ae150bacd86f58f43b7932e290f60a3cd211')
+    assert.equal(candidate.layers.C.digest, 'dd2ca419b9b61f77fb91828e415737bea23c567cd26746573479d670a340f8e5')
+    for (const key of ['N','R']) assert.equal(candidate.layers[key].digest, initial[key])
+    return { layers: { ...initial, C: candidate.layers.C.digest, ledger: candidate.rows.sha256 }, sources: '6' }
+  }
   assert.equal(batch, 'q8')
   const candidate = JSON.parse(fs.readFileSync(new URL('./history/candidate.json', import.meta.url)))
   assert.equal(candidate.previous, initial.ledger)
