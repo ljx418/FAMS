@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { api, origin, pages, ledgerSha } from './guard.mjs'
+import { positionChecks } from './position-checks.mjs'
 
 const widths = [390, 768, 1440]
 const versions = ['N', 'C']
@@ -39,7 +40,7 @@ function p95(xs) {
 
 // Scores the time budget only. A trace ID must be independently matched
 // against actual browser evidence; this function cannot approve a release.
-export function score(rows) {
+export function score(rows, expectedSnapshot) {
   const targets = plan()
   assert(Array.isArray(rows))
   assert.equal(rows.length, targets.length)
@@ -54,7 +55,10 @@ export function score(rows) {
     traces.add(r.traceId)
     const required = ['noReplay','identity','zeroWrite','assetsVerified','cleanExit',
       t.phase === 'hot' ? 'warmed' : 'freshProfile', ...evidence[pages.indexOf(t.page)]]
-    const missing = required.filter(k => r.checks?.[k] !== true)
+    const observed = t.page === '/positions'
+      ? positionChecks(expectedSnapshot, r.position?.capabilities, r.position?.result, r.position?.visibleRows)
+      : null
+    const missing = required.filter(k => r.checks?.[k] !== true || (observed && Object.hasOwn(observed,k) && observed[k] !== true))
     const valid = n => Number.isFinite(n) && n > 0
     if (r.error !== null || !valid(r.contentMs) || !valid(r.readyMs) || r.contentMs < r.readyMs || missing.length) {
       failures.push({ seq:t.seq, error:r.error ?? 'INVALID_CONTENT_OR_TRACE', missing })

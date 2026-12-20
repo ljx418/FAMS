@@ -1,14 +1,22 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { plan, score } from './plan.mjs'
+import { control } from './position-control.mjs'
+import { plan, score as evaluate } from './plan.mjs'
 import { pages } from './guard.mjs'
 
-// Arithmetic controls only; no browser or request fixtures.
+const [pin] = control('tonghuashun')
+const score = rows => evaluate(rows, pin)
+function position() {
+  const [, capabilities, result, visibleRows] = control('tonghuashun')
+  return { capabilities, result, visibleRows }
+}
+// Offline controls only; no browser requests.
 function inputs() {
   const checks = Object.fromEntries(('noReplay identity zeroWrite assetsVerified cleanExit freshProfile warmed boundAccount '
     + 'holdingsVisible listAndDetail workflowSameId buyIdentity volIdentity taskList scheduler freshness opBuyDetail '
     + 'reviewList firstVisibleId').split(' ').map(key => [key, true]))
   return plan().map(target => ({
+    position:target.page === pages[0] ? position() : undefined,
     target, traceId:'control-' + target.seq, error:null, checks:{...checks},
     readyMs:20, contentMs:target.client === 'N' ? 100 : 120,
   }))
@@ -68,4 +76,19 @@ test('cold ready and valid content are distinct; index 29 of 30, unrounded, both
   assert.deepEqual(score(xs).failures.map(f => f.error), ['COLD_READY','HOT_P95'])
   for (const row of xs) if (row.target.phase === 'hot') row.contentMs = 1000.001
   assert.equal(score(xs).failures.filter(f => f.error === 'HOT_P95').length, 5)
+})
+
+test('booleans alone cannot stand in for a pinned snapshot or visible rows', () => {
+  const xs = inputs()
+  const selected = xs.filter(r => r.target.page === '/positions')
+  assert.equal(evaluate(xs).failures.length, 66)
+  delete selected[0].position
+  selected[1].position.visibleRows.pop()
+  selected.at(-1).position.result.context.snapshot.sourceSetSha256 = '3'.repeat(64)
+  const out = score(xs)
+  assert.deepEqual(out.failures.map(f => f.missing), [
+    ['boundAccount','holdingsVisible'], ['holdingsVisible'], ['boundAccount','holdingsVisible'],
+  ])
+  assert.equal(out.timingsWithinBudget, false)
+  assert(!out.metrics.some(m => m.page === '/positions'))
 })

@@ -23,10 +23,12 @@
 
 [产物核对](positions.mjs) 从 Q8 清单按 SHA 和长度读取三个客户端和后端文件，不执行打包代码。N、C、R 的平台请求使用相对路径和同源凭据，角标则直连 API；九种搭配均有以下两处断点。**15/18 是历史清单的允许数，不是实际导航覆盖率。**
 
-1. 页面所在的 3000 端口收到相对路径 `/api/v1/platform-workflow/v2/capabilities`，守卫只准 4000 端口的该路径。实际请求在发出前即被拒。开发代理配置不证明演练服务也有代理，不能替换请求地址来拿绿灯。
+1. 页面所在的 3000 端口收到相对路径 `/api/v1/platform-workflow/v2/capabilities`，守卫只准 4000 端口的该路径。实际请求会在转发前即被拒。**不是缺少 Vite 配置**：隔离版 `retire19/frontend/session.mjs` 向 `runtime.mjs` 传入受限回环目标，在私有根按 `inputs.sha256` 还原八份输入。用 `vite preview` 的 `preview.proxy['/api']`，而非主仓开发配置。绑定目标来自 `VITE_API_PROXY_TARGET`，不是客户端绝对地址。配置成立不证明已经转发。不能改页面请求地址或换主机名来通过。
 2. 即使存在合规代理，平台入口仍检查主体与 `platform:read`；没有有效身份的请求会在入口被拒。显式连接是 POST，当前纯读规则拒绝该动作和凭据，不能自动连接或注入身份。无账户时 SbAccountWorkspace.tsx:172–252 提前返回；明确选择后才读取 context，并按能力读取 observations（只带 accountId、无策略实例时）。旧视图的 by-tag、targets、allocation-plan 不是替代路线，最后一项还可能写派生快照。
 
-恢复条件：先在独立隔离配置中确认同源服务映射、官方建立的短期合成会话与已记录持仓，审定只覆盖该会话的读路径和零写证据，保留原拒绝矩阵。此处没有开放例外；未发网络、未测代理、凭据或可见性。无会话、选择器、错户、上下文空白均不可计时为有效内容。
+恢复条件：在批准的独立环境验证实际回环目标与代理转发、由正式入口建立的短期合成会话与已记录持仓，限定该会话读路径并核对零写。N/C/R 的本机会话只支持显式同源入口，检查回环地址、可信 origin 和本机动作标志，期限 1,800 秒，凭据范围仅 `/api/v1/platform-workflow`。这里不扩大原规则、不发请求、不自动连接、不保存凭据。
+
+[持仓证据](position-checks.mjs) 已接入 `score(rows, expectedSnapshot)`，预期值来自**独立固定的合成快照**。每条持仓页的 `position` 输入是 capabilities、result（同户 context 读回）、visibleRows（三者均从本次 trace 提取，只对照表格 symbol 和 quantity）。关联 ID、时点、来源摘要和全部 holdingId 对应数量须相同，画面排除已关闭的零数量行，不能合并重复标的。只有观察档案、选择器、无快照或只勾通过均拒绝。只判读取内容，不授予资格或替代界面、代理、资源和业务验收。
 
 ## 本地复核
 
@@ -34,4 +36,4 @@
 
 - `node verify.mjs "$W" "$M"`：私有输入只读，对比 static-result.json。W、M 分别为既有隔离根及其工程输入工作区。
 - `node legacy.mjs "$W" "$M"`：原 B 两套已钉摘要的测试 23/23；观测原调用 244 拒绝、47 允许，原拒绝在新增策略中全部仍拒绝。未修改旧文件。
-- `node --test plan.test.mjs`：4/4，纯数据反例与边界，无浏览器分数。
+- `node --test plan.test.mjs position-checks.test.mjs`：8/8。无独立快照拒绝 66 条持仓样本；不改各版计时要求，不计作实测。
