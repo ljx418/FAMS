@@ -1,0 +1,1878 @@
+{
+  "runs": [
+    {
+      "id": "x7-parts-01",
+      "digest": "ebbd510c29dcb51ade3eaaef855c59233e9e4b30eea9ac9b943b1004696105fa",
+      "memoryPeakBytes": 361041920,
+      "blocks": [
+        {
+          "tree": "N",
+          "names": [
+            "DailyReviewRun.findMany"
+          ],
+          "kept": 120,
+          "versionStable": true,
+          "ms": {
+            "admission": [
+              0.00243,
+              0.00312
+            ],
+            "listPrisma": [
+              0.43453,
+              0.50698
+            ],
+            "route": [
+              0.59161,
+              0.71332
+            ],
+            "probePrisma": [
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "tree": "C",
+          "names": [
+            "Operation.findFirst",
+            "queryRaw"
+          ],
+          "kept": 120,
+          "versionStable": true,
+          "ms": {
+            "admission": [
+              0.33974,
+              0.735
+            ],
+            "listPrisma": [
+              0.21958,
+              0.39911
+            ],
+            "route": [
+              0.69596,
+              1.32658
+            ],
+            "probePrisma": [
+              0.20265,
+              0.32776
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "history-compile-01",
+      "digest": "badf57e0eac6a21505a7a875eae8d18a2176584af5606bbb0c631bfc003761e9",
+      "memoryPeakBytes": 2856218624
+    },
+    {
+      "id": "q8-review-01",
+      "digest": "832c39efd60b65fdb254bae514d23b2ffe97951b8451202ed494d870614ef55a",
+      "memoryPeakBytes": 375717888,
+      "blocks": [
+        {
+          "tree": "C",
+          "first": [
+            "Operation.findFirst",
+            "queryRaw"
+          ],
+          "hot": [
+            "queryRaw"
+          ],
+          "kept": 120,
+          "versionStable": true,
+          "ms": {
+            "admission": [
+              0.09705,
+              0.26314
+            ],
+            "listPrisma": [
+              0.2199,
+              0.38308
+            ],
+            "route": [
+              0.46045,
+              0.70592
+            ],
+            "probePrisma": [
+              0,
+              0
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "rejectedMixes": 8,
+  "performance": {
+    "binding": "7443a0eee17616fbb22d02f1c2a337a238e59f081cb4156121bae81c680c343c",
+    "layers": {
+      "N": "396f09e3cba5ff534854df47f5fa1bb8a1a49255b33e5d55bbccda864ed9413c",
+      "C": "f91e354fe5b997ae9c059b67af143ba988bb7ecc5e9e9af7fe27993afc42f762",
+      "R": "deeb4bb4b7afef2fe3c41ebe98e0a135010c7c7b0c00c23bbf72f3ba85e57e7b",
+      "config": "bb0aadc06f635a15e19f27091d28d5441f86886246d72df448ade615e49dc6ab",
+      "none": "baa23014e17df7fed7c977de40e3d28ce0b5c5d2a8dc227874fa0206c0520e96",
+      "control": "5c3a5e8f4314cdb6fccf0493ec2c811a34212c9771fd68984a9f38519a015b4f",
+      "uiN": "0186cb0d2cf38d422b253e7d0b484df653480e837dce6458c4bbb717ff9a0acc",
+      "uiC": "6091b67925781843f0b3d010dbe8353340fac26f60a1f3f0136d39fd62170c28",
+      "ledger": "ce453abcebfa5cb49e211b78ba00a7610c0fa6b34aaa9e897583cc1ea90cea0e"
+    },
+    "reports": [
+      {
+        "key": "B1",
+        "hash": "965ee2f053e5847159f82ddff48815c88e265e8a088f514288aa0e9a6755f63f",
+        "peak": 496824320,
+        "exit": 1,
+        "artifacts": [
+          {
+            "tree": "N",
+            "origin": "/N/backend/dist",
+            "entrySha256": "533b440e8cb66d42236757e2dd26ab214ef6506fb42a972690f09642b9d720b4",
+            "wrapperSha256": "6ee1fb858a884e2a7842eb6304b3a1a0dcad8a650f5e09123ed3a069d8944dc6",
+            "dailyReviewSha256": "f63040d17a12a5dcde7e8f42a00a4078a7128447b2497e1f8278e57cffa06fe1"
+          },
+          {
+            "tree": "C",
+            "origin": "/build.ready",
+            "entrySha256": "c8eb98412b126a2449074d8a05f27d3736f2009721002b7e5b45f8d39a272d67",
+            "wrapperSha256": "6ee1fb858a884e2a7842eb6304b3a1a0dcad8a650f5e09123ed3a069d8944dc6",
+            "dailyReviewSha256": "821096d5f3ebdcf90a2e6c9e48d99554be8cf31c55cf40691b77cc97bdff6aed"
+          }
+        ],
+        "starts": [
+          {
+            "mode": "installed",
+            "tree": "N",
+            "main": "dist/index.js",
+            "readyMs": 1021.5958,
+            "unit": "ms",
+            "cold": "first call per route after service ready",
+            "warmCount": 10,
+            "hotCount": 60,
+            "order": [
+              "query.holdings",
+              "review.detail.alipay",
+              "review.detail.tonghuashun",
+              "query.taskStatus",
+              "history.list"
+            ],
+            "uiMeasured": false
+          },
+          {
+            "mode": "installed",
+            "tree": "C",
+            "main": "dist/index.js",
+            "readyMs": 888.5192,
+            "unit": "ms",
+            "cold": "first call per route after service ready",
+            "warmCount": 10,
+            "hotCount": 60,
+            "order": [
+              "query.holdings",
+              "review.detail.alipay",
+              "review.detail.tonghuashun",
+              "query.taskStatus",
+              "history.list"
+            ],
+            "uiMeasured": false
+          }
+        ],
+        "diagnostics": [
+          {
+            "mode": "installed",
+            "tree": "N",
+            "name": "query.holdings",
+            "coldMs": 7.9074,
+            "p50Ms": 2.3425,
+            "p90Ms": 2.8027,
+            "p95Ms": 2.9229,
+            "maxMs": 5.374,
+            "halfP95Ms": [
+              3.2809,
+              2.9229
+            ],
+            "failures": 0,
+            "failedSamples": []
+          },
+          {
+            "mode": "installed",
+            "tree": "N",
+            "name": "review.detail.alipay",
+            "coldMs": 5.1839,
+            "p50Ms": 1.7138,
+            "p90Ms": 2.1893,
+            "p95Ms": 2.5052,
+            "maxMs": 6.0474,
+            "halfP95Ms": [
+              3.5419,
+              2.1893
+            ],
+            "failures": 0,
+            "failedSamples": []
+          },
+          {
+            "mode": "installed",
+            "tree": "N",
+            "name": "review.detail.tonghuashun",
+            "coldMs": 3.7564,
+            "p50Ms": 2.2819,
+            "p90Ms": 3.209,
+            "p95Ms": 3.8607,
+            "maxMs": 5.3282,
+            "halfP95Ms": [
+              3.8607,
+              4.2295
+            ],
+            "failures": 0,
+            "failedSamples": []
+          },
+          {
+            "mode": "installed",
+            "tree": "N",
+            "name": "query.taskStatus",
+            "coldMs": 2.8475,
+            "p50Ms": 1.3869,
+            "p90Ms": 1.6517,
+            "p95Ms": 2.0619,
+            "maxMs": 5.2388,
+            "halfP95Ms": [
+              2.1308,
+              1.6137
+            ],
+            "failures": 0,
+            "failedSamples": []
+          },
+          {
+            "mode": "installed",
+            "tree": "N",
+            "name": "history.list",
+            "coldMs": 2.5584,
+            "p50Ms": 1.4104,
+            "p90Ms": 1.971,
+            "p95Ms": 2.2207,
+            "maxMs": 4.623,
+            "halfP95Ms": [
+              3.0285,
+              2.2207
+            ],
+            "failures": 0,
+            "failedSamples": []
+          },
+          {
+            "mode": "installed",
+            "tree": "C",
+            "name": "query.holdings",
+            "coldMs": 3.6185,
+            "p50Ms": 2.0488,
+            "p90Ms": 2.6811,
+            "p95Ms": 3.0429,
+            "maxMs": 4.3061,
+            "halfP95Ms": [
+              3.273,
+              2.291
+            ],
+            "failures": 0,
+            "failedSamples": []
+          },
+          {
+            "mode": "installed",
+            "tree": "C",
+            "name": "review.detail.alipay",
+            "coldMs": 2.637,
+            "p50Ms": 1.7467,
+            "p90Ms": 2.4294,
+            "p95Ms": 3.9001,
+            "maxMs": 5.2162,
+            "halfP95Ms": [
+              4.6146,
+              2.5374
+            ],
+            "failures": 0,
+            "failedSamples": []
+          },
+          {
+            "mode": "installed",
+            "tree": "C",
+            "name": "review.detail.tonghuashun",
+            "coldMs": 3.0827,
+            "p50Ms": 2.196,
+            "p90Ms": 2.6624,
+            "p95Ms": 3.4316,
+            "maxMs": 6.4537,
+            "halfP95Ms": [
+              5.8901,
+              2.6624
+            ],
+            "failures": 0,
+            "failedSamples": []
+          },
+          {
+            "mode": "installed",
+            "tree": "C",
+            "name": "query.taskStatus",
+            "coldMs": 2.1812,
+            "p50Ms": 1.4024,
+            "p90Ms": 1.8544,
+            "p95Ms": 2.5477,
+            "maxMs": 5.0695,
+            "halfP95Ms": [
+              2.9398,
+              2.5477
+            ],
+            "failures": 0,
+            "failedSamples": []
+          },
+          {
+            "mode": "installed",
+            "tree": "C",
+            "name": "history.list",
+            "coldMs": 2.6772,
+            "p50Ms": 1.1661,
+            "p90Ms": 1.6176,
+            "p95Ms": 1.9001,
+            "maxMs": 3.2285,
+            "halfP95Ms": [
+              2.2072,
+              1.4196
+            ],
+            "failures": 0,
+            "failedSamples": []
+          }
+        ],
+        "over": [
+          "review.detail.alipay",
+          "query.taskStatus"
+        ],
+        "errors": 0,
+        "ratios": [
+          {
+            "mode": "installed",
+            "name": "query.holdings",
+            "nP95Ms": 2.9229,
+            "cP95Ms": 3.0429,
+            "ratio": 1.041,
+            "relativeBudgetMs": 3.5075,
+            "headroomMs": 0.4646,
+            "relativePass": true,
+            "absoluteBudgetMs": null,
+            "sourceOnly": false
+          },
+          {
+            "mode": "installed",
+            "name": "review.detail.alipay",
+            "nP95Ms": 2.5052,
+            "cP95Ms": 3.9001,
+            "ratio": 1.5568,
+            "relativeBudgetMs": 3.0062,
+            "headroomMs": -0.8939,
+            "relativePass": false,
+            "absoluteBudgetMs": null,
+            "sourceOnly": false
+          },
+          {
+            "mode": "installed",
+            "name": "review.detail.tonghuashun",
+            "nP95Ms": 3.8607,
+            "cP95Ms": 3.4316,
+            "ratio": 0.8888,
+            "relativeBudgetMs": 4.6329,
+            "headroomMs": 1.2013,
+            "relativePass": true,
+            "absoluteBudgetMs": null,
+            "sourceOnly": false
+          },
+          {
+            "mode": "installed",
+            "name": "query.taskStatus",
+            "nP95Ms": 2.0619,
+            "cP95Ms": 2.5477,
+            "ratio": 1.2357,
+            "relativeBudgetMs": 2.4742,
+            "headroomMs": -0.0735,
+            "relativePass": false,
+            "absoluteBudgetMs": null,
+            "sourceOnly": false
+          },
+          {
+            "mode": "installed",
+            "name": "history.list",
+            "nP95Ms": 2.2207,
+            "cP95Ms": 1.9001,
+            "ratio": 0.8556,
+            "relativeBudgetMs": 2.6648,
+            "headroomMs": 0.7647,
+            "relativePass": true,
+            "absoluteBudgetMs": null,
+            "sourceOnly": false
+          }
+        ]
+      },
+      {
+        "key": "source",
+        "hash": "d6590c97fc75f6427fe7af4b8e5fdcc4a587fbb0d898cd490aa7436e136652a1",
+        "peak": 667435008,
+        "exit": 1,
+        "artifacts": [
+          {
+            "tree": "N",
+            "origin": "/N/backend/dist",
+            "entrySha256": "55f4dddac172485d3938c3f46383f9e0da361872b0c0339791dfe896bde8da0f",
+            "wrapperSha256": "6ee1fb858a884e2a7842eb6304b3a1a0dcad8a650f5e09123ed3a069d8944dc6",
+            "dailyReviewSha256": "8abf2292655992d974f2284fc2a05663f12d51c29cc9413165ae88919f8ea0d9"
+          },
+          {
+            "tree": "C",
+            "origin": "/R5/backend/dist",
+            "entrySha256": "f78a8be843f4cc1decc7b31f6796c1c935baf0fbf73cdf5dc029e3d751244431",
+            "wrapperSha256": "6ee1fb858a884e2a7842eb6304b3a1a0dcad8a650f5e09123ed3a069d8944dc6",
+            "dailyReviewSha256": "18265de08793d8cb7470a540fd57a9b02cc357cf26c1d452c62620136b22d690"
+          }
+        ],
+        "starts": [
+          {
+            "mode": "source",
+            "tree": "N",
+            "main": "src/index.ts",
+            "readyMs": 1895.1628,
+            "unit": "ms",
+            "cold": "first call per route after service ready",
+            "warmCount": 10,
+            "hotCount": 60,
+            "order": [
+              "query.holdings",
+              "review.detail.alipay",
+              "review.detail.tonghuashun",
+              "query.taskStatus",
+              "history.list"
+            ],
+            "uiMeasured": false
+          },
+          {
+            "mode": "source",
+            "tree": "C",
+            "main": "src/index.ts",
+            "readyMs": 1756.4617,
+            "unit": "ms",
+            "cold": "first call per route after service ready",
+            "warmCount": 10,
+            "hotCount": 60,
+            "order": [
+              "query.holdings",
+              "review.detail.alipay",
+              "review.detail.tonghuashun",
+              "query.taskStatus",
+              "history.list"
+            ],
+            "uiMeasured": false
+          }
+        ],
+        "diagnostics": [
+          {
+            "mode": "source",
+            "tree": "N",
+            "name": "query.holdings",
+            "coldMs": 6.5831,
+            "p50Ms": 2.3534,
+            "p90Ms": 2.8017,
+            "p95Ms": 3.3282,
+            "maxMs": 7.2184,
+            "halfP95Ms": [
+              3.3282,
+              4.0005
+            ],
+            "failures": 0,
+            "failedSamples": []
+          },
+          {
+            "mode": "source",
+            "tree": "N",
+            "name": "review.detail.alipay",
+            "coldMs": 11.0191,
+            "p50Ms": 1.7328,
+            "p90Ms": 2.4625,
+            "p95Ms": 2.7145,
+            "maxMs": 5.34,
+            "halfP95Ms": [
+              2.7145,
+              4.374
+            ],
+            "failures": 0,
+            "failedSamples": []
+          },
+          {
+            "mode": "source",
+            "tree": "N",
+            "name": "review.detail.tonghuashun",
+            "coldMs": 5.2539,
+            "p50Ms": 2.2172,
+            "p90Ms": 2.659,
+            "p95Ms": 3.1901,
+            "maxMs": 5.1241,
+            "halfP95Ms": [
+              3.7795,
+              2.4958
+            ],
+            "failures": 0,
+            "failedSamples": []
+          },
+          {
+            "mode": "source",
+            "tree": "N",
+            "name": "query.taskStatus",
+            "coldMs": 4.0821,
+            "p50Ms": 1.3996,
+            "p90Ms": 1.7755,
+            "p95Ms": 1.833,
+            "maxMs": 5.0067,
+            "halfP95Ms": [
+              2.9499,
+              1.7755
+            ],
+            "failures": 0,
+            "failedSamples": []
+          },
+          {
+            "mode": "source",
+            "tree": "N",
+            "name": "history.list",
+            "coldMs": 5.7837,
+            "p50Ms": 1.4568,
+            "p90Ms": 1.8951,
+            "p95Ms": 2.7639,
+            "maxMs": 5.8308,
+            "halfP95Ms": [
+              3.9831,
+              2.0738
+            ],
+            "failures": 0,
+            "failedSamples": []
+          },
+          {
+            "mode": "source",
+            "tree": "C",
+            "name": "query.holdings",
+            "coldMs": 3.7424,
+            "p50Ms": 2.1687,
+            "p90Ms": 2.8686,
+            "p95Ms": 3.4246,
+            "maxMs": 4.9288,
+            "halfP95Ms": [
+              3.4241,
+              4.734
+            ],
+            "failures": 0,
+            "failedSamples": []
+          },
+          {
+            "mode": "source",
+            "tree": "C",
+            "name": "review.detail.alipay",
+            "coldMs": 2.6151,
+            "p50Ms": 1.7792,
+            "p90Ms": 2.3843,
+            "p95Ms": 3.0708,
+            "maxMs": 4.7463,
+            "halfP95Ms": [
+              3.887,
+              2.3843
+            ],
+            "failures": 0,
+            "failedSamples": []
+          },
+          {
+            "mode": "source",
+            "tree": "C",
+            "name": "review.detail.tonghuashun",
+            "coldMs": 3.2811,
+            "p50Ms": 2.2777,
+            "p90Ms": 2.9011,
+            "p95Ms": 3.1464,
+            "maxMs": 3.4958,
+            "halfP95Ms": [
+              3.4705,
+              2.755
+            ],
+            "failures": 0,
+            "failedSamples": []
+          },
+          {
+            "mode": "source",
+            "tree": "C",
+            "name": "query.taskStatus",
+            "coldMs": 2.3743,
+            "p50Ms": 1.4337,
+            "p90Ms": 1.9523,
+            "p95Ms": 2.471,
+            "maxMs": 6.1379,
+            "halfP95Ms": [
+              5.3819,
+              1.7257
+            ],
+            "failures": 0,
+            "failedSamples": []
+          },
+          {
+            "mode": "source",
+            "tree": "C",
+            "name": "history.list",
+            "coldMs": 3.1681,
+            "p50Ms": 1.2525,
+            "p90Ms": 1.6664,
+            "p95Ms": 1.9688,
+            "maxMs": 4.179,
+            "halfP95Ms": [
+              2.0663,
+              1.6664
+            ],
+            "failures": 0,
+            "failedSamples": []
+          }
+        ],
+        "over": [
+          "query.taskStatus"
+        ],
+        "errors": 0,
+        "ratios": [
+          {
+            "mode": "source",
+            "name": "query.holdings",
+            "nP95Ms": 3.3282,
+            "cP95Ms": 3.4246,
+            "ratio": 1.029,
+            "relativeBudgetMs": 3.9938,
+            "headroomMs": 0.5692,
+            "relativePass": true,
+            "absoluteBudgetMs": null,
+            "sourceOnly": true
+          },
+          {
+            "mode": "source",
+            "name": "review.detail.alipay",
+            "nP95Ms": 2.7145,
+            "cP95Ms": 3.0708,
+            "ratio": 1.1313,
+            "relativeBudgetMs": 3.2574,
+            "headroomMs": 0.1866,
+            "relativePass": true,
+            "absoluteBudgetMs": null,
+            "sourceOnly": true
+          },
+          {
+            "mode": "source",
+            "name": "review.detail.tonghuashun",
+            "nP95Ms": 3.1901,
+            "cP95Ms": 3.1464,
+            "ratio": 0.9863,
+            "relativeBudgetMs": 3.8281,
+            "headroomMs": 0.6817,
+            "relativePass": true,
+            "absoluteBudgetMs": null,
+            "sourceOnly": true
+          },
+          {
+            "mode": "source",
+            "name": "query.taskStatus",
+            "nP95Ms": 1.833,
+            "cP95Ms": 2.471,
+            "ratio": 1.348,
+            "relativeBudgetMs": 2.1996,
+            "headroomMs": -0.2714,
+            "relativePass": false,
+            "absoluteBudgetMs": null,
+            "sourceOnly": true
+          },
+          {
+            "mode": "source",
+            "name": "history.list",
+            "nP95Ms": 2.7639,
+            "cP95Ms": 1.9688,
+            "ratio": 0.7123,
+            "relativeBudgetMs": 3.3167,
+            "headroomMs": 1.348,
+            "relativePass": true,
+            "absoluteBudgetMs": null,
+            "sourceOnly": true
+          }
+        ]
+      },
+      {
+        "key": "NC",
+        "hash": "3f4b75fc7de12381839f31873fcb32a94c2818826b58546341945d00fbe4809b",
+        "peak": 567570432,
+        "exit": 0,
+        "artifacts": [
+          {
+            "tree": "N",
+            "origin": "/N/backend/dist",
+            "entrySha256": "533b440e8cb66d42236757e2dd26ab214ef6506fb42a972690f09642b9d720b4",
+            "wrapperSha256": "6ee1fb858a884e2a7842eb6304b3a1a0dcad8a650f5e09123ed3a069d8944dc6",
+            "dailyReviewSha256": "f63040d17a12a5dcde7e8f42a00a4078a7128447b2497e1f8278e57cffa06fe1"
+          },
+          {
+            "tree": "C",
+            "origin": "/build.ready",
+            "entrySha256": "c8eb98412b126a2449074d8a05f27d3736f2009721002b7e5b45f8d39a272d67",
+            "wrapperSha256": "6ee1fb858a884e2a7842eb6304b3a1a0dcad8a650f5e09123ed3a069d8944dc6",
+            "dailyReviewSha256": "821096d5f3ebdcf90a2e6c9e48d99554be8cf31c55cf40691b77cc97bdff6aed"
+          }
+        ],
+        "starts": [
+          {
+            "mode": "installed",
+            "tree": "N",
+            "main": "dist/index.js",
+            "readyMs": 815.365,
+            "unit": "ms",
+            "cold": "first call per route after service ready",
+            "warmCount": 10,
+            "hotCount": 300,
+            "order": [
+              "query.holdings",
+              "review.detail.alipay",
+              "review.detail.tonghuashun",
+              "query.taskStatus",
+              "history.list"
+            ],
+            "uiMeasured": false
+          },
+          {
+            "mode": "installed",
+            "tree": "C",
+            "main": "dist/index.js",
+            "readyMs": 835.9438,
+            "unit": "ms",
+            "cold": "first call per route after service ready",
+            "warmCount": 10,
+            "hotCount": 300,
+            "order": [
+              "query.holdings",
+              "review.detail.alipay",
+              "review.detail.tonghuashun",
+              "query.taskStatus",
+              "history.list"
+            ],
+            "uiMeasured": false
+          }
+        ],
+        "diagnostics": [
+          {
+            "mode": "installed",
+            "tree": "N",
+            "name": "query.holdings",
+            "coldMs": 4.7653,
+            "p50Ms": 2.304,
+            "p90Ms": 2.9107,
+            "p95Ms": 3.3957,
+            "maxMs": 6.1424,
+            "halfP95Ms": [
+              3.4102,
+              3.1778
+            ],
+            "failures": 0,
+            "failedSamples": []
+          },
+          {
+            "mode": "installed",
+            "tree": "N",
+            "name": "review.detail.alipay",
+            "coldMs": 3.413,
+            "p50Ms": 1.6873,
+            "p90Ms": 2.0662,
+            "p95Ms": 2.4435,
+            "maxMs": 6.837,
+            "halfP95Ms": [
+              2.3267,
+              2.4555
+            ],
+            "failures": 0,
+            "failedSamples": []
+          },
+          {
+            "mode": "installed",
+            "tree": "N",
+            "name": "review.detail.tonghuashun",
+            "coldMs": 3.7802,
+            "p50Ms": 2.2298,
+            "p90Ms": 2.7065,
+            "p95Ms": 3.0135,
+            "maxMs": 7.9194,
+            "halfP95Ms": [
+              2.8012,
+              3.4276
+            ],
+            "failures": 0,
+            "failedSamples": []
+          },
+          {
+            "mode": "installed",
+            "tree": "N",
+            "name": "query.taskStatus",
+            "coldMs": 2.8433,
+            "p50Ms": 1.3403,
+            "p90Ms": 1.7684,
+            "p95Ms": 2.2394,
+            "maxMs": 11.9127,
+            "halfP95Ms": [
+              2.2394,
+              2.4006
+            ],
+            "failures": 0,
+            "failedSamples": []
+          },
+          {
+            "mode": "installed",
+            "tree": "N",
+            "name": "history.list",
+            "coldMs": 3.2862,
+            "p50Ms": 1.3702,
+            "p90Ms": 1.7811,
+            "p95Ms": 2.0385,
+            "maxMs": 5.7848,
+            "halfP95Ms": [
+              2.0976,
+              2.0385
+            ],
+            "failures": 0,
+            "failedSamples": []
+          },
+          {
+            "mode": "installed",
+            "tree": "C",
+            "name": "query.holdings",
+            "coldMs": 4.0534,
+            "p50Ms": 1.998,
+            "p90Ms": 2.7038,
+            "p95Ms": 3.2762,
+            "maxMs": 10.5369,
+            "halfP95Ms": [
+              3.4185,
+              3.2235
+            ],
+            "failures": 0,
+            "failedSamples": []
+          },
+          {
+            "mode": "installed",
+            "tree": "C",
+            "name": "review.detail.alipay",
+            "coldMs": 2.5889,
+            "p50Ms": 1.6585,
+            "p90Ms": 2.0748,
+            "p95Ms": 2.4921,
+            "maxMs": 5.5776,
+            "halfP95Ms": [
+              2.9632,
+              2.4033
+            ],
+            "failures": 0,
+            "failedSamples": []
+          },
+          {
+            "mode": "installed",
+            "tree": "C",
+            "name": "review.detail.tonghuashun",
+            "coldMs": 3.2108,
+            "p50Ms": 2.1262,
+            "p90Ms": 2.6889,
+            "p95Ms": 3.0316,
+            "maxMs": 7.7466,
+            "halfP95Ms": [
+              3.1913,
+              3.0316
+            ],
+            "failures": 0,
+            "failedSamples": []
+          },
+          {
+            "mode": "installed",
+            "tree": "C",
+            "name": "query.taskStatus",
+            "coldMs": 2.7686,
+            "p50Ms": 1.3322,
+            "p90Ms": 1.7315,
+            "p95Ms": 2.3458,
+            "maxMs": 9.7902,
+            "halfP95Ms": [
+              2.4031,
+              2.2979
+            ],
+            "failures": 0,
+            "failedSamples": []
+          },
+          {
+            "mode": "installed",
+            "tree": "C",
+            "name": "history.list",
+            "coldMs": 3.9696,
+            "p50Ms": 1.1096,
+            "p90Ms": 1.4947,
+            "p95Ms": 1.997,
+            "maxMs": 9.5376,
+            "halfP95Ms": [
+              1.7101,
+              2.6997
+            ],
+            "failures": 0,
+            "failedSamples": []
+          }
+        ],
+        "over": [],
+        "errors": 0,
+        "ratios": [
+          {
+            "mode": "installed",
+            "name": "query.holdings",
+            "nP95Ms": 3.3957,
+            "cP95Ms": 3.2762,
+            "ratio": 0.9648,
+            "relativeBudgetMs": 4.0748,
+            "headroomMs": 0.7987,
+            "relativePass": true,
+            "absoluteBudgetMs": null,
+            "sourceOnly": false
+          },
+          {
+            "mode": "installed",
+            "name": "review.detail.alipay",
+            "nP95Ms": 2.4435,
+            "cP95Ms": 2.4921,
+            "ratio": 1.0199,
+            "relativeBudgetMs": 2.9322,
+            "headroomMs": 0.4401,
+            "relativePass": true,
+            "absoluteBudgetMs": null,
+            "sourceOnly": false
+          },
+          {
+            "mode": "installed",
+            "name": "review.detail.tonghuashun",
+            "nP95Ms": 3.0135,
+            "cP95Ms": 3.0316,
+            "ratio": 1.006,
+            "relativeBudgetMs": 3.6162,
+            "headroomMs": 0.5847,
+            "relativePass": true,
+            "absoluteBudgetMs": null,
+            "sourceOnly": false
+          },
+          {
+            "mode": "installed",
+            "name": "query.taskStatus",
+            "nP95Ms": 2.2394,
+            "cP95Ms": 2.3458,
+            "ratio": 1.0475,
+            "relativeBudgetMs": 2.6872,
+            "headroomMs": 0.3414,
+            "relativePass": true,
+            "absoluteBudgetMs": null,
+            "sourceOnly": false
+          },
+          {
+            "mode": "installed",
+            "name": "history.list",
+            "nP95Ms": 2.0385,
+            "cP95Ms": 1.997,
+            "ratio": 0.9796,
+            "relativeBudgetMs": 2.4462,
+            "headroomMs": 0.4492,
+            "relativePass": true,
+            "absoluteBudgetMs": null,
+            "sourceOnly": false
+          }
+        ]
+      },
+      {
+        "key": "CN",
+        "hash": "09db757a445446d170c04ed03c89ffad0931855caaa341ccd17fd54a0b7ff569",
+        "peak": 554057728,
+        "exit": 1,
+        "artifacts": [
+          {
+            "tree": "N",
+            "origin": "/N/backend/dist",
+            "entrySha256": "533b440e8cb66d42236757e2dd26ab214ef6506fb42a972690f09642b9d720b4",
+            "wrapperSha256": "6ee1fb858a884e2a7842eb6304b3a1a0dcad8a650f5e09123ed3a069d8944dc6",
+            "dailyReviewSha256": "f63040d17a12a5dcde7e8f42a00a4078a7128447b2497e1f8278e57cffa06fe1"
+          },
+          {
+            "tree": "C",
+            "origin": "/build.ready",
+            "entrySha256": "c8eb98412b126a2449074d8a05f27d3736f2009721002b7e5b45f8d39a272d67",
+            "wrapperSha256": "6ee1fb858a884e2a7842eb6304b3a1a0dcad8a650f5e09123ed3a069d8944dc6",
+            "dailyReviewSha256": "821096d5f3ebdcf90a2e6c9e48d99554be8cf31c55cf40691b77cc97bdff6aed"
+          }
+        ],
+        "starts": [
+          {
+            "mode": "installed",
+            "tree": "C",
+            "main": "dist/index.js",
+            "readyMs": 842.7544,
+            "unit": "ms",
+            "cold": "first call per route after service ready",
+            "warmCount": 10,
+            "hotCount": 300,
+            "order": [
+              "query.holdings",
+              "review.detail.alipay",
+              "review.detail.tonghuashun",
+              "query.taskStatus",
+              "history.list"
+            ],
+            "uiMeasured": false
+          },
+          {
+            "mode": "installed",
+            "tree": "N",
+            "main": "dist/index.js",
+            "readyMs": 788.1507,
+            "unit": "ms",
+            "cold": "first call per route after service ready",
+            "warmCount": 10,
+            "hotCount": 300,
+            "order": [
+              "query.holdings",
+              "review.detail.alipay",
+              "review.detail.tonghuashun",
+              "query.taskStatus",
+              "history.list"
+            ],
+            "uiMeasured": false
+          }
+        ],
+        "diagnostics": [
+          {
+            "mode": "installed",
+            "tree": "C",
+            "name": "query.holdings",
+            "coldMs": 4.5126,
+            "p50Ms": 2.0704,
+            "p90Ms": 2.8006,
+            "p95Ms": 3.491,
+            "maxMs": 8.2977,
+            "halfP95Ms": [
+              3.8672,
+              3.4787
+            ],
+            "failures": 0,
+            "failedSamples": []
+          },
+          {
+            "mode": "installed",
+            "tree": "C",
+            "name": "review.detail.alipay",
+            "coldMs": 3.5489,
+            "p50Ms": 1.7181,
+            "p90Ms": 2.1932,
+            "p95Ms": 3.0115,
+            "maxMs": 7.6422,
+            "halfP95Ms": [
+              3.1772,
+              2.6628
+            ],
+            "failures": 0,
+            "failedSamples": []
+          },
+          {
+            "mode": "installed",
+            "tree": "C",
+            "name": "review.detail.tonghuashun",
+            "coldMs": 4.359,
+            "p50Ms": 2.1846,
+            "p90Ms": 2.5648,
+            "p95Ms": 2.7924,
+            "maxMs": 8.6704,
+            "halfP95Ms": [
+              2.7924,
+              2.8067
+            ],
+            "failures": 0,
+            "failedSamples": []
+          },
+          {
+            "mode": "installed",
+            "tree": "C",
+            "name": "query.taskStatus",
+            "coldMs": 4.2888,
+            "p50Ms": 1.3496,
+            "p90Ms": 1.793,
+            "p95Ms": 2.1488,
+            "maxMs": 12.3623,
+            "halfP95Ms": [
+              2.1488,
+              2.181
+            ],
+            "failures": 0,
+            "failedSamples": []
+          },
+          {
+            "mode": "installed",
+            "tree": "C",
+            "name": "history.list",
+            "coldMs": 3.7964,
+            "p50Ms": 1.1642,
+            "p90Ms": 1.509,
+            "p95Ms": 1.7517,
+            "maxMs": 5.7808,
+            "halfP95Ms": [
+              1.7953,
+              1.7517
+            ],
+            "failures": 0,
+            "failedSamples": []
+          },
+          {
+            "mode": "installed",
+            "tree": "N",
+            "name": "query.holdings",
+            "coldMs": 3.7132,
+            "p50Ms": 2.2508,
+            "p90Ms": 2.8885,
+            "p95Ms": 3.6699,
+            "maxMs": 7.4619,
+            "halfP95Ms": [
+              3.5268,
+              3.6812
+            ],
+            "failures": 0,
+            "failedSamples": []
+          },
+          {
+            "mode": "installed",
+            "tree": "N",
+            "name": "review.detail.alipay",
+            "coldMs": 2.4811,
+            "p50Ms": 1.6238,
+            "p90Ms": 2.1754,
+            "p95Ms": 2.4487,
+            "maxMs": 6.501,
+            "halfP95Ms": [
+              2.3744,
+              2.4815
+            ],
+            "failures": 0,
+            "failedSamples": []
+          },
+          {
+            "mode": "installed",
+            "tree": "N",
+            "name": "review.detail.tonghuashun",
+            "coldMs": 3.1008,
+            "p50Ms": 2.1657,
+            "p90Ms": 2.8264,
+            "p95Ms": 3.4047,
+            "maxMs": 7.74,
+            "halfP95Ms": [
+              3.0035,
+              4.2024
+            ],
+            "failures": 0,
+            "failedSamples": []
+          },
+          {
+            "mode": "installed",
+            "tree": "N",
+            "name": "query.taskStatus",
+            "coldMs": 1.8032,
+            "p50Ms": 1.2901,
+            "p90Ms": 1.7404,
+            "p95Ms": 2.1181,
+            "maxMs": 11.1778,
+            "halfP95Ms": [
+              1.8862,
+              2.8979
+            ],
+            "failures": 0,
+            "failedSamples": []
+          },
+          {
+            "mode": "installed",
+            "tree": "N",
+            "name": "history.list",
+            "coldMs": 2.0581,
+            "p50Ms": 1.3144,
+            "p90Ms": 1.8431,
+            "p95Ms": 2.5244,
+            "maxMs": 6.6761,
+            "halfP95Ms": [
+              2.5244,
+              2.6054
+            ],
+            "failures": 0,
+            "failedSamples": []
+          }
+        ],
+        "over": [
+          "review.detail.alipay"
+        ],
+        "errors": 0,
+        "ratios": [
+          {
+            "mode": "installed",
+            "name": "query.holdings",
+            "nP95Ms": 3.6699,
+            "cP95Ms": 3.491,
+            "ratio": 0.9513,
+            "relativeBudgetMs": 4.4039,
+            "headroomMs": 0.9129,
+            "relativePass": true,
+            "absoluteBudgetMs": null,
+            "sourceOnly": false
+          },
+          {
+            "mode": "installed",
+            "name": "review.detail.alipay",
+            "nP95Ms": 2.4487,
+            "cP95Ms": 3.0115,
+            "ratio": 1.2298,
+            "relativeBudgetMs": 2.9384,
+            "headroomMs": -0.0731,
+            "relativePass": false,
+            "absoluteBudgetMs": null,
+            "sourceOnly": false
+          },
+          {
+            "mode": "installed",
+            "name": "review.detail.tonghuashun",
+            "nP95Ms": 3.4047,
+            "cP95Ms": 2.7924,
+            "ratio": 0.8201,
+            "relativeBudgetMs": 4.0857,
+            "headroomMs": 1.2933,
+            "relativePass": true,
+            "absoluteBudgetMs": null,
+            "sourceOnly": false
+          },
+          {
+            "mode": "installed",
+            "name": "query.taskStatus",
+            "nP95Ms": 2.1181,
+            "cP95Ms": 2.1488,
+            "ratio": 1.0145,
+            "relativeBudgetMs": 2.5417,
+            "headroomMs": 0.393,
+            "relativePass": true,
+            "absoluteBudgetMs": null,
+            "sourceOnly": false
+          },
+          {
+            "mode": "installed",
+            "name": "history.list",
+            "nP95Ms": 2.5244,
+            "cP95Ms": 1.7517,
+            "ratio": 0.6939,
+            "relativeBudgetMs": 3.0293,
+            "headroomMs": 1.2775,
+            "relativePass": true,
+            "absoluteBudgetMs": null,
+            "sourceOnly": false
+          }
+        ]
+      }
+    ],
+    "stats": {
+      "starts": [
+        {
+          "order": "NC",
+          "tree": "N",
+          "readyMs": 815.3649930000001,
+          "firstValidMs": 820.264449,
+          "coldOK": true
+        },
+        {
+          "order": "NC",
+          "tree": "C",
+          "readyMs": 835.9438449999998,
+          "firstValidMs": 840.0372180000004,
+          "coldOK": true
+        },
+        {
+          "order": "CN",
+          "tree": "C",
+          "readyMs": 842.7544,
+          "firstValidMs": 847.414726,
+          "coldOK": true
+        },
+        {
+          "order": "CN",
+          "tree": "N",
+          "readyMs": 788.1507190000002,
+          "firstValidMs": 791.9039700000003,
+          "coldOK": true
+        }
+      ],
+      "failures": [],
+      "summary": [
+        {
+          "order": "NC",
+          "name": "query.holdings",
+          "n": {
+            "n": 300,
+            "p50": 2.3040399999999863,
+            "p90": 2.910699999999906,
+            "p95": 3.395701999999801,
+            "max": 6.142435000000205,
+            "halvesP95": [
+              3.4101980000000367,
+              3.1777729999998883
+            ],
+            "coldMs": [
+              4.765267999999878
+            ],
+            "failures": 0
+          },
+          "c": {
+            "n": 300,
+            "p50": 1.9980210000003353,
+            "p90": 2.7037920000002487,
+            "p95": 3.276151999999456,
+            "max": 10.536938000000191,
+            "halvesP95": [
+              3.4184910000003583,
+              3.223511000000144
+            ],
+            "coldMs": [
+              4.053402999999889
+            ],
+            "failures": 0
+          },
+          "limit": 4.074842399999761,
+          "relativeOK": true,
+          "navigationOK": true
+        },
+        {
+          "order": "NC",
+          "name": "review.detail.alipay",
+          "n": {
+            "n": 300,
+            "p50": 1.6873259999997572,
+            "p90": 2.0661730000001626,
+            "p95": 2.4435349999998834,
+            "max": 6.836968999999954,
+            "halvesP95": [
+              2.3266899999998714,
+              2.455496999999923
+            ],
+            "coldMs": [
+              3.413037999999915
+            ],
+            "failures": 0
+          },
+          "c": {
+            "n": 300,
+            "p50": 1.6585109999996348,
+            "p90": 2.074803999999858,
+            "p95": 2.492113000000245,
+            "max": 5.577606000000742,
+            "halvesP95": [
+              2.9632440000004863,
+              2.4033250000002226
+            ],
+            "coldMs": [
+              2.58886800000073
+            ],
+            "failures": 0
+          },
+          "limit": 2.93224199999986,
+          "relativeOK": true,
+          "navigationOK": true
+        },
+        {
+          "order": "NC",
+          "name": "review.detail.tonghuashun",
+          "n": {
+            "n": 300,
+            "p50": 2.229753999999957,
+            "p90": 2.7065050000001065,
+            "p95": 3.0135360000003857,
+            "max": 7.919365000000653,
+            "halvesP95": [
+              2.8011899999996785,
+              3.4276410000002215
+            ],
+            "coldMs": [
+              3.780189000000064
+            ],
+            "failures": 0
+          },
+          "c": {
+            "n": 300,
+            "p50": 2.126203999999234,
+            "p90": 2.6889119999996183,
+            "p95": 3.031551000000036,
+            "max": 7.746590999999171,
+            "halvesP95": [
+              3.191251000000193,
+              3.031551000000036
+            ],
+            "coldMs": [
+              3.2107650000007197
+            ],
+            "failures": 0
+          },
+          "limit": 3.6162432000004627,
+          "relativeOK": true,
+          "navigationOK": true
+        },
+        {
+          "order": "NC",
+          "name": "query.taskStatus",
+          "n": {
+            "n": 300,
+            "p50": 1.340302999999949,
+            "p90": 1.7684170000002268,
+            "p95": 2.239356999999927,
+            "max": 11.912701999999626,
+            "halvesP95": [
+              2.239356999999927,
+              2.400633999999627
+            ],
+            "coldMs": [
+              2.8433410000000094
+            ],
+            "failures": 0
+          },
+          "c": {
+            "n": 300,
+            "p50": 1.3322109999999157,
+            "p90": 1.7315429999998742,
+            "p95": 2.345788999999968,
+            "max": 9.790195999999924,
+            "halvesP95": [
+              2.4031119999999646,
+              2.297910999999658
+            ],
+            "coldMs": [
+              2.7686270000003788
+            ],
+            "failures": 0
+          },
+          "limit": 2.6872283999999125,
+          "relativeOK": true,
+          "navigationOK": true
+        },
+        {
+          "order": "NC",
+          "name": "history.list",
+          "n": {
+            "n": 300,
+            "p50": 1.3702080000002752,
+            "p90": 1.781137000000399,
+            "p95": 2.038528000000042,
+            "max": 5.784831999999824,
+            "halvesP95": [
+              2.097577000000001,
+              2.038528000000042
+            ],
+            "coldMs": [
+              3.286245000000008
+            ],
+            "failures": 0
+          },
+          "c": {
+            "n": 300,
+            "p50": 1.1096010000001115,
+            "p90": 1.494701000000532,
+            "p95": 1.9970270000003438,
+            "max": 9.53757499999847,
+            "halvesP95": [
+              1.7100540000001274,
+              2.699720999999954
+            ],
+            "coldMs": [
+              3.9695780000001832
+            ],
+            "failures": 0
+          },
+          "limit": 2.4462336000000504,
+          "relativeOK": true,
+          "navigationOK": true
+        },
+        {
+          "order": "CN",
+          "name": "query.holdings",
+          "n": {
+            "n": 300,
+            "p50": 2.2507519999999204,
+            "p90": 2.8885040000004665,
+            "p95": 3.6699029999999766,
+            "max": 7.461902000000919,
+            "halvesP95": [
+              3.526839999999538,
+              3.6811539999998786
+            ],
+            "coldMs": [
+              3.713158000000476
+            ],
+            "failures": 0
+          },
+          "c": {
+            "n": 300,
+            "p50": 2.070373000000018,
+            "p90": 2.800572000000102,
+            "p95": 3.4910259999996924,
+            "max": 8.297655999999733,
+            "halvesP95": [
+              3.867196000000149,
+              3.4786569999996573
+            ],
+            "coldMs": [
+              4.512553999999909
+            ],
+            "failures": 0
+          },
+          "limit": 4.403883599999972,
+          "relativeOK": true,
+          "navigationOK": true
+        },
+        {
+          "order": "CN",
+          "name": "review.detail.alipay",
+          "n": {
+            "n": 300,
+            "p50": 1.623751999999513,
+            "p90": 2.1753539999999703,
+            "p95": 2.4487040000003617,
+            "max": 6.501001999999971,
+            "halvesP95": [
+              2.3744440000000395,
+              2.4814729999998235
+            ],
+            "coldMs": [
+              2.481130000000121
+            ],
+            "failures": 0
+          },
+          "c": {
+            "n": 300,
+            "p50": 1.7181369999998424,
+            "p90": 2.193196000000171,
+            "p95": 3.011496999999963,
+            "max": 7.642164999999295,
+            "halvesP95": [
+              3.1772040000000743,
+              2.6628209999998944
+            ],
+            "coldMs": [
+              3.5489000000000033
+            ],
+            "failures": 0
+          },
+          "limit": 2.938444800000434,
+          "relativeOK": false,
+          "navigationOK": false
+        },
+        {
+          "order": "CN",
+          "name": "review.detail.tonghuashun",
+          "n": {
+            "n": 300,
+            "p50": 2.1656739999998535,
+            "p90": 2.826353000000381,
+            "p95": 3.4047290000007706,
+            "max": 7.740042999999787,
+            "halvesP95": [
+              3.0034820000000764,
+              4.20244399999865
+            ],
+            "coldMs": [
+              3.1007519999993747
+            ],
+            "failures": 0
+          },
+          "c": {
+            "n": 300,
+            "p50": 2.1846199999999953,
+            "p90": 2.5647579999999834,
+            "p95": 2.7923679999998967,
+            "max": 8.670371999999588,
+            "halvesP95": [
+              2.7923679999998967,
+              2.8067370000003393
+            ],
+            "coldMs": [
+              4.358989000000065
+            ],
+            "failures": 0
+          },
+          "limit": 4.085674800000924,
+          "relativeOK": true,
+          "navigationOK": true
+        },
+        {
+          "order": "CN",
+          "name": "query.taskStatus",
+          "n": {
+            "n": 300,
+            "p50": 1.2901200000005701,
+            "p90": 1.740443000000596,
+            "p95": 2.1181159999996453,
+            "max": 11.17782199999965,
+            "halvesP95": [
+              1.8862199999994118,
+              2.8979010000002745
+            ],
+            "coldMs": [
+              1.8031909999999698
+            ],
+            "failures": 0
+          },
+          "c": {
+            "n": 300,
+            "p50": 1.349605999999767,
+            "p90": 1.7930280000000494,
+            "p95": 2.148757000000387,
+            "max": 12.362280999999712,
+            "halvesP95": [
+              2.148757000000387,
+              2.1809739999998783
+            ],
+            "coldMs": [
+              4.288829999999962
+            ],
+            "failures": 0
+          },
+          "limit": 2.5417391999995744,
+          "relativeOK": true,
+          "navigationOK": true
+        },
+        {
+          "order": "CN",
+          "name": "history.list",
+          "n": {
+            "n": 300,
+            "p50": 1.3144169999995938,
+            "p90": 1.8431350000009843,
+            "p95": 2.5243919999993523,
+            "max": 6.676056000000244,
+            "halvesP95": [
+              2.5243919999993523,
+              2.6053940000001603
+            ],
+            "coldMs": [
+              2.0581019999999626
+            ],
+            "failures": 0
+          },
+          "c": {
+            "n": 300,
+            "p50": 1.164227999999639,
+            "p90": 1.5089609999999993,
+            "p95": 1.7517419999994672,
+            "max": 5.780760999999984,
+            "halvesP95": [
+              1.795306999999866,
+              1.7517419999994672
+            ],
+            "coldMs": [
+              3.7963730000001306
+            ],
+            "failures": 0
+          },
+          "limit": 3.0292703999992225,
+          "relativeOK": true,
+          "navigationOK": true
+        },
+        {
+          "order": "combined",
+          "name": "query.holdings",
+          "n": {
+            "n": 600,
+            "p50": 2.278806999999688,
+            "p90": 2.8953229999997347,
+            "p95": 3.4486390000001848,
+            "max": 7.461902000000919,
+            "halvesP95": [
+              3.395701999999801,
+              3.6699029999999766
+            ],
+            "coldMs": [
+              4.765267999999878,
+              3.713158000000476
+            ],
+            "failures": 0
+          },
+          "c": {
+            "n": 600,
+            "p50": 2.035241000000042,
+            "p90": 2.7630600000002232,
+            "p95": 3.4383020000004763,
+            "max": 10.536938000000191,
+            "halvesP95": [
+              3.276151999999456,
+              3.4910259999996924
+            ],
+            "coldMs": [
+              4.053402999999889,
+              4.512553999999909
+            ],
+            "failures": 0
+          },
+          "limit": 4.138366800000221,
+          "relativeOK": true,
+          "navigationOK": true
+        },
+        {
+          "order": "combined",
+          "name": "review.detail.alipay",
+          "n": {
+            "n": 600,
+            "p50": 1.6530459999999039,
+            "p90": 2.0903480000001764,
+            "p95": 2.4480509999993956,
+            "max": 6.836968999999954,
+            "halvesP95": [
+              2.4435349999998834,
+              2.4487040000003617
+            ],
+            "coldMs": [
+              3.413037999999915,
+              2.481130000000121
+            ],
+            "failures": 0
+          },
+          "c": {
+            "n": 600,
+            "p50": 1.691569999999956,
+            "p90": 2.1171699999999873,
+            "p95": 2.8663870000000315,
+            "max": 7.642164999999295,
+            "halvesP95": [
+              2.492113000000245,
+              3.011496999999963
+            ],
+            "coldMs": [
+              2.58886800000073,
+              3.5489000000000033
+            ],
+            "failures": 0
+          },
+          "limit": 2.9376611999992748,
+          "relativeOK": true,
+          "navigationOK": true
+        },
+        {
+          "order": "combined",
+          "name": "review.detail.tonghuashun",
+          "n": {
+            "n": 600,
+            "p50": 2.204674999999952,
+            "p90": 2.7896530000002713,
+            "p95": 3.180352000000312,
+            "max": 7.919365000000653,
+            "halvesP95": [
+              3.0135360000003857,
+              3.4047290000007706
+            ],
+            "coldMs": [
+              3.780189000000064,
+              3.1007519999993747
+            ],
+            "failures": 0
+          },
+          "c": {
+            "n": 600,
+            "p50": 2.1576789999999164,
+            "p90": 2.635769999999866,
+            "p95": 3.003091000000495,
+            "max": 8.670371999999588,
+            "halvesP95": [
+              3.031551000000036,
+              2.7923679999998967
+            ],
+            "coldMs": [
+              3.2107650000007197,
+              4.358989000000065
+            ],
+            "failures": 0
+          },
+          "limit": 3.816422400000374,
+          "relativeOK": true,
+          "navigationOK": true
+        },
+        {
+          "order": "combined",
+          "name": "query.taskStatus",
+          "n": {
+            "n": 600,
+            "p50": 1.3162310000006983,
+            "p90": 1.759063999999853,
+            "p95": 2.239356999999927,
+            "max": 11.912701999999626,
+            "halvesP95": [
+              2.239356999999927,
+              2.1181159999996453
+            ],
+            "coldMs": [
+              2.8433410000000094,
+              1.8031909999999698
+            ],
+            "failures": 0
+          },
+          "c": {
+            "n": 600,
+            "p50": 1.3385980000002746,
+            "p90": 1.73174999999992,
+            "p95": 2.1809739999998783,
+            "max": 12.362280999999712,
+            "halvesP95": [
+              2.345788999999968,
+              2.148757000000387
+            ],
+            "coldMs": [
+              2.7686270000003788,
+              4.288829999999962
+            ],
+            "failures": 0
+          },
+          "limit": 2.6872283999999125,
+          "relativeOK": true,
+          "navigationOK": true
+        },
+        {
+          "order": "combined",
+          "name": "history.list",
+          "n": {
+            "n": 600,
+            "p50": 1.3416959999999563,
+            "p90": 1.8013040000000728,
+            "p95": 2.16258900000048,
+            "max": 6.676056000000244,
+            "halvesP95": [
+              2.038528000000042,
+              2.5243919999993523
+            ],
+            "coldMs": [
+              3.286245000000008,
+              2.0581019999999626
+            ],
+            "failures": 0
+          },
+          "c": {
+            "n": 600,
+            "p50": 1.1461359999998422,
+            "p90": 1.5067540000000008,
+            "p95": 1.8801610000000437,
+            "max": 9.53757499999847,
+            "halvesP95": [
+              1.9970270000003438,
+              1.7517419999994672
+            ],
+            "coldMs": [
+              3.9695780000001832,
+              3.7963730000001306
+            ],
+            "failures": 0
+          },
+          "limit": 2.595106800000576,
+          "relativeOK": true,
+          "navigationOK": true
+        }
+      ],
+      "relativeOK": false,
+      "absoluteOK": false
+    },
+    "b1": false,
+    "ok": false
+  }
+}

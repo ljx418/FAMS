@@ -2,13 +2,23 @@ import fs from 'node:fs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
-import { layers } from '../regression/matrix.mjs'
+import { layers as initial } from '../regression/matrix.mjs'
 import { routes, compare, rank } from './statistics.mjs'
 
 const proof = JSON.parse(fs.readFileSync(new URL('./equivalence.json', import.meta.url)))
 const one = array => { assert.equal(array.length, 1); return array[0] }
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
-export function readUnit(bytes, k) {
+function target(batch) {
+  if (batch === 'p7') return { layers: initial, sources: '3' }
+  assert.equal(batch, 'q8')
+  const candidate = JSON.parse(fs.readFileSync(new URL('./history/candidate.json', import.meta.url)))
+  assert.equal(candidate.previous, initial.ledger)
+  for (const key of ['N', 'R']) assert.equal(candidate.layers[key].digest, initial[key])
+  return { layers: { ...initial, C: candidate.layers.C.digest, ledger: candidate.rows.sha256 }, sources: '4' }
+}
+
+export function readUnit(bytes, k, batch = 'p7') {
+  const { layers, sources } = target(batch)
   const lines = bytes.toString('utf8').split(/\r?\n/)
   const value = prefix => one(lines.filter(x => x.startsWith(prefix))).slice(prefix.length)
   const resource = JSON.parse('{"phase":"e48-cgroup-probe",' + value('{"phase":"e48-cgroup-probe",'))
@@ -21,7 +31,7 @@ export function readUnit(bytes, k) {
   assert.equal(value('Memory swap peak: '), '0B')
   assert.equal(value('G6_PERF_BYTES '), proof.binding)
   assert.equal(value('E48_G6_LEDGER_INSTALLED '), layers.ledger)
-  assert.equal(value('D47E_PATCH_VERIFIED g5-src count='), '3')
+  assert.equal(value('D47E_PATCH_VERIFIED g5-src count='), sources)
   const mode = k === 'source' ? 'source' : 'installed'
   if (mode === 'installed') {
     const found = JSON.parse(value('D47E_LAYERS '))
@@ -68,12 +78,13 @@ export function readUnit(bytes, k) {
   return { raw, report: { key: k, hash: sha(bytes), peak, exit, artifacts, starts, diagnostics, over, errors, ratios } }
 }
 
-export function audit(dir) {
+export function audit(dir, batch = 'p7') {
+  const { layers } = target(batch)
   const units = ['B1', 'source', 'NC', 'CN'].map(k => {
-    const root = dir + '/p7-' + k + '-01'
+    const root = dir + '/' + batch + '-' + k + '-01'
     const file = one(fs.readdirSync(root).filter(n => n.endsWith('.log.pipe')))
     assert.equal(fs.realpathSync(root + '/' + file), root + '/' + file)
-    return readUnit(fs.readFileSync(root + '/' + file), k)
+    return readUnit(fs.readFileSync(root + '/' + file), k, batch)
   })
   const reports = units.map(v => v.report)
   assert.deepEqual(reports[0].artifacts, reports[2].artifacts)
@@ -93,7 +104,7 @@ export function audit(dir) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const report = audit(process.argv[2])
+  const report = audit(process.argv[2], process.argv[3])
   console.log(JSON.stringify(report, null, 2))
   if (!report.ok) process.exitCode = 1
 }

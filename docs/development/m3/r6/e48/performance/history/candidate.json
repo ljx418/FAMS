@@ -1,0 +1,68 @@
+{
+  "phase": "E48-history",
+  "previous": "5ab7a8626d00b48efdef452c680747ae9b475706243f354a508353430f8ddb73",
+  "rows": {
+    "sha256": "ce453abcebfa5cb49e211b78ba00a7610c0fa6b34aaa9e897583cc1ea90cea0e",
+    "bytes": 1113999
+  },
+  "layers": {
+    "N": {
+      "files": 2704,
+      "bytes": 27999649,
+      "digest": "396f09e3cba5ff534854df47f5fa1bb8a1a49255b33e5d55bbccda864ed9413c"
+    },
+    "C": {
+      "files": 2042,
+      "bytes": 24954880,
+      "digest": "f91e354fe5b997ae9c059b67af143ba988bb7ecc5e9e9af7fe27993afc42f762"
+    },
+    "R": {
+      "files": 2706,
+      "bytes": 28045712,
+      "digest": "deeb4bb4b7afef2fe3c41ebe98e0a135010c7c7b0c00c23bbf72f3ba85e57e7b"
+    }
+  },
+  "changes": [
+    {
+      "name": "services/runtime/serverAdmission.d.ts.map",
+      "from": {
+        "sha256": "4d659adfb142448a162df8331aa5ae11374c2d0b0d000aa43eaf8159b174bfeb",
+        "bytes": 573
+      },
+      "to": {
+        "sha256": "51cf263822a5c0b306913306a0a973c83c13cd0e9b1a797c28aecaee5968422f",
+        "bytes": 574
+      }
+    },
+    {
+      "name": "services/runtime/serverAdmission.js",
+      "from": {
+        "sha256": "8b407115423879db408d2e1ba985b6bc85aef2d28d2e3d679e9c8c480ab482d1",
+        "bytes": 6646
+      },
+      "to": {
+        "sha256": "c86ef7df11af1207f322fc93d52b263b336ad863032ddc3be4bf2ac0a4dae4cd",
+        "bytes": 8759
+      }
+    },
+    {
+      "name": "services/runtime/serverAdmission.js.map",
+      "from": {
+        "sha256": "ebeab279d4b12e8b86ab065e9c730287f7874d9158c9feb037f461ccdcc07b50",
+        "bytes": 6698
+      },
+      "to": {
+        "sha256": "044a9846dd9b36b91b0383e84c73ed63ab2152090e461d0de4dd32e2a5efa50e",
+        "bytes": 8599
+      }
+    }
+  ],
+  "files": 26,
+  "payload": "6b7cedf636131039b5b74baa0ff8d8d6c0aa1d837a77794de8c25cac80e5b57c",
+  "runner": {
+    "wall-clock.ts": "4b604e818ed8dce6c1b1c3510e16393b189bea10f4419f262b58b90123c54bfe",
+    "r6journeyResearch.test.ts": "eaa57ad9ccb2f9d388e0dfc7ad7429eb42eadea0591b07131c9d15a4f3e01b60",
+    "entry.sh": "2fd755d7b5aeae5650e1d775e7d2db2357cf705cbdd677f34306168ddf636958",
+    "rows.json": "ce453abcebfa5cb49e211b78ba00a7610c0fa6b34aaa9e897583cc1ea90cea0e"
+  }
+}
