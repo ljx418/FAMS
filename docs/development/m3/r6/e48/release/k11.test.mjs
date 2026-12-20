@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { applyDelta } from './k11.mjs'
 import { pin } from '../integration/plan.mjs'
+import { capacity, inventory } from './stage-k11.mjs'
 
 const v1 = pin(Buffer.from('first'))
 const v2 = pin(Buffer.from('second'))
@@ -14,6 +15,25 @@ test('create and replace leave the previous map unchanged',()=>{
   const next = applyDelta(old,[replace,add],files)
   assert.deepEqual([...next],[['backend/dist/old.js',v2],['backend/dist/new.js',v1]])
   assert.deepEqual([...old],[['backend/dist/old.js',v1]])
+})
+
+test('capacity accounts for all three stages and rejects the exclusive threshold',()=>{
+  assert.equal(capacity(116679,1792).ready,true)
+  assert.deepEqual(capacity(116680,1792),{
+    used:116680,inputs:1792,projected:125000,exclusiveLimit:125000,ready:false
+  })
+  assert.equal(capacity(128836,1664).ready,false)
+  for (const n of [0,-1,NaN,Infinity]) assert.throws(()=>capacity(n,1664))
+  assert.throws(()=>capacity(1,1793))
+})
+
+test('input estimate counts blocks and shared directories, forbids traversal',()=>{
+  const groups = new Map([['k11pack-11',new Map([
+    ['backend/a.js',Buffer.alloc(4097)],['backend/b.js',Buffer.alloc(200)]
+  ])]])
+  assert.equal(inventory(groups),20)
+  groups.get('k11pack-11').set('../x',Buffer.alloc(1))
+  assert.throws(()=>inventory(groups))
 })
 
 for(const [name,changes,available] of [
