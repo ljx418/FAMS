@@ -1,0 +1,130 @@
+{
+  "ledger": "ce453abcebfa5cb49e211b78ba00a7610c0fa6b34aaa9e897583cc1ea90cea0e",
+  "samples": [
+    {
+      "hash": "d2272eaedbc9927ef6b3ba636420381bd25dee7f39e3053fc53d7fa3f83b48f3",
+      "exit": 1,
+      "clear": true,
+      "peak": 327577600,
+      "swapPeak": 0,
+      "firstError": "adviceId must not be null",
+      "samples": []
+    },
+    {
+      "hash": "b92df3dda773b4d027b4ead5f5bdafc17cd2a36a15163454142b971f4170fbd9",
+      "exit": 1,
+      "clear": true,
+      "peak": 343396352,
+      "swapPeak": 0,
+      "firstError": "UNSETTLED:OperationTask",
+      "samples": [
+        {
+          "label": "alipay",
+          "hasRelations": false,
+          "original": [
+            0.78513,
+            1.09369
+          ],
+          "probeAndFallback": [
+            0.54147,
+            0.72046
+          ]
+        },
+        {
+          "label": "task",
+          "hasRelations": false,
+          "original": [
+            0.54428,
+            0.72807
+          ],
+          "probeAndFallback": [
+            0.43695,
+            0.59246
+          ]
+        },
+        {
+          "label": "alipay",
+          "hasRelations": true,
+          "original": [
+            0.88062,
+            1.1889
+          ],
+          "probeAndFallback": [
+            1.34302,
+            1.73137
+          ]
+        },
+        {
+          "label": "task",
+          "hasRelations": true,
+          "original": [
+            0.54363,
+            0.66118
+          ],
+          "probeAndFallback": [
+            0.94722,
+            1.14708
+          ]
+        }
+      ]
+    },
+    {
+      "hash": "646dc25e18b1779aeb50d4d425b4489e7b81610c1b5246a16ee3fe41a6059fe5",
+      "exit": 0,
+      "clear": true,
+      "peak": 341819392,
+      "swapPeak": 0,
+      "firstError": null,
+      "samples": [
+        {
+          "label": "alipay",
+          "hasRelations": false,
+          "original": [
+            0.84209,
+            1.12651
+          ],
+          "probeAndFallback": [
+            0.60072,
+            1.05047
+          ]
+        },
+        {
+          "label": "task",
+          "hasRelations": false,
+          "original": [
+            0.52833,
+            0.91262
+          ],
+          "probeAndFallback": [
+            0.42422,
+            0.6861
+          ]
+        },
+        {
+          "label": "alipay",
+          "hasRelations": true,
+          "original": [
+            0.92577,
+            1.18328
+          ],
+          "probeAndFallback": [
+            1.41341,
+            1.888
+          ]
+        },
+        {
+          "label": "task",
+          "hasRelations": true,
+          "original": [
+            0.53352,
+            0.63481
+          ],
+          "probeAndFallback": [
+            0.91858,
+            1.18021
+          ]
+        }
+      ]
+    }
+  ]
+}
