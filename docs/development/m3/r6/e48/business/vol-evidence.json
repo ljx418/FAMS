@@ -1,0 +1,143 @@
+{
+  "date": "2026-12-21",
+  "basis": "165e3912ef65282b089c51f1cf20b4d2b955e984",
+  "scope": "V diagnostic only; no grant, calendar, reader, trade, account facts or activation added",
+  "input": {
+    "inspect-vol-g6.mjs": {
+      "sha256": "af38eda660c0448e5da58a1a12fa66ccc05c44e1d61cd086af189fc350d73f34"
+    },
+    "vol-state-g6.mjs": {
+      "sha256": "6f2d2bbb6321eb698849b1eef27a4dffab3c90f6043ba9271c9a48eaf708807e"
+    }
+  },
+  "ledger": "5ab7a8626d00b48efdef452c680747ae9b475706243f354a508353430f8ddb73",
+  "initial": {
+    "hash": "52888a92a70c2e81e2e635703e363cfaa836c09ed375699a680ef1c83847d919",
+    "exit": 0,
+    "clear": true,
+    "peak": 539779072,
+    "swapPeak": 0,
+    "caveat": "two old property names for differences and strategy version; superseded by corrected absent/fixed pair"
+  },
+  "stateSha256": "59a5443487568b248f86d484bed236d7f266eff9951010595c6fcfb5760c662b",
+  "pair": [
+    {
+      "hash": "57fc7a3628b225b790fca76ba358df17334a15a76b667a3ab89be05efc8e60fd",
+      "exit": 0,
+      "clear": true,
+      "peak": 507887616,
+      "swapPeak": 0,
+      "profile": "absent",
+      "v": {
+        "denied": "VOL_FACTS_REQUIRED",
+        "tests": {
+          "input": true,
+          "orders": true,
+          "reconciled": false,
+          "noFallback": true,
+          "noBlockers": true,
+          "preflightClear": true,
+          "noErrors": true
+        },
+        "failed": [
+          "reconciled"
+        ],
+        "readiness": {
+          "captures": {
+            "holdings": {
+              "fresh": true
+            },
+            "trades": {
+              "fresh": true,
+              "zeroAccepted": true
+            },
+            "ordinaryOrders": {
+              "fresh": true,
+              "zeroAccepted": true
+            },
+            "conditionalOrders": {
+              "fresh": true,
+              "zeroAccepted": true
+            }
+          },
+          "holdingsComplete": true,
+          "status": "blocked",
+          "account": true,
+          "positions": 2
+        },
+        "differences": [],
+        "pending": [
+          "blocking"
+        ],
+        "blockers": [],
+        "preflight": [],
+        "errors": [],
+        "activeStrategies": 0,
+        "hasStrategyVersion": false,
+        "missingState": true,
+        "actions": 0,
+        "trading": false,
+        "automatic": false,
+        "create": false,
+        "released": false
+      }
+    },
+    {
+      "hash": "d49b4b2be28257c2bc1e025c8b164f36169f00e98b10441be6584387f0ab2d2c",
+      "exit": 0,
+      "clear": true,
+      "peak": 509575168,
+      "swapPeak": 0,
+      "profile": "fixed",
+      "v": {
+        "denied": "VOL_NO_ACTIVE_DRAFT",
+        "tests": {
+          "input": true,
+          "orders": true,
+          "reconciled": true,
+          "noFallback": true,
+          "noBlockers": true,
+          "preflightClear": true,
+          "noErrors": true
+        },
+        "failed": [],
+        "readiness": {
+          "captures": {
+            "holdings": {
+              "fresh": true
+            },
+            "trades": {
+              "fresh": true,
+              "zeroAccepted": true
+            },
+            "ordinaryOrders": {
+              "fresh": true,
+              "zeroAccepted": true
+            },
+            "conditionalOrders": {
+              "fresh": true,
+              "zeroAccepted": true
+            }
+          },
+          "holdingsComplete": true,
+          "status": "ready",
+          "account": true,
+          "positions": 2
+        },
+        "differences": [],
+        "pending": [],
+        "blockers": [],
+        "preflight": [],
+        "errors": [],
+        "activeStrategies": 0,
+        "hasStrategyVersion": true,
+        "missingState": false,
+        "actions": 0,
+        "trading": false,
+        "automatic": false,
+        "create": false,
+        "released": false
+      }
+    }
+  ]
+}
