@@ -10,11 +10,14 @@ const one = array => { assert.equal(array.length, 1); return array[0] }
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 function target(batch) {
   if (batch === 'p7') return { layers: initial, sources: '3' }
-  if (batch === 'k10') {
-    const bytes = fs.readFileSync(new URL('./compat/candidate.json',import.meta.url))
-    assert.equal(sha(bytes),'8bd302de9f6b7313e551ffaf3cd395d69e41024a98164d0913624f5ccd3779f1')
+  if (batch === 'k10' || batch === 'k11') {
+    const k11 = batch === 'k11'
+    const bytes = fs.readFileSync(new URL(k11?'./compat/admission.json':'./compat/candidate.json',import.meta.url))
+    assert.equal(sha(bytes),k11
+      ? '4c14678a46ed2b628c663597c7dec8a3a7ed22a62a8d52920167ae8762d8d228'
+      : '8bd302de9f6b7313e551ffaf3cd395d69e41024a98164d0913624f5ccd3779f1')
     const candidate = JSON.parse(bytes)
-    assert.equal(candidate.previous, target('k9').layers.ledger)
+    assert.equal(candidate.previous, target(k11?'k10':'k9').layers.ledger)
     for (const key of ['N','R']) assert.equal(candidate.layers[key].digest, initial[key])
     return { layers: { ...initial, C: candidate.layers.C.digest, ledger: candidate.rows.sha256 }, sources: '7' }
   }

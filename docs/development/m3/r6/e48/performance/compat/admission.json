@@ -1,0 +1,71 @@
+{
+  "phase": "E48-K11",
+  "previous": "211ffa95b790c4d031fc8607a345fda056ee889a486456f7a8de808544b25b6e",
+  "rows": {
+    "sha256": "2be785a91a17503cfef928bff392d3f173c81e5f13af46ca3bac7e22560bc9b6",
+    "bytes": 1114787
+  },
+  "layers": {
+    "N": {
+      "files": 2704,
+      "bytes": 27999649,
+      "digest": "396f09e3cba5ff534854df47f5fa1bb8a1a49255b33e5d55bbccda864ed9413c"
+    },
+    "C": {
+      "files": 2046,
+      "bytes": 24982298,
+      "digest": "f02f6356da5ec4eba7704f042221c3147486be1bfdecbec0c48c4bea09fce956"
+    },
+    "R": {
+      "files": 2706,
+      "bytes": 28045712,
+      "digest": "deeb4bb4b7afef2fe3c41ebe98e0a135010c7c7b0c00c23bbf72f3ba85e57e7b"
+    }
+  },
+  "changes": [
+    {
+      "file": "services/runtime/serverAdmission.js.map",
+      "from": {
+        "sha256": "044a9846dd9b36b91b0383e84c73ed63ab2152090e461d0de4dd32e2a5efa50e",
+        "bytes": 8599
+      },
+      "to": {
+        "sha256": "9bdb6cf5f283e8ec4222bb32ac08e1099f48c87c467811d096e5542c711d2233",
+        "bytes": 8652
+      }
+    },
+    {
+      "file": "services/runtime/serverAdmission.js",
+      "from": {
+        "sha256": "c86ef7df11af1207f322fc93d52b263b336ad863032ddc3be4bf2ac0a4dae4cd",
+        "bytes": 8759
+      },
+      "to": {
+        "sha256": "39a45e9104adecd2ff0c0d9802b2e5daa42ef79c90aac02ebc839c94d29eca24",
+        "bytes": 8813
+      }
+    },
+    {
+      "file": "services/runtime/serverAdmission.d.ts.map",
+      "from": {
+        "sha256": "51cf263822a5c0b306913306a0a973c83c13cd0e9b1a797c28aecaee5968422f",
+        "bytes": 574
+      },
+      "to": {
+        "sha256": "43474ed6550bbaf4b1fc517a496adcb1efd3cda4f38272e39cac262f7eb65a02",
+        "bytes": 574
+      }
+    }
+  ],
+  "sources": {
+    "services/runtime/serverAdmission": "3207d8e29395779d7104bbc6d57ba4b90e661b7bd181a93b28986100954e8d2d"
+  },
+  "files": 39,
+  "payload": "1c82661e9e5accec3ab7f1e2ee8305218c18e2b382298ec1db89a1c4aec68d65",
+  "runner": {
+    "entry.sh": "85ae83956e9c7ca223ef5619c805b84677d53479093b0c64e87e0f108c704047",
+    "r6journeyResearch.test.ts": "eaa57ad9ccb2f9d388e0dfc7ad7429eb42eadea0591b07131c9d15a4f3e01b60",
+    "wall-clock.ts": "4b604e818ed8dce6c1b1c3510e16393b189bea10f4419f262b58b90123c54bfe",
+    "rows.json": "2be785a91a17503cfef928bff392d3f173c81e5f13af46ca3bac7e22560bc9b6"
+  }
+}

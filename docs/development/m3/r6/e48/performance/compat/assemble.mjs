@@ -2,36 +2,53 @@ import fs from 'node:fs'
 import assert from 'node:assert/strict'
 import { inputs, pin, read, sha } from '../history/files.mjs'
 import { replace, writeBundle } from '../reads/overlay.mjs'
-import { prior, names, sources, sourceKey } from './source.mjs'
+import * as compat from './source.mjs'
+import * as admission from './admission.mjs'
 
 const [work,input,name] = process.argv.slice(2)
-assert.match(input,/^k10-src-\d\d$/)
-assert.match(name,/^k10-run-\d\d$/)
+const k11 = input?.startsWith('k11-')
+assert.match(input,k11 ? /^k11-src-\d\d$/ : /^k10-src-\d\d$/)
+assert.match(name,k11 ? /^k11-run-\d\d$/ : /^k10-run-\d\d$/)
+const { names, sources } = k11 ? admission : compat
+const { prior, sourceKey } = compat
 const root = work + '/e48/plan-a-integration'
 assert.equal(fs.realpathSync(root),root)
-const old = root+'/k9-run-01', src = root+'/'+input, out = root+'/'+name
-const base = JSON.parse(read(old+'/receipt.json',prior.receipt))
+const old = root+(k11?'/k10-run-01':'/k9-run-01'), src = root+'/'+input, out = root+'/'+name
+const base = JSON.parse(read(old+'/receipt.json',k11?admission.baseReceipt:prior.receipt))
 const rows = JSON.parse(read(old+'/rows.json',base.rows.sha256))
 const files = inputs(old,base.payload)
 assert.equal(files.size,base.files)
 const hashes = sources(work,files)
-const compiled = inputs(src,'df9d9de5ebd81744179564490de155f0259671174663b9c37a2b63cce8225b39')
+// Read the exact compiled bundle. history.inputs injects the older admission source.
+const compiled = new Map()
+for (const line of read(src+'/files.txt',k11
+  ? '0edbf247b2652d180178e75cb10a4b3e6c46420389866eed471bf07d9d382728'
+  : 'df9d9de5ebd81744179564490de155f0259671174663b9c37a2b63cce8225b39').toString().trimEnd().split('\n')) {
+  const [hash,key] = line.split('  ')
+  assert(!compiled.has(key))
+  compiled.set(key,read(src+'/payload/'+key.replace(':','/'),hash))
+}
 for(const [key,bytes] of compiled) {
   if(key.startsWith('root:C/backend/src/')) assert(bytes.equals(files.get(key)),key)
 }
 for(const file of names) assert.equal(sha(compiled.get(sourceKey(file))),hashes[file])
 const dir = src+'/capture'
-const previous = JSON.parse(read(root+'/k9-src-03/capture/capture-manifest.json',prior.capture))
-const current = JSON.parse(read(dir+'/capture-manifest.json','181e512b6ac20a5fef38dfc54dfe414a8f688a002cd1457ec71706d455595384'))
+const origin = root+'/k9-src-03/capture'
+const parent = k11 ? root+'/k10-src-01/capture' : origin
+const previous = JSON.parse(read(parent+'/capture-manifest.json',k11?admission.baseCapture:prior.capture))
+const current = JSON.parse(read(dir+'/capture-manifest.json',k11
+  ? '009b58a388a71697a7c0b3f5bb6fd39e55c7ce155b3166627a4bbec547242505' : admission.baseCapture))
 const {changes, ...meta} = current
 const {changes: before, ...baseline} = previous
 assert.deepEqual(meta,baseline)
-const changed = new Set(["db/detailReads.js.map","db/detailReads.js","services/position/positionService.js.map","services/position/positionService.js","services/position/positionService.d.ts.map"])
+const changed = new Set(k11 ? ["services/runtime/serverAdmission.js.map","services/runtime/serverAdmission.js","services/runtime/serverAdmission.d.ts.map"] :
+  ["db/detailReads.js.map","db/detailReads.js","services/position/positionService.js.map","services/position/positionService.js","services/position/positionService.d.ts.map"])
 const patch = []
 for (const [file,prev] of Object.entries(before)) {
   if(!changed.has(file)) {
     assert.deepEqual(changes[file],prev)
-    read(root+'/k9-src-03/capture/'+file,prev.sha256)
+    const inherited = parent+'/'+file
+    read(fs.existsSync(inherited) ? inherited : origin+'/'+file,prev.sha256)
   }
 }
 for (const [file,rec] of Object.entries(changes)) {
@@ -44,6 +61,7 @@ for (const [file,rec] of Object.entries(changes)) {
   const key = 'root:build.ready/'+file
   const row = rows.find(entry=>entry.path==='backend/dist/'+file)
   const isNew = file.startsWith(names[0]+'.')
+  if (isNew) assert(!row.N && !row.R)
   assert.deepEqual([row.forward,row.rollback],isNew?['create','remove']:['replace','replace'])
   assert.deepEqual(row.C,pin(files.get(key) ?? read(work+'/d47/final/build.ready/'+file,rec.previousSha256)))
   assert(![row.N?.sha256,row.C.sha256,row.R?.sha256].includes(rec.sha256))
@@ -99,7 +117,7 @@ for (const [file,hash] of Object.entries(base.runner)) {
   }
   read(out+'/'+file,runner[file])
 }
-const receipt = {phase:'E48-K10',previous:base.rows.sha256,rows:pin(updated),layers,
+const receipt = {phase:k11?'E48-K11':'E48-K10',previous:base.rows.sha256,rows:pin(updated),layers,
   changes:patch,sources:hashes,files:files.size,payload,runner}
 fs.writeFileSync(out+'/receipt.json',JSON.stringify(receipt,null,2)+'\n',{flag:'wx',mode:0o400})
 console.log(JSON.stringify(receipt))
