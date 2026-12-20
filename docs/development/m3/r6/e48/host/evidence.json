@@ -1,0 +1,161 @@
+{
+  "date": "2026-12-21",
+  "scope": "R6a E48 isolated host only; no UI, model, production or final switching verdict",
+  "baseline": {
+    "source": "29b7ce5b3b26318bb5eade3b3e2dfc5659d51028586e937505dd2a8bc887166f",
+    "v4": "22414ae8f8079bf5f5212f8235871d7235f6c33f2d7a9ffb7a5756c1e7200cca"
+  },
+  "compile": {
+    "driverSha256": "05ce9b75cc34783fc99b92916673b74312b5723614b2eba48141fd97457aac50",
+    "sourcePayload": "4db5bc4e07efe97c32771b10c4733bd08aeeb9dad60ba8ca4f203d06ae8660d8",
+    "inputs": 404,
+    "outputs": 1700,
+    "retainedPriorDelta": 12,
+    "additional": [
+      "platform/account-context/applicationHost.js",
+      "platform/account-context/applicationHost.js.map"
+    ]
+  },
+  "increment": {
+    "layers": {
+      "N": {
+        "files": 2704,
+        "bytes": 27999649,
+        "digest": "396f09e3cba5ff534854df47f5fa1bb8a1a49255b33e5d55bbccda864ed9413c"
+      },
+      "C": {
+        "files": 2042,
+        "bytes": 24950865,
+        "digest": "fdea0bf30f0343cd6063f6d58584562ec59a2c22551561fa9e35511ea7afc0a5"
+      },
+      "R": {
+        "files": 2706,
+        "bytes": 28045712,
+        "digest": "deeb4bb4b7afef2fe3c41ebe98e0a135010c7c7b0c00c23bbf72f3ba85e57e7b"
+      }
+    },
+    "rows": {
+      "sha256": "b98537efc7e36c0a9dfc985162091bbc392ba25923a4a1871acbfc7d1928911e",
+      "bytes": 1113998
+    },
+    "files": 22,
+    "payload": "e2c512980cd08d7059c2c999585ec0388d7bf8ba5f14b763215d5dc6a75d20a0",
+    "entry": "aec4fbda7b0fb8302c9d7851d7dfa2f7af9aded6f80ef59a28eadd608b4bf17c"
+  },
+  "testInputs": {
+    "r6-account-host.test.mjs": "9218c75e203c8830e80ba928fd269b70acd15a8acdae7fc4f644fe04447f1aea",
+    "r6-account-host-v2.test.mjs": "1b90972b1faf30f5a1e2c4aea4f1c73a48feaf9816fe3f6bb3d0ae26514c72d9",
+    "storage-observer.mjs": "d314f3e5fdc736ff3cdc850974bc8a7d402a14a84f8e18e685d8c9436a10f6b4",
+    "r6-account-host-v3.test.mjs": "ad70b8493cdd7bb561dbee601b58f15a18eda525aeebe4ed9c7d152762401c5b"
+  },
+  "runs": [
+    {
+      "id": "red-01",
+      "exit": 1,
+      "tests": 4,
+      "pass": 2,
+      "fail": 2,
+      "skipped": 0,
+      "peakBytes": 211886080,
+      "swapPeakBytes": 0,
+      "memoryEvents": 0,
+      "unitGone": true,
+      "lockReleased": true,
+      "logSha256": "9582b9735a757b4df426ae1f5209ad857b28e0e37d8b346bb09e4878bc79f6ab"
+    },
+    {
+      "id": "red-02",
+      "exit": 1,
+      "tests": 4,
+      "pass": 2,
+      "fail": 2,
+      "skipped": 0,
+      "peakBytes": 212733952,
+      "swapPeakBytes": 0,
+      "memoryEvents": 0,
+      "unitGone": true,
+      "lockReleased": true,
+      "logSha256": "d8190756fd0c62a572e02f68d55b1cce418567263155e07f19acdd33b77c9016"
+    },
+    {
+      "id": "build-01",
+      "exit": 0,
+      "peakBytes": 2853588992,
+      "swapPeakBytes": 0,
+      "memoryEvents": 0,
+      "unitGone": true,
+      "lockReleased": true,
+      "logSha256": "ea1a22a1e43f6fd5bfcf7b0acc6e4c70ae15bfd7e120b13152f7a3e14e9b0942"
+    },
+    {
+      "id": "green-n-01",
+      "exit": 0,
+      "tests": 4,
+      "pass": 4,
+      "fail": 0,
+      "skipped": 0,
+      "peakBytes": 222248960,
+      "swapPeakBytes": 0,
+      "memoryEvents": 0,
+      "unitGone": true,
+      "lockReleased": true,
+      "logSha256": "8399f45b8e5459637f75d432c15059ef65357779b10a3b0b263643cb579be04b"
+    },
+    {
+      "id": "green-r-01",
+      "exit": 0,
+      "tests": 5,
+      "pass": 5,
+      "fail": 0,
+      "skipped": 0,
+      "peakBytes": 212987904,
+      "swapPeakBytes": 0,
+      "memoryEvents": 0,
+      "unitGone": true,
+      "lockReleased": true,
+      "logSha256": "5ed1a4a6145ff5767228dd09ac44f1b4b866666582511c1529706cd836c99412"
+    },
+    {
+      "id": "rollback-01",
+      "exit": 0,
+      "tests": 1,
+      "pass": 1,
+      "fail": 0,
+      "skipped": 0,
+      "peakBytes": 254529536,
+      "swapPeakBytes": 0,
+      "memoryEvents": 0,
+      "unitGone": true,
+      "lockReleased": true,
+      "logSha256": "820181499804b72dc77549ea065d5ad3a503c755b8ed56119ecd611379c520d6"
+    },
+    {
+      "id": "observer-n-01",
+      "exit": 0,
+      "tests": 4,
+      "pass": 4,
+      "fail": 0,
+      "skipped": 0,
+      "peakBytes": 210620416,
+      "swapPeakBytes": 0,
+      "memoryEvents": 0,
+      "unitGone": true,
+      "lockReleased": true,
+      "logSha256": "151da040ac6d301ab0cc3d2bea56fa029cbde8a613d64f71731b126c1d6a36f9"
+    },
+    {
+      "id": "observer-r-01",
+      "exit": 0,
+      "tests": 5,
+      "pass": 5,
+      "fail": 0,
+      "skipped": 0,
+      "peakBytes": 212553728,
+      "swapPeakBytes": 0,
+      "memoryEvents": 0,
+      "unitGone": true,
+      "lockReleased": true,
+      "logSha256": "0882796a2d4f994730fb4b08ae5367144d9aaf71d32fe120b2deed9284b82e18"
+    }
+  ]
+}
