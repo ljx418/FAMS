@@ -1,0 +1,97 @@
+{
+  "raw": "de10cd85dc38d798c6566cc71e0308e75ab50d7fb7b6694d19aacb32c594e9ad",
+  "peak": 897261568,
+  "checks": 54,
+  "legs": [
+    {
+      "version": "N",
+      "digest": "396f09e3cba5ff534854df47f5fa1bb8a1a49255b33e5d55bbccda864ed9413c",
+      "start": [
+        "queued",
+        "draining",
+        "starting",
+        "checking",
+        "succeeded"
+      ],
+      "stop": [
+        "queued",
+        "draining",
+        "stopping",
+        "succeeded"
+      ]
+    },
+    {
+      "version": "C",
+      "digest": "fdea0bf30f0343cd6063f6d58584562ec59a2c22551561fa9e35511ea7afc0a5",
+      "start": [
+        "queued",
+        "draining",
+        "starting",
+        "checking",
+        "succeeded"
+      ],
+      "stop": [
+        "queued",
+        "draining",
+        "stopping",
+        "succeeded"
+      ]
+    },
+    {
+      "version": "R",
+      "digest": "deeb4bb4b7afef2fe3c41ebe98e0a135010c7c7b0c00c23bbf72f3ba85e57e7b",
+      "start": [
+        "queued",
+        "draining",
+        "starting",
+        "checking",
+        "succeeded"
+      ],
+      "stop": [
+        "queued",
+        "draining",
+        "stopping",
+        "succeeded"
+      ]
+    },
+    {
+      "version": "C",
+      "digest": "fdea0bf30f0343cd6063f6d58584562ec59a2c22551561fa9e35511ea7afc0a5",
+      "start": [
+        "queued",
+        "draining",
+        "starting",
+        "checking",
+        "succeeded"
+      ],
+      "stop": [
+        "queued",
+        "draining",
+        "stopping",
+        "succeeded"
+      ]
+    }
+  ],
+  "projectionsVerified": 3,
+  "commands": 8,
+  "uniqueBackendPids": 4,
+  "replay": 200,
+  "conflict": 409,
+  "alipay": {
+    "refusal": 409,
+    "positiveVerified": false
+  },
+  "controllerRetired": true,
+  "fullSwitchDrills": 0,
+  "files": {
+    "e48-layer-cli.mjs": "0f6a03625acc366f70f9505f1962ed5e98ed8a8378c368830aa30171eaf4cfd7",
+    "e48-layer.mjs": "ae16d38a3075a5ba3168986907a1c2aa51e487e950795ecb6a9983f43874d2d7",
+    "e48-control-predicates-v3.mjs": "435c7b5a222b1465d91459f7ba8d9bd0c84fbedd20c290f379b6c533a452e19c",
+    "e48-h2.mjs": "371c7231fcd1ac527a407cf124b5c0dc8716e50d65db6abee1b482411ca3a534",
+    "e48-g5.mjs": "bd0886dd9c368e0c3cfe670706198a51f01304be7fc2cbbdbee2063e96a98c7b",
+    "e48-cgroup-probe.mjs": "01e604902a6cdb32bf32562e0912b0f03d6d48357ba003376e086a44ef4839b7",
+    "e48-closure-check.sh": "b21a955a2c0fb17977bfec96bbbc46d74c5b33ea6259da72be01c37b0e742d4a",
+    "e48-control-predicates-v2.mjs": "27fed6bff9e407b6706428195c9bc509be45b1d0937f7598053a630793831a23",
+    "e48-control-g6.mjs": "a9a8686c166d54748f1d685623d2b5968be257229e6c631a24eee6cdd0c93aea"
+  }
+}
