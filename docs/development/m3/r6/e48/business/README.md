@@ -29,6 +29,20 @@
 
 复查：从本目录运行 `node mapping.mjs "$W" mapping-NN mapping` 或末参 `storage` 到新空目的地。保持 [Q8 入口](../release/README.md#同版功能验收) 的原围栏，用对应 11 件工具只读挂载、原隔离命令中的脚本换为 attached-mapping.mjs。mapping-02 在运行前发现转义错误，未启动；实际为 mapping-01 和 mapping-03。用相应 Q8_MAPPING 或 Q8_STORAGE 作为 P，执行 `node verify.mjs "$PIPE" "$P"`、`E48_PROFILE="$P" E48_H6_LOG="$PIPE" node --test verify.test.mjs`。两个原档各 12/12，新档各 16/16；不接受误选版本、跨组、写挂载、额外授权、过度证明。
 
+## 再次运行前先看什么
+
+`node diagnose.mjs "$W"` 仅读取 Q8 的精确清单和 12 个安装模块，以及原始脱敏回执。W 指保留的隔离工程根。输出 `observed` 是历史运行结果；`sourceOnly` 是相同清单下的文件、SHA-256 和代码行，不是服务执行凭证。退出 0 只表示校对成功。无法找到原材料或版本不符则不能复核。**不是新增人审或每次运行的前置服务**。
+
+| 流程 | 已观察到 | 有哪些变化才值得继续 |
+| --- | --- | --- |
+| 支付宝（Q8） | 三类前置逐项推进到空表无当期计划；每组 4 次明确拒绝，零额外写入。 | 不重复建表。用同一主体的有效事实、估值、过渡政策及未退役的对应永久组合实例；阶段与所选阶段相同，核策略资格、发布资料、净到账与时效后走预览和确认保存，再读回当期建议。另需获准的严格模型环境。 |
+| 同花顺（Q8） | H 确认后同 ID 三投影与幂等成立，V 拒绝 `VOL_FACTS_REQUIRED`。 | 同版启动根需带确切交接文件和合法在用配置；用有效行情与安全条件生成非空草案。只读 G6 的 [V 对照](VOL.md) 说明为什么不能把文件就绪等同于有草案。 |
+| 同花顺（后续分支，非已达） | 未验证当前交易时段与跨批。 | `r4VolLedger.js:175,178` 读取已核日历并检查当前时段，随后校验现金政策、当周开盘及执行凭据，再查唯一父订单、净成交与超配。不改时钟，不移用历史父成交，不补造草案。 |
+
+**安装目录内的关键差别**。Q8 复盘两个入口来自 history-01 增量，其余十个被检模块来自基础 build.ready。`twoStrategyApplicationService.js:6287` 从 dist 动态加载 `currentAdviceReadKernel.js`：预览核有效实例和阶段（560），之后核证据（576）；读取检查 active.plan.currentAdviceBinding（665–667）。`platformWorkflowComposition.js:111` 不向正常加载器传 syntheticControl，`normalSources.js:753,370` 因此要求正式规划来源为 authorized_original。不能把固定时期样本标为正式来源。即便计划完备，`alipayOneClickReviewService.js:289` 的严格模型要求仍独立成立。无操作可以是有依据的策略结果，未启动不是这种结果。
+
+同花顺有两种配置路径：正式激活的网格配置，或按标的解析文件中的防御配置。二者不能由“查到 0 条激活”单独推断。空配置会走观察回退（`dailyReviewService.js:1133`），防御路径检查行情时效（1237）。测试文件 positions 为空且无符合条件的策略，不能证明当前业务具备非空草案。这里没有授权引入外部行情、模型、策略资格或交易。
+
 ## 复核
 
 1. 以固定 H4 工具和原 E48 工具为只读输入：`node prepare.mjs "$H4" "$TOOLS" "$NEW_EXTRAS"`。
