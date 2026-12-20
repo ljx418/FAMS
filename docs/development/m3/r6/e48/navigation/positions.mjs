@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { inputs, request, read } from './verify.mjs'
 import { bindNavigation, origin, api } from './guard.mjs'
+import { rollbackRoot } from '../release/prestage.mjs'
 
 assert([4,5].includes(process.argv.length))
 const [w, m, target] = process.argv.slice(2)
@@ -71,7 +72,8 @@ for (const client of ['N', 'C', 'R']) {
   assert(app.includes('x0="' + api + '"'))
   assert(app.includes('fetch(`${x0}/api/v1/alerts/unread?userId=default&limit=30`'))
 
-  const compiled = w + '/d47/final/' + ({N:'N/backend/dist', C:'build.ready', R:'rollback/N/backend/dist'})[client]
+  const compiled = client === 'R' ? rollbackRoot(w)
+    : w + '/d47/final/' + (client === 'N' ? 'N/backend/dist' : 'build.ready')
   const backend = pattern => asset(pattern, 'backend/dist', compiled)
   const routes = backend(/^backend\/dist\/routes\/platformWorkflow\.js$/)
   assert(routes.includes('installPlatformEntryGuard(app, grants'))
