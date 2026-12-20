@@ -1,0 +1,3447 @@
+diff --git a/frontend/src/pages/DailyReviews.tsx b/frontend/src/pages/DailyReviews.tsx
+index 3a43ba3..0ea2739
+--- a/frontend/src/pages/DailyReviews.tsx
++++ b/frontend/src/pages/DailyReviews.tsx
+@@ -6,6 +6,7 @@ import {
+   Badge,
+   Button,
+   Card,
++  Checkbox,
+   Descriptions,
+   Drawer,
+   Empty,
+@@ -20,6 +21,7 @@ import {
+   message,
+ } from 'antd'
+ import type { ColumnsType } from 'antd/es/table'
++import type { CheckboxChangeEvent } from 'antd/es/checkbox'
+ import {
+   AuditOutlined,
+   BellOutlined,
+@@ -41,9 +43,128 @@ import { OpenInExternalBrainButton } from '../components/external-brain/OpenInEx
+ import { PX_DEFAULT_WORKSPACE_ID } from '../services/pxExternalBrainBridge'
+ import { colors } from '../styles/chartTheme'
+ import { ExperienceModeToggle, type ExperienceMode } from '../components/common/ExperienceModeToggle'
++import {
++  createBrokerRunController,
++  requireExplicitChoices,
++  zeroChoiceLabel,
++  zeroFlags,
++  type MarkerStore,
++  type PartialZeroChoices,
++  type PendingSummary,
++  type ReviewLookupEvidence,
++  type ScopeSummary,
++  type ZeroChoice,
++  type ZeroChoices,
++} from '../lib/brokerRunConfirmation'
++import { createAlipayRunFlow, type AlipayLock, type AlipayResult } from '../lib/alipayRunFlow'
+
+ const USER_ID = 'default'
+ const NODE_REVIEW_STORAGE_PREFIX = 'fams.dailyReview.nodeReviews.v1'
++// 未决意图的恢复标记只写业务键与时间：主体、确认材料、快照内容一律不落持久存储。
++const BROKER_PENDING_STORAGE_KEY = 'fams.dailyReview.brokerPending.v1'
++const ALIPAY_PENDING_STORAGE_KEY = 'fams.dailyReview.alipayPending.v1'
++
++// 标记由控制器/流程独占读写，页面不再自行写标记；写失败必须抛出，由流程拒绝发出并明确告知不可恢复。
++const sessionMarkerStore = (storageKey: string): MarkerStore => ({
++  load: () => {
++    const raw = window.sessionStorage.getItem(storageKey)
++    return raw ? JSON.parse(raw) : null
++  },
++  save: (marker) => { window.sessionStorage.setItem(storageKey, JSON.stringify(marker)) },
++  clear: () => { window.sessionStorage.removeItem(storageKey) },
++})
++
++// 只读核对路径：按原键在历史复盘里找本轮；接口不暴露幂等键时如实报错，不猜。
++// 列表行、详情与内嵌操作各自独立取证：任何一项缺失都如实留空（null），不得用另一项兜底，
++// 也不得要求列表带 userId；同键候选数一并统计，供两路共用同一份判据。
++// 本工厂不引用页面其它标识符，可在受限环境里单独取出做反例测试。
++const createReviewKeyLookup = (read: (path: string) => Promise<any>) => {
++  const text = (value: unknown): string | null => (typeof value === 'string' && value.trim().length > 0 ? value : null)
++  return async (idempotencyKey: string, userId: string): Promise<ReviewLookupEvidence | null> => {
++    const list = await read('/api/v1/daily-reviews?userId=' + encodeURIComponent(userId) + '&limit=20')
++    const items = Array.isArray(list?.items) ? list.items : []
++    let keyExposed = false
++    let candidates = 0
++    let hit: ReviewLookupEvidence | null = null
++    for (const item of items.slice(0, 20)) {
++      const detail = await read('/api/v1/daily-reviews/' + encodeURIComponent(item.id) + '?userId=' + encodeURIComponent(userId))
++      const key = detail?.operation?.idempotencyKey
++      if (typeof key !== 'string') continue
++      keyExposed = true
++      if (key !== idempotencyKey) continue
++      candidates += 1
++      hit = {
++        candidates: null,
++        status: text(detail?.status),
++        list: { reviewId: text(item?.id), operationId: text(item?.operationId), sessionType: text(item?.sessionType) },
++        detail: { reviewId: text(detail?.id), operationId: text(detail?.operationId), sessionType: text(detail?.sessionType), userId: text(detail?.userId) },
++        operation: { id: text(detail?.operation?.id), idempotencyKey: text(key), userId: text(detail?.operation?.userId) },
++      }
++    }
++    if (!keyExposed && items.length) throw new Error('当前详情接口未暴露幂等键，无法按原键核对')
++    if (!hit) return null
++    hit.candidates = candidates
++    return hit
++  }
++}
++
++const lookupReviewByKey = createReviewKeyLookup((path) => apiJson<any>(path))
++
++// 控制器必须跨渲染、跨场次、跨重挂载保持同一实例：路由离开再回来或 StrictMode 双重挂载，
++// 都不能另起一个可以新开业务键的控制器。未决态本身只存在内存里。
++type BrokerRuntime = { mounted: boolean; session: ReviewSession; navigate: (reviewId: string) => void; refreshHistory: () => Promise<void> }
++const brokerRuntime: BrokerRuntime = { mounted: false, session: 'manual', navigate: () => {}, refreshHistory: async () => {} }
++let brokerControllerSingleton: ReturnType<typeof createBrokerRunController> | null = null
++function getBrokerController() {
++  if (brokerControllerSingleton) return brokerControllerSingleton
++  brokerControllerSingleton = createBrokerRunController({
++    userId: USER_ID,
++    sessionType: brokerRuntime.session,
++    getSessionType: () => brokerRuntime.session,
++    confirmedBy: USER_ID,
++    now: () => Date.now(),
++    random: () => (window.crypto?.randomUUID ? window.crypto.randomUUID() : String(Date.now()) + '-' + Math.random().toString(36).slice(2)),
++    reconcile: (body) => apiJson<Record<string, any>>('/api/v1/daily-reviews/reconcile', { method: 'POST', body: JSON.stringify(body) }),
++    post: (body) => apiJson<Record<string, any>>('/api/v1/daily-reviews/run', { method: 'POST', body: JSON.stringify(body) }),
++    navigate: (id) => brokerRuntime.navigate(id),
++    refreshHistory: () => brokerRuntime.refreshHistory(),
++    lookup: lookupReviewByKey,
++    markerStore: sessionMarkerStore(BROKER_PENDING_STORAGE_KEY),
++    // 页面离开后到达的响应不得导航、不得解锁。
++    isActive: () => brokerRuntime.mounted,
++    notify: {
++      success: (text) => message.success(text),
++      warning: (text) => message.warning(text),
++      error: (text) => message.error(text),
++    },
++  })
++  return brokerControllerSingleton
++}
++
++// 支付宝流程同样跨渲染、跨重挂载保持同一实例：进行中与未决态都不得因重挂载而丢失。
++type AlipayRuntime = { mounted: boolean; navigate: (reviewId: string) => void; refreshHistory: () => Promise<void> }
++const alipayRuntime: AlipayRuntime = { mounted: false, navigate: () => {}, refreshHistory: async () => {} }
++let alipayFlowSingleton: ReturnType<typeof createAlipayRunFlow> | null = null
++function getAlipayFlow() {
++  if (alipayFlowSingleton) return alipayFlowSingleton
++  alipayFlowSingleton = createAlipayRunFlow({
++    userId: USER_ID,
++    now: () => Date.now(),
++    random: () => (window.crypto?.randomUUID ? window.crypto.randomUUID() : String(Date.now()) + '-' + Math.random().toString(36).slice(2)),
++    post: (body) => apiJson<Record<string, any>>('/api/v1/daily-reviews/alipay-one-click/run', { method: 'POST', body: JSON.stringify(body) }),
++    navigate: (id) => alipayRuntime.navigate(id),
++    refreshHistory: () => alipayRuntime.refreshHistory(),
++    lookup: lookupReviewByKey,
++    markerStore: sessionMarkerStore(ALIPAY_PENDING_STORAGE_KEY),
++    isActive: () => alipayRuntime.mounted,
++    notify: {
++      success: (text) => message.success(text),
++      warning: (text) => message.warning(text),
++      error: (text) => message.error(text),
++    },
++  })
++  return alipayFlowSingleton
++}
+
+ type ReviewSession = 'open' | 'pre_close' | 'manual'
+ type NodeReviewStatus = 'pending' | 'pass' | 'issue'
+@@ -174,10 +295,14 @@ async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
+     ...init,
+     headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
+   })
+-  const payload = await response.json().catch(() => ({}))
++  let payloadParseFailed = false
++  const payload = await response.json().catch(() => { payloadParseFailed = true; return {} })
+   if (!response.ok) {
+-    const nextError = new Error(payload?.message || payload?.error || `HTTP ${response.status}`) as Error & { payload?: any }
++    const nextError = new Error(payload?.message || payload?.error || `HTTP ${response.status}`) as Error & { payload?: any; status?: number; payloadParseFailed?: boolean }
+     nextError.payload = payload
++    nextError.status = response.status
++    // 网关坏 JSON 不能当作确定拒绝：交给 classifySubmitError 判为未知并锁定。
++    nextError.payloadParseFailed = payloadParseFailed
+     throw nextError
+   }
+   return payload as T
+@@ -256,7 +381,9 @@ export default function DailyReviews() {
+   })
+   const [selectedNodeId, setSelectedNodeId] = useState('trigger')
+   const [selectedAssetId, setSelectedAssetId] = useState<string>()
+-  const [session, setSession] = useState<ReviewSession>('manual')
++  // 两路场次各自独立：券商流程与支付宝流程不得共用同一个选择。
++  const [brokerSession, setBrokerSession] = useState<ReviewSession>('manual')
++  const [alipaySession, setAlipaySession] = useState<ReviewSession>('manual')
+   const [portfolioState, setPortfolioState] = useState<'unchanged' | 'changed'>('unchanged')
+   const [preflight, setPreflight] = useState<OneClickPreflight>()
+   const [preflightLoading, setPreflightLoading] = useState(false)
+@@ -273,9 +400,19 @@ export default function DailyReviews() {
+   const [error, setError] = useState<string>()
+   const [nodeReviews, setNodeReviews] = useState<Record<string, NodeReviewAnnotation>>({})
+   const [browserNotificationPermission, setBrowserNotificationPermission] = useState(() => 'Notification' in window ? window.Notification.permission : 'unsupported')
+-  const [zeroNewTradesConfirmed, setZeroNewTradesConfirmed] = useState(false)
++  const [brokerZeroChoices, setBrokerZeroChoices] = useState<PartialZeroChoices>({})
+   const [brokerLoading, setBrokerLoading] = useState(false)
+   const [brokerReconciliationPreview, setBrokerReconciliationPreview] = useState<Record<string, any>>()
++  const [brokerScope, setBrokerScope] = useState<ScopeSummary | null>(null)
++  const [brokerConfirmOpen, setBrokerConfirmOpen] = useState(false)
++  const [brokerDraftOnlyAck, setBrokerDraftOnlyAck] = useState(false)
++  const [brokerUnknownRetry, setBrokerUnknownRetry] = useState(false)
++  const [brokerPreviewMeta, setBrokerPreviewMeta] = useState<{ session: ReviewSession; at: number } | null>(null)
++  // 未决意图只存在内存里：未知态、原键与原体都不写浏览器持久存储。
++  const [brokerPending, setBrokerPending] = useState<PendingSummary | null>(null)
++  const brokerPreviewSeq = useRef(0)
++  // 支付宝未决态由无头流程持有；页面只同步可见状态，不自行写标记。
++  const [alipayLock, setAlipayLock] = useState<AlipayLock | null>(null)
+   const [experienceMode, setExperienceMode] = useState<ExperienceMode>(() => (
+     window.localStorage.getItem('fams.dailyReview.experienceMode') === 'expert' ? 'expert' : 'plain'
+   ))
+@@ -405,42 +542,105 @@ export default function DailyReviews() {
+     })
+   }
+
++  // 支付宝一路改由无头流程驱动：发出前落标记、进行中禁止并行与换键、返回身份校验、
++  // 409 业务证据分流、业务结果与历史刷新分离，全部在 lib/alipayRunFlow.ts；页面只同步可见状态。
++  const alipayFlow = getAlipayFlow()
++  alipayRuntime.navigate = (id) => navigate('/daily-reviews/' + id)
++  alipayRuntime.refreshHistory = () => loadHistory().then(() => undefined)
++  const syncAlipay = () => setAlipayLock(alipayFlow.getLock())
++
++  const handleAlipayResult = (result: AlipayResult) => {
++    syncAlipay()
++    if (result.ok) return
++    if (result.kind === 'key_not_recoverable') { message.error(result.message); return }
++    if (result.kind === 'in_flight') { message.warning('上一轮支付宝提交仍在进行；不会并发再发一次，也不会换键。'); return }
++    if (result.kind === 'pending_intent') { message.warning('上一轮支付宝结果仍未决：请用原业务键重试、查询核对，或显式结束本轮后再开新一轮。'); return }
++    if (result.kind === 'not_started') {
++      message.warning('本轮明确未启动（' + (result.blockers.join('；') || '运行条件未满足') + '）；未创建任何复盘。')
++      void checkPreflight()
++      return
++    }
++    if (result.kind === 'rejected') { message.error('支付宝复盘被明确拒绝：' + result.message); return }
++    if (result.kind === 'unknown') { message.warning('支付宝提交结果未知：已锁定原业务键，请用原键重试、查询核对或显式结束本轮。'); return }
++    if (result.kind === 'locked') { message.warning('本轮仍保持锁定（' + result.reason + '）；请用原键重试、查询核对或显式结束本轮。'); return }
++    if (result.kind === 'not_locked') { message.warning('当前没有未决的支付宝意图。'); return }
++    if (result.kind === 'stale_response') { message.info(result.message); return }
++  }
++
+   const runReview = async () => {
+     setRunLoading(true)
+     try {
+-      const result = await apiJson<{ review?: { id?: string; status?: string }; preflight?: OneClickPreflight }>('/api/v1/daily-reviews/alipay-one-click/run', {
+-        method: 'POST',
+-        body: JSON.stringify({
+-          userId: USER_ID,
+-          sessionType: session,
+-          portfolioChangedSinceLastCapture: portfolioState === 'changed',
+-          idempotencyKey: `alipay-one-click:${session}:${new Date().toISOString()}`,
+-        }),
+-      })
+-      if (result.preflight) setPreflight(result.preflight)
+-      if (!result.review?.id) throw new Error('复盘已返回，但缺少 reviewId')
+-      if (result.review.status === 'failed') message.error('严格 LLM 门禁未通过，本轮已失败且金额草案保持阻断。')
+-      else if (result.review.status === 'completed') message.success(`${sessionLabel[session]}一键复盘已生成`)
+-      else message.warning(`复盘状态：${result.review.status || '未知'}，请核对限制。`)
+-      await loadHistory()
+-      navigate(`/daily-reviews/${result.review.id}`)
+-    } catch (nextError) {
+-      const payload = (nextError as Error & { payload?: any }).payload
+-      if (payload?.preflight) setPreflight(payload.preflight)
+-      message.error(nextError instanceof Error ? nextError.message : '生成复盘失败')
++      handleAlipayResult(await alipayFlow.run({ sessionType: alipaySession, portfolioChanged: portfolioState === 'changed' }))
++    } finally {
++      setRunLoading(false)
++    }
++  }
++
++  const retryAlipayUnknown = async () => {
++    setRunLoading(true)
++    try {
++      handleAlipayResult(await alipayFlow.retry())
++    } finally {
++      setRunLoading(false)
++    }
++  }
++
++  const verifyAlipayUnknown = async () => {
++    setRunLoading(true)
++    try {
++      const result = await alipayFlow.verify()
++      syncAlipay()
++      if (result.ok) return
++      if (result.kind === 'verify_unavailable') message.warning('当前环境没有可用的只读核对路径；请在历史复盘中人工核对后再决定是否结束本轮。')
++      else if (result.kind === 'identity_mismatch') message.error(result.message)
++      else if (result.kind === 'unverifiable_intent') message.error(result.message)
++      else if (result.kind === 'verify_failed') message.warning(result.message)
++      else if (result.kind === 'not_locked') message.warning('当前没有未决的支付宝意图。')
++      else if (result.kind === 'stale_response') message.info(result.message)
+     } finally {
+       setRunLoading(false)
+     }
+   }
+
++  const endAlipayPending = () => {
++    const ended = alipayFlow.end()
++    syncAlipay()
++    message.info(ended.markerRetained
++      ? '已显式结束本轮支付宝未决意图；本轮已发出且结果未知，业务键标记仍保留，刷新后只能核对、不能重发。'
++      : '已显式结束本轮支付宝未决意图；如需继续，请重新检查运行条件并开启新一轮。')
++  }
++
++  useEffect(() => {
++    alipayRuntime.mounted = true
++    const restored = alipayFlow.restoreFromStore()
++    if (restored.ok) {
++      message.warning(restored.lock.verifiable
++        ? '检测到刷新前未决的支付宝意图：已按原业务键恢复锁定（原场次 ' + restored.lock.sessionType + '）；恢复的意图没有原请求上下文，不能重发，请查询核对或显式结束本轮。'
++        : '检测到来源或场次无法从业务键确定的支付宝恢复标记：已保留锁定，但不能自动核对结清；请人工核对历史后显式结束本轮。')
++    }
++    syncAlipay()
++    return () => { alipayRuntime.mounted = false }
++    // eslint-disable-next-line react-hooks/exhaustive-deps
++  }, [])
++
+   const reconcileBroker = async () => {
++    const explicit = requireExplicitChoices(brokerZeroChoices)
++    if (!explicit.ok) {
++      message.warning('请先明确选择：' + explicit.missing.map((key) => zeroChoiceLabel[key]).join('、') + '；系统不会把“空”当成“没有”。')
++      return undefined
++    }
++    const seq = ++brokerPreviewSeq.current
++    const requestedSession = brokerSession
+     setBrokerLoading(true)
+     try {
+       const result = await apiJson<Record<string, any>>('/api/v1/daily-reviews/reconcile', {
+         method: 'POST',
+-        body: JSON.stringify({ userId: USER_ID, sessionType: session, zeroNewTradesConfirmed }),
++        body: JSON.stringify({ userId: USER_ID, sessionType: requestedSession, ...zeroFlags(explicit.value) }),
+       })
++      // 过时的异步预览不得污染新状态：换场次或改选择后到达的旧响应一律丢弃。
++      if (seq !== brokerPreviewSeq.current) return result
+       setBrokerReconciliationPreview(result)
++      setBrokerPreviewMeta({ session: requestedSession, at: Date.now() })
+       message.success(result.readiness?.requiredInputsReady ? '券商持仓与新成交对账完成。' : '已生成对账报告；强制材料仍有缺口。')
+       return result
+     } catch (nextError) {
+@@ -451,43 +651,212 @@ export default function DailyReviews() {
+     }
+   }
+
++  // 控制器必须跨渲染、跨场次、跨历史筛选保持同一实例：未知态与原键只存在内存里，
++  // 任何 useMemo 依赖变化都不能把它丢掉；场次经 getSessionType 读取，不重建控制器。
++  const brokerSessionRef = useRef<ReviewSession>(brokerSession)
++  brokerSessionRef.current = brokerSession
++  brokerRuntime.session = brokerSession
++  const loadHistoryRef = useRef(loadHistory)
++  loadHistoryRef.current = loadHistory
++  const navigateRef = useRef(navigate)
++  navigateRef.current = navigate
++  const brokerController = getBrokerController()
++  // 标记由控制器独占读写；页面只同步可见状态。
++  const syncBrokerPending = () => setBrokerPending(brokerController.getPending())
++
++  // 重挂载/刷新恢复：只按业务键与时间恢复未决意图，不得据此重发；页面离开时在途响应不得导航或解锁。
++  useEffect(() => {
++    brokerRuntime.mounted = true
++    brokerRuntime.session = brokerSessionRef.current
++    brokerRuntime.navigate = (id) => navigateRef.current('/daily-reviews/' + id)
++    brokerRuntime.refreshHistory = () => loadHistoryRef.current().then(() => undefined)
++    const restored = brokerController.restoreFromStore()
++    if (restored.ok) {
++      setBrokerUnknownRetry(true)
++      message.warning(restored.pending.verifiable
++        ? '检测到刷新前未决的券商意图：已按原业务键恢复锁定（原场次 ' + restored.pending.sessionType + '）；恢复的意图没有原请求体与确认材料，只能查询核对或显式结束本轮，不能重发。'
++        : '检测到来源或场次无法从业务键确定的券商恢复标记：已保留锁定，但不能自动核对结清；请人工核对历史后显式结束本轮。')
++    }
++    syncBrokerPending()
++    return () => { brokerRuntime.mounted = false }
++    // eslint-disable-next-line react-hooks/exhaustive-deps
++  }, [])
++
++  const brokerMissingChoices = (() => {
++    const explicit = requireExplicitChoices(brokerZeroChoices)
++    return explicit.ok ? [] : explicit.missing
++  })()
++
++  // 关闭弹窗只关闭界面：未知态与原键必须留在控制器里继续可见、可核对，不得 reset。
++  const closeBrokerConfirm = () => {
++    setBrokerConfirmOpen(false)
++    setBrokerScope(null)
++    setBrokerDraftOnlyAck(false)
++    setBrokerUnknownRetry(false)
++    syncBrokerPending()
++  }
++
++  const setBrokerChoice = (key: keyof ZeroChoices, value: ZeroChoice) => {
++    setBrokerZeroChoices((current) => ({ ...current, [key]: value }))
++    // 改选择只作废本轮预览；不得因此丢掉未知态，也不得新开键。
++    brokerPreviewSeq.current += 1
++    setBrokerReconciliationPreview(undefined)
++    setBrokerPreviewMeta(null)
++    setBrokerConfirmOpen(false)
++    setBrokerScope(null)
++    setBrokerDraftOnlyAck(false)
++    setBrokerUnknownRetry(false)
++    syncBrokerPending()
++  }
++
+   const runBrokerReview = async () => {
+     setBrokerLoading(true)
+     try {
+-      const result = await apiJson<{ review?: { id?: string; status?: string } }>('/api/v1/daily-reviews/run', {
+-        method: 'POST',
+-        body: JSON.stringify({
+-          userId: USER_ID,
+-          sessionType: session,
+-          brokerWorkflow: true,
+-          zeroNewTradesConfirmed,
+-          executionMode: 'inline',
+-          idempotencyKey: `broker-review:${session}:${new Date().toISOString()}`,
+-        }),
+-      })
+-      if (!result.review?.id) throw new Error('券商复盘已返回，但缺少 reviewId')
+-      if (result.review.status === 'completed') message.success('券商持仓复盘已生成；所有订单仍是只读草案。')
+-      else message.warning(`券商复盘状态：${result.review.status || '未知'}，请核对限制。`)
+-      await loadHistory()
+-      navigate(`/daily-reviews/${result.review.id}`)
+-    } catch (nextError) {
+-      message.error(nextError instanceof Error ? nextError.message : '生成券商复盘失败')
++      const result = await brokerController.submit({ choices: brokerZeroChoices, acknowledgedDraftOnly: brokerDraftOnlyAck })
++      syncBrokerPending()
++      if (result.ok) {
++        closeBrokerConfirm()
++        return
++      }
++      if (result.kind === 'unknown' || result.kind === 'unknown_after_retry_rejected' || result.kind === 'accepted_without_review_id') {
++        // 保持锁定与可见：不能据此认为未创建，也不能再开新键。
++        setBrokerUnknownRetry(true)
++        return
++      }
++      if (result.kind === 'key_not_recoverable') {
++        message.error(result.message)
++        return
++      }
++      if (result.kind === 'stale_response') {
++        message.info(result.message)
++        return
++      }
++      if (result.kind === 'unknown_pending') {
++        message.warning('上一次提交结果仍未决；请先用原样请求重试或查询核对，不要另开新确认。')
++        setBrokerUnknownRetry(true)
++        return
++      }
++      if (result.kind === 'unknown_expired') {
++        message.warning(result.message)
++        setBrokerUnknownRetry(true)
++        return
++      }
++      if (result.kind === 'not_acknowledged') {
++        message.warning('请先勾选“仅生成复盘与人工草案”。')
++        return
++      }
++      if (result.kind === 'expired' || result.kind === 'choices_changed' || result.kind === 'not_prepared') {
++        message.warning('确认已失效或本轮范围已变化，未提交任何复盘；请重新对账后再确认。')
++      }
++      closeBrokerConfirm()
+     } finally {
+       setBrokerLoading(false)
+     }
+   }
+
+-  const confirmBrokerRun = () => Modal.confirm({
+-    title: `生成${sessionLabel[session]}券商持仓复盘？`,
+-    icon: <PlayCircleOutlined className="text-blue-600" />,
+-    content: '系统会先对账最近确认的持仓与成交，再查询实时价、完整交易日收盘价、均线、RRG 和消息面。只生成五段式报告及人工计划草案，不会创建或提交券商订单。',
+-    okText: '确认生成',
+-    cancelText: '取消',
+-    onOk: runBrokerReview,
+-  })
++  const retryUnknownBrokerRun = async () => {
++    setBrokerLoading(true)
++    try {
++      const result = await brokerController.retryUnknown()
++      syncBrokerPending()
++      if (result.ok) closeBrokerConfirm()
++      else if (result.kind === 'unknown_expired') message.warning(result.message)
++      else if (result.kind === 'key_not_recoverable') message.error(result.message)
++      else if (result.kind === 'stale_response') message.info(result.message)
++    } finally {
++      setBrokerLoading(false)
++    }
++  }
++
++  const verifyUnknownBrokerRun = async () => {
++    setBrokerLoading(true)
++    try {
++      const result = await brokerController.verifyUnknown()
++      syncBrokerPending()
++      if (result.ok) {
++        setBrokerUnknownRetry(false)
++        closeBrokerConfirm()
++      } else if (result.kind === 'verify_unavailable') {
++        message.warning('当前环境没有可用的只读核对路径；请在历史复盘中人工核对后再决定是否结束本轮。')
++      } else if (result.kind === 'identity_mismatch') {
++        message.error(result.message)
++      } else if (result.kind === 'unverifiable_intent') {
++        message.error(result.message)
++      } else if (result.kind === 'stale_response') {
++        message.info(result.message)
++      } else if (result.kind === 'verify_failed') {
++        message.warning(result.message)
++      }
++    } finally {
++      setBrokerLoading(false)
++    }
++  }
++
++  // 显式结束未决意图：与「新一轮」分开的用户动作；关闭弹窗、换筛选、换场次都不会触发它。
++  const endPendingBrokerIntent = () => {
++    brokerController.endPendingIntent()
++    syncBrokerPending()
++    setBrokerPending(null)
++    setBrokerUnknownRetry(false)
++    setBrokerScope(null)
++    setBrokerConfirmOpen(false)
++    message.info('已显式结束本轮未决意图；如需继续，请重新对账并开启新一轮。')
++  }
++
++  const confirmBrokerRun = async () => {
++    const explicit = requireExplicitChoices(brokerZeroChoices)
++    if (!explicit.ok) {
++      message.warning('请先明确选择：' + explicit.missing.map((key) => zeroChoiceLabel[key]).join('、') + '；系统不会把“空”当成“没有”。')
++      return
++    }
++    setBrokerLoading(true)
++    try {
++      const prepared = await brokerController.prepare(brokerZeroChoices)
++      syncBrokerPending()
++      if (!prepared.ok) {
++        if (prepared.reason === 'pending_intent') {
++          message.warning('上一轮结果仍未决（' + (prepared.pending.kind === 'unknown' ? '未知' : '已受理但无复盘身份') + '）；请先原样重试、查询核对，或显式结束本轮。')
++          setBrokerUnknownRetry(true)
++          return
++        }
++        if (prepared.reason === 'in_flight') {
++          message.warning('上一轮券商提交仍在进行；不会并行开新意图，也不会换键。')
++          return
++        }
++        if (prepared.reason === 'superseded') {
++          message.info('本轮对账已被更新的意图取代，未提交任何复盘。')
++          return
++        }
++        message.error(prepared.reason === 'reconcile_failed' ? '对账失败：' + prepared.message : '本轮未取得确认请求，未提交任何复盘。')
++        return
++      }
++      setBrokerScope(prepared.scope)
++      setBrokerDraftOnlyAck(false)
++      setBrokerUnknownRetry(false)
++      setBrokerConfirmOpen(true)
++    } finally {
++      setBrokerLoading(false)
++    }
++  }
++
++  // 换场次只作废本轮预览：未知态与原键必须保留并继续可见，不得 reset，也不得新开键。
++  useEffect(() => {
++    brokerPreviewSeq.current += 1
++    setBrokerReconciliationPreview(undefined)
++    setBrokerPreviewMeta(null)
++    setBrokerConfirmOpen(false)
++    setBrokerScope(null)
++    setBrokerDraftOnlyAck(false)
++    setBrokerUnknownRetry(false)
++  }, [brokerSession])
++
++  const brokerPreviewIsThisRound = Boolean(brokerPreviewMeta && brokerPreviewMeta.session === brokerSession && brokerReconciliationPreview)
++  const brokerPanelReconciliation = brokerPreviewIsThisRound
++    ? brokerReconciliationPreview
++    : (detail?.report?.reconciliation || brokerReconciliationPreview)
+
+   const confirmRun = () => Modal.confirm({
+-    title: `生成${sessionLabel[session]}支付宝一键复盘？`,
++    title: `生成${sessionLabel[alipaySession]}支付宝一键复盘？`,
+     icon: <PlayCircleOutlined className="text-blue-600" />,
+     content: '系统将刷新真实净值与轮动数据，综合已确认截图和历史流水，写入一次复盘及待人工确认的金额草案；不会修改当前仓位，不会创建或提交外部订单。',
+     okText: '确认生成',
+@@ -731,8 +1100,8 @@ export default function DailyReviews() {
+           <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
+             <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
+             <Segmented
+-              value={session}
+-              onChange={(next) => setSession(next as ReviewSession)}
++              value={alipaySession}
++              onChange={(next) => setAlipaySession(next as ReviewSession)}
+               options={[{ label: '开盘后', value: 'open' }, { label: '收盘前', value: 'pre_close' }, { label: '手动', value: 'manual' }]}
+             />
+               <Segmented
+@@ -745,9 +1114,20 @@ export default function DailyReviews() {
+             </div>
+             <div className="flex flex-wrap gap-2">
+               <Button loading={preflightLoading} onClick={() => void checkPreflight()}>检查运行条件</Button>
+-              <Button type="primary" size="large" icon={<PlayCircleOutlined />} loading={runLoading} disabled={!preflight?.canRun} onClick={confirmRun}>一键生成复盘与金额草案</Button>
++              <Button type="primary" size="large" icon={<PlayCircleOutlined />} loading={runLoading} disabled={!preflight?.canRun || Boolean(alipayLock) || runLoading} onClick={confirmRun}>一键生成复盘与金额草案</Button>
+             </div>
+           </div>
++          {alipayLock ? <Alert className="mt-4" type="warning" showIcon data-testid="alipay-pending-banner"
++            message={alipayLock.kind === 'unknown' ? '上一轮支付宝提交结果未知：原业务键已锁定' : '上一轮支付宝已受理但尚未取得复盘身份：原业务键已锁定'}
++            description={<div className="space-y-2">
++              <div>业务键 {alipayLock.key}（场次 {alipayLock.verifiable ? (sessionLabel[alipayLock.sessionType] || alipayLock.sessionType) + (alipayLock.recovered ? '（按业务键恢复）' : '') : '无法从业务键确定'}）；在用原键重试、查询核对或显式结束前不会另开新键。</div>
++              {alipayLock.recovered ? <div>这是刷新后按标记恢复的意图：没有原请求上下文，不能重发；{alipayLock.verifiable ? '请查询核对或显式结束本轮。' : '来源或场次无法从业务键确定，不能自动核对结清；请人工核对历史后显式结束本轮。'}</div> : null}
++              <div className="flex flex-wrap gap-2">
++                <Button size="small" loading={runLoading} disabled={!alipayLock.retryable} onClick={() => void retryAlipayUnknown()}>用原业务键重试（不新建第二份）</Button>
++                <Button size="small" loading={runLoading} onClick={() => void verifyAlipayUnknown()}>查询核对本轮是否已受理</Button>
++                <Button size="small" danger disabled={runLoading} onClick={endAlipayPending}>显式结束本轮未决意图</Button>
++              </div>
++            </div>} /> : null}
+           <Alert
+             className="mt-4"
+             type={!preflight ? 'info' : preflight.canRun ? 'success' : 'warning'}
+@@ -782,15 +1162,76 @@ export default function DailyReviews() {
+         <SectionHeading eyebrow="BROKER WORKFLOW" title="同花顺截图 → 五段式对账 → 每日波动交易草案" description="持仓与近期成交是强制材料；若今天没有新成交，可显式确认。普通委托、条件单是可选材料，但缺失时新增候选必须人工查重。历史成交如已体现在最新持仓快照中，只记流水，不会二次扣加。" />
+         <div className="mb-4 flex flex-col gap-3 rounded-xl border border-blue-100 bg-blue-50/60 p-4 xl:flex-row xl:items-center xl:justify-between">
+           <div className="flex flex-wrap items-center gap-3">
+-            <Segmented value={session} onChange={(next) => setSession(next as ReviewSession)} options={[{ label: '开盘后', value: 'open' }, { label: '收盘前', value: 'pre_close' }, { label: '手动', value: 'manual' }]} />
+-            <Segmented aria-label="新成交确认" value={zeroNewTradesConfirmed ? 'none' : 'capture'} onChange={(next) => setZeroNewTradesConfirmed(next === 'none')} options={[{ label: '已上传近期成交', value: 'capture' }, { label: '确认今天无新成交', value: 'none' }]} />
++            <Segmented value={brokerSession} onChange={(next) => setBrokerSession(next as ReviewSession)} options={[{ label: '开盘后', value: 'open' }, { label: '收盘前', value: 'pre_close' }, { label: '手动', value: 'manual' }]} />
++            <Select aria-label="新成交确认" className="min-w-[190px]" value={brokerZeroChoices.newTrades} placeholder="新成交：未选择" onChange={(next: ZeroChoice) => setBrokerChoice('newTrades', next)} options={[{ label: '已上传近期成交', value: 'has_items' }, { label: '确认今天无新成交', value: 'confirmed_zero' }]} />
++            <Select aria-label="普通委托确认" className="min-w-[190px]" value={brokerZeroChoices.ordinaryOrders} placeholder="普通委托：未选择" onChange={(next: ZeroChoice) => setBrokerChoice('ordinaryOrders', next)} options={[{ label: '已上传普通委托', value: 'has_items' }, { label: '确认本轮无普通委托', value: 'confirmed_zero' }]} />
++            <Select aria-label="条件单确认" className="min-w-[190px]" value={brokerZeroChoices.conditionalOrders} placeholder="条件单：未选择" onChange={(next: ZeroChoice) => setBrokerChoice('conditionalOrders', next)} options={[{ label: '已上传条件单', value: 'has_items' }, { label: '确认本轮无条件单', value: 'confirmed_zero' }]} />
++            {brokerMissingChoices.length ? <span className="text-xs text-amber-700">未选择：{brokerMissingChoices.map((key) => zeroChoiceLabel[key]).join('、')}</span> : null}
+           </div>
+-          <div className="flex flex-wrap gap-2"><Button loading={brokerLoading} onClick={() => void reconcileBroker()}>先只读对账</Button><Button type="primary" icon={<PlayCircleOutlined />} loading={brokerLoading} onClick={confirmBrokerRun}>生成券商复盘</Button></div>
++          <div className="flex flex-wrap gap-2"><Button loading={brokerLoading} onClick={() => void reconcileBroker()}>先只读对账</Button><Button type="primary" icon={<PlayCircleOutlined />} loading={brokerLoading} onClick={() => void confirmBrokerRun()}>生成券商复盘</Button></div>
+         </div>
++        {brokerPending ? <Alert className="mb-3" type="warning" showIcon data-testid="broker-pending-banner"
++          message={brokerPending.kind === 'unknown' ? '上一轮提交结果未知：原键原体已锁定' : '上一轮已受理但尚未取得复盘身份：原键原体已锁定'}
++          description={<div className="space-y-2">
++            <div>业务键 {brokerPending.idempotencyKey}（场次 {brokerPending.verifiable ? brokerPending.sessionType : '无法从业务键确定'}）；在核对或显式结束前不会新开意图，也不会改确认时间重发。</div>
++            {brokerPending.retryExpired ? <div>原样重试已超出确认时效；请查询核对本轮是否已受理，或显式结束本轮后重新对账。</div> : null}
++            {brokerPending.verifiable ? null : <div>来源或场次无法从业务键确定：不能自动核对结清，请人工核对历史后显式结束本轮。</div>}
++            <div className="flex flex-wrap gap-2">
++              <Button size="small" loading={brokerLoading} disabled={brokerPending.retryExpired} onClick={() => void retryUnknownBrokerRun()}>用原样请求重试（不新建第二份）</Button>
++              <Button size="small" loading={brokerLoading} onClick={() => void verifyUnknownBrokerRun()}>查询核对本轮是否已受理</Button>
++              <Button size="small" danger disabled={brokerLoading} onClick={endPendingBrokerIntent}>显式结束本轮未决意图</Button>
++            </div>
++          </div>} /> : null}
+         <ScreenshotCapturePanel userId={USER_ID} defaultAccountSource="tonghuashun" lockAccountSource tradePositionEffectPolicy="included_in_latest_snapshot" onConfirmed={() => void reconcileBroker()} />
+       </Card>
+
+-      <BrokerReconciliationPanel reconciliation={current ? brokerReconciliationPreview : detail?.report?.reconciliation || brokerReconciliationPreview} />
++      <Modal
++        open={brokerConfirmOpen}
++        title={<span className="flex items-center gap-2"><PlayCircleOutlined className="text-blue-600" />生成{sessionLabel[brokerSession]}券商持仓复盘？</span>}
++        onCancel={closeBrokerConfirm}
++        onOk={() => void runBrokerReview()}
++        okText="确认生成"
++        cancelText="取消"
++        okButtonProps={{ disabled: !brokerDraftOnlyAck || !brokerScope || brokerLoading || Boolean(brokerPending) || brokerUnknownRetry }}
++      >
++        {brokerScope ? <div className="space-y-3 text-sm text-slate-700">
++          <p className="mb-0">系统会先对账最近确认的持仓与成交，再查询实时价、完整交易日收盘价、均线、RRG 和消息面。只生成五段式报告及人工计划草案，不会创建或提交券商订单。</p>
++          <div className="rounded-lg bg-slate-50 px-3 py-2">
++            <div className="font-semibold text-slate-900">本轮范围</div>
++            <ul className="mb-0 mt-1 space-y-1">
++              {brokerScope.captures.map((item) => <li key={item.role}>{item.role}：{item.captureId ? item.captureId + '（' + (item.documentType || '未知类型') + '，已确认 ' + item.confirmedRowCount + ' 行，sha256 ' + (item.sha256 ? item.sha256.slice(0, 12) : '未知') + '）' : '本轮未提供截图'}</li>)}
++            </ul>
++          </div>
++          <div className="rounded-lg bg-slate-50 px-3 py-2">
++            <div className="font-semibold text-slate-900">本轮事实</div>
++            <div>新成交：{brokerScope.zeroConfirmations.newTrades ? '你已确认本轮为零' : '以已确认截图为准'}</div>
++            <div>普通委托：{brokerScope.zeroConfirmations.ordinaryOrders ? '你已确认本轮为零' : '以已确认截图为准'}</div>
++            <div>条件单：{brokerScope.zeroConfirmations.conditionalOrders ? '你已确认本轮为零' : '以已确认截图为准'}</div>
++          </div>
++          <div className="rounded-lg bg-slate-50 px-3 py-2">
++            <div className="font-semibold text-slate-900">有效期</div>
++            <div>至 {formatDateTime(brokerScope.expiresAt)}；过期或范围变化后必须重新对账。</div>
++            <div>检查哈希：{brokerScope.checkHash.slice(0, 16)}…</div>
++          </div>
++          <Checkbox checked={brokerDraftOnlyAck} onChange={(event: CheckboxChangeEvent) => setBrokerDraftOnlyAck(event.target.checked)}>我确认以上范围与事实，并知悉本次只生成复盘与人工草案，不创建或提交任何券商订单。</Checkbox>
++          {brokerScope.totalConfirmedRows === 0 ? <div className="rounded-lg bg-amber-50 px-3 py-2 text-amber-800">本轮零项未生效：这不等于「没有」，仍需你逐项明确选择并勾选确认；页面不会替你判定。</div> : null}
++          {brokerPending ? <div className="space-y-2 rounded-lg bg-amber-50 px-3 py-2 text-amber-900">
++            <div>本轮结果仍未决，原键原体已锁定；请原样重试、查询核对，或显式结束本轮后再开新一轮。</div>
++            <div className="flex flex-wrap gap-2">
++              <Button size="small" loading={brokerLoading} disabled={brokerPending.retryExpired} onClick={() => void retryUnknownBrokerRun()}>用原样请求重试（不新建第二份）</Button>
++              <Button size="small" loading={brokerLoading} onClick={() => void verifyUnknownBrokerRun()}>查询核对本轮是否已受理</Button>
++              <Button size="small" danger disabled={brokerLoading} onClick={endPendingBrokerIntent}>显式结束本轮未决意图</Button>
++            </div>
++          </div> : null}
++        </div> : <Skeleton active />}
++      </Modal>
++
++      <div className="mb-2 flex items-center gap-2" data-testid="broker-reconciliation-source" data-source={brokerPreviewIsThisRound ? 'this-round' : 'history'}>
++        {brokerPreviewIsThisRound
++          ? <Tag color="blue">本轮对账预览（{sessionLabel[brokerPreviewMeta ? brokerPreviewMeta.session : brokerSession]}，{formatDateTime(new Date(brokerPreviewMeta ? brokerPreviewMeta.at : Date.now()).toISOString())}）</Tag>
++          : <Tag>历史复盘对账（{detail?.id ?? '未选择复盘'}）</Tag>}
++      </div>
++      <BrokerReconciliationPanel reconciliation={brokerPanelReconciliation} />
+
+       <Card className="fams-card" styles={{ body: { padding: 20 } }} data-testid="alipay-screenshot-entry">
+         <SectionHeading eyebrow="SOURCE SNAPSHOT" title="持仓或交易有变化时，在这里更新截图" description="持仓不变时可复用最近一次已确认快照；发生买卖、分红再投或转账后，请上传新截图并逐行确认。原图私有保存，缺失行不会自动清仓。" />
+diff --git a/frontend/src/lib/brokerRunConfirmation.ts b/frontend/src/lib/brokerRunConfirmation.ts
+new file mode 100644
+index 0000000..cbadd99
+--- /dev/null
++++ b/frontend/src/lib/brokerRunConfirmation.ts
+@@ -0,0 +1,841 @@
++// FAMS E48 UI 补丁（2026-12-20，第五版：按 UI4 独审的请求连续性缺陷返修；第四版 1355eb2c 保留在 ui-patch3 作对照）。
++// 第五版相对第四版的实质变化：
++//   1. 发出前先落恢复标记：存不下就不得发出，并明确告知不可恢复（key_not_recoverable）。
++//   2. 进行中禁止并行 prepare、换键与重复提交（prepare 返回 in_flight；提交/重试仍复用同一在途 Promise）。
++//   3. 标记只由控制器写与清：结清（成功、首次明确拒绝、首次确认失效）才清；
++//      显式结束不等于知道结果，已发出且未结清时结束仍保留标记，刷新后只能核对、不得重发。
++//   4. 查询核对补齐身份、场次、操作与复盘关联校验，并对多条候选判矛盾。
++//   5. 查询核对结清后推进纪元，在途的提交/重试响应不得再改写状态。
++// 基线：W/C/frontend/src/pages/DailyReviews.tsx 5768ad9f（只读）；第三版 27b5a013 保留在 archive/ 作对照。
++// 合同来源：W/C/backend/src/services/review/volatilityWorkflowService.ts（run 的响应形状、
++//           validateConfirmation 先于幂等查验）、dailyReviewService.ts（startReview 的同键深比较、409 冲突码）、
++//           routes/dailyReview.ts（/run、/reconcile、列表与详情）。
++// 第四版相对第三版的实质变化（全部针对「异步返回前后必须绑定同一意图」）：
++//   1. 引入意图纪元 epoch：显式结束、恢复未决标记、取得新确认请求都会推进纪元；
++//      任何在途的提交/重试/查询在 await 之后若纪元已变，其响应一律作废：
++//      不导航、不锁定、不清锁、不改任何状态，只给出可见提示。
++//   2. 重试路径额外要求「当前未决仍是同一意图」，查询核对同样绑定发起时的意图与业务键；
++//      迟到响应不得误导航旧意图，也不得清掉新一轮的锁。
++//   3. 查询核对必须核实身份：返回结果若带幂等键证据且与本轮键不符，一律作废并保持锁定。
++//   4. 并发去重：同一纪元内重复的提交/重试/查询复用同一在途 Promise，不重复发请求。
++//   5. 页面离开（isActive=false）时到达的响应不得导航、不得解锁，改为锁定并提示回到页面核对。
++//   6. 恢复标记只允许携带业务键与时间：主体、确认材料、快照内容一律不落持久存储；
++//      恢复出的未决意图没有原请求体与确认材料，因此只允许查询核对或显式结束，不得重发。
++// 第三版既有约束全部保留：2xx 证据不足一律不导航并锁定；未知之后的拒绝不解锁；
++// 408/425/429、网关坏 JSON、4xx 空体判未知；原键成功只导航一次。
++// 本模块不引入 React/DOM 依赖，可在受限环境用 node+tsx 直接做合同测试。
++
++export type ZeroChoice = 'confirmed_zero' | 'has_items'
++export type ZeroChoices = { newTrades: ZeroChoice; ordinaryOrders: ZeroChoice; conditionalOrders: ZeroChoice }
++export type PartialZeroChoices = Partial<ZeroChoices>
++
++export type CaptureRow = { rowType: string; rowIndex: number; assetId?: string | null; fields?: Record<string, unknown>; updatedAt?: string }
++
++export type ConfirmationCapture = {
++  role: string
++  captureId: string | null
++  capture: null | { id: string; sha256: string; documentType: string; updatedAt: string; rows: CaptureRow[] }
++}
++
++export type ConfirmationRequest = {
++  required: boolean
++  mode: string
++  checkHash: string
++  expiresInSeconds: number
++  message?: string
++  confirmationFields?: string[]
++  bundle: {
++    schemaVersion: string
++    userId: string
++    sessionType: string
++    captures: ConfirmationCapture[]
++    zeroConfirmations: { newTrades: boolean; ordinaryOrders: boolean; conditionalOrders: boolean }
++  }
++}
++
++export type BrokerConfirmation = {
++  confirmed: true
++  confirmedBy: string
++  confirmedAt: string
++  checkHash: string
++  acknowledgedDraftOnly: true
++}
++
++export type BrokerRunBody = {
++  userId: string
++  sessionType: string
++  brokerWorkflow: true
++  zeroNewTradesConfirmed: boolean
++  zeroOrdinaryOrdersConfirmed: boolean
++  zeroConditionalOrdersConfirmed: boolean
++  idempotencyKey: string
++  confirmation: BrokerConfirmation
++}
++
++export const ZERO_CHOICE_KEYS: Array<keyof ZeroChoices> = ['newTrades', 'ordinaryOrders', 'conditionalOrders']
++export const zeroChoiceLabel: Record<keyof ZeroChoices, string> = { newTrades: '新成交', ordinaryOrders: '普通委托', conditionalOrders: '条件单' }
++
++export function requireExplicitChoices(choices: PartialZeroChoices):
++  | { ok: true; value: ZeroChoices }
++  | { ok: false; missing: Array<keyof ZeroChoices> } {
++  const missing = ZERO_CHOICE_KEYS.filter((key) => {
++    const value = choices[key]
++    return value !== 'confirmed_zero' && value !== 'has_items'
++  })
++  if (missing.length) return { ok: false, missing }
++  return { ok: true, value: {
++    newTrades: choices.newTrades as ZeroChoice,
++    ordinaryOrders: choices.ordinaryOrders as ZeroChoice,
++    conditionalOrders: choices.conditionalOrders as ZeroChoice,
++  } }
++}
++
++export function zeroFlags(choices: ZeroChoices) {
++  return {
++    zeroNewTradesConfirmed: choices.newTrades === 'confirmed_zero',
++    zeroOrdinaryOrdersConfirmed: choices.ordinaryOrders === 'confirmed_zero',
++    zeroConditionalOrdersConfirmed: choices.conditionalOrders === 'confirmed_zero',
++  }
++}
++
++export function isConfirmationRequest(value: unknown): value is ConfirmationRequest {
++  if (!value || typeof value !== 'object') return false
++  const candidate = value as ConfirmationRequest
++  return typeof candidate.checkHash === 'string' && candidate.checkHash.length > 0
++    && typeof candidate.expiresInSeconds === 'number' && Number.isFinite(candidate.expiresInSeconds)
++    && candidate.expiresInSeconds > 0
++    && Boolean(candidate.bundle) && Array.isArray(candidate.bundle.captures) && Boolean(candidate.bundle.zeroConfirmations)
++}
++
++export type ScopeSummary = {
++  checkHash: string
++  expiresAt: string
++  sessionType: string
++  userId: string
++  captures: Array<{ role: string; captureId: string | null; sha256: string | null; documentType: string | null; updatedAt: string | null; confirmedRowCount: number }>
++  totalConfirmedRows: number
++  zeroConfirmations: { newTrades: boolean; ordinaryOrders: boolean; conditionalOrders: boolean }
++}
++
++export function summarizeScope(request: ConfirmationRequest, issuedAt: number): ScopeSummary {
++  const captures = request.bundle.captures.map((item) => ({
++    role: item.role,
++    captureId: item.captureId ?? null,
++    sha256: item.capture?.sha256 ?? null,
++    documentType: item.capture?.documentType ?? null,
++    updatedAt: item.capture?.updatedAt ?? null,
++    confirmedRowCount: item.capture?.rows?.length ?? 0,
++  }))
++  return {
++    checkHash: request.checkHash,
++    expiresAt: new Date(issuedAt + request.expiresInSeconds * 1000).toISOString(),
++    sessionType: request.bundle.sessionType,
++    userId: request.bundle.userId,
++    captures,
++    totalConfirmedRows: captures.reduce((sum, item) => sum + item.confirmedRowCount, 0),
++    zeroConfirmations: { ...request.bundle.zeroConfirmations },
++  }
++}
++
++export function choicesMatchBundle(choices: ZeroChoices, request: ConfirmationRequest): boolean {
++  const flags = zeroFlags(choices)
++  const bundle = request.bundle.zeroConfirmations
++  return flags.zeroNewTradesConfirmed === bundle.newTrades
++    && flags.zeroOrdinaryOrdersConfirmed === bundle.ordinaryOrders
++    && flags.zeroConditionalOrdersConfirmed === bundle.conditionalOrders
++}
++
++export function isConfirmationFresh(issuedAt: number, request: ConfirmationRequest, now: number): boolean {
++  return now - issuedAt < request.expiresInSeconds * 1000
++}
++
++export function buildConfirmation(checkHash: string, confirmedBy: string, now: number): BrokerConfirmation {
++  if (!checkHash) throw new Error('缺少检查哈希，不能生成确认')
++  if (!confirmedBy.trim()) throw new Error('缺少确认人，不能生成确认')
++  return { confirmed: true, confirmedBy: confirmedBy.trim(), confirmedAt: new Date(now).toISOString(), checkHash, acknowledgedDraftOnly: true }
++}
++
++// 一次明确的人为意图对应一个新键：checkHash 不含交易日期，
++// 同场次同快照隔日再确认若复用 session+hash 会永久冲突（startReview 对 inputJson 深比较，
++// inputJson 含 singleConfirmation.confirmedAt），因此键必须带本次意图标识。
++export function newIntentId(random: () => string): string {
++  const value = random()
++  if (typeof value !== 'string' || value.length < 8) throw new Error('意图标识不可用')
++  return value
++}
++
++export function stableBrokerIdempotencyKey(sessionType: string, checkHash: string, intentId: string): string {
++  if (!intentId) throw new Error('缺少意图标识，不能生成业务键')
++  return 'broker-review:' + sessionType + ':' + checkHash + ':' + intentId
++}
++
++export function buildBrokerRunBody(input: {
++  userId: string
++  sessionType: string
++  choices: ZeroChoices
++  confirmation: BrokerConfirmation
++  intentId: string
++}): BrokerRunBody {
++  return {
++    userId: input.userId,
++    sessionType: input.sessionType,
++    brokerWorkflow: true,
++    ...zeroFlags(input.choices),
++    idempotencyKey: stableBrokerIdempotencyKey(input.sessionType, input.confirmation.checkHash, input.intentId),
++    confirmation: input.confirmation,
++  }
++}
++
++export type BrokerRunOutcome =
++  | { type: 'run_started'; reviewId: string; operationId: string | null; status: string; reused: boolean; idempotencyKey: string | null }
++  | { type: 'run_accepted_without_review_id'; operationId: string | null; status: string }
++  | { type: 'confirmation_required'; confirmationError: string; checkHash: string | null }
++  | { type: 'response_mismatch'; reason: string }
++  | { type: 'unrecognized_response' }
++
++const nonEmptyString = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0
++
++export type ResponseExpectation = { idempotencyKey: string; userId: string; sessionType: string }
++
++const mismatch = (reason: string): BrokerRunOutcome => ({ type: 'response_mismatch', reason })
++
++// reviewId 只取顶层 reviewId；id/operationId/operation_id 是同一操作身份的三种写法，
++// 必须至少有一个、且出现的必须全部相等；复盘 ID 不得等于操作身份。
++// 请求键、主体、场次都必须有本次证据且全部相符；缺证与矛盾都不得跳转。
++export function resolveBrokerRunOutcome(payload: unknown, expected?: ResponseExpectation): BrokerRunOutcome {
++  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return { type: 'unrecognized_response' }
++  const body = payload as Record<string, any>
++  if (body.kind === 'workflow_confirmation_required') {
++    const nextCheckHash = Array.isArray(body.nextActions)
++      ? body.nextActions.find((item: any) => nonEmptyString(item?.checkHash))?.checkHash ?? null
++      : null
++    return { type: 'confirmation_required', confirmationError: nonEmptyString(body.confirmationError) ? body.confirmationError : 'unknown_confirmation_error', checkHash: nonEmptyString(nextCheckHash) ? nextCheckHash : null }
++  }
++  if (body.kind !== 'workflow_run') return { type: 'unrecognized_response' }
++  // 没有本次期望就不存在「本次成功」：不得据此认定任何复盘。
++  if (!expected) return mismatch('expectation_missing')
++
++  if (!nonEmptyString(body.idempotencyKey)) return mismatch('idempotency_key_evidence_missing')
++  if (body.idempotencyKey !== expected.idempotencyKey) return mismatch('idempotency_key_not_this_intent')
++
++  const subjects = [body.preflight?.confirmationRequest?.bundle?.userId, body.userId].filter(nonEmptyString)
++  if (!subjects.length) return mismatch('subject_evidence_missing')
++  if (subjects.some((value) => value !== expected.userId)) return mismatch('subject_not_this_intent')
++
++  const sessions = [body.preflight?.confirmationRequest?.bundle?.sessionType, body.sessionType].filter(nonEmptyString)
++  if (!sessions.length) return mismatch('session_evidence_missing')
++  if (sessions.some((value) => value !== expected.sessionType)) return mismatch('session_not_this_intent')
++
++  const aliases = [body.id, body.operationId, body.operation_id].filter(nonEmptyString)
++  if (!aliases.length) return mismatch('operation_id_evidence_missing')
++  if (new Set(aliases).size > 1) return mismatch('operation_id_contradiction')
++  const operationId = aliases[0]
++  const status = nonEmptyString(body.status) ? body.status : 'unknown'
++  if (nonEmptyString(body.reviewId)) {
++    if (body.reviewId === operationId) return mismatch('review_id_equals_operation_id')
++    return { type: 'run_started', reviewId: body.reviewId, operationId, status, reused: body.reused === true, idempotencyKey: body.idempotencyKey }
++  }
++  return { type: 'run_accepted_without_review_id', operationId, status }
++}
++
++export const confirmationErrorLabel: Record<string, string> = {
++  missing_confirmation: '本轮确认缺失，未提交任何复盘。',
++  invalid_confirmation: '确认内容不完整，未提交任何复盘。',
++  invalid_confirmation_time: '确认时间无效，未提交任何复盘。',
++  confirmation_time_in_future: '确认时间超前，未提交任何复盘。',
++  confirmation_expired: '确认已过期，未提交任何复盘；请重新对账。',
++  check_hash_mismatch: '检查哈希已变化，未提交任何复盘；请重新对账。',
++}
++
++export function describeOutcome(outcome: BrokerRunOutcome): { level: 'success' | 'warning' | 'error'; text: string } {
++  if (outcome.type === 'confirmation_required') {
++    return { level: 'error', text: confirmationErrorLabel[outcome.confirmationError] || '确认未通过（' + outcome.confirmationError + '），未提交任何复盘。' }
++  }
++  if (outcome.type === 'run_accepted_without_review_id') {
++    return { level: 'warning', text: '已受理但尚未取得复盘身份（操作 ' + (outcome.operationId ?? '未知') + '，状态 ' + outcome.status + '）；不会用操作编号或最新历史代替复盘编号，也不会称已完成。' }
++  }
++  if (outcome.type === 'run_started') {
++    if (outcome.reused) return { level: 'success', text: '同一确认重放：复用既有复盘，未新建。' }
++    if (outcome.status === 'completed') return { level: 'success', text: '券商复盘已完成；所有订单仍是只读草案。' }
++    return { level: 'warning', text: '券商复盘已受理，当前状态 ' + outcome.status + '；完成前不会显示为已生成。' }
++  }
++  if (outcome.type === 'response_mismatch') {
++    return { level: 'error', text: '返回内容与本次意图不符（' + outcome.reason + '）；未据此跳转或认定任何复盘。' }
++  }
++  return { level: 'error', text: '返回内容不符合复盘合同，未据此认定任何复盘。' }
++}
++
++export type SubmitErrorKind = 'rejected' | 'unknown'
++export type SubmitErrorInfo = { kind: SubmitErrorKind; status: number | null; code: string | null; message: string }
++
++// 408/425/429 与网关坏 JSON、4xx 空体都不能证明「未执行」：一律未知。
++export const UNDETERMINED_STATUSES = [408, 425, 429]
++
++export function classifySubmitError(error: unknown): SubmitErrorInfo {
++  const candidate = error as { status?: number; payload?: any; payloadParseFailed?: boolean; message?: string } | null
++  const status = typeof candidate?.status === 'number' ? candidate.status : null
++  const payload = candidate?.payload
++  const payloadIsObject = Boolean(payload) && typeof payload === 'object' && !Array.isArray(payload)
++  const payloadHasEvidence = payloadIsObject && Object.keys(payload as Record<string, unknown>).length > 0
++  const code = payloadIsObject && nonEmptyString((payload as any).code) ? (payload as any).code : null
++  const message = typeof candidate?.message === 'string' ? candidate.message : '提交失败'
++  const definite = status !== null && status >= 400 && status < 500
++    && !UNDETERMINED_STATUSES.includes(status)
++    && candidate?.payloadParseFailed !== true
++    && payloadHasEvidence
++  return { kind: definite ? 'rejected' : 'unknown', status, code, message }
++}
++
++export type PendingKind = 'unknown' | 'accepted_without_id'
++
++export type PendingSummary = {
++  kind: PendingKind
++  at: number
++  idempotencyKey: string
++  sessionType: string
++  observations: string[]
++  retryExpired: boolean
++  recovered: boolean
++  // 来源与场次都能从业务键确定时才允许自动核对结清；否则只能人工核对后显式结束。
++  verifiable: boolean
++}
++
++// 恢复标记：只允许业务键与时间，不含主体、确认材料或任何快照内容。
++export const PENDING_MARKER_VERSION = 1
++export type PendingMarker = { v: number; kind: PendingKind; idempotencyKey: string; at: number }
++const MARKER_KEYS = ['v', 'kind', 'idempotencyKey', 'at']
++
++export function toPendingMarker(summary: PendingSummary | null): PendingMarker | null {
++  if (!summary) return null
++  return { v: PENDING_MARKER_VERSION, kind: summary.kind, idempotencyKey: summary.idempotencyKey, at: summary.at }
++}
++
++export function isPendingMarker(value: unknown): value is PendingMarker {
++  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
++  const candidate = value as Record<string, unknown>
++  if (Object.keys(candidate).some((key) => !MARKER_KEYS.includes(key))) return false
++  if (candidate.v !== PENDING_MARKER_VERSION) return false
++  if (candidate.kind !== 'unknown' && candidate.kind !== 'accepted_without_id') return false
++  if (!nonEmptyString(candidate.idempotencyKey)) return false
++  return typeof candidate.at === 'number' && Number.isFinite(candidate.at)
++}
++
++// 恢复标记的读写由控制器独占：页面不得再自行写标记。
++export type MarkerStore = {
++  load: () => unknown
++  save: (marker: PendingMarker) => void
++  clear: () => void
++}
++
++// ── 第六版新增：按已存在的键格式解析原场次，并要求列表、详情、内嵌操作与原键各自独立取证 ──
++// 键格式（只解析已存在格式，不猜测）：
++//   券商：broker-review:<场次>:<checkHash>:<意图标识>
++//   支付宝：alipay-one-click:<场次>:<意图标识>（旧版意图标识可能自带含冒号的时间戳后缀）
++// 前缀不属于本渠道、段数不足或任一段为空都判为无法解析；解析不出或场次未知时只能保留核对与显式结束。
++export const BROKER_KEY_PREFIX = 'broker-review'
++export const ALIPAY_KEY_PREFIX = 'alipay-one-click'
++export const KNOWN_SESSION_TYPES = ['open', 'pre_close', 'manual'] as const
++
++export type KeyChannel = 'broker' | 'alipay'
++
++export type ParsedIntentKey = {
++  channel: KeyChannel
++  sessionType: string
++  sessionKnown: boolean
++  intentId: string
++}
++
++export function parseIntentKey(key: string): ParsedIntentKey | null {
++  if (typeof key !== 'string' || key.length === 0) return null
++  const segments = key.split(':')
++  const prefix = segments[0]
++  const isKnownSession = (value: string) => (KNOWN_SESSION_TYPES as readonly string[]).includes(value)
++  if (prefix === BROKER_KEY_PREFIX) {
++    if (segments.length < 4) return null
++    const sessionType = segments[1]
++    const checkHash = segments[2]
++    const intentId = segments.slice(3).join(':')
++    if (!sessionType || !checkHash || !intentId) return null
++    return { channel: 'broker', sessionType, sessionKnown: isKnownSession(sessionType), intentId }
++  }
++  if (prefix === ALIPAY_KEY_PREFIX) {
++    if (segments.length < 3) return null
++    const sessionType = segments[1]
++    const intentId = segments.slice(2).join(':')
++    if (!sessionType || !intentId) return null
++    return { channel: 'alipay', sessionType, sessionKnown: isKnownSession(sessionType), intentId }
++  }
++  return null
++}
++
++// 查询核对的独立证据：列表行、详情与内嵌操作各自取值，任何一项缺失都如实留 null，
++// 不得用另一项兜底；列表不要求带 userId。
++export type ReviewLookupEvidence = {
++  candidates: number | null
++  status: string | null
++  list: { reviewId: string | null; operationId: string | null; sessionType: string | null }
++  detail: { reviewId: string | null; operationId: string | null; sessionType: string | null; userId: string | null }
++  operation: { id: string | null; idempotencyKey: string | null; userId: string | null }
++}
++
++export type LookupExpectation = { idempotencyKey: string; userId: string; sessionType: string }
++
++export type LookupVerdict =
++  | { kind: 'resolved'; reviewId: string }
++  | { kind: 'not_found' }
++  | { kind: 'contradiction'; reason: string }
++
++// 判据：缺证、矛盾、歧义一律不作肯定命中；只有四项证据各自独立且一致才允许导航与清锁。
++export function evaluateLookupEvidence(found: ReviewLookupEvidence | null, expected: LookupExpectation): LookupVerdict {
++  if (!found) return { kind: 'not_found' }
++  const miss = (reason: string): LookupVerdict => ({ kind: 'contradiction', reason })
++  if (typeof found.candidates !== 'number' || !Number.isFinite(found.candidates)) return miss('candidates_evidence_missing')
++  if (found.candidates > 1) return miss('lookup_ambiguous_candidates')
++  if (found.candidates < 1) return miss('lookup_candidates_inconsistent')
++  const list = found.list
++  const detail = found.detail
++  const operation = found.operation
++  if (!list || !detail || !operation) return miss('evidence_shape_missing')
++  if (!nonEmptyString(operation.idempotencyKey)) return miss('idempotency_key_evidence_missing')
++  if (operation.idempotencyKey !== expected.idempotencyKey) return miss('idempotency_key_not_this_intent')
++  if (!nonEmptyString(operation.id)) return miss('operation_id_evidence_missing')
++  if (!nonEmptyString(detail.operationId)) return miss('detail_operation_id_evidence_missing')
++  if (!nonEmptyString(list.operationId)) return miss('list_operation_id_evidence_missing')
++  if (detail.operationId !== operation.id || list.operationId !== operation.id) return miss('operation_id_inconsistent')
++  if (!nonEmptyString(detail.reviewId)) return miss('detail_review_id_evidence_missing')
++  if (!nonEmptyString(list.reviewId)) return miss('list_review_id_evidence_missing')
++  if (detail.reviewId !== list.reviewId) return miss('review_id_inconsistent')
++  if (detail.reviewId === operation.id) return miss('review_id_equals_operation_id')
++  if (!nonEmptyString(detail.sessionType)) return miss('detail_session_evidence_missing')
++  if (!nonEmptyString(list.sessionType)) return miss('list_session_evidence_missing')
++  if (detail.sessionType !== list.sessionType) return miss('session_inconsistent')
++  if (detail.sessionType !== expected.sessionType) return miss('session_not_this_intent')
++  if (!nonEmptyString(detail.userId)) return miss('detail_subject_evidence_missing')
++  if (detail.userId !== expected.userId) return miss('detail_subject_not_this_intent')
++  if (!nonEmptyString(operation.userId)) return miss('operation_subject_evidence_missing')
++  if (operation.userId !== expected.userId) return miss('operation_subject_not_this_intent')
++  return { kind: 'resolved', reviewId: detail.reviewId }
++}
++
++export type ControllerDeps = {
++  userId: string
++  sessionType: string
++  getSessionType?: () => string
++  confirmedBy: string
++  now: () => number
++  random: () => string
++  reconcile: (body: Record<string, unknown>) => Promise<any>
++  post: (body: BrokerRunBody) => Promise<any>
++  navigate: (reviewId: string) => void
++  refreshHistory: () => Promise<void>
++  lookup?: (idempotencyKey: string, userId: string) => Promise<ReviewLookupEvidence | null>
++  markerStore?: MarkerStore
++  // 页面是否仍在当前界面：为 false 时到达的响应不得导航、不得解锁。
++  isActive?: () => boolean
++  notify: { success: (text: string) => void; warning: (text: string) => void; error: (text: string) => void }
++}
++
++export type PrepareResult =
++  | { ok: true; request: ConfirmationRequest; issuedAt: number; scope: ScopeSummary; intentId: string }
++  | { ok: false; reason: 'choices_missing'; missing: Array<keyof ZeroChoices> }
++  | { ok: false; reason: 'no_confirmation_request' }
++  | { ok: false; reason: 'reconcile_failed'; message: string }
++  | { ok: false; reason: 'pending_intent'; pending: PendingSummary }
++  | { ok: false; reason: 'superseded' }
++  | { ok: false; reason: 'in_flight' }
++
++export type SubmitResult =
++  | { ok: true; outcome: BrokerRunOutcome; navigated: boolean; historyError: string | null }
++  | { ok: false; kind: 'not_prepared' }
++  | { ok: false; kind: 'unknown_pending' }
++  | { ok: false; kind: 'choices_changed' }
++  | { ok: false; kind: 'expired' }
++  | { ok: false; kind: 'not_acknowledged' }
++  | { ok: false; kind: 'rejected'; status: number | null; code: string | null; message: string }
++  | { ok: false; kind: 'unknown'; status: number | null; message: string; retryBody: BrokerRunBody }
++  | { ok: false; kind: 'unknown_after_retry_rejected'; status: number | null; code: string | null; message: string }
++  | { ok: false; kind: 'accepted_without_review_id'; message: string }
++  | { ok: false; kind: 'unknown_expired'; message: string }
++  | { ok: false; kind: 'stale_response'; message: string }
++  | { ok: false; kind: 'key_not_recoverable'; message: string }
++
++export type VerifyResult =
++  | { ok: true; kind: 'resolved'; reviewId: string }
++  | { ok: false; kind: 'not_pending' }
++  | { ok: false; kind: 'verify_unavailable' }
++  | { ok: false; kind: 'verify_failed'; message: string }
++  | { ok: false; kind: 'not_found' }
++  | { ok: false; kind: 'identity_mismatch'; message: string }
++  | { ok: false; kind: 'unverifiable_intent'; message: string }
++  | { ok: false; kind: 'stale_response'; message: string }
++
++export type RestoreResult =
++  | { ok: true; pending: PendingSummary }
++  | { ok: false; reason: 'invalid_marker' }
++  | { ok: false; reason: 'pending_exists' }
++  | { ok: false; reason: 'in_flight' }
++
++export function createBrokerRunController(deps: ControllerDeps) {
++  type PendingRecord = {
++    kind: PendingKind
++    body: BrokerRunBody
++    at: number
++    intentId: string
++    observations: string[]
++    recovered: boolean
++    verifiable: boolean
++  }
++  type InFlight<T> = { epoch: number; promise: Promise<T> }
++
++  let prepared: { request: ConfirmationRequest; issuedAt: number; choices: ZeroChoices; intentId: string; sessionType: string } | null = null
++  let pending: PendingRecord | null = null
++  let consumed = false
++  // 意图纪元：显式结束、恢复标记、取得新确认请求都会推进；await 之后纪元已变的响应一律作废。
++  let epoch = 0
++  let inFlight: InFlight<SubmitResult> | null = null
++  let verifyInFlight: InFlight<VerifyResult> | null = null
++  // 已发出且尚未结清：显式结束也不得清标记，因为结束不等于知道结果。
++  let dispatchedUnsettled = false
++  const navigated = new Set<string>()
++
++  const currentSessionType = () => (deps.getSessionType ? deps.getSessionType() : deps.sessionType)
++  const active = () => (deps.isActive ? deps.isActive() : true)
++
++  const summarizePending = (): PendingSummary | null => {
++    if (!pending) return null
++    return {
++      kind: pending.kind,
++      at: pending.at,
++      idempotencyKey: pending.body.idempotencyKey,
++      sessionType: pending.body.sessionType,
++      observations: [...pending.observations],
++      retryExpired: pending.recovered ? true : (prepared ? !isConfirmationFresh(prepared.issuedAt, prepared.request, deps.now()) : true),
++      recovered: pending.recovered,
++      verifiable: pending.verifiable,
++    }
++  }
++
++  const lockPending = (kind: PendingKind, body: BrokerRunBody, intentId: string, observation: string) => {
++    if (pending) {
++      // 只允许给同一意图追加观察；迟到的外意图不得覆盖当前锁。
++      pending.observations.push(pending.intentId === intentId ? observation : 'ignored_foreign_observation:' + observation)
++      return
++    }
++    pending = { kind, body, at: deps.now(), intentId, observations: [observation], recovered: false, verifiable: true }
++  }
++  const clearPending = () => { pending = null }
++
++  const settleMarker = () => {
++    dispatchedUnsettled = false
++    if (!deps.markerStore) return
++    try { deps.markerStore.clear() } catch (error) {
++      deps.notify.warning('本轮已结清，但未能清除恢复标记（' + (error instanceof Error ? error.message : '存储不可用') + '）；刷新后可能仍显示为待核对。')
++    }
++  }
++
++  const staleSubmit = (what: string): SubmitResult => {
++    const message = what + '的迟到响应已作废：本轮意图已被显式结束或已被新一轮取代；未据此导航、未锁定、未改动任何状态。'
++    deps.notify.warning(message)
++    return { ok: false, kind: 'stale_response', message }
++  }
++  const staleVerify = (): VerifyResult => {
++    const message = '查询核对的迟到结果已作废：本轮意图已被显式结束或已被新一轮取代；未据此导航，也未改动当前锁定。'
++    deps.notify.warning(message)
++    return { ok: false, kind: 'stale_response', message }
++  }
++
++  const prepare = async (choices: PartialZeroChoices): Promise<PrepareResult> => {
++    const explicit = requireExplicitChoices(choices)
++    if (!explicit.ok) return { ok: false, reason: 'choices_missing', missing: explicit.missing }
++    // 结果不明或已受理未取得复盘身份时，不得静默开启新意图：必须先核对或显式结束本轮。
++    if (pending) return { ok: false, reason: 'pending_intent', pending: summarizePending()! }
++    // 进行中不得并行开新意图：本轮键尚未结清，另开键会丢掉在途请求的结果。
++    if (inFlight) return { ok: false, reason: 'in_flight' }
++    const token = epoch
++    const sessionType = currentSessionType()
++    let response: any
++    try {
++      response = await deps.reconcile({ userId: deps.userId, sessionType, ...zeroFlags(explicit.value) })
++    } catch (error) {
++      if (token !== epoch) return { ok: false, reason: 'superseded' }
++      prepared = null
++      return { ok: false, reason: 'reconcile_failed', message: error instanceof Error ? error.message : '对账失败' }
++    }
++    if (token !== epoch) return { ok: false, reason: 'superseded' }
++    const request = response?.confirmationRequest
++    if (!isConfirmationRequest(request)) { prepared = null; return { ok: false, reason: 'no_confirmation_request' } }
++    if (request.bundle.userId !== deps.userId || request.bundle.sessionType !== sessionType) {
++      prepared = null
++      return { ok: false, reason: 'no_confirmation_request' }
++    }
++    const issuedAt = deps.now()
++    const intentId = newIntentId(deps.random)
++    // 新意图开始：此前任何在途响应都不得再改写状态。
++    epoch += 1
++    consumed = false
++    dispatchedUnsettled = false
++    prepared = { request, issuedAt, choices: explicit.value, intentId, sessionType }
++    return { ok: true, request, issuedAt, scope: summarizeScope(request, issuedAt), intentId }
++  }
++
++  const send = async (body: BrokerRunBody, intentId: string, isRetry: boolean, token: number): Promise<SubmitResult> => {
++    const expectation: ResponseExpectation = { idempotencyKey: body.idempotencyKey, userId: body.userId, sessionType: body.sessionType }
++    // 重试必须仍然指向同一未决意图；纪元变化或意图已换，响应一律作废。
++    const superseded = () => token !== epoch || (isRetry && !(pending && pending.intentId === intentId))
++    // 发出前必须先让本轮业务键可恢复：存不下就不得发出，也不能声称可恢复。
++    if (deps.markerStore) {
++      const marker: PendingMarker = {
++        v: PENDING_MARKER_VERSION,
++        kind: isRetry && pending ? pending.kind : 'unknown',
++        idempotencyKey: body.idempotencyKey,
++        at: isRetry && pending ? pending.at : deps.now(),
++      }
++      try {
++        deps.markerStore.save(marker)
++      } catch (error) {
++        const message = '无法在发出前保存本轮业务键（' + (error instanceof Error ? error.message : '存储不可用') + '）：本轮未发出，也不会声称可恢复；请修复存储后重试。'
++        deps.notify.error(message)
++        return { ok: false, kind: 'key_not_recoverable', message }
++      }
++    }
++    dispatchedUnsettled = true
++    let payload: any
++    try {
++      payload = await deps.post(body)
++    } catch (error) {
++      if (superseded()) return staleSubmit('提交')
++      const info = classifySubmitError(error)
++      if (info.kind === 'rejected' && !isRetry) {
++        clearPending()
++        consumed = true
++        settleMarker()
++        deps.notify.error('券商复盘被明确拒绝（HTTP ' + (info.status ?? '未知') + (info.code ? ' ' + info.code : '') + '）：' + info.message + '；不会自动重试，也不会更换业务键。')
++        return { ok: false, kind: 'rejected', status: info.status, code: info.code, message: info.message }
++      }
++      lockPending('unknown', body, intentId, 'error:' + (info.status ?? 'none') + ':' + (info.code ?? info.message))
++      if (info.kind === 'rejected') {
++        deps.notify.warning('原样重试被拒（HTTP ' + (info.status ?? '未知') + (info.code ? ' ' + info.code : '') + '），但这不代表首次提交未执行；已保持锁定，请查询核对或显式结束本轮。')
++        return { ok: false, kind: 'unknown_after_retry_rejected', status: info.status, code: info.code, message: info.message }
++      }
++      deps.notify.warning('提交结果未知（' + (info.status !== null ? 'HTTP ' + info.status : '无响应状态') + '）：' + info.message + '；不能据此认为未创建，请用原样请求重试或查询核对。')
++      return { ok: false, kind: 'unknown', status: info.status, message: info.message, retryBody: body }
++    }
++
++    if (superseded()) return staleSubmit('提交')
++    if (!active()) {
++      lockPending('unknown', body, intentId, 'response_while_inactive')
++      deps.notify.warning('本轮响应在页面离开后才到达：未据此导航，也未解除锁定；请回到页面查询核对本轮是否已受理。')
++      return { ok: false, kind: 'unknown', status: 200, message: '响应在页面离开后到达，已锁定原键等待核对。', retryBody: body }
++    }
++
++    const outcome = resolveBrokerRunOutcome(payload, expectation)
++    const described = describeOutcome(outcome)
++    if (outcome.type === 'run_started') {
++      if (!navigated.has(intentId)) { navigated.add(intentId); deps.navigate(outcome.reviewId) }
++      let historyError: string | null = null
++      try { await deps.refreshHistory() } catch (error) {
++        historyError = error instanceof Error ? error.message : '历史列表刷新失败'
++        deps.notify.warning('复盘已受理，但历史列表刷新失败：' + historyError)
++      }
++      deps.notify[described.level](described.text)
++      clearPending()
++      consumed = true
++      settleMarker()
++      return { ok: true, outcome, navigated: true, historyError }
++    }
++    if (outcome.type === 'confirmation_required') {
++      if (!isRetry) {
++        clearPending()
++        consumed = true
++        settleMarker()
++        deps.notify[described.level](described.text)
++        return { ok: true, outcome, navigated: false, historyError: null }
++      }
++      // 未知之后的确认失效：服务先校验时效与摘要、后做同键查验，二次被拒不代表首次未执行。
++      lockPending('unknown', body, intentId, 'retry_confirmation_required:' + outcome.confirmationError)
++      deps.notify.warning('原样重试返回确认失效（' + outcome.confirmationError + '），但这不代表首次提交未执行；已保持锁定，请查询核对或显式结束本轮。')
++      return { ok: false, kind: 'unknown_after_retry_rejected', status: 200, code: outcome.confirmationError, message: described.text }
++    }
++    if (outcome.type === 'run_accepted_without_review_id') {
++      lockPending('accepted_without_id', body, intentId, 'accepted_without_review_id')
++      deps.notify.warning(described.text + '；在取得复盘身份或显式结束本轮前，不会新开意图。')
++      return { ok: false, kind: 'accepted_without_review_id', message: described.text }
++    }
++    // 2xx 但键不符 / 别名矛盾 / 缺主体或场次证据 / 形状不识别：一律未知并锁定，不得导航、不得再次 prepare。
++    lockPending('unknown', body, intentId, outcome.type === 'response_mismatch' ? 'response_mismatch:' + outcome.reason : 'unrecognized_response')
++    deps.notify.error(described.text + '；不能据此认为未创建，已锁定原键原体，请查询核对或显式结束本轮。')
++    return { ok: false, kind: 'unknown', status: 200, message: described.text, retryBody: body }
++  }
++
++  const submit = (input: { choices: PartialZeroChoices; acknowledgedDraftOnly: boolean }): Promise<SubmitResult> => {
++    if (inFlight && inFlight.epoch === epoch) return inFlight.promise
++    const token = epoch
++    const handle: InFlight<SubmitResult> = { epoch: token, promise: null as unknown as Promise<SubmitResult> }
++    const run = (async (): Promise<SubmitResult> => {
++      if (pending) return { ok: false, kind: 'unknown_pending' }
++      // 意图已消费：不得用同一业务键再生成新的 confirmedAt。
++      if (!prepared || consumed) return { ok: false, kind: 'not_prepared' }
++      const explicit = requireExplicitChoices(input.choices)
++      if (!explicit.ok) return { ok: false, kind: 'not_prepared' }
++      if (!choicesMatchBundle(explicit.value, prepared.request)) return { ok: false, kind: 'choices_changed' }
++      if (!isConfirmationFresh(prepared.issuedAt, prepared.request, deps.now())) return { ok: false, kind: 'expired' }
++      if (input.acknowledgedDraftOnly !== true) return { ok: false, kind: 'not_acknowledged' }
++      const confirmation = buildConfirmation(prepared.request.checkHash, deps.confirmedBy, deps.now())
++      const body = buildBrokerRunBody({ userId: deps.userId, sessionType: prepared.sessionType, choices: explicit.value, confirmation, intentId: prepared.intentId })
++      return send(body, prepared.intentId, false, token)
++    })()
++    handle.promise = run.finally(() => { if (inFlight === handle) inFlight = null })
++    inFlight = handle
++    return handle.promise
++  }
++
++  // 仅「结果未知 / 已受理未取得复盘身份」可原样重试：同一业务键、同一请求体（含首次 confirmedAt），不新建。
++  // 时效已过则不得重试（重试不得绕过确认时效），但锁定保持，必须给出可见恢复动作。
++  const retryUnknown = (): Promise<SubmitResult> => {
++    if (inFlight && inFlight.epoch === epoch) return inFlight.promise
++    const record = pending
++    if (!record) return Promise.resolve({ ok: false, kind: 'not_prepared' })
++    if (record.recovered) {
++      return Promise.resolve({ ok: false, kind: 'unknown_expired', message: '恢复出的未决意图没有原请求体与确认材料，不得重发；只能查询核对或显式结束本轮。' })
++    }
++    if (!prepared) return Promise.resolve({ ok: false, kind: 'not_prepared' })
++    if (!isConfirmationFresh(prepared.issuedAt, prepared.request, deps.now())) {
++      return Promise.resolve({ ok: false, kind: 'unknown_expired', message: '原样重试已超出确认时效；不能改确认时间重发，请查询核对本轮是否已受理，或显式结束本轮后重新对账。' })
++    }
++    const token = epoch
++    const handle: InFlight<SubmitResult> = { epoch: token, promise: null as unknown as Promise<SubmitResult> }
++    handle.promise = send(record.body, record.intentId, true, token).finally(() => { if (inFlight === handle) inFlight = null })
++    inFlight = handle
++    return handle.promise
++  }
++
++  // 查询核对：只读路径确认本轮是否已受理为某份复盘；查不到不等于未执行。
++  const verifyUnknown = (): Promise<VerifyResult> => {
++    if (verifyInFlight && verifyInFlight.epoch === epoch) return verifyInFlight.promise
++    const record = pending
++    if (!record) return Promise.resolve({ ok: false, kind: 'not_pending' })
++    if (!deps.lookup) return Promise.resolve({ ok: false, kind: 'verify_unavailable' })
++    const token = epoch
++    const intentId = record.intentId
++    const key = record.body.idempotencyKey
++    const userId = record.body.userId
++    const current = () => token === epoch && pending !== null && pending.intentId === intentId
++    const handle: InFlight<VerifyResult> = { epoch: token, promise: null as unknown as Promise<VerifyResult> }
++    const run = (async (): Promise<VerifyResult> => {
++      // 来源或场次无法从业务键确定时：只保留人工核对与显式结束，不查、不导航、不清锁、不重发。
++      if (!record.verifiable) {
++        pending!.observations.push('verify_unverifiable_intent')
++        const message = '本轮意图的来源或场次无法从业务键确定：不能自动核对结清，也不会导航或清锁；请人工核对历史后显式结束本轮。'
++        deps.notify.error(message)
++        return { ok: false, kind: 'unverifiable_intent', message }
++      }
++      let found: ReviewLookupEvidence | null = null
++      try {
++        found = await deps.lookup!(key, userId)
++      } catch (error) {
++        if (!current()) return staleVerify()
++        const message = error instanceof Error ? error.message : '查询失败'
++        pending!.observations.push('verify_failed:' + message)
++        deps.notify.warning('查询核对失败：' + message + '；仍保持锁定。')
++        return { ok: false, kind: 'verify_failed', message }
++      }
++      if (!current()) return staleVerify()
++      // 核实查询身份：键、主体、场次、操作与复盘关联都必须有证据且相符；缺证与矛盾都不得跳转。
++      const contradiction = (reason: string): VerifyResult => {
++        pending!.observations.push('verify_identity_mismatch:' + reason)
++        const message = '查询结果与本轮意图矛盾（' + reason + '），已作废；保持锁定，请人工核对。'
++        deps.notify.error(message)
++        return { ok: false, kind: 'identity_mismatch', message }
++      }
++      // 列表、详情、内嵌操作与原键四项证据必须各自独立且一致；缺证、矛盾、歧义一律作废并保持锁定。
++      const verdict = evaluateLookupEvidence(found, { idempotencyKey: key, userId, sessionType: record.body.sessionType })
++      if (verdict.kind === 'contradiction') return contradiction(verdict.reason)
++      if (verdict.kind === 'resolved') {
++        if (!active()) {
++          pending!.observations.push('verified_while_inactive')
++          deps.notify.warning('查询核对已完成，但当前页面已离开：未据此导航，保持锁定；请回到页面再核对一次。')
++          return { ok: false, kind: 'not_found' }
++        }
++        if (!navigated.has(intentId)) { navigated.add(intentId); deps.navigate(verdict.reviewId) }
++        clearPending()
++        consumed = true
++        // 已结清：在途的提交/重试响应不得再改写状态。
++        epoch += 1
++        settleMarker()
++        deps.notify.success('查询核对确认本轮已受理为复盘 ' + verdict.reviewId + '；已解除锁定。')
++        return { ok: true, kind: 'resolved', reviewId: verdict.reviewId }
++      }
++      pending!.observations.push('verify_not_found')
++      deps.notify.warning('查询核对未找到本轮复盘；这不等于首次未执行（可能仍在排队或尚未落库），保持锁定。')
++      return { ok: false, kind: 'not_found' }
++    })()
++    handle.promise = run.finally(() => { if (verifyInFlight === handle) verifyInFlight = null })
++    verifyInFlight = handle
++    return handle.promise
++  }
++
++  // 显式结束未决意图：只应由用户明确动作触发，与「新一轮」分开；关闭弹窗、换筛选、换场次都不得触发。
++  const endPendingIntent = () => {
++    epoch += 1
++    const markerRetained = dispatchedUnsettled
++    pending = null
++    prepared = null
++    consumed = false
++    inFlight = null
++    verifyInFlight = null
++    if (!markerRetained && deps.markerStore) {
++      try { deps.markerStore.clear() } catch { /* 清不掉只会多一次核对，不影响本轮结论 */ }
++    }
++    // 已发出且未结清：结束不等于知道结果，标记必须保留，刷新后只能核对、不得重发。
++    return { ok: true as const, markerRetained }
++  }
++
++  // 刷新/重开后按标记恢复未决意图：只有业务键与时间，没有原请求体与确认材料，
++  // 因此恢复出的意图只允许查询核对或显式结束；不得据此重发，也不得据此认为未执行。
++  const restorePending = (marker: unknown): RestoreResult => {
++    if (!isPendingMarker(marker)) return { ok: false, reason: 'invalid_marker' }
++    if (pending) return { ok: false, reason: 'pending_exists' }
++    if (inFlight) return { ok: false, reason: 'in_flight' }
++    // 原场次只从已存在的键格式解析：不得用页面当前筛选值，也不得假设 manual。
++    const parsed = parseIntentKey(marker.idempotencyKey)
++    const sourceOk = parsed !== null && parsed.channel === 'broker'
++    const sessionType = parsed !== null && sourceOk ? parsed.sessionType : 'unknown'
++    const verifiable = parsed !== null && sourceOk && parsed.sessionKnown
++    epoch += 1
++    prepared = null
++    consumed = false
++    pending = {
++      kind: marker.kind,
++      body: { userId: deps.userId, sessionType, idempotencyKey: marker.idempotencyKey } as BrokerRunBody,
++      at: marker.at,
++      intentId: 'recovered:' + marker.idempotencyKey,
++      observations: ['recovered_from_marker', sourceOk ? (verifiable ? 'session_from_key' : 'session_unknown') : 'source_unknown'],
++      recovered: true,
++      verifiable,
++    }
++    dispatchedUnsettled = true
++    return { ok: true, pending: summarizePending()! }
++  }
++
++  // 重挂载/刷新后按存储里的标记恢复：只读标记，不解释为未执行。
++  const restoreFromStore = (): RestoreResult => {
++    if (!deps.markerStore) return { ok: false, reason: 'invalid_marker' }
++    let raw: unknown
++    try { raw = deps.markerStore.load() } catch { return { ok: false, reason: 'invalid_marker' } }
++    return restorePending(raw)
++  }
++
++  return {
++    prepare,
++    submit,
++    retryUnknown,
++    verifyUnknown,
++    endPendingIntent,
++    restorePending,
++    restoreFromStore,
++    reset: endPendingIntent,
++    getPrepared: () => prepared,
++    getUnknown: () => pending?.body ?? null,
++    getPending: summarizePending,
++  }
++}
+diff --git a/frontend/src/lib/alipayRunFlow.ts b/frontend/src/lib/alipayRunFlow.ts
+new file mode 100644
+index 0000000..a1e7c09
+--- /dev/null
++++ b/frontend/src/lib/alipayRunFlow.ts
+@@ -0,0 +1,498 @@
++// FAMS E48 UI 补丁第五版 · 支付宝一键复盘流程（无头，可在受限环境用 node+tsx 直接做行为测试）。
++// 合同来源（只读）：
++//   C/backend/src/routes/dailyReview.ts 的 /alipay-one-click/run：result.started 为假时 reply.code(409)；
++//   dist 版本在 review.status === 'running' 时回 202。
++//   C/backend/src/services/review/alipayOneClickReviewService.ts：start() 在 !preflight.canRun 等前置不满足时
++//   返回 { started:false, preflight }（明确未启动）；幂等键冲突与主体冲突是抛出的 409 错误；
++//   成功返回 { started:true, review, operation, preflight, context, comparison, reused, blockers }，
++//   公开投影只脱敏金额，不删字段（services/allocation/portfolioPublicProjection.ts）。
++//   C/backend/src/services/review/dailyReviewService.ts：getReview 返回复盘行与 operation 行（含 idempotencyKey/userId）。
++// 第五版要点：
++//   1. 发出前先落恢复标记；存不下就不得发出，也不声称可恢复。
++//   2. 进行中禁止并行发起、换键与重复提交；重试沿用原键原体，不改场次。
++//   3. 409 只有在业务证据齐备（started:false + preflight.canRun:false）且是首发时才算明确未启动；
++//      真实键冲突、不明 409 与一切重试拒绝都保持锁定——重试被拒不能证明首次未执行。
++//   4. 成功必须校验身份：键、主体、场次、操作与复盘关联；缺证或矛盾一律锁定，不得跳转。
++//   5. 业务结果与历史刷新分离：先结清并跳转，历史刷新失败只告警，不得改成未知或上锁。
++//   6. 迟到的异步回调重新校验当前意图（纪元与原键），不得误清或误跳。
++
++import {
++  evaluateLookupEvidence,
++  isPendingMarker,
++  parseIntentKey,
++  PENDING_MARKER_VERSION,
++  type MarkerStore,
++  type PendingMarker,
++  type ReviewLookupEvidence,
++} from './brokerRunConfirmation'
++
++export type AlipayRunBody = {
++  userId: string
++  sessionType: string
++  portfolioChangedSinceLastCapture: boolean
++  idempotencyKey: string
++}
++
++export type AlipayLockKind = 'unknown' | 'accepted_without_id'
++
++export type AlipayLock = {
++  kind: AlipayLockKind
++  key: string
++  sessionType: string
++  portfolioChanged: boolean
++  at: number
++  observations: string[]
++  recovered: boolean
++  retryable: boolean
++  // 来源与场次都能从业务键确定时才允许自动核对结清；否则只能人工核对后显式结束。
++  verifiable: boolean
++}
++
++export type AlipayOutcome =
++  | { type: 'started'; reviewId: string; operationId: string; status: string; reused: boolean }
++  | { type: 'accepted_without_review_id'; operationId: string; status: string }
++  | { type: 'identity_mismatch'; reason: string }
++  | { type: 'unrecognized_response' }
++
++export type AlipayExpectation = { idempotencyKey: string; userId: string; sessionType: string }
++
++const nonEmptyString = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0
++
++const mismatch = (reason: string): AlipayOutcome => ({ type: 'identity_mismatch', reason })
++
++// 成功返回的身份校验：键、主体、场次、操作与复盘关联都必须有证据且相符。
++export function evaluateAlipayResponse(payload: unknown, expected?: AlipayExpectation): AlipayOutcome {
++  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return { type: 'unrecognized_response' }
++  const body = payload as Record<string, any>
++  // started 只有真值才算启动；任何缺证或假值都不得当成成功。
++  if (body.started !== true) return { type: 'unrecognized_response' }
++  if (!expected) return mismatch('expectation_missing')
++  const review = body.review
++  const operation = body.operation
++  if (!review || typeof review !== 'object' || Array.isArray(review)) return mismatch('review_evidence_missing')
++  if (!operation || typeof operation !== 'object' || Array.isArray(operation)) return mismatch('operation_evidence_missing')
++
++  if (!nonEmptyString(operation.idempotencyKey)) return mismatch('idempotency_key_evidence_missing')
++  if (operation.idempotencyKey !== expected.idempotencyKey) return mismatch('idempotency_key_not_this_intent')
++  if (!nonEmptyString(operation.id)) return mismatch('operation_id_evidence_missing')
++
++  const subjects = [operation.userId, review.userId].filter(nonEmptyString)
++  if (!subjects.length) return mismatch('subject_evidence_missing')
++  if (subjects.some((value) => value !== expected.userId)) return mismatch('subject_not_this_intent')
++
++  if (!nonEmptyString(review.sessionType)) return mismatch('session_evidence_missing')
++  if (review.sessionType !== expected.sessionType) return mismatch('session_not_this_intent')
++
++  if (!nonEmptyString(review.operationId)) return mismatch('operation_review_association_evidence_missing')
++  if (review.operationId !== operation.id) return mismatch('operation_review_association_mismatch')
++
++  const status = nonEmptyString(review.status) ? review.status : 'unknown'
++  if (!nonEmptyString(review.id)) return { type: 'accepted_without_review_id', operationId: operation.id, status }
++  if (review.id === operation.id) return mismatch('review_id_equals_operation_id')
++  return { type: 'started', reviewId: review.id, operationId: operation.id, status, reused: body.reused === true }
++}
++
++export type AlipayFailure =
++  | { kind: 'not_started'; blockers: string[] }
++  | { kind: 'rejected'; status: number | null; code: string | null; message: string }
++  | { kind: 'unknown'; status: number | null; code: string | null; message: string }
++
++export const UNDETERMINED_STATUSES = [408, 425, 429]
++
++// 409 必须看业务证据：started:false 且 preflight.canRun:false 才是明确未启动；其余 409 一律未知。
++export function classifyAlipayFailure(error: unknown): AlipayFailure {
++  const candidate = error as { status?: number; payload?: any; payloadParseFailed?: boolean; message?: string } | null
++  const status = typeof candidate?.status === 'number' ? candidate.status : null
++  const payload = candidate?.payload
++  const payloadIsObject = Boolean(payload) && typeof payload === 'object' && !Array.isArray(payload)
++  const payloadHasEvidence = payloadIsObject && Object.keys(payload as Record<string, unknown>).length > 0
++  const code = payloadIsObject && nonEmptyString((payload as any).code) ? (payload as any).code : null
++  const message = typeof candidate?.message === 'string' ? candidate.message : '提交失败'
++
++  if (status === 409 && payloadIsObject) {
++    const preflight = (payload as any).preflight
++    const preflightIsObject = Boolean(preflight) && typeof preflight === 'object' && !Array.isArray(preflight)
++    if ((payload as any).started === false && preflightIsObject && preflight.canRun === false) {
++      const blockers = Array.isArray(preflight.blockers) ? preflight.blockers.filter(nonEmptyString) : []
++      return { kind: 'not_started', blockers }
++    }
++    // 真实键冲突、主体冲突或证据不全：不能当作未启动。
++    return { kind: 'unknown', status, code, message }
++  }
++
++  const definite = status !== null && status >= 400 && status < 500
++    && !UNDETERMINED_STATUSES.includes(status)
++    && status !== 409
++    && candidate?.payloadParseFailed !== true
++    && payloadHasEvidence
++  return definite ? { kind: 'rejected', status, code, message } : { kind: 'unknown', status, code, message }
++}
++
++// 第六版：核对证据与券商一路共用同一份独立取证合同（列表、详情、内嵌操作、原键）。
++export type AlipayLookup = ReviewLookupEvidence
++
++export type AlipayFlowDeps = {
++  userId: string
++  now: () => number
++  random: () => string
++  post: (body: AlipayRunBody) => Promise<any>
++  navigate: (reviewId: string) => void
++  refreshHistory: () => Promise<void>
++  lookup?: (idempotencyKey: string, userId: string) => Promise<AlipayLookup | null>
++  markerStore?: MarkerStore
++  isActive?: () => boolean
++  notify: { success: (text: string) => void; warning: (text: string) => void; error: (text: string) => void }
++}
++
++export type AlipayResult =
++  | { ok: true; outcome: AlipayOutcome; navigated: boolean; historyError: string | null }
++  | { ok: false; kind: 'in_flight' }
++  | { ok: false; kind: 'pending_intent'; lock: AlipayLock }
++  | { ok: false; kind: 'not_locked' }
++  | { ok: false; kind: 'key_not_recoverable'; message: string }
++  | { ok: false; kind: 'not_started'; blockers: string[] }
++  | { ok: false; kind: 'rejected'; status: number | null; code: string | null; message: string }
++  | { ok: false; kind: 'unknown'; status: number | null; code: string | null; message: string }
++  | { ok: false; kind: 'locked'; lock: AlipayLock; reason: string }
++  | { ok: false; kind: 'stale_response'; message: string }
++
++export type AlipayVerifyResult =
++  | { ok: true; kind: 'resolved'; reviewId: string }
++  | { ok: false; kind: 'not_locked' }
++  | { ok: false; kind: 'verify_unavailable' }
++  | { ok: false; kind: 'verify_failed'; message: string }
++  | { ok: false; kind: 'not_found' }
++  | { ok: false; kind: 'identity_mismatch'; message: string }
++  | { ok: false; kind: 'unverifiable_intent'; message: string }
++  | { ok: false; kind: 'stale_response'; message: string }
++
++export type AlipayRestoreResult =
++  | { ok: true; lock: AlipayLock }
++  | { ok: false; reason: 'invalid_marker' }
++  | { ok: false; reason: 'locked' }
++  | { ok: false; reason: 'in_flight' }
++
++export function createAlipayRunFlow(deps: AlipayFlowDeps) {
++  type LockRecord = AlipayLock & { body: AlipayRunBody }
++  type InFlight<T> = { epoch: number; promise: Promise<T> }
++
++  let lock: LockRecord | null = null
++  let inFlight: InFlight<AlipayResult> | null = null
++  let verifyInFlight: InFlight<AlipayVerifyResult> | null = null
++  // 纪元只在显式结束、恢复标记、查询结清时推进；换场次、换筛选、重挂载都不推进。
++  let epoch = 0
++  let dispatchedUnsettled = false
++  const navigated = new Set<string>()
++
++  const active = () => (deps.isActive ? deps.isActive() : true)
++
++  const summarize = (): AlipayLock | null => {
++    if (!lock) return null
++    return {
++      kind: lock.kind,
++      key: lock.key,
++      sessionType: lock.sessionType,
++      portfolioChanged: lock.portfolioChanged,
++      at: lock.at,
++      observations: [...lock.observations],
++      recovered: lock.recovered,
++      retryable: lock.retryable,
++      verifiable: lock.verifiable,
++    }
++  }
++
++  const settleMarker = () => {
++    dispatchedUnsettled = false
++    if (!deps.markerStore) return
++    try {
++      deps.markerStore.clear()
++    } catch (error) {
++      deps.notify.warning('本轮已结清，但未能清除恢复标记（' + (error instanceof Error ? error.message : '存储不可用') + '）；刷新后可能仍显示为待核对。')
++    }
++  }
++
++  const saveMarkerBeforeDispatch = (key: string, at: number): string | null => {
++    if (!deps.markerStore) return null
++    const marker: PendingMarker = { v: PENDING_MARKER_VERSION, kind: 'unknown', idempotencyKey: key, at }
++    try {
++      deps.markerStore.save(marker)
++      return null
++    } catch (error) {
++      return '无法在发出前保存本轮业务键（' + (error instanceof Error ? error.message : '存储不可用') + '）：本轮未发出，也不会声称可恢复；请修复存储后重试。'
++    }
++  }
++
++  const lockWith = (kind: AlipayLockKind, body: AlipayRunBody, observation: string, recovered = false) => {
++    if (lock) {
++      lock.observations.push(lock.key === body.idempotencyKey ? observation : 'ignored_foreign_observation:' + observation)
++      return
++    }
++    lock = {
++      kind,
++      key: body.idempotencyKey,
++      sessionType: body.sessionType,
++      portfolioChanged: body.portfolioChangedSinceLastCapture,
++      at: deps.now(),
++      observations: [observation],
++      recovered,
++      retryable: !recovered,
++      verifiable: true,
++      body,
++    }
++  }
++
++  const stale = (what: string): AlipayResult => {
++    const message = what + '的迟到响应已作废：本轮意图已被显式结束或已被取代；未据此跳转、未锁定、未改动任何状态。'
++    deps.notify.warning(message)
++    return { ok: false, kind: 'stale_response', message }
++  }
++
++  const dispatch = async (body: AlipayRunBody, isRetry: boolean, token: number): Promise<AlipayResult> => {
++    const expected: AlipayExpectation = { idempotencyKey: body.idempotencyKey, userId: body.userId, sessionType: body.sessionType }
++    // 迟到的回调必须重新校验当前意图：纪元已变，或重试时锁已不是同一把键，一律作废。
++    const superseded = () => token !== epoch || (isRetry && !(lock && lock.key === body.idempotencyKey))
++    let payload: any
++    try {
++      payload = await deps.post(body)
++    } catch (error) {
++      if (superseded()) return stale('提交')
++      const failure = classifyAlipayFailure(error)
++      if (failure.kind === 'not_started') {
++        if (!isRetry) {
++          // 首发且业务证据齐备：本轮明确未启动，可以解锁并允许新意图。
++          lock = null
++          settleMarker()
++          deps.notify.warning('本轮明确未启动（' + (failure.blockers.join('；') || '运行条件未满足') + '）；未创建任何复盘，可重新检查运行条件后再发起。')
++          return { ok: false, kind: 'not_started', blockers: failure.blockers }
++        }
++        // 重试的未启动证据不能证明首次未执行。
++        lockWith('unknown', body, 'retry_not_started_evidence')
++        deps.notify.warning('原样重试返回未启动证据，但这不能证明首次提交未执行；已保持锁定，请查询核对或显式结束本轮。')
++        return { ok: false, kind: 'locked', lock: summarize()!, reason: 'retry_not_started_evidence' }
++      }
++      if (failure.kind === 'rejected' && !isRetry) {
++        lock = null
++        settleMarker()
++        deps.notify.error('支付宝复盘被明确拒绝（HTTP ' + (failure.status ?? '未知') + (failure.code ? ' ' + failure.code : '') + '）：' + failure.message + '；不会自动重试，也不会更换业务键。')
++        return { ok: false, kind: 'rejected', status: failure.status, code: failure.code, message: failure.message }
++      }
++      lockWith('unknown', body, 'error:' + (failure.status ?? 'none') + ':' + (failure.code ?? failure.message))
++      if (failure.kind === 'rejected') {
++        deps.notify.warning('原样重试被拒（HTTP ' + (failure.status ?? '未知') + (failure.code ? ' ' + failure.code : '') + '），但这不代表首次提交未执行；已保持锁定，请查询核对或显式结束本轮。')
++        return { ok: false, kind: 'locked', lock: summarize()!, reason: 'retry_rejected' }
++      }
++      deps.notify.warning('提交结果未知（' + (failure.status !== null ? 'HTTP ' + failure.status : '无响应状态') + '）：' + failure.message + '；不能据此认为未创建，已锁定原业务键，请用原键重试或查询核对。')
++      return { ok: false, kind: 'unknown', status: failure.status, code: failure.code, message: failure.message }
++    }
++
++    if (superseded()) return stale('提交')
++    if (!active()) {
++      lockWith('unknown', body, 'response_while_inactive')
++      deps.notify.warning('本轮响应在页面离开后才到达：未据此导航，也未解除锁定；请回到页面查询核对本轮是否已受理。')
++      return { ok: false, kind: 'unknown', status: 200, code: null, message: '响应在页面离开后到达，已锁定原键等待核对。' }
++    }
++
++    const outcome = evaluateAlipayResponse(payload, expected)
++    if (outcome.type === 'started') {
++      // 业务结果先结清：跳转、解锁、清标记、成功提示都在历史刷新之前完成。
++      if (!navigated.has(body.idempotencyKey)) { navigated.add(body.idempotencyKey); deps.navigate(outcome.reviewId) }
++      lock = null
++      settleMarker()
++      if (outcome.status === 'failed') deps.notify.error('严格 LLM 门禁未通过，本轮已失败且金额草案保持阻断。')
++      else if (outcome.status === 'completed') deps.notify.success(outcome.reused ? '同一业务键重放：复用既有复盘，未新建。' : '支付宝一键复盘已完成；金额草案仍待人工确认。')
++      else deps.notify.warning('支付宝一键复盘已受理，当前状态 ' + outcome.status + '；完成前不会显示为已生成。')
++      let historyError: string | null = null
++      try {
++        await deps.refreshHistory()
++      } catch (error) {
++        // 历史刷新失败只告警：不得把已结清的业务结果改回未知，也不得重新上锁。
++        historyError = error instanceof Error ? error.message : '历史列表刷新失败'
++        deps.notify.warning('复盘已受理并已跳转，但历史列表刷新失败：' + historyError)
++      }
++      return { ok: true, outcome, navigated: true, historyError }
++    }
++    if (outcome.type === 'accepted_without_review_id') {
++      lockWith('accepted_without_id', body, 'accepted_without_review_id')
++      deps.notify.warning('已受理但尚未取得复盘身份（操作 ' + outcome.operationId + '，状态 ' + outcome.status + '）；不会用操作编号或最新历史代替复盘编号，也不会称已完成。')
++      return { ok: false, kind: 'locked', lock: summarize()!, reason: 'accepted_without_review_id' }
++    }
++    lockWith('unknown', body, outcome.type === 'identity_mismatch' ? 'response_mismatch:' + outcome.reason : 'unrecognized_response')
++    deps.notify.error('返回内容与本轮意图不符（' + (outcome.type === 'identity_mismatch' ? outcome.reason : 'unrecognized_response') + '）；未据此跳转或认定任何复盘，已锁定原业务键，请查询核对或显式结束本轮。')
++    return { ok: false, kind: 'locked', lock: summarize()!, reason: outcome.type === 'identity_mismatch' ? outcome.reason : 'unrecognized_response' }
++  }
++
++  const track = <T,>(run: Promise<T>, set: (handle: InFlight<T> | null) => void, token: number, get: () => InFlight<T> | null): Promise<T> => {
++    const handle: InFlight<T> = { epoch: token, promise: null as unknown as Promise<T> }
++    handle.promise = run.finally(() => { if (get() === handle) set(null) })
++    set(handle)
++    return handle.promise
++  }
++
++  // 发起新一轮：进行中或仍有锁时一律拒绝，不换键、不并行。
++  const run = (input: { sessionType: string; portfolioChanged: boolean }): Promise<AlipayResult> => {
++    // 进行中一律拒绝新意图：不得并行发起、不得换键，也不得并入在途请求（那会掩盖本轮键）。
++    if (inFlight) return Promise.resolve({ ok: false, kind: 'in_flight' })
++    if (lock) return Promise.resolve({ ok: false, kind: 'pending_intent', lock: summarize()! })
++    const token = epoch
++    const intentId = deps.random()
++    if (typeof intentId !== 'string' || intentId.length < 8) {
++      const message = '意图标识不可用：本轮未发出。'
++      deps.notify.error(message)
++      return Promise.resolve({ ok: false, kind: 'key_not_recoverable', message })
++    }
++    const key = 'alipay-one-click:' + input.sessionType + ':' + intentId
++    const body: AlipayRunBody = {
++      userId: deps.userId,
++      sessionType: input.sessionType,
++      portfolioChangedSinceLastCapture: input.portfolioChanged,
++      idempotencyKey: key,
++    }
++    const failure = saveMarkerBeforeDispatch(key, deps.now())
++    if (failure) {
++      deps.notify.error(failure)
++      return Promise.resolve({ ok: false, kind: 'key_not_recoverable', message: failure })
++    }
++    dispatchedUnsettled = true
++    return track(dispatch(body, false, token), (handle) => { inFlight = handle }, token, () => inFlight)
++  }
++
++  // 原样重试：只允许已锁定且未恢复的意图；沿用原键原体，不改场次、不换键。
++  const retry = (): Promise<AlipayResult> => {
++    if (inFlight && inFlight.epoch === epoch) return inFlight.promise
++    const record = lock
++    if (!record) return Promise.resolve({ ok: false, kind: 'not_locked' })
++    if (record.recovered) {
++      const message = '恢复出的未决意图没有原请求上下文，不得重发；只能查询核对或显式结束本轮。'
++      deps.notify.warning(message)
++      return Promise.resolve({ ok: false, kind: 'key_not_recoverable', message })
++    }
++    const token = epoch
++    const failure = saveMarkerBeforeDispatch(record.key, record.at)
++    if (failure) {
++      deps.notify.error(failure + '（本次重试未发出，原锁保持。）')
++      return Promise.resolve({ ok: false, kind: 'key_not_recoverable', message: failure })
++    }
++    return track(dispatch(record.body, true, token), (handle) => { inFlight = handle }, token, () => inFlight)
++  }
++
++  const verify = (): Promise<AlipayVerifyResult> => {
++    if (verifyInFlight && verifyInFlight.epoch === epoch) return verifyInFlight.promise
++    const record = lock
++    if (!record) return Promise.resolve({ ok: false, kind: 'not_locked' })
++    if (!deps.lookup) return Promise.resolve({ ok: false, kind: 'verify_unavailable' })
++    const token = epoch
++    const key = record.key
++    const current = () => token === epoch && lock !== null && lock.key === key
++    const run2 = (async (): Promise<AlipayVerifyResult> => {
++      // 来源或场次无法从业务键确定时：只保留人工核对与显式结束，不查、不导航、不清锁、不重发。
++      if (!record.verifiable) {
++        lock!.observations.push('verify_unverifiable_intent')
++        const message = '本轮意图的来源或场次无法从业务键确定：不能自动核对结清，也不会导航或清锁；请人工核对历史后显式结束本轮。'
++        deps.notify.error(message)
++        return { ok: false, kind: 'unverifiable_intent', message }
++      }
++      let found: AlipayLookup | null = null
++      try {
++        found = await deps.lookup!(key, deps.userId)
++      } catch (error) {
++        if (!current()) return { ok: false, kind: 'stale_response', message: '查询核对的迟到结果已作废：本轮意图已结束或已被取代。' }
++        const message = error instanceof Error ? error.message : '查询失败'
++        lock!.observations.push('verify_failed:' + message)
++        deps.notify.warning('查询核对失败：' + message + '；仍保持锁定。')
++        return { ok: false, kind: 'verify_failed', message }
++      }
++      if (!current()) return { ok: false, kind: 'stale_response', message: '查询核对的迟到结果已作废：本轮意图已结束或已被取代。' }
++      const contradiction = (reason: string): AlipayVerifyResult => {
++        lock!.observations.push('verify_identity_mismatch:' + reason)
++        const message = '查询结果与本轮意图矛盾（' + reason + '），已作废；保持锁定，请人工核对。'
++        deps.notify.error(message)
++        return { ok: false, kind: 'identity_mismatch', message }
++      }
++      // 列表、详情、内嵌操作与原键四项证据必须各自独立且一致；恢复出的意图同样按业务键里的原场次比对。
++      const verdict = evaluateLookupEvidence(found, { idempotencyKey: key, userId: deps.userId, sessionType: record.sessionType })
++      if (verdict.kind === 'contradiction') return contradiction(verdict.reason)
++      if (verdict.kind === 'resolved') {
++        if (!active()) {
++          lock!.observations.push('verified_while_inactive')
++          deps.notify.warning('查询核对已完成，但当前页面已离开：未据此导航，保持锁定；请回到页面再核对一次。')
++          return { ok: false, kind: 'not_found' }
++        }
++        if (!navigated.has(key)) { navigated.add(key); deps.navigate(verdict.reviewId) }
++        lock = null
++        epoch += 1
++        settleMarker()
++        deps.notify.success('查询核对确认本轮已受理为复盘 ' + verdict.reviewId + '；已解除锁定。')
++        return { ok: true, kind: 'resolved', reviewId: verdict.reviewId }
++      }
++      lock!.observations.push('verify_not_found')
++      deps.notify.warning('查询核对未找到本轮复盘；这不等于首次未执行（可能仍在排队或尚未落库），保持锁定。')
++      return { ok: false, kind: 'not_found' }
++    })()
++    return track(run2, (handle) => { verifyInFlight = handle }, token, () => verifyInFlight)
++  }
++
++  // 显式结束：已发出且未结清时保留标记（结束不等于知道结果）。
++  const end = () => {
++    epoch += 1
++    const markerRetained = dispatchedUnsettled
++    lock = null
++    inFlight = null
++    verifyInFlight = null
++    if (!markerRetained && deps.markerStore) {
++      try { deps.markerStore.clear() } catch { /* 清不掉只会多一次核对 */ }
++    }
++    return { ok: true as const, markerRetained }
++  }
++
++  const restore = (marker: unknown): AlipayRestoreResult => {
++    if (!isPendingMarker(marker)) return { ok: false, reason: 'invalid_marker' }
++    if (lock) return { ok: false, reason: 'locked' }
++    if (inFlight) return { ok: false, reason: 'in_flight' }
++    // 原场次只从已存在的键格式解析：不得用页面当前筛选值，也不得假设 manual；
++    // 支付宝旧键的意图标识可能自带含冒号的时间戳后缀，按前缀后的第一段取场次即可。
++    const parsed = parseIntentKey(marker.idempotencyKey)
++    const sourceOk = parsed !== null && parsed.channel === 'alipay'
++    const sessionType = parsed !== null && sourceOk ? parsed.sessionType : 'unknown'
++    const verifiable = parsed !== null && sourceOk && parsed.sessionKnown
++    epoch += 1
++    const body: AlipayRunBody = {
++      userId: deps.userId,
++      sessionType,
++      portfolioChangedSinceLastCapture: false,
++      idempotencyKey: marker.idempotencyKey,
++    }
++    lock = {
++      kind: marker.kind,
++      key: marker.idempotencyKey,
++      sessionType,
++      portfolioChanged: false,
++      at: marker.at,
++      observations: ['recovered_from_marker', sourceOk ? (verifiable ? 'session_from_key' : 'session_unknown') : 'source_unknown'],
++      recovered: true,
++      retryable: false,
++      verifiable,
++      body,
++    }
++    dispatchedUnsettled = true
++    return { ok: true, lock: summarize()! }
++  }
++
++  const restoreFromStore = (): AlipayRestoreResult => {
++    if (!deps.markerStore) return { ok: false, reason: 'invalid_marker' }
++    let raw: unknown
++    try { raw = deps.markerStore.load() } catch { return { ok: false, reason: 'invalid_marker' } }
++    return restore(raw)
++  }
++
++  return {
++    run,
++    retry,
++    verify,
++    end,
++    restore,
++    restoreFromStore,
++    getLock: summarize,
++    getState: () => ({ phase: inFlight ? 'in_flight' as const : lock ? 'locked' as const : 'idle' as const, lock: summarize() }),
++    isInFlight: () => inFlight !== null,
++  }
++}
+diff --git a/tests/ui6-support.ts b/tests/ui6-support.ts
+new file mode 100644
+index 0000000..f79bb20
+--- /dev/null
++++ b/tests/ui6-support.ts
+@@ -0,0 +1,260 @@
++// FAMS E48 UI6 定向测试支撑：全部用内存观察器替换网络、存储、跳转与提示；不挂 React，不执行浏览器，不联网。
++// 夹具形状取自只读后端合同：/run 的 workflow_run、/alipay-one-click/run 的 { started, review, operation }、
++// getReview 的详情身份与 listReviews 的列表身份（列表行不带 userId）。
++// 页面查询适配器从 DailyReviews.tsx 原文取出后单独求值：反例必须经过页面实际代码，不只测注入的 lookup。
++
++import { readFileSync } from 'node:fs'
++import ts from 'typescript'
++import {
++  createBrokerRunController,
++  type BrokerRunBody,
++  type MarkerStore,
++  type ReviewLookupEvidence,
++} from '../frontend/src/lib/brokerRunConfirmation'
++import { createAlipayRunFlow, type AlipayRunBody } from '../frontend/src/lib/alipayRunFlow'
++
++export const T0 = Date.parse('2026-12-20T05:00:00.000Z')
++export const CHECK_HASH = 'c'.repeat(64)
++export const CHOICES = { newTrades: 'confirmed_zero', ordinaryOrders: 'confirmed_zero', conditionalOrders: 'confirmed_zero' } as const
++
++export const confirmRequest = (sessionType: string) => ({
++  required: true,
++  mode: 'single_confirmation',
++  checkHash: CHECK_HASH,
++  expiresInSeconds: 900,
++  bundle: {
++    schemaVersion: 'fams.volatility-single-confirmation.v1',
++    userId: 'default',
++    sessionType,
++    captures: [{ role: 'holdings', captureId: 'cap1', capture: { id: 'cap1', sha256: 'a'.repeat(64), documentType: 'holdings', updatedAt: '2026-12-20T04:00:00.000Z', rows: [] } }],
++    zeroConfirmations: { newTrades: true, ordinaryOrders: true, conditionalOrders: true },
++  },
++})
++
++export const mkBrokerRun = (key: string, sessionType = 'manual', over: Record<string, any> = {}) => ({
++  kind: 'workflow_run',
++  id: 'op1',
++  operationId: 'op1',
++  operation_id: 'op1',
++  reviewId: 'rev1',
++  status: 'completed',
++  reused: false,
++  idempotencyKey: key,
++  preflight: { confirmationRequest: confirmRequest(sessionType) },
++  ...over,
++})
++
++export const mkAlipayOk = (key: string, sessionType = 'manual', over: { review?: Record<string, any>; operation?: Record<string, any>; top?: Record<string, any> } = {}) => ({
++  started: true,
++  review: { id: 'rev1', userId: 'default', sessionType, operationId: 'op1', status: 'completed', ...(over.review || {}) },
++  operation: { id: 'op1', userId: 'default', idempotencyKey: key, status: 'completed', ...(over.operation || {}) },
++  preflight: { canRun: true, blockers: [] },
++  context: null,
++  comparison: null,
++  reused: false,
++  blockers: [],
++  ...(over.top || {}),
++})
++
++export const deferred = <T,>() => {
++  let resolve!: (value: T) => void
++  const promise = new Promise<T>((res) => { resolve = res })
++  return { promise, resolve }
++}
++
++export const httpError = (status: number | null, payload: any = { message: 'boom' }) => {
++  const error = new Error('HTTP ' + status) as Error & { status?: number; payload?: any; payloadParseFailed?: boolean }
++  if (status !== null) error.status = status
++  error.payload = payload
++  return error
++}
++
++export const memoryStore = (events: string[], options: { failSave?: boolean; failClear?: boolean; failLoad?: boolean } = {}) => {
++  let marker: unknown = null
++  const store: MarkerStore = {
++    load: () => { if (options.failLoad) throw new Error('storage unavailable'); return marker },
++    save: (next) => {
++      if (options.failSave) throw new Error('QuotaExceededError')
++      events.push('save')
++      marker = JSON.parse(JSON.stringify(next))
++    },
++    clear: () => {
++      if (options.failClear) throw new Error('storage unavailable')
++      events.push('clear')
++      marker = null
++    },
++  }
++  return { store, get: () => marker }
++}
++
++export type Notes = Array<[string, string]>
++
++export function brokerHarness(options: {
++  events?: string[]
++  sessionType?: string
++  getSessionType?: () => string
++  post?: (body: BrokerRunBody, call: number) => any
++  lookup?: (key: string, userId: string) => any
++  store?: MarkerStore
++  isActive?: () => boolean
++  refreshHistory?: () => Promise<void>
++  now?: () => number
++} = {}) {
++  const events = options.events ?? []
++  const ids: string[] = []
++  const keys: string[] = []
++  const notes: Notes = []
++  let counter = 0
++  let postCalls = 0
++  let lookupCalls = 0
++  const session = () => (options.getSessionType ? options.getSessionType() : (options.sessionType ?? 'manual'))
++  const ctl = createBrokerRunController({
++    userId: 'default',
++    sessionType: options.sessionType ?? 'manual',
++    ...(options.getSessionType ? { getSessionType: options.getSessionType } : {}),
++    confirmedBy: 'default',
++    now: options.now ?? (() => T0),
++    random: () => String(++counter).padStart(18, '0'),
++    reconcile: async () => ({ confirmationRequest: confirmRequest(session()) }),
++    post: async (body) => {
++      postCalls += 1
++      events.push('post')
++      keys.push(body.idempotencyKey)
++      return options.post ? options.post(body, postCalls) : mkBrokerRun(body.idempotencyKey, session())
++    },
++    navigate: (id) => { events.push('navigate'); ids.push(id) },
++    refreshHistory: options.refreshHistory ?? (async () => {}),
++    ...(options.lookup ? { lookup: async (key, userId) => { lookupCalls += 1; return options.lookup!(key, userId) } } : {}),
++    ...(options.store ? { markerStore: options.store } : {}),
++    ...(options.isActive ? { isActive: options.isActive } : {}),
++    notify: {
++      success: (text) => { notes.push(['success', text]) },
++      warning: (text) => { notes.push(['warning', text]) },
++      error: (text) => { notes.push(['error', text]) },
++    },
++  })
++  return {
++    ctl,
++    ids,
++    keys,
++    notes,
++    events,
++    get postCalls() { return postCalls },
++    get lookupCalls() { return lookupCalls },
++  }
++}
++
++export function alipayHarness(options: {
++  events?: string[]
++  post?: (body: AlipayRunBody, call: number) => any
++  lookup?: (key: string, userId: string) => any
++  store?: MarkerStore
++  isActive?: () => boolean
++  refreshHistory?: () => Promise<void>
++  now?: () => number
++} = {}) {
++  const events = options.events ?? []
++  const ids: string[] = []
++  const keys: string[] = []
++  const notes: Notes = []
++  let counter = 0
++  let postCalls = 0
++  let lookupCalls = 0
++  const flow = createAlipayRunFlow({
++    userId: 'default',
++    now: options.now ?? (() => T0),
++    random: () => 'intent-' + String(++counter).padStart(12, '0'),
++    post: async (body) => {
++      postCalls += 1
++      events.push('post')
++      keys.push(body.idempotencyKey)
++      return options.post ? options.post(body, postCalls) : mkAlipayOk(body.idempotencyKey, body.sessionType)
++    },
++    navigate: (id) => { events.push('navigate'); ids.push(id) },
++    refreshHistory: options.refreshHistory ?? (async () => {}),
++    ...(options.lookup ? { lookup: async (key, userId) => { lookupCalls += 1; return options.lookup!(key, userId) } } : {}),
++    ...(options.store ? { markerStore: options.store } : {}),
++    ...(options.isActive ? { isActive: options.isActive } : {}),
++    notify: {
++      success: (text) => { notes.push(['success', text]) },
++      warning: (text) => { notes.push(['warning', text]) },
++      error: (text) => { notes.push(['error', text]) },
++    },
++  })
++  return {
++    flow,
++    ids,
++    keys,
++    notes,
++    events,
++    get postCalls() { return postCalls },
++    get lookupCalls() { return lookupCalls },
++  }
++}
++
++// ── 页面查询适配器：从页面原文取出并单独求值 ─────────────────────────
++const PAGE_URL = new URL('../frontend/src/pages/DailyReviews.tsx', import.meta.url)
++export const pageText = readFileSync(PAGE_URL, 'utf8')
++
++export const extractPageConst = (name: string): string => {
++  const start = pageText.indexOf('const ' + name + ' = ')
++  if (start < 0) throw new Error('页面缺少 ' + name)
++  const end = pageText.indexOf('\n}\n', start)
++  if (end < 0) throw new Error('无法确定 ' + name + ' 的结束位置')
++  return pageText.slice(start, end + 3)
++}
++
++export type PageLookup = (key: string, userId: string) => Promise<ReviewLookupEvidence | null>
++
++export const transpilePageConst = (name: string): string => {
++  const source = extractPageConst(name)
++  return ts.transpileModule(source, {
++    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
++  }).outputText
++}
++
++export const loadPageLookupFactory = () => {
++  const js = transpilePageConst('createReviewKeyLookup')
++  return new Function(js + '\nreturn createReviewKeyLookup;')() as (read: (path: string) => Promise<any>) => PageLookup
++}
++
++// ── 只读接口夹具：列表行不带 userId；详情带 operation ─────────────────────────
++export type Fixture = { list: Array<Record<string, any>>; details: Record<string, Record<string, any>> }
++
++export const listRow = (over: Record<string, any> = {}) => ({ id: 'rev1', operationId: 'op1', sessionType: 'manual', ...over })
++
++export const detailOf = (key: string, sessionType = 'manual', over: Record<string, any> = {}) => ({
++  id: 'rev1',
++  operationId: 'op1',
++  sessionType,
++  userId: 'default',
++  status: 'completed',
++  operation: { id: 'op1', idempotencyKey: key, userId: 'default' },
++  ...over,
++})
++
++export const without = <T extends Record<string, any>>(value: T, key: string): T => {
++  const next = { ...value } as Record<string, any>
++  delete next[key]
++  return next as T
++}
++
++export const makeApi = (fixture: Fixture) => {
++  const calls: string[] = []
++  const read = async (path: string) => {
++    calls.push(path)
++    const prefix = '/api/v1/daily-reviews/'
++    if (path.startsWith(prefix)) {
++      const id = decodeURIComponent(path.slice(prefix.length).split('?')[0])
++      const detail = fixture.details[id]
++      if (!detail) throw new Error('detail not found: ' + id)
++      return detail
++    }
++    return { items: fixture.list }
++  }
++  return { read, calls }
++}
++
++export const brokerKey = (sessionType: string, intent = 'intent-0001') => 'broker-review:' + sessionType + ':' + CHECK_HASH + ':' + intent
++export const alipayKey = (sessionType: string, intent = 'intent-0001') => 'alipay-one-click:' + sessionType + ':' + intent
++export const SESSIONS = ['manual', 'open', 'pre_close'] as const
+\ No newline at end of file
+diff --git a/tests/ui6-base-controls.test.ts b/tests/ui6-base-controls.test.ts
+new file mode 100644
+index 0000000..b2aca37
+--- /dev/null
++++ b/tests/ui6-base-controls.test.ts
+@@ -0,0 +1,207 @@
++// UI6 · 20 组基础对照（提交路径）：保持 L0 独审表的每行结论——渠道、用例、导航次数、剩余标记数、是否仍锁定。
++// 这些是合同形状夹具，不是产品正向验收。
++
++import test from 'node:test'
++import assert from 'node:assert/strict'
++import {
++  CHOICES,
++  httpError,
++  memoryStore,
++  brokerHarness,
++  alipayHarness,
++  confirmRequest,
++  mkBrokerRun,
++  mkAlipayOk,
++} from './ui6-support'
++
++const SESSION = 'manual'
++
++const markerCount = (get: () => unknown) => (get() === null ? 0 : 1)
++
++type Row = { name: string; nav: number; markers: number; locked: boolean }
++
++const assertRow = (row: Row, actual: { nav: number; markers: number; locked: boolean }) => {
++  assert.equal(actual.nav, row.nav, row.name + ' 导航次数')
++  assert.equal(actual.markers, row.markers, row.name + ' 剩余标记数')
++  assert.equal(actual.locked, row.locked, row.name + ' 是否仍锁定')
++}
++
++const runBroker = async (options: {
++  post?: (body: any, call: number) => any
++  refreshHistory?: () => Promise<void>
++  isActive?: () => boolean
++  failSave?: boolean
++} = {}) => {
++  const events: string[] = []
++  const { store, get } = memoryStore(events, { failSave: options.failSave })
++  const h = brokerHarness({
++    events,
++    store,
++    sessionType: SESSION,
++    ...(options.post ? { post: options.post } : {}),
++    ...(options.refreshHistory ? { refreshHistory: options.refreshHistory } : {}),
++    ...(options.isActive ? { isActive: options.isActive } : {}),
++  })
++  assert.equal((await h.ctl.prepare(CHOICES)).ok, true)
++  const result = await h.ctl.submit({ choices: CHOICES, acknowledgedDraftOnly: true })
++  return {
++    result,
++    nav: h.ids.length,
++    markers: markerCount(get),
++    locked: h.ctl.getPending() !== null,
++    postCalls: h.postCalls,
++    notes: h.notes,
++  }
++}
++
++const runAlipay = async (options: {
++  post?: (body: any, call: number) => any
++  refreshHistory?: () => Promise<void>
++  isActive?: () => boolean
++  failSave?: boolean
++} = {}) => {
++  const events: string[] = []
++  const { store, get } = memoryStore(events, { failSave: options.failSave })
++  const h = alipayHarness({
++    events,
++    store,
++    ...(options.post ? { post: options.post } : {}),
++    ...(options.refreshHistory ? { refreshHistory: options.refreshHistory } : {}),
++    ...(options.isActive ? { isActive: options.isActive } : {}),
++  })
++  const result = await h.flow.run({ sessionType: SESSION, portfolioChanged: false })
++  return {
++    h,
++    result,
++    nav: h.ids.length,
++    markers: markerCount(get),
++    locked: h.flow.getLock() !== null,
++    postCalls: h.postCalls,
++    notes: h.notes,
++  }
++}
++
++// ── 券商一路（8 行） ─────────────────────────
++
++test('对照 20 组 · 券商 · ok', async () => {
++  const r = await runBroker()
++  assert.equal(r.result.ok, true)
++  assertRow({ name: 'ok', nav: 1, markers: 0, locked: false }, r)
++})
++
++test('对照 20 组 · 券商 · history-fail', async () => {
++  const r = await runBroker({ refreshHistory: async () => { throw new Error('历史列表刷新失败') } })
++  assert.equal(r.result.ok, true, '历史失败不得把业务结果改成未知')
++  assertRow({ name: 'history-fail', nav: 1, markers: 0, locked: false }, r)
++})
++
++test('对照 20 组 · 券商 · timeout', async () => {
++  const r = await runBroker({ post: () => { throw httpError(504, {}) } })
++  assertRow({ name: 'timeout', nav: 0, markers: 1, locked: true }, r)
++})
++
++test('对照 20 组 · 券商 · foreign', async () => {
++  const wrong = confirmRequest(SESSION)
++  const r = await runBroker({ post: (body) => mkBrokerRun(body.idempotencyKey, SESSION, { preflight: { confirmationRequest: { ...wrong, bundle: { ...wrong.bundle, userId: 'other' } } } }) })
++  assertRow({ name: 'foreign', nav: 0, markers: 1, locked: true }, r)
++})
++
++test('对照 20 组 · 券商 · bad-key', async () => {
++  const r = await runBroker({ post: () => mkBrokerRun('other-key', SESSION) })
++  assertRow({ name: 'bad-key', nav: 0, markers: 1, locked: true }, r)
++})
++
++test('对照 20 组 · 券商 · bad-session', async () => {
++  const r = await runBroker({ post: (body) => mkBrokerRun(body.idempotencyKey, 'open') })
++  assertRow({ name: 'bad-session', nav: 0, markers: 1, locked: true }, r)
++})
++
++test('对照 20 组 · 券商 · quota', async () => {
++  const r = await runBroker({ failSave: true })
++  assert.equal(r.result.ok === false && r.result.kind, 'key_not_recoverable')
++  assert.equal(r.postCalls, 0, '存不下就不得发出')
++  assertRow({ name: 'quota', nav: 0, markers: 0, locked: false }, r)
++})
++
++test('对照 20 组 · 券商 · inactive', async () => {
++  const r = await runBroker({ isActive: () => false })
++  assertRow({ name: 'inactive', nav: 0, markers: 1, locked: true }, r)
++})
++
++// ── 支付宝一路（12 行） ─────────────────────────
++
++test('对照 20 组 · 支付宝 · ok', async () => {
++  const r = await runAlipay()
++  assert.equal(r.result.ok, true)
++  assertRow({ name: 'ok', nav: 1, markers: 0, locked: false }, r)
++})
++
++test('对照 20 组 · 支付宝 · history-fail', async () => {
++  const r = await runAlipay({ refreshHistory: async () => { throw new Error('历史列表刷新失败') } })
++  assert.equal(r.result.ok, true)
++  assertRow({ name: 'history-fail', nav: 1, markers: 0, locked: false }, r)
++})
++
++test('对照 20 组 · 支付宝 · timeout', async () => {
++  const r = await runAlipay({ post: () => { throw httpError(504, {}) } })
++  assertRow({ name: 'timeout', nav: 0, markers: 1, locked: true }, r)
++})
++
++test('对照 20 组 · 支付宝 · foreign', async () => {
++  const r = await runAlipay({ post: (body) => mkAlipayOk(body.idempotencyKey, SESSION, { operation: { userId: 'other' } }) })
++  assertRow({ name: 'foreign', nav: 0, markers: 1, locked: true }, r)
++})
++
++test('对照 20 组 · 支付宝 · bad-key', async () => {
++  const r = await runAlipay({ post: () => mkAlipayOk('other-key', SESSION) })
++  assertRow({ name: 'bad-key', nav: 0, markers: 1, locked: true }, r)
++})
++
++test('对照 20 组 · 支付宝 · bad-session', async () => {
++  const r = await runAlipay({ post: (body) => mkAlipayOk(body.idempotencyKey, 'open') })
++  assertRow({ name: 'bad-session', nav: 0, markers: 1, locked: true }, r)
++})
++
++test('对照 20 组 · 支付宝 · quota', async () => {
++  const r = await runAlipay({ failSave: true })
++  assert.equal(r.result.ok === false && r.result.kind, 'key_not_recoverable')
++  assert.equal(r.postCalls, 0)
++  assertRow({ name: 'quota', nav: 0, markers: 0, locked: false }, r)
++})
++
++test('对照 20 组 · 支付宝 · inactive', async () => {
++  const r = await runAlipay({ isActive: () => false })
++  assertRow({ name: 'inactive', nav: 0, markers: 1, locked: true }, r)
++})
++
++test('对照 20 组 · 支付宝 · initial-preflight409', async () => {
++  const r = await runAlipay({ post: () => { throw httpError(409, { started: false, preflight: { canRun: false, blockers: ['strict_llm_unavailable'] } }) } })
++  assert.equal(r.result.ok === false && r.result.kind, 'not_started', '首发且业务证据齐备才是明确未启动')
++  assertRow({ name: 'initial-preflight409', nav: 0, markers: 0, locked: false }, r)
++})
++
++test('对照 20 组 · 支付宝 · other409', async () => {
++  const r = await runAlipay({ post: () => { throw httpError(409, { code: 'daily_review_idempotency_key_conflict' }) } })
++  assertRow({ name: 'other409', nav: 0, markers: 1, locked: true }, r)
++})
++
++test('对照 20 组 · 支付宝 · 504-then-409pf', async () => {
++  const r = await runAlipay({
++    post: (_body, call) => {
++      if (call === 1) throw httpError(504, {})
++      throw httpError(409, { started: false, preflight: { canRun: false, blockers: ['strict_llm_unavailable'] } })
++    },
++  })
++  assertRow({ name: '504-then-409pf（首发）', nav: 0, markers: 1, locked: true }, r)
++  const retry = await r.h.flow.retry()
++  assert.equal(retry.ok, false)
++  assert.equal(retry.ok === false && retry.kind, 'locked', '重试的未启动证据不能证明首次未执行')
++  assert.equal(r.h.ids.length, 0)
++  assert.equal(r.h.flow.getLock() !== null, true)
++  assert.equal(r.h.postCalls, 2, '原样重试沿用原键再发一次')
++})
++
++test('对照 20 组 · 支付宝 · bad-op', async () => {
++  const r = await runAlipay({ post: (body) => mkAlipayOk(body.idempotencyKey, SESSION, { review: { operationId: 'op-other' } }) })
++  assertRow({ name: 'bad-op', nav: 0, markers: 1, locked: true }, r)
++})
+\ No newline at end of file
+diff --git a/tests/ui6-restore-session.test.ts b/tests/ui6-restore-session.test.ts
+new file mode 100644
+index 0000000..37343c2
+--- /dev/null
++++ b/tests/ui6-restore-session.test.ts
+@@ -0,0 +1,234 @@
++// UI6 · 场次恢复：恢复只按已存在的键格式取原场次，不得用页面当前筛选值，也不得假设 manual。
++// 覆盖 L0 的 12 组刷新恢复矩阵，以及场次未知、渠道前缀对调、支付宝旧冒号时间戳后缀与禁止重发。
++
++import test from 'node:test'
++import assert from 'node:assert/strict'
++import { isPendingMarker } from '../frontend/src/lib/brokerRunConfirmation'
++import {
++  T0,
++  CHECK_HASH,
++  SESSIONS,
++  brokerKey,
++  alipayKey,
++  memoryStore,
++  brokerHarness,
++  alipayHarness,
++  listRow,
++  detailOf,
++  makeApi,
++  loadPageLookupFactory,
++} from './ui6-support'
++
++const factory = loadPageLookupFactory()
++
++// 键内场次 / 证据场次；与 L0 的 12 组矩阵一致。
++const ROWS: Array<[string, string]> = [
++  ['manual', 'manual'],
++  ['manual', 'open'],
++  ['open', 'open'],
++  ['open', 'manual'],
++  ['pre_close', 'pre_close'],
++  ['pre_close', 'manual'],
++]
++
++const saveMarker = (store: { save: (m: any) => void }, key: string) => {
++  store.save({ v: 1, kind: 'unknown', idempotencyKey: key, at: T0 })
++}
++
++for (const [keySession, evidenceSession] of ROWS) {
++  test('场次恢复矩阵 · 券商 · 键内 ' + keySession + ' / 证据 ' + evidenceSession, async () => {
++    const events: string[] = []
++    const { store, get } = memoryStore(events)
++    const key = brokerKey(keySession)
++    saveMarker(store, key)
++    const api = makeApi({ list: [listRow({ sessionType: evidenceSession })], details: { rev1: detailOf(key, evidenceSession) } })
++    // 页面当前筛选值固定为 manual：恢复不得用它，也不得假设 manual。
++    const h = brokerHarness({ events, store, sessionType: 'manual', getSessionType: () => 'manual', lookup: factory(api.read) })
++    const restored = h.ctl.restoreFromStore()
++    assert.equal(restored.ok, true)
++    const pending = h.ctl.getPending()!
++    assert.equal(pending.sessionType, keySession, '恢复必须用键内原场次')
++    assert.equal(pending.recovered, true)
++    assert.equal(pending.verifiable, true)
++    const result = await h.ctl.verifyUnknown()
++    if (keySession === evidenceSession) {
++      assert.equal(result.ok, true, '场次相符才允许结清')
++      assert.deepEqual(h.ids, ['rev1'])
++      assert.equal(h.ctl.getPending(), null)
++      assert.equal(get(), null, '结清后标记必须清除')
++    } else {
++      assert.equal(result.ok, false)
++      assert.equal(result.ok === false && result.kind, 'identity_mismatch')
++      assert.deepEqual(h.ids, [], '错配不得导航')
++      assert.equal(h.ctl.getPending()!.idempotencyKey, key, '错配必须保留原键')
++      assert.equal(isPendingMarker(get()), true, '错配必须保留标记')
++    }
++    assert.equal(h.postCalls, 0, '恢复与核对都不得发出任何提交')
++  })
++
++  test('场次恢复矩阵 · 支付宝 · 键内 ' + keySession + ' / 证据 ' + evidenceSession, async () => {
++    const events: string[] = []
++    const { store, get } = memoryStore(events)
++    const key = alipayKey(keySession)
++    saveMarker(store, key)
++    const api = makeApi({ list: [listRow({ sessionType: evidenceSession })], details: { rev1: detailOf(key, evidenceSession) } })
++    const h = alipayHarness({ events, store, lookup: factory(api.read) })
++    const restored = h.flow.restoreFromStore()
++    assert.equal(restored.ok, true)
++    const lock = h.flow.getLock()!
++    assert.equal(lock.sessionType, keySession, '恢复必须用键内原场次')
++    assert.equal(lock.recovered, true)
++    assert.equal(lock.retryable, false, '恢复出的意图不得重发')
++    assert.equal(lock.verifiable, true)
++    const result = await h.flow.verify()
++    if (keySession === evidenceSession) {
++      assert.equal(result.ok, true, '场次相符才允许结清')
++      assert.deepEqual(h.ids, ['rev1'])
++      assert.equal(h.flow.getLock(), null)
++      assert.equal(get(), null, '结清后标记必须清除')
++    } else {
++      assert.equal(result.ok, false)
++      assert.equal(result.ok === false && result.kind, 'identity_mismatch')
++      assert.deepEqual(h.ids, [], '错配不得导航')
++      assert.equal(h.flow.getLock()!.key, key, '错配必须保留原键')
++      assert.equal(isPendingMarker(get()), true, '错配必须保留标记')
++    }
++    assert.equal(h.postCalls, 0, '恢复与核对都不得发出任何提交')
++  })
++}
++
++test('键语法有效但场次未知：券商只能保留核对与显式结束，不查、不导航、不清锁', async () => {
++  const events: string[] = []
++  const { store, get } = memoryStore(events)
++  const key = 'broker-review:weird:' + CHECK_HASH + ':intent-0001'
++  saveMarker(store, key)
++  const api = makeApi({ list: [listRow({ sessionType: 'weird' })], details: { rev1: detailOf(key, 'weird') } })
++  const h = brokerHarness({ events, store, lookup: factory(api.read) })
++  const restored = h.ctl.restoreFromStore()
++  assert.equal(restored.ok, true, '标记仍须可见、可显式结束')
++  assert.equal(h.ctl.getPending()!.verifiable, false)
++  const result = await h.ctl.verifyUnknown()
++  assert.equal(result.ok, false)
++  assert.equal(result.ok === false && result.kind, 'unverifiable_intent')
++  assert.equal(h.lookupCalls, 0, '场次未知时不得自动查询结清')
++  assert.deepEqual(h.ids, [])
++  assert.equal(h.ctl.getPending()!.idempotencyKey, key)
++  assert.equal(isPendingMarker(get()), true)
++  const ended = h.ctl.endPendingIntent()
++  assert.equal(ended.markerRetained, true, '已发出未结清：显式结束也不得清标记')
++})
++
++test('键语法有效但场次未知：支付宝只能保留核对与显式结束', async () => {
++  const events: string[] = []
++  const { store, get } = memoryStore(events)
++  const key = 'alipay-one-click:weird:intent-0001'
++  saveMarker(store, key)
++  const api = makeApi({ list: [listRow({ sessionType: 'weird' })], details: { rev1: detailOf(key, 'weird') } })
++  const h = alipayHarness({ events, store, lookup: factory(api.read) })
++  const restored = h.flow.restoreFromStore()
++  assert.equal(restored.ok, true)
++  assert.equal(h.flow.getLock()!.verifiable, false)
++  const result = await h.flow.verify()
++  assert.equal(result.ok, false)
++  assert.equal(result.ok === false && result.kind, 'unverifiable_intent')
++  assert.equal(h.lookupCalls, 0)
++  assert.deepEqual(h.ids, [])
++  assert.equal(isPendingMarker(get()), true)
++})
++
++test('渠道前缀对调：券商存储里的支付宝键不得结清', async () => {
++  const events: string[] = []
++  const { store, get } = memoryStore(events)
++  const key = alipayKey('open')
++  saveMarker(store, key)
++  const api = makeApi({ list: [listRow({ sessionType: 'open' })], details: { rev1: detailOf(key, 'open') } })
++  const h = brokerHarness({ events, store, lookup: factory(api.read) })
++  const restored = h.ctl.restoreFromStore()
++  assert.equal(restored.ok, true)
++  assert.equal(h.ctl.getPending()!.verifiable, false, '渠道前缀不符：来源无法确定')
++  const result = await h.ctl.verifyUnknown()
++  assert.equal(result.ok === false && result.kind, 'unverifiable_intent')
++  assert.equal(h.lookupCalls, 0)
++  assert.deepEqual(h.ids, [], '不得跨渠道结清或导航')
++  assert.equal(isPendingMarker(get()), true, '标记必须保留')
++})
++
++test('渠道前缀对调：支付宝存储里的券商键不得结清', async () => {
++  const events: string[] = []
++  const { store, get } = memoryStore(events)
++  const key = brokerKey('open')
++  saveMarker(store, key)
++  const api = makeApi({ list: [listRow({ sessionType: 'open' })], details: { rev1: detailOf(key, 'open') } })
++  const h = alipayHarness({ events, store, lookup: factory(api.read) })
++  const restored = h.flow.restoreFromStore()
++  assert.equal(restored.ok, true)
++  assert.equal(h.flow.getLock()!.verifiable, false)
++  const result = await h.flow.verify()
++  assert.equal(result.ok === false && result.kind, 'unverifiable_intent')
++  assert.equal(h.lookupCalls, 0)
++  assert.deepEqual(h.ids, [])
++  assert.equal(isPendingMarker(get()), true)
++})
++
++test('支付宝旧键带冒号时间戳后缀：仍按已证场次恢复并结清', async () => {
++  const events: string[] = []
++  const { store, get } = memoryStore(events)
++  const key = 'alipay-one-click:open:2026-12-20T10:00:00Z'
++  saveMarker(store, key)
++  const api = makeApi({ list: [listRow({ sessionType: 'open' })], details: { rev1: detailOf(key, 'open') } })
++  const h = alipayHarness({ events, store, lookup: factory(api.read) })
++  const restored = h.flow.restoreFromStore()
++  assert.equal(restored.ok, true)
++  assert.equal(h.flow.getLock()!.sessionType, 'open', '冒号后缀不得被当成场次')
++  const result = await h.flow.verify()
++  assert.equal(result.ok, true)
++  assert.deepEqual(h.ids, ['rev1'])
++  assert.equal(get(), null)
++})
++
++test('券商键的意图标识带冒号：仍按已证场次恢复并结清', async () => {
++  const events: string[] = []
++  const { store, get } = memoryStore(events)
++  const key = 'broker-review:pre_close:' + CHECK_HASH + ':intent:0001'
++  saveMarker(store, key)
++  const api = makeApi({ list: [listRow({ sessionType: 'pre_close' })], details: { rev1: detailOf(key, 'pre_close') } })
++  const h = brokerHarness({ events, store, lookup: factory(api.read) })
++  assert.equal(h.ctl.restoreFromStore().ok, true)
++  assert.equal(h.ctl.getPending()!.sessionType, 'pre_close')
++  const result = await h.ctl.verifyUnknown()
++  assert.equal(result.ok, true)
++  assert.equal(get(), null)
++})
++
++test('恢复出的意图一律不得重发（两路）', async () => {
++  const e1: string[] = []
++  const s1 = memoryStore(e1)
++  saveMarker(s1.store, brokerKey('open'))
++  const b = brokerHarness({ events: e1, store: s1.store })
++  assert.equal(b.ctl.restoreFromStore().ok, true)
++  const r1 = await b.ctl.retryUnknown()
++  assert.equal(r1.ok, false)
++  assert.equal(r1.ok === false && r1.kind, 'unknown_expired')
++  assert.equal(b.postCalls, 0, '恢复后不得重发')
++
++  const e2: string[] = []
++  const s2 = memoryStore(e2)
++  saveMarker(s2.store, alipayKey('open'))
++  const a = alipayHarness({ events: e2, store: s2.store })
++  assert.equal(a.flow.restoreFromStore().ok, true)
++  const r2 = await a.flow.retry()
++  assert.equal(r2.ok, false)
++  assert.equal(a.postCalls, 0, '恢复后不得重发')
++})
++
++test('三场次都覆盖：恢复后场次取自键，不取页面当前值', async () => {
++  for (const session of SESSIONS) {
++    const events: string[] = []
++    const { store } = memoryStore(events)
++    const key = brokerKey(session)
++    saveMarker(store, key)
++    const h = brokerHarness({ events, store, sessionType: 'manual', getSessionType: () => 'manual' })
++    assert.equal(h.ctl.restoreFromStore().ok, true)
++    assert.equal(h.ctl.getPending()!.sessionType, session)
++  }
++})
+\ No newline at end of file
+diff --git a/tests/ui6-verify-evidence.test.ts b/tests/ui6-verify-evidence.test.ts
+new file mode 100644
+index 0000000..62ed74d
+--- /dev/null
++++ b/tests/ui6-verify-evidence.test.ts
+@@ -0,0 +1,164 @@
++// UI6 · 查询核对的独立取证：反例全部经过页面实际的 createReviewKeyLookup 适配器，
++// 再交给两路各自的判据；不只测注入的 lookup。缺证、矛盾、歧义一律不导航、不清锁、不二次提交。
++
++import test from 'node:test'
++import assert from 'node:assert/strict'
++import { isPendingMarker } from '../frontend/src/lib/brokerRunConfirmation'
++import {
++  CHOICES,
++  httpError,
++  memoryStore,
++  brokerHarness,
++  alipayHarness,
++  listRow,
++  detailOf,
++  without,
++  makeApi,
++  loadPageLookupFactory,
++  transpilePageConst,
++  type Fixture,
++} from './ui6-support'
++
++const factory = loadPageLookupFactory()
++
++test('页面适配器必须自包含：不得引用页面其它标识符', () => {
++  const js = transpilePageConst('createReviewKeyLookup')
++  for (const forbidden of ['apiJson', 'API_BASE', 'USER_ID', 'window', 'document', 'sessionMarkerStore', 'lookupReviewByKey', 'ReviewHistory']) {
++    assert.equal(js.includes(forbidden), false, '适配器不得引用 ' + forbidden)
++  }
++  assert.equal(js.includes('?? item.id'), false, '不得用列表 ID 兜底详情 ID')
++  assert.equal(js.includes('?? detail?.operationId'), false, '不得用详情操作关联兜底内嵌操作')
++})
++
++type Case = {
++  name: string
++  expect: 'resolved' | 'not_found' | 'mismatch' | 'verify_failed'
++  build: (key: string, session: string) => Fixture
++}
++
++const otherSession = (session: string) => (session === 'open' ? 'manual' : 'open')
++
++const CASES: Case[] = [
++  { name: 'exact', expect: 'resolved', build: (key, session) => ({ list: [listRow({ sessionType: session })], details: { rev1: detailOf(key, session) } }) },
++  { name: 'none', expect: 'not_found', build: (key, session) => ({ list: [listRow({ sessionType: session })], details: { rev1: detailOf('other-key', session) } }) },
++  {
++    name: 'two-hits',
++    expect: 'mismatch',
++    build: (key, session) => ({
++      list: [listRow({ sessionType: session }), listRow({ id: 'rev2', operationId: 'op2', sessionType: session })],
++      details: {
++        rev1: detailOf(key, session),
++        rev2: detailOf(key, session, { id: 'rev2', operationId: 'op2', operation: { id: 'op2', idempotencyKey: key, userId: 'default' } }),
++      },
++    }),
++  },
++  { name: 'foreign-subject', expect: 'mismatch', build: (key, session) => ({ list: [listRow({ sessionType: session })], details: { rev1: detailOf(key, session, { userId: 'other' }) } }) },
++  {
++    name: 'foreign-operation-subject',
++    expect: 'mismatch',
++    build: (key, session) => ({ list: [listRow({ sessionType: session })], details: { rev1: detailOf(key, session, { operation: { id: 'op1', idempotencyKey: key, userId: 'other' } }) } }),
++  },
++  {
++    name: 'foreign-session',
++    expect: 'mismatch',
++    build: (key, session) => {
++      const wrong = otherSession(session)
++      return { list: [listRow({ sessionType: wrong })], details: { rev1: detailOf(key, wrong) } }
++    },
++  },
++  {
++    name: 'bad-link',
++    expect: 'mismatch',
++    build: (key, session) => ({ list: [listRow({ sessionType: session })], details: { rev1: detailOf(key, session, { operation: { id: 'op-other', idempotencyKey: key, userId: 'default' } }) } }),
++  },
++  { name: 'wrong-detail', expect: 'mismatch', build: (key, session) => ({ list: [listRow({ sessionType: session })], details: { rev1: detailOf(key, session, { id: 'other-review' }) } }) },
++  { name: 'missing-detail-id', expect: 'mismatch', build: (key, session) => ({ list: [listRow({ sessionType: session })], details: { rev1: without(detailOf(key, session), 'id') } }) },
++  {
++    name: 'missing-operation-id',
++    expect: 'mismatch',
++    build: (key, session) => ({ list: [listRow({ sessionType: session })], details: { rev1: detailOf(key, session, { operation: without({ id: 'op1', idempotencyKey: key, userId: 'default' }, 'id') }) } }),
++  },
++  { name: 'missing-detail-operation-id', expect: 'mismatch', build: (key, session) => ({ list: [listRow({ sessionType: session })], details: { rev1: without(detailOf(key, session), 'operationId') } }) },
++  { name: 'different-list-op', expect: 'mismatch', build: (key, session) => ({ list: [listRow({ sessionType: session, operationId: 'op-other' })], details: { rev1: detailOf(key, session) } }) },
++  { name: 'different-list-session', expect: 'mismatch', build: (key, session) => ({ list: [listRow({ sessionType: otherSession(session) })], details: { rev1: detailOf(key, session) } }) },
++  { name: 'list-missing-operation-id', expect: 'mismatch', build: (key, session) => ({ list: [without(listRow({ sessionType: session }), 'operationId')], details: { rev1: detailOf(key, session) } }) },
++  { name: 'list-missing-session-type', expect: 'mismatch', build: (key, session) => ({ list: [without(listRow(), 'sessionType')], details: { rev1: detailOf(key, session) } }) },
++  { name: 'detail-missing-session-type', expect: 'mismatch', build: (key, session) => ({ list: [listRow({ sessionType: session })], details: { rev1: without(detailOf(key, session), 'sessionType') } }) },
++  { name: 'detail-missing-user-id', expect: 'mismatch', build: (key, session) => ({ list: [listRow({ sessionType: session })], details: { rev1: without(detailOf(key, session), 'userId') } }) },
++  {
++    name: 'review-id-equals-operation-id',
++    expect: 'mismatch',
++    build: (key, session) => ({ list: [listRow({ id: 'op1', sessionType: session })], details: { op1: detailOf(key, session, { id: 'op1' }) } }),
++  },
++  {
++    name: 'key-not-exposed',
++    expect: 'verify_failed',
++    build: (key, session) => ({ list: [listRow({ sessionType: session })], details: { rev1: detailOf(key, session, { operation: { id: 'op1', userId: 'default' } }) } }),
++  },
++]
++
++const expectOutcome = (c: Case, result: any, ids: string[], key: string, get: () => unknown, pending: () => { idempotencyKey: string } | null) => {
++  if (c.expect === 'resolved') {
++    assert.equal(result.ok, true, c.name + ' 应当结清')
++    assert.deepEqual(ids, ['rev1'], c.name + ' 应当只导航到详情 ID')
++    assert.equal(pending(), null, c.name + ' 结清后不得仍有锁')
++    assert.equal(get(), null, c.name + ' 结清后标记必须清除')
++    return
++  }
++  assert.equal(result.ok, false, c.name + ' 不得结清')
++  assert.deepEqual(ids, [], c.name + ' 不得导航')
++  assert.equal(pending()!.idempotencyKey, key, c.name + ' 必须保留原键')
++  assert.equal(isPendingMarker(get()), true, c.name + ' 必须保留标记')
++  if (c.expect === 'not_found') assert.equal(result.kind, 'not_found', c.name)
++  else if (c.expect === 'verify_failed') assert.equal(result.kind, 'verify_failed', c.name)
++  else assert.equal(result.kind, 'identity_mismatch', c.name)
++}
++
++for (const c of CASES) {
++  test('历史查询反例 · 券商 · ' + c.name, async () => {
++    const session = 'manual'
++    const events: string[] = []
++    const { store, get } = memoryStore(events)
++    const fixture: Fixture = { list: [], details: {} }
++    const api = makeApi(fixture)
++    const h = brokerHarness({ events, store, sessionType: session, post: () => { throw httpError(504, {}) }, lookup: factory(api.read) })
++    assert.equal((await h.ctl.prepare(CHOICES)).ok, true)
++    const submitted = await h.ctl.submit({ choices: CHOICES, acknowledgedDraftOnly: true })
++    assert.equal(submitted.ok, false, '首发悬挂后才进入核对')
++    const key = h.keys[0]
++    const built = c.build(key, session)
++    fixture.list = built.list
++    fixture.details = built.details
++    const result = await h.ctl.verifyUnknown()
++    expectOutcome(c, result, h.ids, key, get, () => {
++      const pending = h.ctl.getPending()
++      return pending ? { idempotencyKey: pending.idempotencyKey } : null
++    })
++    assert.equal(h.postCalls, 1, c.name + ' 核对不得二次提交')
++    assert.equal(h.lookupCalls, 1, c.name + ' 只查一次')
++    assert.equal(h.notes.some(([level]) => level === 'success'), c.expect === 'resolved', c.name + ' 成功提示只允许在结清时出现')
++  })
++
++  test('历史查询反例 · 支付宝 · ' + c.name, async () => {
++    const session = 'manual'
++    const events: string[] = []
++    const { store, get } = memoryStore(events)
++    const fixture: Fixture = { list: [], details: {} }
++    const api = makeApi(fixture)
++    const h = alipayHarness({ events, store, post: () => { throw httpError(504, {}) }, lookup: factory(api.read) })
++    const submitted = await h.flow.run({ sessionType: session, portfolioChanged: false })
++    assert.equal(submitted.ok, false, '首发悬挂后才进入核对')
++    const key = h.keys[0]
++    const built = c.build(key, session)
++    fixture.list = built.list
++    fixture.details = built.details
++    const result = await h.flow.verify()
++    expectOutcome(c, result, h.ids, key, get, () => {
++      const lock = h.flow.getLock()
++      return lock ? { idempotencyKey: lock.key } : null
++    })
++    assert.equal(h.postCalls, 1, c.name + ' 核对不得二次提交')
++    assert.equal(h.lookupCalls, 1, c.name + ' 只查一次')
++    assert.equal(h.notes.some(([level]) => level === 'success'), c.expect === 'resolved', c.name + ' 成功提示只允许在结清时出现')
++  })
++}
+\ No newline at end of file
+diff --git a/tests/ui6-exit-checks.test.ts b/tests/ui6-exit-checks.test.ts
+new file mode 100644
+index 0000000..57963cf
+--- /dev/null
++++ b/tests/ui6-exit-checks.test.ts
+@@ -0,0 +1,293 @@
++// UI6 · 退出检查：三场次 × 两路，刷新前后都保留正例、错配、缺证；
++// 另覆盖原请求待定、确认过期、重复查询与结束后迟到的结果。
++
++import test from 'node:test'
++import assert from 'node:assert/strict'
++import { isPendingMarker } from '../frontend/src/lib/brokerRunConfirmation'
++import {
++  T0,
++  CHOICES,
++  SESSIONS,
++  httpError,
++  deferred,
++  memoryStore,
++  brokerHarness,
++  alipayHarness,
++  listRow,
++  detailOf,
++  without,
++  makeApi,
++  loadPageLookupFactory,
++  mkBrokerRun,
++  mkAlipayOk,
++  type Fixture,
++} from './ui6-support'
++
++const factory = loadPageLookupFactory()
++const otherSession = (session: string) => (session === 'open' ? 'manual' : 'open')
++
++type Kind = 'exact' | 'mismatch' | 'missing'
++
++const buildFixture = (key: string, session: string, kind: Kind): Fixture => {
++  if (kind === 'exact') return { list: [listRow({ sessionType: session })], details: { rev1: detailOf(key, session) } }
++  if (kind === 'mismatch') {
++    const wrong = otherSession(session)
++    return { list: [listRow({ sessionType: wrong })], details: { rev1: detailOf(key, wrong) } }
++  }
++  return {
++    list: [listRow({ sessionType: session })],
++    details: { rev1: detailOf(key, session, { operation: without({ id: 'op1', idempotencyKey: key, userId: 'default' }, 'id') }) },
++  }
++}
++
++const assertKind = (kind: Kind, result: any, ids: string[], key: string, pendingKey: () => string | null, get: () => unknown) => {
++  if (kind === 'exact') {
++    assert.equal(result.ok, true, '正例必须结清')
++    assert.deepEqual(ids, ['rev1'])
++    assert.equal(pendingKey(), null)
++    assert.equal(get(), null)
++    return
++  }
++  assert.equal(result.ok, false, '错配与缺证不得结清')
++  assert.equal(result.ok === false && result.kind, 'identity_mismatch')
++  assert.deepEqual(ids, [], '不得导航')
++  assert.equal(pendingKey(), key, '必须保留原键')
++  assert.equal(isPendingMarker(get()), true, '必须保留标记')
++}
++
++const brokerBefore = async (session: string, kind: Kind) => {
++  const events: string[] = []
++  const { store, get } = memoryStore(events)
++  const fixture: Fixture = { list: [], details: {} }
++  const api = makeApi(fixture)
++  const h = brokerHarness({ events, store, sessionType: session, post: () => { throw httpError(504, {}) }, lookup: factory(api.read) })
++  assert.equal((await h.ctl.prepare(CHOICES)).ok, true)
++  assert.equal((await h.ctl.submit({ choices: CHOICES, acknowledgedDraftOnly: true })).ok, false)
++  const key = h.keys[0]
++  const built = buildFixture(key, session, kind)
++  fixture.list = built.list
++  fixture.details = built.details
++  const result = await h.ctl.verifyUnknown()
++  return { h, key, result, get }
++}
++
++const brokerAfter = async (session: string, kind: Kind) => {
++  const events: string[] = []
++  const { store, get } = memoryStore(events)
++  const first = brokerHarness({ events, store, sessionType: session, post: () => { throw httpError(504, {}) } })
++  assert.equal((await first.ctl.prepare(CHOICES)).ok, true)
++  assert.equal((await first.ctl.submit({ choices: CHOICES, acknowledgedDraftOnly: true })).ok, false)
++  const key = first.keys[0]
++  assert.equal(isPendingMarker(get()), true, '悬挂期间标记必须已在存储里')
++  const api = makeApi(buildFixture(key, session, kind))
++  // 刷新后的新控制器：页面当前筛选值固定为 manual，恢复仍必须取键内场次。
++  const second = brokerHarness({ events, store, sessionType: 'manual', getSessionType: () => 'manual', lookup: factory(api.read) })
++  const restored = second.ctl.restoreFromStore()
++  assert.equal(restored.ok, true)
++  assert.equal(second.ctl.getPending()!.sessionType, session)
++  const result = await second.ctl.verifyUnknown()
++  return { h: second, key, result, get }
++}
++
++const alipayBefore = async (session: string, kind: Kind) => {
++  const events: string[] = []
++  const { store, get } = memoryStore(events)
++  const fixture: Fixture = { list: [], details: {} }
++  const api = makeApi(fixture)
++  const h = alipayHarness({ events, store, post: () => { throw httpError(504, {}) }, lookup: factory(api.read) })
++  assert.equal((await h.flow.run({ sessionType: session, portfolioChanged: false })).ok, false)
++  const key = h.keys[0]
++  const built = buildFixture(key, session, kind)
++  fixture.list = built.list
++  fixture.details = built.details
++  const result = await h.flow.verify()
++  return { h, key, result, get }
++}
++
++const alipayAfter = async (session: string, kind: Kind) => {
++  const events: string[] = []
++  const { store, get } = memoryStore(events)
++  const first = alipayHarness({ events, store, post: () => { throw httpError(504, {}) } })
++  assert.equal((await first.flow.run({ sessionType: session, portfolioChanged: false })).ok, false)
++  const key = first.keys[0]
++  assert.equal(isPendingMarker(get()), true)
++  const api = makeApi(buildFixture(key, session, kind))
++  const second = alipayHarness({ events, store, lookup: factory(api.read) })
++  const restored = second.flow.restoreFromStore()
++  assert.equal(restored.ok, true)
++  assert.equal(second.flow.getLock()!.sessionType, session)
++  const result = await second.flow.verify()
++  return { h: second, key, result, get }
++}
++
++// 注入 lookup 的并发/迟到用例：直接给判据形状的独立证据（页面适配器路径由前两组测试覆盖）。
++const exactEvidence = (key: string, session: string) => ({
++  candidates: 1,
++  status: 'completed',
++  list: { reviewId: 'rev1', operationId: 'op1', sessionType: session },
++  detail: { reviewId: 'rev1', operationId: 'op1', sessionType: session, userId: 'default' },
++  operation: { id: 'op1', idempotencyKey: key, userId: 'default' },
++})
++
++const KINDS: Array<[Kind, string]> = [['exact', '正例'], ['mismatch', '错配'], ['missing', '缺证']]
++
++for (const session of SESSIONS) {
++  for (const [kind, label] of KINDS) {
++    test('退出检查 · 券商 · ' + session + ' · 刷新前 · ' + label, async () => {
++      const { h, key, result, get } = await brokerBefore(session, kind)
++      assertKind(kind, result, h.ids, key, () => h.ctl.getPending()?.idempotencyKey ?? null, get)
++      assert.equal(h.postCalls, 1, '核对不得二次提交')
++    })
++
++    test('退出检查 · 券商 · ' + session + ' · 刷新后 · ' + label, async () => {
++      const { h, key, result, get } = await brokerAfter(session, kind)
++      assertKind(kind, result, h.ids, key, () => h.ctl.getPending()?.idempotencyKey ?? null, get)
++      assert.equal(h.postCalls, 0, '恢复出的意图不得发出任何提交')
++    })
++
++    test('退出检查 · 支付宝 · ' + session + ' · 刷新前 · ' + label, async () => {
++      const { h, key, result, get } = await alipayBefore(session, kind)
++      assertKind(kind, result, h.ids, key, () => h.flow.getLock()?.key ?? null, get)
++      assert.equal(h.postCalls, 1, '核对不得二次提交')
++    })
++
++    test('退出检查 · 支付宝 · ' + session + ' · 刷新后 · ' + label, async () => {
++      const { h, key, result, get } = await alipayAfter(session, kind)
++      assertKind(kind, result, h.ids, key, () => h.flow.getLock()?.key ?? null, get)
++      assert.equal(h.postCalls, 0, '恢复出的意图不得发出任何提交')
++    })
++  }
++}
++
++test('原请求待定：券商在途时不得核对、不得导航，原请求到达后才结清', async () => {
++  const events: string[] = []
++  const { store, get } = memoryStore(events)
++  const gate = deferred<any>()
++  const api = makeApi({ list: [listRow()], details: {} })
++  const h = brokerHarness({ events, store, sessionType: 'manual', post: () => gate.promise, lookup: factory(api.read) })
++  assert.equal((await h.ctl.prepare(CHOICES)).ok, true)
++  const submitting = h.ctl.submit({ choices: CHOICES, acknowledgedDraftOnly: true })
++  const verifying = await h.ctl.verifyUnknown()
++  assert.equal(verifying.ok, false)
++  assert.equal(verifying.ok === false && verifying.kind, 'not_pending', '原请求待定时没有可核对的未决意图')
++  assert.equal(h.lookupCalls, 0, '不得凭空查询')
++  assert.deepEqual(h.ids, [])
++  assert.equal(isPendingMarker(get()), true, '标记必须已在存储里')
++  gate.resolve(mkBrokerRun(h.keys[0], 'manual'))
++  const submitted = await submitting
++  assert.equal(submitted.ok, true)
++  assert.deepEqual(h.ids, ['rev1'])
++  assert.equal(get(), null)
++})
++
++test('原请求待定：支付宝在途时不得核对、不得导航，原请求到达后才结清', async () => {
++  const events: string[] = []
++  const { store, get } = memoryStore(events)
++  const gate = deferred<any>()
++  const api = makeApi({ list: [listRow()], details: {} })
++  const h = alipayHarness({ events, store, post: () => gate.promise, lookup: factory(api.read) })
++  const running = h.flow.run({ sessionType: 'manual', portfolioChanged: false })
++  const verifying = await h.flow.verify()
++  assert.equal(verifying.ok, false)
++  assert.equal(verifying.ok === false && verifying.kind, 'not_locked')
++  assert.equal(h.lookupCalls, 0)
++  assert.deepEqual(h.ids, [])
++  assert.equal(isPendingMarker(get()), true)
++  gate.resolve(mkAlipayOk(h.keys[0], 'manual'))
++  const result = await running
++  assert.equal(result.ok, true)
++  assert.deepEqual(h.ids, ['rev1'])
++  assert.equal(get(), null)
++})
++
++test('确认过期：券商原样重试不得绕过时效，但锁定保持且仍可核对', async () => {
++  const events: string[] = []
++  const { store, get } = memoryStore(events)
++  let current = T0
++  const fixture: Fixture = { list: [], details: {} }
++  const api = makeApi(fixture)
++  const h = brokerHarness({ events, store, sessionType: 'manual', now: () => current, post: () => { throw httpError(504, {}) }, lookup: factory(api.read) })
++  assert.equal((await h.ctl.prepare(CHOICES)).ok, true)
++  assert.equal((await h.ctl.submit({ choices: CHOICES, acknowledgedDraftOnly: true })).ok, false)
++  const key = h.keys[0]
++  current += 901_000
++  const retry = await h.ctl.retryUnknown()
++  assert.equal(retry.ok, false)
++  assert.equal(retry.ok === false && retry.kind, 'unknown_expired')
++  assert.equal(h.postCalls, 1, '过期不得重发')
++  assert.equal(h.ctl.getPending()!.idempotencyKey, key)
++  assert.equal(isPendingMarker(get()), true)
++  const built = buildFixture(key, 'manual', 'exact')
++  fixture.list = built.list
++  fixture.details = built.details
++  const verified = await h.ctl.verifyUnknown()
++  assert.equal(verified.ok, true, '过期只挡重发，不挡只读核对')
++  assert.equal(get(), null)
++})
++
++test('重复查询：同一意图并发核对只发一次查询，结果一致', async () => {
++  const events: string[] = []
++  const { store } = memoryStore(events)
++  const gate = deferred<any>()
++  const h = brokerHarness({ events, store, sessionType: 'manual', post: () => { throw httpError(504, {}) }, lookup: () => gate.promise })
++  assert.equal((await h.ctl.prepare(CHOICES)).ok, true)
++  assert.equal((await h.ctl.submit({ choices: CHOICES, acknowledgedDraftOnly: true })).ok, false)
++  const key = h.keys[0]
++  const first = h.ctl.verifyUnknown()
++  const second = h.ctl.verifyUnknown()
++  gate.resolve(exactEvidence(key, 'manual'))
++  const [a, b] = await Promise.all([first, second])
++  assert.equal(h.lookupCalls, 1, '重复查询不得重复发请求')
++  assert.deepEqual(a, b)
++  assert.equal(a.ok, true)
++})
++
++test('结束后迟到：券商迟到的核对结果不得导航、不得复活旧锁、不得清掉新锁', async () => {
++  const events: string[] = []
++  const { store, get } = memoryStore(events)
++  const gate = deferred<any>()
++  let call = 0
++  const h = brokerHarness({
++    events,
++    store,
++    sessionType: 'manual',
++    post: () => { call += 1; throw httpError(504, {}) },
++    lookup: () => gate.promise,
++  })
++  assert.equal((await h.ctl.prepare(CHOICES)).ok, true)
++  assert.equal((await h.ctl.submit({ choices: CHOICES, acknowledgedDraftOnly: true })).ok, false)
++  const keyA = h.keys[0]
++  const verifying = h.ctl.verifyUnknown()
++  h.ctl.endPendingIntent()
++  assert.equal((await h.ctl.prepare(CHOICES)).ok, true)
++  assert.equal((await h.ctl.submit({ choices: CHOICES, acknowledgedDraftOnly: true })).ok, false)
++  const keyB = h.keys[1]
++  assert.notEqual(keyB, keyA)
++  gate.resolve(exactEvidence(keyA, 'manual'))
++  const result = await verifying
++  assert.equal(result.ok, false)
++  assert.equal(result.ok === false && result.kind, 'stale_response')
++  assert.deepEqual(h.ids, [], '迟到的旧核对不得导航')
++  assert.equal(h.ctl.getPending()!.idempotencyKey, keyB, '新一轮的锁必须原样保留')
++  assert.equal(isPendingMarker(get()), true)
++  assert.equal(call, 2)
++})
++
++test('结束后迟到：支付宝迟到的核对结果不得导航、不得复活旧锁', async () => {
++  const events: string[] = []
++  const { store, get } = memoryStore(events)
++  const gate = deferred<any>()
++  const h = alipayHarness({ events, store, post: () => { throw httpError(504, {}) }, lookup: () => gate.promise })
++  assert.equal((await h.flow.run({ sessionType: 'manual', portfolioChanged: false })).ok, false)
++  const key = h.keys[0]
++  const verifying = h.flow.verify()
++  const ended = h.flow.end()
++  assert.equal(ended.markerRetained, true)
++  gate.resolve(exactEvidence(key, 'manual'))
++  const result = await verifying
++  assert.equal(result.ok, false)
++  assert.equal(result.ok === false && result.kind, 'stale_response')
++  assert.deepEqual(h.ids, [])
++  assert.equal(h.flow.getLock(), null, '已结束的意图不得被迟到结果复活')
++  assert.equal(isPendingMarker(get()), true, '标记必须保留供刷新后核对')
++})
+\ No newline at end of file
+diff --git a/tools/check-page-binding-v6.mjs b/tools/check-page-binding-v6.mjs
+new file mode 100644
+index 0000000..a9d2bd0
+--- /dev/null
++++ b/tools/check-page-binding-v6.mjs
+@@ -0,0 +1,183 @@
++// E48 UI 补丁第六版页面绑定核验（按 L0-E48-UI5-ACCEPTANCE-20261220.md 第 1–3 项与 UI6 退出反例增量）。
++// 用法：node check-page-binding-v6.mjs <page.tsx> <brokerLib.ts> <alipayFlow.ts>
++import { readFileSync } from 'node:fs'
++import ts from 'typescript'
++
++const [pagePath, brokerPath, alipayPath] = process.argv.slice(2)
++if (!pagePath || !brokerPath || !alipayPath) { console.error('usage: check-page-binding-v6.mjs <page.tsx> <brokerLib.ts> <alipayFlow.ts>'); process.exit(2) }
++const pageText = readFileSync(pagePath, 'utf8')
++const brokerText = readFileSync(brokerPath, 'utf8')
++const alipayText = readFileSync(alipayPath, 'utf8')
++const page = ts.createSourceFile(pagePath, pageText, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TSX)
++
++const exportsOf = (path, text, kind) => {
++  const file = ts.createSourceFile(path, text, ts.ScriptTarget.ES2022, true, kind)
++  const names = new Set()
++  for (const stmt of file.statements) {
++    const mods = ts.canHaveModifiers(stmt) ? ts.getModifiers(stmt) || [] : []
++    if (!mods.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) continue
++    if (ts.isFunctionDeclaration(stmt) || ts.isClassDeclaration(stmt)) { if (stmt.name) names.add(stmt.name.text) }
++    else if (ts.isVariableStatement(stmt)) { for (const d of stmt.declarationList.declarations) { if (ts.isIdentifier(d.name)) names.add(d.name.text) } }
++    else if (ts.isTypeAliasDeclaration(stmt) || ts.isInterfaceDeclaration(stmt)) names.add(stmt.name.text)
++  }
++  return names
++}
++const brokerExports = exportsOf(brokerPath, brokerText, ts.ScriptKind.TS)
++const alipayExports = exportsOf(alipayPath, alipayText, ts.ScriptKind.TS)
++
++const imported = { broker: [], alipay: [] }
++for (const stmt of page.statements) {
++  if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier)) continue
++  const spec = stmt.moduleSpecifier.text
++  const bindings = stmt.importClause?.namedBindings
++  if (!bindings || !ts.isNamedImports(bindings)) continue
++  const bucket = spec.includes('alipayRunFlow') ? 'alipay' : spec.includes('brokerRunConfirmation') ? 'broker' : null
++  if (!bucket) continue
++  for (const el of bindings.elements) imported[bucket].push(el.name.text)
++}
++const missingExports = [
++  ...imported.broker.filter((n) => !brokerExports.has(n)).map((n) => 'broker:' + n),
++  ...imported.alipay.filter((n) => !alipayExports.has(n)).map((n) => 'alipay:' + n),
++]
++
++const methodsOf = (objectName) => {
++  const found = new Set()
++  const visit = (node) => {
++    if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === objectName) found.add(node.name.text)
++    ts.forEachChild(node, visit)
++  }
++  visit(page)
++  return [...found]
++}
++const brokerMethods = methodsOf('brokerController')
++const alipayMethods = methodsOf('alipayFlow')
++const allowedBroker = new Set(['prepare', 'submit', 'retryUnknown', 'verifyUnknown', 'endPendingIntent', 'restorePending', 'restoreFromStore', 'getPending', 'getPrepared', 'getUnknown', 'reset'])
++const allowedAlipay = new Set(['run', 'retry', 'verify', 'end', 'restore', 'restoreFromStore', 'getLock', 'getState', 'isInFlight'])
++const unknownMethods = [
++  ...brokerMethods.filter((m) => !allowedBroker.has(m)).map((m) => 'broker:' + m),
++  ...alipayMethods.filter((m) => !allowedAlipay.has(m)).map((m) => 'alipay:' + m),
++]
++
++const count = (text, needle) => text.split(needle).length - 1
++
++const requiredPageSnippets = [
++  'brokerZeroChoices.newTrades',
++  'brokerZeroChoices.ordinaryOrders',
++  'brokerZeroChoices.conditionalOrders',
++  'acknowledgedDraftOnly: brokerDraftOnlyAck',
++  'brokerController.prepare(brokerZeroChoices)',
++  'brokerController.submit(',
++  'brokerController.verifyUnknown()',
++  'brokerController.retryUnknown()',
++  'brokerController.endPendingIntent()',
++  'brokerController.restoreFromStore()',
++  'alipayFlow.run({',
++  'alipayFlow.retry()',
++  'alipayFlow.verify()',
++  'alipayFlow.end()',
++  'alipayFlow.restoreFromStore()',
++  'getBrokerController()',
++  'getAlipayFlow()',
++  'lookupReviewByKey',
++  'createReviewKeyLookup',
++  'type ReviewLookupEvidence',
++  'sessionMarkerStore(BROKER_PENDING_STORAGE_KEY)',
++  'sessionMarkerStore(ALIPAY_PENDING_STORAGE_KEY)',
++  'data-testid="broker-pending-banner"',
++  'data-testid="alipay-pending-banner"',
++  '本轮范围',
++  '本轮事实',
++  '有效期',
++  '检查哈希',
++  '无法从业务键确定',
++]
++const missingPageSnippets = requiredPageSnippets.filter((s) => !pageText.includes(s))
++
++const requiredCounts = [
++  ['disabled={brokerLoading} onClick={endPendingBrokerIntent}', 2, '券商结束钮必须随 loading 禁用（横幅与弹窗各一处）'],
++  ['disabled={runLoading} onClick={endAlipayPending}', 1, '支付宝结束钮必须随 loading 禁用'],
++  ['/api/v1/daily-reviews/run', 1, '券商运行端点只能经控制器发出一次'],
++  ['/api/v1/daily-reviews/alipay-one-click/run', 1, '支付宝运行端点只能经流程发出一次'],
++  ['window.sessionStorage.setItem', 1, '标记写入只能出现在标记存储工厂里'],
++  ['createReviewKeyLookup', 2, '查询适配器只能有一个工厂声明与一个实例'],
++]
++const countProblems = requiredCounts
++  .filter(([needle, expected]) => count(pageText, needle) !== expected)
++  .map(([needle, expected, why]) => why + '（期望 ' + expected + '，实际 ' + count(pageText, needle) + '）')
++
++const requiredBrokerSnippets = [
++  'key_not_recoverable',
++  'in_flight',
++  'dispatchedUnsettled',
++  'restoreFromStore',
++  'markerStore',
++  'lookup_ambiguous_candidates',
++  'parseIntentKey',
++  'evaluateLookupEvidence',
++  'unverifiable_intent',
++  'session_from_key',
++  'source_unknown',
++  'ReviewLookupEvidence',
++]
++const requiredAlipaySnippets = [
++  'not_started',
++  'retry_not_started_evidence',
++  'evaluateAlipayResponse',
++  'classifyAlipayFailure',
++  'operation_review_association_mismatch',
++  'settleMarker',
++  'parseIntentKey',
++  'evaluateLookupEvidence',
++  'unverifiable_intent',
++  'verifiable',
++]
++const missingLibSnippets = [
++  ...requiredBrokerSnippets.filter((s) => !brokerText.includes(s)).map((s) => 'broker:' + s),
++  ...requiredAlipaySnippets.filter((s) => !alipayText.includes(s)).map((s) => 'alipay:' + s),
++]
++
++// 页面不得再自行解释或写标记；也不得用「每次请求一个新时间键」；更不得用另一项证据兜底缺失项。
++const forbiddenInPage = [
++  'toPendingMarker',
++  'isPendingMarker',
++  "alipay-one-click:' + alipaySession + ':' + new Date()",
++  '券商复盘已返回，但缺少 reviewId',
++  'zeroNewTradesConfirmed,',
++  'detail?.id ?? item.id',
++  '?? detail?.operationId',
++  '?? item.id',
++  '未知（刷新后恢复）',
++]
++const forbiddenPresent = forbiddenInPage.filter((s) => pageText.includes(s))
++
++// 标记写入只能是标记对象本身：不得带主体、确认材料或请求体。
++const setItemLines = pageText.split('\n').filter((line) => line.includes('sessionStorage.setItem'))
++const storageProblems = []
++for (const line of setItemLines) {
++  if (line.includes('USER_ID') || line.includes('confirmation') || line.includes('bundle') || !line.includes('JSON.stringify(marker)')) {
++    storageProblems.push('持久存储只能写标记对象：' + line.trim())
++  }
++}
++
++// 判据必须仍然拒绝「非本次证据」：两路都不得出现只按 recovered 跳过的旧比较。
++const forbiddenInLibs = [
++  ...['!record.recovered && found.sessionType'].filter((s) => brokerText.includes(s) || alipayText.includes(s)).map((s) => 'recoveredSkip:' + s),
++  ...['sessionType: currentSessionType(), idempotencyKey: marker.idempotencyKey'].filter((s) => brokerText.includes(s)).map((s) => 'brokerRestoreUsesCurrentSession:' + s),
++]
++
++const problems = []
++if (missingExports.length) problems.push('missingExports=' + JSON.stringify(missingExports))
++if (unknownMethods.length) problems.push('unknownMethods=' + JSON.stringify(unknownMethods))
++if (missingPageSnippets.length) problems.push('missingPageSnippets=' + JSON.stringify(missingPageSnippets))
++if (countProblems.length) problems.push('countProblems=' + JSON.stringify(countProblems))
++if (missingLibSnippets.length) problems.push('missingLibSnippets=' + JSON.stringify(missingLibSnippets))
++if (forbiddenPresent.length) problems.push('forbiddenPresent=' + JSON.stringify(forbiddenPresent))
++if (storageProblems.length) problems.push('storageProblems=' + JSON.stringify(storageProblems))
++if (forbiddenInLibs.length) problems.push('forbiddenInLibs=' + JSON.stringify(forbiddenInLibs))
++
++console.log('importedBroker=' + imported.broker.join(','))
++console.log('importedAlipay=' + imported.alipay.join(','))
++console.log('brokerMethods=' + JSON.stringify(brokerMethods))
++console.log('alipayMethods=' + JSON.stringify(alipayMethods))
++console.log(problems.length ? 'BINDING_V6_FAILED ' + problems.join(' ') : 'BINDING_V6_OK')
++process.exit(problems.length ? 1 : 0)
+\ No newline at end of file
+diff --git a/tools/check-page-syntax.mjs b/tools/check-page-syntax.mjs
+new file mode 100644
+index 0000000..0cab19c
+--- /dev/null
++++ b/tools/check-page-syntax.mjs
+@@ -0,0 +1,28 @@
++// E48 UI 补丁页面语法核验（只做语法，不做依赖解析）。
++// 用法：node check-page-syntax.mjs <file.tsx> [more.tsx]
++import { readFileSync } from 'node:fs'
++import ts from 'typescript'
++
++const files = process.argv.slice(2)
++if (!files.length) { console.error('usage: check-page-syntax.mjs <file.tsx> ...'); process.exit(2) }
++let failed = 0
++for (const file of files) {
++  const text = readFileSync(file, 'utf8')
++  const out = ts.transpileModule(text, {
++    fileName: file,
++    reportDiagnostics: true,
++    compilerOptions: { jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
++  })
++  const diagnostics = out.diagnostics || []
++  if (diagnostics.length) {
++    failed += 1
++    for (const d of diagnostics) {
++      const message = ts.flattenDiagnosticMessageText(d.messageText, ' ')
++      const pos = d.start !== undefined && d.file ? d.file.getLineAndCharacterOfPosition(d.start) : null
++      console.log('SYNTAX_ERROR ' + file + (pos ? ':' + (pos.line + 1) + ':' + (pos.character + 1) : '') + ' ' + message)
++    }
++  } else {
++    console.log('SYNTAX_OK ' + file + ' bytes=' + Buffer.byteLength(text))
++  }
++}
++process.exit(failed ? 1 : 0)
