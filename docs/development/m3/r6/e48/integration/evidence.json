@@ -1,0 +1,168 @@
+{
+  "date": "2026-12-21",
+  "scope": "isolated file-plane verification, not release or service lifecycle",
+  "source": {
+    "host": "fd0f24adcc2e81b9f9a39b7a6c9361710b87cdae",
+    "ui6": "15be7b17b9fe90f2ace81d853dc5b08715521651",
+    "strictInputs": 169,
+    "frontendFiles": 62,
+    "outputBytes": 6047342,
+    "memoryCgroupPeak": 2299191296,
+    "systemdSummary": "768.0K",
+    "readback": "62/62",
+    "resources": "inner peak retained instead of lower outer summary; high/max/oom/task events zero, swap peak zero"
+  },
+  "stage": {
+    "count": 76,
+    "manifest": "bcbdc274d49eeca6d54dd199f598cdb638f44be531b69a7fdc6d9febefb85300",
+    "entry": "843b24c311e6b6af2f2b9c15606da24edc6dbec5bc3af8f9784e86da5695404f"
+  },
+  "install": {
+    "archiveCount": 23,
+    "entries": 88934,
+    "bytes": 233670416,
+    "unitExit": 0,
+    "unitGone": true,
+    "serialReleased": true,
+    "unitPeakBytes": 2027835392,
+    "unitSwapPeakBytes": 0,
+    "output": "6eaca7679d75ccfcc6af6cf566cf70f4c5beaa23d562e331ee2b89ac9c7c9284",
+    "receipts": [
+      {
+        "file": "v4-layers",
+        "ok": true,
+        "sha256": "7102c864d63867c224bf3d0a94e6fa34dad56537accf62b7456f597107b71342"
+      },
+      {
+        "file": "owner-audit",
+        "ok": true,
+        "sha256": "276631cf4dcfecd82348d314cc6f68a7e761c4de7e53439f310d2c7cf0fe1d46"
+      },
+      {
+        "file": "integrated",
+        "ok": true,
+        "sha256": "b00e2399c420c5eb545a3956be4ad57afda3871405782941dd3020a5a6b99813"
+      },
+      {
+        "file": "install-proof",
+        "ok": true,
+        "sha256": "4f6911cec02bc684f881e6d70376ea42070b2861fd6cce57fdefd05a25b51018"
+      },
+      {
+        "file": "ledger-acceptance",
+        "ok": true,
+        "sha256": "2b1bfb86680c50d5ad5e72b5b5f643ad5e270e09978b4da7d2bc22abe35c1569"
+      },
+      {
+        "file": "v4-negatives",
+        "ok": true,
+        "sha256": "78ae457f3f17569678b73c948998292da399aa1b476645fdb22c7ae0611564d5"
+      },
+      {
+        "file": "v4-verify",
+        "ok": true,
+        "sha256": "7c13d95acd013df6e12650241c3a222a36634b74540b2a52cd990279a533f114"
+      }
+    ]
+  },
+  "summary": {
+    "scope": "E48-isolated-files-only",
+    "ok": true,
+    "contract": {
+      "rows": {
+        "sha256": "5ab7a8626d00b48efdef452c680747ae9b475706243f354a508353430f8ddb73",
+        "bytes": 1113999
+      },
+      "count": 3123,
+      "trees": {
+        "N": 2759,
+        "C": 2105,
+        "R": 2761
+      },
+      "legs": [
+        {
+          "from": "N",
+          "to": "C",
+          "digest": "85f576d2a5beb388170b9df6c00c00c0198447d68185945b9f1a1a51af99a7eb",
+          "actions": 1964,
+          "create": 363,
+          "replace": 623,
+          "remove": 978,
+          "reuse": 0,
+          "retain": 39,
+          "last": "frontend/dist/index.html"
+        },
+        {
+          "from": "C",
+          "to": "R",
+          "digest": "338dd6cfe6e56c2944f3c58fcac3c1fd764678e865d98ab5c22f61641714512e",
+          "actions": 1921,
+          "create": 979,
+          "replace": 623,
+          "remove": 319,
+          "reuse": 39,
+          "retain": 43,
+          "last": "frontend/dist/index.html"
+        },
+        {
+          "from": "R",
+          "to": "C",
+          "digest": "840198568d8ee1e9b0f2c8dd570ca00497bb00982f1c99ae4405966df9beb708",
+          "actions": 1921,
+          "create": 319,
+          "replace": 623,
+          "remove": 979,
+          "reuse": 43,
+          "retain": 39,
+          "last": "frontend/dist/index.html"
+        }
+      ]
+    },
+    "layers": {
+      "N": {
+        "backend": "396f09e3cba5ff534854df47f5fa1bb8a1a49255b33e5d55bbccda864ed9413c",
+        "frontend": "0186cb0d2cf38d422b253e7d0b484df653480e837dce6458c4bbb717ff9a0acc"
+      },
+      "C": {
+        "backend": "fdea0bf30f0343cd6063f6d58584562ec59a2c22551561fa9e35511ea7afc0a5",
+        "frontend": "6091b67925781843f0b3d010dbe8353340fac26f60a1f3f0136d39fd62170c28"
+      },
+      "R": {
+        "backend": "deeb4bb4b7afef2fe3c41ebe98e0a135010c7c7b0c00c23bbf72f3ba85e57e7b",
+        "frontend": "0186cb0d2cf38d422b253e7d0b484df653480e837dce6458c4bbb717ff9a0acc"
+      }
+    },
+    "checks": [
+      {
+        "from": "N",
+        "to": "C",
+        "verified": 2144,
+        "refusedCorruption": false,
+        "reused": 0,
+        "retained": 39
+      },
+      {
+        "from": "C",
+        "to": "R",
+        "verified": 2804,
+        "refusedCorruption": true,
+        "reused": 39,
+        "retained": 43
+      },
+      {
+        "from": "R",
+        "to": "C",
+        "verified": 2144,
+        "refusedCorruption": true,
+        "reused": 43,
+        "retained": 39
+      }
+    ],
+    "source": {
+      "backend/src/platform/account-context/applicationHost.ts": "adde7cadc7f9bc71f562c6676dff2bb56c030bef6f13271d7d0bd346c1102e15",
+      "frontend/src/pages/DailyReviews.tsx": "7afa37f03e80cf9ae78f590918669080c9f7f617ba07b97feba124c3ef317064",
+      "frontend/src/lib/alipayRunFlow.ts": "76f68ffec839574d70b0714f517eb33b3a181fbebbf8328ddb45c021cf233d36",
+      "frontend/src/lib/brokerRunConfirmation.ts": "a841799465ac4969514764079d197f3b2df331a038c3e79655b8cb616ce6ca89"
+    }
+  }
+}

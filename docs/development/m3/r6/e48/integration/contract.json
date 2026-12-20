@@ -1,0 +1,139 @@
+{
+  "before": {
+    "rows": {
+      "sha256": "c162cd57af22bb1165f16fcb4f0f94d87daaf8f718a2516cef2a7446357c2ba0",
+      "bytes": 1113996
+    },
+    "count": 3123,
+    "trees": {
+      "N": 2759,
+      "C": 2105,
+      "R": 2761
+    },
+    "legs": [
+      {
+        "from": "N",
+        "to": "C",
+        "digest": "47d9783fede6be8f7472c5d7289fcf5d4c51518cd1739a71aa2e9f081647e81b",
+        "actions": 1963,
+        "create": 363,
+        "replace": 622,
+        "remove": 978,
+        "reuse": 0,
+        "retain": 39,
+        "last": "frontend/dist/index.html"
+      },
+      {
+        "from": "C",
+        "to": "R",
+        "digest": "9abe997593ac552a2bb178c9da0aa8790f0f07eb440421c6fe7aa064170ae9ee",
+        "actions": 1921,
+        "create": 979,
+        "replace": 623,
+        "remove": 319,
+        "reuse": 39,
+        "retain": 43,
+        "last": "frontend/dist/index.html"
+      },
+      {
+        "from": "R",
+        "to": "C",
+        "digest": "b2c4c4fa72694bb745d9c24156f6ecdbe2d23ba6b7720ede33e5d4fba749c746",
+        "actions": 1921,
+        "create": 319,
+        "replace": 623,
+        "remove": 979,
+        "reuse": 43,
+        "retain": 39,
+        "last": "frontend/dist/index.html"
+      }
+    ]
+  },
+  "after": {
+    "rows": {
+      "sha256": "5ab7a8626d00b48efdef452c680747ae9b475706243f354a508353430f8ddb73",
+      "bytes": 1113999
+    },
+    "count": 3123,
+    "trees": {
+      "N": 2759,
+      "C": 2105,
+      "R": 2761
+    },
+    "legs": [
+      {
+        "from": "N",
+        "to": "C",
+        "digest": "85f576d2a5beb388170b9df6c00c00c0198447d68185945b9f1a1a51af99a7eb",
+        "actions": 1964,
+        "create": 363,
+        "replace": 623,
+        "remove": 978,
+        "reuse": 0,
+        "retain": 39,
+        "last": "frontend/dist/index.html"
+      },
+      {
+        "from": "C",
+        "to": "R",
+        "digest": "338dd6cfe6e56c2944f3c58fcac3c1fd764678e865d98ab5c22f61641714512e",
+        "actions": 1921,
+        "create": 979,
+        "replace": 623,
+        "remove": 319,
+        "reuse": 39,
+        "retain": 43,
+        "last": "frontend/dist/index.html"
+      },
+      {
+        "from": "R",
+        "to": "C",
+        "digest": "840198568d8ee1e9b0f2c8dd570ca00497bb00982f1c99ae4405966df9beb708",
+        "actions": 1921,
+        "create": 319,
+        "replace": 623,
+        "remove": 979,
+        "reuse": 43,
+        "retain": 39,
+        "last": "frontend/dist/index.html"
+      }
+    ]
+  },
+  "layers": {
+    "N": {
+      "files": 2704,
+      "bytes": 27999649,
+      "digest": "396f09e3cba5ff534854df47f5fa1bb8a1a49255b33e5d55bbccda864ed9413c"
+    },
+    "C": {
+      "files": 2042,
+      "bytes": 24950865,
+      "digest": "fdea0bf30f0343cd6063f6d58584562ec59a2c22551561fa9e35511ea7afc0a5"
+    },
+    "R": {
+      "files": 2706,
+      "bytes": 28045712,
+      "digest": "deeb4bb4b7afef2fe3c41ebe98e0a135010c7c7b0c00c23bbf72f3ba85e57e7b"
+    },
+    "frontendC": "6091b67925781843f0b3d010dbe8353340fac26f60a1f3f0136d39fd62170c28",
+    "frontendN": "0186cb0d2cf38d422b253e7d0b484df653480e837dce6458c4bbb717ff9a0acc"
+  },
+  "source": {
+    "backend/src/platform/account-context/applicationHost.ts": [
+      "29b7ce5b3b26318bb5eade3b3e2dfc5659d51028586e937505dd2a8bc887166f",
+      "adde7cadc7f9bc71f562c6676dff2bb56c030bef6f13271d7d0bd346c1102e15"
+    ],
+    "frontend/src/pages/DailyReviews.tsx": [
+      "5768ad9f1d6da3aba8190a355a0351a77292db67e7441f9ad6b95fc86cb1f7c5",
+      "7afa37f03e80cf9ae78f590918669080c9f7f617ba07b97feba124c3ef317064"
+    ],
+    "frontend/src/lib/alipayRunFlow.ts": [
+      null,
+      "76f68ffec839574d70b0714f517eb33b3a181fbebbf8328ddb45c021cf233d36"
+    ],
+    "frontend/src/lib/brokerRunConfirmation.ts": [
+      null,
+      "a841799465ac4969514764079d197f3b2df331a038c3e79655b8cb616ce6ca89"
+    ]
+  }
+}
