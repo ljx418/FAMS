@@ -1,0 +1,187 @@
+{
+  "date": "2026-12-21",
+  "scope": "R6a E48 isolated 060 only, synthetic leases, real C service and wall clock, no production or research job",
+  "commit": "cd97904c70732d665b86fd5564fcd88ae6e78ff2",
+  "layers": {
+    "N": {
+      "files": 2704,
+      "bytes": 27999649,
+      "digest": "396f09e3cba5ff534854df47f5fa1bb8a1a49255b33e5d55bbccda864ed9413c"
+    },
+    "C": {
+      "files": 2042,
+      "bytes": 24950865,
+      "digest": "fdea0bf30f0343cd6063f6d58584562ec59a2c22551561fa9e35511ea7afc0a5"
+    },
+    "R": {
+      "files": 2706,
+      "bytes": 28045712,
+      "digest": "deeb4bb4b7afef2fe3c41ebe98e0a135010c7c7b0c00c23bbf72f3ba85e57e7b"
+    },
+    "frontendC": "6091b67925781843f0b3d010dbe8353340fac26f60a1f3f0136d39fd62170c28",
+    "frontendN": "0186cb0d2cf38d422b253e7d0b484df653480e837dce6458c4bbb717ff9a0acc"
+  },
+  "artifacts": {
+    "entry.sh": {
+      "sha256": "c5cbf09e7bb062833370ccc5f88dfadabdcda0393117719d208256be051fc26f",
+      "bytes": 29857
+    },
+    "r6journeyResearch.test.ts": {
+      "sha256": "eaa57ad9ccb2f9d388e0dfc7ad7429eb42eadea0591b07131c9d15a4f3e01b60",
+      "bytes": 10726
+    },
+    "wall-clock.ts": {
+      "sha256": "4b604e818ed8dce6c1b1c3510e16393b189bea10f4419f262b58b90123c54bfe",
+      "bytes": 1239
+    },
+    "rows.json": {
+      "sha256": "5ab7a8626d00b48efdef452c680747ae9b475706243f354a508353430f8ddb73",
+      "bytes": 1113999
+    }
+  },
+  "attempts": [
+    {
+      "digest": "566b941fe9681524ee7d1371581879ad727f91a291e72ce4e0645f91a0cc0c3d",
+      "entry": "ee117928f943960afc32ff1f0650f5809c88fbc19b8e9077a26f2aed5565fbbe",
+      "code": 1,
+      "unitGone": true,
+      "serialReleased": true,
+      "note": "Before TAP: D lacks frontend/src/lib. Create this directory only on the private tmpfs."
+    },
+    {
+      "digest": "9fce2d1f7587d2558ebbe1bde591575f534924460d18f3ae0fbfe98e5d66e9cf",
+      "entry": "c5cbf09e7bb062833370ccc5f88dfadabdcda0393117719d208256be051fc26f",
+      "code": 0,
+      "unitGone": true,
+      "serialReleased": true,
+      "note": "# pass 1 / # fail 0 / # skipped 0"
+    }
+  ],
+  "observations": [
+    {
+      "phase": "fresh",
+      "history": "87dd2b8fbb3e3cec77b3a2a2814b14941f07352cadb6f1469a6f3786c08fb9ea",
+      "planRefusals": [
+        "CURRENT_ADVICE_EXPIRED",
+        "DECISION_EXPIRED"
+      ],
+      "channels": [
+        {
+          "channel": "alipay",
+          "ready": true,
+          "blockers": [],
+          "historyReady": true,
+          "cacheHit": false,
+          "msToExpiry": 48687
+        },
+        {
+          "channel": "tonghuashun",
+          "ready": true,
+          "blockers": [],
+          "historyReady": true,
+          "cacheHit": false,
+          "msToExpiry": 54680
+        }
+      ]
+    },
+    {
+      "phase": "split",
+      "history": "87dd2b8fbb3e3cec77b3a2a2814b14941f07352cadb6f1469a6f3786c08fb9ea",
+      "planRefusals": [
+        "CURRENT_ADVICE_EXPIRED",
+        "DECISION_EXPIRED"
+      ],
+      "channels": [
+        {
+          "channel": "alipay",
+          "ready": false,
+          "blockers": [
+            "research:STALE"
+          ],
+          "historyReady": true,
+          "cacheHit": true,
+          "msToExpiry": -62
+        },
+        {
+          "channel": "tonghuashun",
+          "ready": true,
+          "blockers": [],
+          "historyReady": true,
+          "cacheHit": true,
+          "msToExpiry": 5933
+        }
+      ]
+    },
+    {
+      "phase": "stale",
+      "history": "87dd2b8fbb3e3cec77b3a2a2814b14941f07352cadb6f1469a6f3786c08fb9ea",
+      "planRefusals": [
+        "CURRENT_ADVICE_EXPIRED",
+        "DECISION_EXPIRED"
+      ],
+      "channels": [
+        {
+          "channel": "alipay",
+          "ready": false,
+          "blockers": [
+            "research:STALE"
+          ],
+          "historyReady": true,
+          "cacheHit": true,
+          "msToExpiry": -6035
+        },
+        {
+          "channel": "tonghuashun",
+          "ready": false,
+          "blockers": [
+            "research:STALE"
+          ],
+          "historyReady": true,
+          "cacheHit": true,
+          "msToExpiry": -39
+        }
+      ]
+    }
+  ],
+  "timer": [
+    {
+      "channel": "alipay",
+      "waitMs": 48656,
+      "wakes": [
+        {
+          "wallOverTargetMs": 31,
+          "elapsedMs": 48686.503982999995
+        }
+      ]
+    },
+    {
+      "channel": "tonghuashun",
+      "waitMs": 5911,
+      "wakes": [
+        {
+          "wallOverTargetMs": 5,
+          "elapsedMs": 5916.3678720000025
+        }
+      ]
+    }
+  ],
+  "memory": {
+    "peak": 492175360,
+    "swap": 0,
+    "events": {
+      "low": 0,
+      "high": 0,
+      "max": 0,
+      "oom": 0,
+      "oom_kill": 0,
+      "oom_group_kill": 0
+    }
+  },
+  "notCovered": [
+    "original 544/545 remains unchanged",
+    "full same-build matrix",
+    "production",
+    "external research process",
+    "strategy qualification"
+  ]
+}
