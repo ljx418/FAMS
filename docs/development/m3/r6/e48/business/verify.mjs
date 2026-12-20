@@ -1,0 +1,166 @@
+// Independent offline check of this exact diagnostic profile, not a release gate.
+import assert from 'node:assert/strict'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { read, sha } from '../integration/plan.mjs'
+
+const contract = JSON.parse(read(fileURLToPath(new URL('../integration/contract.json', import.meta.url)),
+  'f0c894ce0722918fe38534311ce19cfeaa97620fd5e30af7f00404e79f803e77'))
+function unchanged(change) {
+  assert.equal(change.zeroWrite, true)
+  assert.equal(change.complete, true)
+  assert.deepEqual(change.perTable, {})
+  assert.deepEqual(change.unreadable, [])
+  assert.match(change.digestBefore, /^[0-9a-f]{64}$/)
+  assert.equal(change.digestBefore, change.digestAfter)
+  assert(Number.isSafeInteger(change.dataVersionBefore))
+  assert.equal(change.dataVersionBefore, change.dataVersionAfter)
+}
+function mismatch(result) {
+  assert.equal(result.status, 403)
+  assert.equal(result.code, 'ACCOUNT_MISMATCH')
+  unchanged(result.change)
+}
+export function verify(bytes) {
+  const lines = bytes.toString().split('\n')
+  function unique(prefix) {
+    const found = lines.filter(line => line.startsWith(prefix))
+    assert.equal(found.length, 1, prefix)
+    return found[0].slice(prefix.length)
+  }
+  assert.equal(unique('E48_G6_LEDGER_INSTALLED '), contract.after.rows.sha256)
+  const layers = JSON.parse(unique('D47E_LAYERS '))
+  assert.equal(layers.rollback, 0)
+  assert.equal(layers.candidate, 1)
+  assert.equal(layers.c.digest, contract.layers.C.digest)
+  assert.equal(layers.n.digest, contract.layers.N.digest)
+  for (const role of ['N', 'C', 'R']) {
+    const tag = '{"dir":"/tmp/root/work/' + role + '/frontend/dist"'
+    const ui = JSON.parse(tag + unique(tag))
+    assert.equal(ui.ok, true)
+    assert.equal(ui.digest, role === 'C' ? contract.layers.frontendC : contract.layers.frontendN)
+  }
+  const receipt = JSON.parse(unique('E48_PLAN_A_RECEIPT '))
+  assert.deepEqual(receipt.isolation.network.devices, ['lo'])
+  assert.equal(receipt.isolation.network.defaultRoutes, 0)
+  assert.equal(receipt.isolation.database.privateTmpfsDb, true)
+  assert.equal(receipt.isolation.chroot.hostPathsAbsent, true)
+  assert.equal(receipt.contractOk, true)
+  assert.equal(receipt.V.established, false)
+  assert.deepEqual(receipt.exitConclusion, { contractOk: true, allCellsNormal: true, stoppedEarly: false })
+  const storage = receipt.storage
+  assert.deepEqual(storage.before.problems, ['mutex'])
+  assert.equal(storage.candidateInit, 'opened')
+  assert.equal(storage.attachedAfterInit, 'host-opened')
+  assert(storage.initClosed === true && storage.attachClosed === true && storage.after.ok === true)
+  assert.equal(storage.after.layout, 'prisma')
+  const ids = ['bound-both', 'bound-alipay-only', 'wrong-principal']
+  const blockers = ['ADVICE_ACCOUNT_BINDING_UNPROVEN', 'strict_llm_unavailable']
+  assert.deepEqual(receipt.cells.map(cell => cell.id), ids)
+  for (const cell of receipt.cells) {
+    const { exit, history, alipay } = cell
+    assert.equal(cell.contractOk, true)
+    assert.equal(cell.boot.booted, true)
+    assert.deepEqual(cell.attachedStorage, storage.after)
+    assert.equal(exit.normal, true)
+    assert.equal(exit.identityConfirmed, true)
+    assert.equal(exit.forcedKill, false)
+    assert.equal(exit.exitCode, 0)
+    assert.equal(exit.procErrno, 'ENOENT')
+    assert.equal(exit.portState, 'free')
+    assert.equal(history.status, 200)
+    assert.equal(history.reviewId, 'buy')
+    assert.equal(history.reviewStatus, 'completed')
+    assert.equal(history.userId, 'default')
+    unchanged(history.change)
+    assert.deepEqual(Object.keys(cell.localIdentityNegatives).sort(),
+      ['accountHeader', 'bearerHeader', 'sessionCookie', 'wrongUserHeader'])
+    for (const entry of Object.values(cell.localIdentityNegatives)) mismatch(entry)
+    if (cell.id !== ids[0]) {
+      mismatch(cell.tonghuashun.reconcile)
+      mismatch(cell.tonghuashun.run)
+    }
+    if (cell.id === ids[2]) {
+      for (const entry of [alipay.preflight, alipay.run, alipay.duplicate]) mismatch(entry)
+      continue
+    }
+    assert.equal(alipay.preflight.status, 200)
+    assert.equal(alipay.preflight.canRun, false)
+    assert.deepEqual(alipay.preflight.blockers, blockers)
+    unchanged(alipay.preflight.change)
+    for (const entry of [alipay.run, alipay.duplicate]) {
+      assert.equal(entry.status, 409)
+      assert.equal(entry.started, false)
+      assert.equal(entry.innerBlocked, 'blocked')
+      assert.equal(entry.innerCanRun, false)
+      assert.deepEqual(entry.innerBlockers, blockers)
+      for (const field of ['businessId', 'operationId', 'innerBusinessId', 'innerOperationId']) assert.equal(entry[field], null)
+      unchanged(entry.change)
+    }
+  }
+  const { projections, observedPosts, independentReadback, tonghuashun, tableCounts, projectionReadChange } = receipt.cells[0]
+  const flow = tonghuashun.flow
+  assert.equal(flow.calls.length, 3)
+  assert.deepEqual(observedPosts.map(call => call.status), [200, 200, 200, 200, 409])
+  assert.deepEqual(observedPosts.map(call => call.path), ['reconcile', 'run', 'run', 'run', 'run']
+    .map(p => '/api/v1/daily-reviews/' + p))
+  for (const i of [0, 1, 3, 4]) unchanged(observedPosts[i].change)
+  assert.equal(observedPosts[2].change.perTable.DailyReviewRun, 1)
+  assert.equal(observedPosts[2].change.perTable.Operation, 1)
+  assert.equal(tableCounts.change.perTable.DailyReviewRun, 1)
+  assert.equal(tableCounts.change.perTable.Operation, 1)
+  assert.deepEqual(tableCounts.change.unreadable, [])
+  assert.equal(Object.keys(tableCounts.before.counts).length, 99)
+  assert.deepEqual(Object.keys(tableCounts.before.counts), Object.keys(tableCounts.after.counts))
+  const confirmed = flow.calls[2].business
+  const { id, operationId } = confirmed
+  for (const value of [id, operationId]) assert(typeof value === 'string' && value.trim())
+  assert.notEqual(id, 'buy')
+  assert.equal(confirmed.reused, false)
+  assert.equal(confirmed.confirmationError, null)
+  assert.equal(flow.checkHashPresent, true)
+  assert.equal(flow.duplicate.business.reused, true)
+  assert.equal(flow.duplicate.business.id, id)
+  assert.equal(flow.duplicate.business.operationId, operationId)
+  assert.equal(flow.riskRefusal.business.id, null)
+  assert.equal(flow.riskRefusal.business.code, 'CONFLICT')
+  unchanged(projectionReadChange)
+  const { detail, workflow, reportHtml } = projections
+  for (const request of [detail, workflow, reportHtml]) assert.equal(request.http, 200)
+  assert.equal(detail.reviewId, id)
+  assert.equal(detail.operationId, operationId)
+  assert.equal(detail.userId, 'default')
+  assert.equal(detail.status, 'completed')
+  assert.equal(detail.auditDenied, 'VOL_FACTS_REQUIRED')
+  assert.equal(workflow.reviewId, id)
+  assert.equal(workflow.reviewStatus, 'completed')
+  assert.equal(workflow.sessionType, 'manual')
+  assert.equal(reportHtml.metadataReviewId, id)
+  assert.equal(projections.verdict.state, 'PASS')
+  assert.equal(independentReadback.operation.id, operationId)
+  assert.equal(independentReadback.run.id, id)
+  assert.equal(independentReadback.run.operationId, operationId)
+  for (const row of [independentReadback.operation, independentReadback.run]) {
+    assert.equal(row.userId, 'default')
+    assert.equal(row.status, 'completed')
+  }
+  const tag = '{"phase":"e48-cgroup-probe"'
+  const usage = JSON.parse(tag + unique(tag))
+  assert.equal(usage.available, true)
+  assert.equal(usage.swapPeakBytes, 0)
+  for (const key of ['high', 'max', 'oom', 'oom_kill']) assert.equal(usage.memoryEvents[key], 0)
+  assert.equal(unique('Finished with result: '), 'success')
+  assert.equal(unique('Main processes terminated with: '), 'code=exited/status=0')
+  return { scope: 'synthetic-attached-observation-only', rawSha256: sha(bytes), rows: contract.after.rows,
+    cells: ids, normalExits: 3, identityRefusals: 12, historyReads: 3, tables: 99,
+    alipay: { status: 'not-started', blockers, refusedRuns: 4, extraWrites: 0 },
+    broker: { generatedReadback: 'same review and operation', projections: 3,
+      status: observedPosts.map(r => r.status), duplicate: 'reused', changed: 'CONFLICT',
+      confirmationGrowth: observedPosts[2].change.perTable, settledGrowth: tableCounts.change.perTable,
+      vol: 'not established', denial: detail.auditDenied },
+    memoryPeakBytes: usage.memoryPeakBytes, swapPeakBytes: usage.swapPeakBytes }
+}
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  assert.equal(process.argv.length, 3, 'expected: isolated log.pipe')
+  console.log(JSON.stringify(verify(read(path.resolve(process.argv[2])))))
+}

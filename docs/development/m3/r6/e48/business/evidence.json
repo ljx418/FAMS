@@ -1,0 +1,91 @@
+{
+  "date": "2026-12-21",
+  "basis": "adf73e3b82d75f1be316bcfff6c5e2cdb3cff512",
+  "runner": {
+    "sha256": "c5cbf09e7bb062833370ccc5f88dfadabdcda0393117719d208256be051fc26f",
+    "bytes": 29857
+  },
+  "tools": {
+    "plan-a-attached-g6.mjs": {
+      "sha256": "e9d02a1276fe06fa3a6fda1a5c6b680cfe938afcde982a0cb1ae6ae440967f75",
+      "bytes": 66326
+    },
+    "observed-h2.mjs": {
+      "sha256": "4cc3c18895075871526cd548a5d0c0d55717b8c55a1c34214956db974bee026e",
+      "bytes": 17154
+    },
+    "storage-observer.mjs": {
+      "sha256": "d314f3e5fdc736ff3cdc850974bc8a7d402a14a84f8e18e685d8c9436a10f6b4",
+      "bytes": 2170
+    },
+    "plan-a-predicates.mjs": {
+      "sha256": "0f1780063d02ea46585a7f26ce1aff774aa2ca30350922533d0ee552ab47924d",
+      "bytes": 10120
+    }
+  },
+  "rawChecks": {
+    "scope": "synthetic-attached-observation-only",
+    "rawSha256": "cd155244c119ac8724cdcdbd851a8be9965c62030da9024031641e3c741a1ff7",
+    "rows": {
+      "sha256": "5ab7a8626d00b48efdef452c680747ae9b475706243f354a508353430f8ddb73",
+      "bytes": 1113999
+    },
+    "cells": [
+      "bound-both",
+      "bound-alipay-only",
+      "wrong-principal"
+    ],
+    "normalExits": 3,
+    "identityRefusals": 12,
+    "historyReads": 3,
+    "tables": 99,
+    "alipay": {
+      "status": "not-started",
+      "blockers": [
+        "ADVICE_ACCOUNT_BINDING_UNPROVEN",
+        "strict_llm_unavailable"
+      ],
+      "refusedRuns": 4,
+      "extraWrites": 0
+    },
+    "broker": {
+      "generatedReadback": "same review and operation",
+      "projections": 3,
+      "status": [
+        200,
+        200,
+        200,
+        200,
+        409
+      ],
+      "duplicate": "reused",
+      "changed": "CONFLICT",
+      "confirmationGrowth": {
+        "DailyReviewRun": 1,
+        "Operation": 1
+      },
+      "settledGrowth": {
+        "Advice": 1,
+        "AdviceInputSnapshot": 1,
+        "Alert": 1,
+        "DailyReviewRun": 1,
+        "Operation": 1,
+        "ProviderHealth": 4
+      },
+      "vol": "not established",
+      "denial": "VOL_FACTS_REQUIRED"
+    },
+    "memoryPeakBytes": 498475008,
+    "swapPeakBytes": 0
+  },
+  "offlineControls": {
+    "pass": 10,
+    "fail": 0,
+    "skipped": 0
+  },
+  "unit": {
+    "status": 0,
+    "retired": true,
+    "serialReleased": true
+  }
+}
