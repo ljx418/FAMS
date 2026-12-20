@@ -1,0 +1,82 @@
+{
+  "binding": "7443a0eee17616fbb22d02f1c2a337a238e59f081cb4156121bae81c680c343c",
+  "files": {
+    "r6perf.test.ts": "f71a42edc8c4b9cbee3bf50872e051b475576305dd53eb9dcaeaa2ea1d5ea824",
+    "r6perfSource.test.ts": "a1ad32f8e2d4d554f5ca79e2ff8c67020434a21ff17c577cc511572e1c70b511",
+    "r6perfSuite.ts": "0e21e8fb98cf376ef3b84b4e4811bbc7a597ca29930bb52949bf707f0c551e88",
+    "r6switchServer.ts": "252fb2c90ff44e662843dd4247239a4f0800bfa308af261a30e5a5bde7a0c94b",
+    "r6switchEvidence.ts": "932f5bc8ea835d575b3a113683656eb24f7bd794b63f6639ac23a67fe368261a"
+  },
+  "regions": {
+    "reads": [
+      11,
+      36,
+      "6db78a096e5533d7de1cf9db6e748b523366f157ec1ef89f0b0ef3a9956ce202"
+    ],
+    "holdings": [
+      37,
+      49,
+      "810e611fb2967cc2c7eb5820a81c4527cb82535cb8c100c4717a29857e6885b2"
+    ],
+    "facts": [
+      50,
+      57,
+      "d65ced38e494a6d462cfca49bd53d0a29a3d823bee97d284fd5dd3c50e00739c"
+    ],
+    "entry": [
+      58,
+      68,
+      "a1ec2247611d721cf130a8368ca9b72ae4b902233bb04a4e5a5e0e8e7bb53969"
+    ],
+    "percentile": [
+      69,
+      72,
+      "3417cf9f084b22977ed8781c60bd7d2e0e9f8b35f0c92aa1152b6f87bf65cae8"
+    ],
+    "seedSequence": [
+      77,
+      80,
+      "d8950cd2082513005f32b2a32544b8e351a1fb98d386ba7b3891cdd12204ce4b"
+    ],
+    "check": [
+      81,
+      85,
+      "442291b4b7d33c0016143371cd0db2d033a2b8d009250c49a778ec253d60fd5f"
+    ],
+    "startTree": [
+      92,
+      97,
+      "f9c4417192d7f4a7f3d1948c5f5c9a5b67d0a7c17d0ab3bc771a85e3491403a5"
+    ],
+    "rotateClock": [
+      102,
+      112,
+      "1bef58df5916530412dd3ddf1f3700e1dda37273fa4315e0cc76101772828d1e"
+    ],
+    "isolation": [
+      29,
+      69,
+      "a46c25fbdfa181330a3b7022065e23e4ca0ee8ae63cbb28cba3e6e605cbb1184"
+    ],
+    "start": [
+      149,
+      218,
+      "6d1607d9a3e0c5db960630fcfb9fd1366a964f78b8fc11f326e00af78b8d26a6"
+    ],
+    "seed": [
+      11,
+      46,
+      "bdd211855105d7e0193a9b232e368e74ee87f2fd9be772e471dc3489a72ddbff"
+    ]
+  },
+  "hashes": {
+    "wall-clock.ts": "4b604e818ed8dce6c1b1c3510e16393b189bea10f4419f262b58b90123c54bfe",
+    "r6journeyResearch.test.ts": "eaa57ad9ccb2f9d388e0dfc7ad7429eb42eadea0591b07131c9d15a4f3e01b60",
+    "rows.json": "5ab7a8626d00b48efdef452c680747ae9b475706243f354a508353430f8ddb73",
+    "r6perfSuiteNC.ts": "f2a726d4c1bcbe3d0f505d05ffcd6e8900c6be2f434d63749df3b39aca6d85b8",
+    "r6perfNC.test.ts": "8c2a926ab75e6ed7aa9c68ebb74cde17f65a7b730f599da5f5b07aa90eda8ca7",
+    "r6perfSuiteCN.ts": "e0fb8e064db30134db3cec35b34e193282108260b57db918294cc30bc4093e07",
+    "r6perfCN.test.ts": "c6befe98668bf0a3fb314ec3e4986d40cd7b207bd4e3999065ce281573d5e8cb",
+    "entry.sh": "dbfe18390d871e11e41e234e684d6f86c4d0b1836b47ae5f97595e144fbf3679"
+  }
+}
