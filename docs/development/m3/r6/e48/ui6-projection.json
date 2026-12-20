@@ -1,0 +1,413 @@
+{
+  "status": "projection-only-not-installable",
+  "date": "2026-12-20",
+  "source": "15be7b17b9fe90f2ace81d853dc5b08715521651",
+  "patchSha256": "59a42804cfa07df2a64c02493b0a135c17fa320dfea4ea5251fb1932cd3e2cd2",
+  "proof": "a954bb019b380c7ea657ac46187c5b1d60847d51ba7e7d7d28c0ae4ec2591c45",
+  "frontend": {
+    "inputs": 169,
+    "inputDigest": "866a92ca7bb6ebb761f60efe5d1526bd301f0d0a16a83d686416dd9e614cca09",
+    "outputDigest": "6c82526ecb63d1c9d943e25003680be6725aa86b602376fd8f53590ba5b2825a",
+    "bytes": 6047342,
+    "strictErrors": 0,
+    "hashesAndBytes": {
+      "assets/ActualPerformance-BrVZ5Wo_.js": {
+        "sha256": "77197598986ceabee92e46fef66ee15e55f3c2789b96318ec0cced556c833765",
+        "bytes": 24816
+      },
+      "assets/Alerts-Cj_AKg1I.js": {
+        "sha256": "485db05596f7c949dba1163347fff2454521e5a339adefb8f971207859757d9d",
+        "bytes": 13878
+      },
+      "assets/AllocationPieChart-CTlmFH8V.js": {
+        "sha256": "e98f75f95012babab06c872c8f17398057ce44714823208c317dcd770927f1d4",
+        "bytes": 2143
+      },
+      "assets/Analysis-C2cTKtZJ.js": {
+        "sha256": "6ce51f68e3a937dc41e4cf75c3a70b0bdbf11348c2a724c48004d8fc483642c6",
+        "bytes": 172299
+      },
+      "assets/Assets-DyyInm5x.js": {
+        "sha256": "653610ef793c8943fab8b6e520250a6b60d8333a73fe09ef340982ddc5d7b06c",
+        "bytes": 43396
+      },
+      "assets/Backtest-D0YmkQMa.js": {
+        "sha256": "9f0500a3a28389b96541e6ead353728023a49adabe5e99a7067f2678e5a57f93",
+        "bytes": 204083
+      },
+      "assets/CompactStatusTicker-Dn-Vl_l9.js": {
+        "sha256": "4c1b1bf0d7f6bfcd5ed715406a541b65b2cb2a7c12d9cc1067a8dd1578a1aeae",
+        "bytes": 725
+      },
+      "assets/DailyReviews-CxvL6YiD.js": {
+        "sha256": "fa2380072a62a904736a3f2f173490f1900b120910134b47978339a107e47f7d",
+        "bytes": 138238
+      },
+      "assets/Dashboard-wDtrV5mz.js": {
+        "sha256": "721bec88b6d06a6b2f195cb5d9781d43601564008145018050fc75e87119d3af",
+        "bytes": 15816
+      },
+      "assets/DividendLowVol-uV6epuTs.js": {
+        "sha256": "850f358c0b1f9a603ed81aa3c75a4ac3d3e1300b99ce689524da77b99f9c10b9",
+        "bytes": 95290
+      },
+      "assets/DividendLowVolV3Workspace-DO0G6Vaq.js": {
+        "sha256": "47fc24dc5178ca3f9d902b8dbd6fe7804cb69a4c492b355a15770d44c73d3ff1",
+        "bytes": 66746
+      },
+      "assets/EquityGridResearchResults-5kKgU6m8.js": {
+        "sha256": "a1522c8d45b1db4b261d970f47960d13ca7ea3c9db4760f09ea30a3594bf816a",
+        "bytes": 109240
+      },
+      "assets/EquityGridResearchResults-Ck0dLWst.css": {
+        "sha256": "f93defba315a0062e3ebeb2917f1db05a15d3165433e519ec3b28cb0e32ebfa0",
+        "bytes": 10728
+      },
+      "assets/ExperienceModeToggle-BI83rL8W.js": {
+        "sha256": "5347753f12fcfff9a2b97fb38cf8fd390b6558955b8f900a88d5b0fd251aaf10",
+        "bytes": 453
+      },
+      "assets/FundDetail-D2gMF8Pf.js": {
+        "sha256": "f5c5fc10a1b48cb660d980d37d93a86996d4f5b324751b4bd541f3a20167fc2e",
+        "bytes": 7888
+      },
+      "assets/FundDetailModal-DqM-bjNi.js": {
+        "sha256": "bff44a5fa32680fa7e00ddfa7109a27fc4237114fee6a789183b68d5e7d497cf",
+        "bytes": 7015
+      },
+      "assets/GoldWeightConfirmModal-VD7no5Ib.js": {
+        "sha256": "d928f8c3853b18d7c312b0d3d51237ad6b12ce1d199fa5bc1b42c9c7b018b126",
+        "bytes": 1970
+      },
+      "assets/InvestmentPolicy-CLzKamvw.js": {
+        "sha256": "4102cb25b3797537b9daf0b087f07346c231240ab798ea1723d28f4e9d06d136",
+        "bytes": 19475
+      },
+      "assets/Operations-BlT8wH2O.js": {
+        "sha256": "8059b7a0844ef0b0483a4b303d4500ffbaaf71bd44a0dc9a8b765d0fb0560844",
+        "bytes": 146799
+      },
+      "assets/PageLoadNotice-BaU2Z_XQ.js": {
+        "sha256": "33d63bfa97cb34e3f2352cd877b9e06694bb76a11bbfff6ea77f40e053c31e6d",
+        "bytes": 1252
+      },
+      "assets/PlainLanguageHelp-D7nhqXV2.js": {
+        "sha256": "24f48bab67c54593bc86b616933a62a4257e78f9f7f3e916a850724c90494eee",
+        "bytes": 687
+      },
+      "assets/PositionStrategyAssignmentPanel-CIhKSHZx.js": {
+        "sha256": "3ed728f9b14d98685b0c037ba135cc90c9198dfdfe54d90f3ae6e9222640af6e",
+        "bytes": 5866
+      },
+      "assets/Positions-CsG34E6C.js": {
+        "sha256": "7ffb2a52ab0ed24e13c23af61abde5ba9357248554389ff8491b212b42a43c3f",
+        "bytes": 75803
+      },
+      "assets/RefreshFailureTable-B-N6dNe0.js": {
+        "sha256": "a42bfad5651d0c2f66c8708cfe6729b0b477a6ff2909059bfdb25158d82b703b",
+        "bytes": 1456
+      },
+      "assets/RelativeRotation-ZBX0MlWp.js": {
+        "sha256": "3176f6e183a62d3513fe0173d0be24ecbb192a31e39c393601d12bb18a44fefa",
+        "bytes": 117738
+      },
+      "assets/ReliabilityWarnings-DQp2gjqU.js": {
+        "sha256": "67faba2d2405f12c2d198eee4286bbd57204660d504b4dc2c508467bd4bd4407",
+        "bytes": 1358
+      },
+      "assets/ResearchHistoryWorkspace-R7KT2AcN.js": {
+        "sha256": "ec4b4271b670fbca17aeb8b8005e03377e6e95f596f0165846277e0e0bb3b13c",
+        "bytes": 37254
+      },
+      "assets/ResearchHistoryWorkspace-aaOSibjv.css": {
+        "sha256": "fa8c95044b8c7e0dff9e52602525d487011ea7655de368bcea272ebfa0be4bf1",
+        "bytes": 7785
+      },
+      "assets/SbAccountWorkspace-Bkpjs1ta.css": {
+        "sha256": "80172830115fd181ddbd7a13b5530b106159695c969b006bca7df001f8a3d0bb",
+        "bytes": 4223
+      },
+      "assets/SbAccountWorkspace-fDY0SM8E.js": {
+        "sha256": "82fb7527751a3982036eefead3d4307d3c21b504d17a144cff9941ac7ac578f4",
+        "bytes": 317729
+      },
+      "assets/StockAnalysis-Du9R6LrP.js": {
+        "sha256": "fc8df89a747b8b5c510474a9384889b58c3a45d439fa081700a6a8eec6653cdd",
+        "bytes": 16628
+      },
+      "assets/StockDetailModal-DX702dIE.js": {
+        "sha256": "aefa10bf70d411141c9eb2b5d5048a08a678a50b94c3fd8557b798fead47e686",
+        "bytes": 14463
+      },
+      "assets/StrategyLanding-BM2ZUGLy.js": {
+        "sha256": "f50b48759f2528f54dfb9c8a7e999e9e2e42d29130282e4ff4cd0d57fb612873",
+        "bytes": 7270
+      },
+      "assets/StrategyPromotion-KJl21J5_.js": {
+        "sha256": "f25f649f0683dd29223f84a1d802e603352f56203f9932570b197dfeeadbf0af",
+        "bytes": 3239
+      },
+      "assets/Transactions-vhrriHJ4.js": {
+        "sha256": "21ddd63e7d20c5604f459af30767450647612a9cb8317ed92279eb8c4c3a6695",
+        "bytes": 6788
+      },
+      "assets/UserGuide-DwHsLfWY.js": {
+        "sha256": "d5f8756c211a92dcaa3ce406f87966ae98fddae69d4b2650994aeab41c3e0344",
+        "bytes": 23798
+      },
+      "assets/analysisService-B8Yr6q0s.js": {
+        "sha256": "efc4c90f96c8976aa2b7b9ac73fa4141a9371d31e5ec733ea352a85401b13442",
+        "bytes": 16193
+      },
+      "assets/chartTheme-DCDnvkuo.js": {
+        "sha256": "a667a362c531d7c034b09efb312f1bbbad5e71ee7a42255f1c693aae83b51dc6",
+        "bytes": 1350
+      },
+      "assets/index-Tlhd9i1X.css": {
+        "sha256": "4c36a60405c1d80e87aaeeb9c613ef400ddd95fd23dc1d61f0ef736cf7e5261f",
+        "bytes": 80535
+      },
+      "assets/index-cL3op3ky.js": {
+        "sha256": "456a77f42553ddba8131ff8b4df68faff8964c56e62c066b173847d94ca79134",
+        "bytes": 238180
+      },
+      "assets/mainlineOperationObserver-DethYk6g.js": {
+        "sha256": "bcc84bced5266615f7c17720e6c1447aa5b8d0f04d4c8276256502ac168e0211",
+        "bytes": 2132
+      },
+      "assets/mainlinePageCache-BeyG5rcr.js": {
+        "sha256": "a87783c6be05421ba79b3904ffcdf8f7577056b7555afecc90cc6321389d8f33",
+        "bytes": 4334
+      },
+      "assets/pageCache-CmVxabq0.js": {
+        "sha256": "747d8b65d03ea118cdee760425c0673ba5425459abf97f82366cc5583922ad06",
+        "bytes": 473
+      },
+      "assets/platformWorkflowService-CRZPLHNp.js": {
+        "sha256": "443b04008602b828a00c59aa681d54fde3d81ac9042ea6bbf48ab2a7b6d18598",
+        "bytes": 10765
+      },
+      "assets/stockService-C9ZeE2bv.js": {
+        "sha256": "9d35861177d997b8bfc379e578f0084388fa775ab2a4748ac7e0a43f0f0ca4b0",
+        "bytes": 24457
+      },
+      "assets/types-DkG-SfN6.js": {
+        "sha256": "763371aa8f54aa7dcb575fd04bd758ab760dab4e1d71ea2fbef1b2602198d6d5",
+        "bytes": 54253
+      },
+      "assets/vendor-antd-1gmVyQNW.js": {
+        "sha256": "0622617da555269cbe7887120d5bc93fd90c3d0ea973efd4adc43c1bf516bd5e",
+        "bytes": 1131817
+      },
+      "assets/vendor-echarts-charts-l0sNRNKZ.js": {
+        "sha256": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
+        "bytes": 1
+      },
+      "assets/vendor-echarts-components-l0sNRNKZ.js": {
+        "sha256": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
+        "bytes": 1
+      },
+      "assets/vendor-echarts-core-DBjqqg7e.js": {
+        "sha256": "7cebe179b4df525274542e6d12df38722f72236846bc0ebd61a9cffb388c56bb",
+        "bytes": 826971
+      },
+      "assets/vendor-echarts-react-C_x-qb-T.js": {
+        "sha256": "ff2508bff747eb807dc32ea6a9e516bf04daede63355303ad5ac4536b55a02e0",
+        "bytes": 10153
+      },
+      "assets/vendor-echarts-renderers-l0sNRNKZ.js": {
+        "sha256": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
+        "bytes": 1
+      },
+      "assets/vendor-react-D1DgNzYO.js": {
+        "sha256": "56885a37e97c8fe66496665aad7225517b00996ed02e82870f362049ce09b98a",
+        "bytes": 166512
+      },
+      "assets/vendor-table-2NXNjl8s.js": {
+        "sha256": "33db63a8c46a3294917548dddca6da642f19f8b3ffdbc94b4aa3aaf59b1a8265",
+        "bytes": 91988
+      },
+      "assets/vendor-utils-R4nLoBCc.js": {
+        "sha256": "795d5efb88f85911e228166754f732cbd3ba703de4514f2459dd9dced29779b7",
+        "bytes": 52682
+      },
+      "assets/vendor-zrender-y-wjHE-C.js": {
+        "sha256": "e30874c19b120b19027b1be3f045d290ab86836c10739426a7fe007f5fc0757f",
+        "bytes": 219884
+      },
+      "assets/xlsx-D_0l8YDs.js": {
+        "sha256": "0b43b64c8e0a7bbecfd4ef17ca5cc32e2102adcc74ededa912fd380637dd6f2e",
+        "bytes": 429487
+      },
+      "daily-portfolio-review-human-checklist.html": {
+        "sha256": "9ed574590adf26ce0ff522ce385674e8a1d0952400764ab4765d76f305f6a071",
+        "bytes": 36844
+      },
+      "diagrams/fams-investment-workflow.html": {
+        "sha256": "0e5f06611475ae083bd31fca24f8f4b453b5e98c313608a463cfdf93432b9669",
+        "bytes": 808824
+      },
+      "fams-user-guide.html": {
+        "sha256": "6661558c8de160352348c1109a477749cb810c2af51e8db0abe7cea80c5e8dc9",
+        "bytes": 60508
+      },
+      "formal-release-human-checklist.html": {
+        "sha256": "5391f5f189e9d26c80d5bfcc612de4a4e2b44f112d9c06c622affae10230f7b4",
+        "bytes": 53667
+      },
+      "index.html": {
+        "sha256": "e68f56e615510a9874cb37e8b526104f19d710a97387a7235a58fa668c5b12b5",
+        "bytes": 995
+      }
+    },
+    "priorPathsNotInRebuild": [
+      "assets/ActualPerformance-ChdA2KHU.js",
+      "assets/Analysis-axxt9fmT.js",
+      "assets/Assets-Da2zeXXt.js",
+      "assets/Backtest-BoF8UZPj.js",
+      "assets/DailyReviews-Dcz0DQB8.js",
+      "assets/DividendLowVol-D1JzCkyB.js",
+      "assets/FundDetail-IMxJker2.js",
+      "assets/InvestmentPolicy-Cz_vtpnl.js",
+      "assets/Operations-36fNojnL.js",
+      "assets/PlainLanguageHelp-5amI9yox.js",
+      "assets/PositionStrategyAssignmentPanel-D2Nx1YP_.js",
+      "assets/Positions-C9IBKYqf.js",
+      "assets/RelativeRotation-B68v1QGw.js",
+      "assets/ResearchHistoryWorkspace-Bb0Vz42C.js",
+      "assets/SbAccountWorkspace-BGrqcN5a.js",
+      "assets/StockAnalysis-MQFMe6Fe.js",
+      "assets/StockDetailModal-BDcJGHMc.js",
+      "assets/StrategyLanding-9giCbkdr.js",
+      "assets/UserGuide-C8WkZrFL.js",
+      "assets/analysisService-Dlnvobzt.js",
+      "assets/index-B-5dZyj_.js",
+      "assets/index-o4rHHWzY.css",
+      "assets/stockService-tsKXYbVs.js"
+    ],
+    "pathsNewToRebuild": [
+      "assets/ActualPerformance-BrVZ5Wo_.js",
+      "assets/Analysis-C2cTKtZJ.js",
+      "assets/Assets-DyyInm5x.js",
+      "assets/Backtest-D0YmkQMa.js",
+      "assets/DailyReviews-CxvL6YiD.js",
+      "assets/DividendLowVol-uV6epuTs.js",
+      "assets/FundDetail-D2gMF8Pf.js",
+      "assets/InvestmentPolicy-CLzKamvw.js",
+      "assets/Operations-BlT8wH2O.js",
+      "assets/PlainLanguageHelp-D7nhqXV2.js",
+      "assets/PositionStrategyAssignmentPanel-CIhKSHZx.js",
+      "assets/Positions-CsG34E6C.js",
+      "assets/RelativeRotation-ZBX0MlWp.js",
+      "assets/ResearchHistoryWorkspace-R7KT2AcN.js",
+      "assets/SbAccountWorkspace-fDY0SM8E.js",
+      "assets/StockAnalysis-Du9R6LrP.js",
+      "assets/StockDetailModal-DX702dIE.js",
+      "assets/StrategyLanding-BM2ZUGLy.js",
+      "assets/UserGuide-DwHsLfWY.js",
+      "assets/analysisService-B8Yr6q0s.js",
+      "assets/index-Tlhd9i1X.css",
+      "assets/index-cL3op3ky.js",
+      "assets/stockService-C9ZeE2bv.js"
+    ],
+    "unchangedGuidesInCOnly": [
+      "daily-portfolio-review-human-checklist.html",
+      "diagrams/fams-investment-workflow.html",
+      "fams-user-guide.html",
+      "formal-release-human-checklist.html"
+    ]
+  },
+  "manifestProjection": {
+    "input": "c162cd57af22bb1165f16fcb4f0f94d87daaf8f718a2516cef2a7446357c2ba0",
+    "tools": [
+      {
+        "name": "docs/development/m3/r6/scope/steps.mjs",
+        "sha256": "186a75a8e5b1f3f34fe2c228ed7336ad649c5e0a7e2ca107ad9c3b2f33e64086"
+      },
+      {
+        "name": "docs/development/m3/r6/scope/compare.mjs",
+        "sha256": "1e08eb0315faba19aa91ec9d963844f3b106f1d5af8048f1e8375ce1b223c4a5"
+      }
+    ],
+    "oldTotal": 3123,
+    "rows": 3123,
+    "unchangedOutsideFrontend": 3022,
+    "projectedJsonSha": "5d106b016055feef955d93051b7f333d35120f1ec8b5ceccf86e5f2d6bdf7db1",
+    "rowsUI": 101,
+    "projectedUIJsonSha": "41204a62e19421d8bce4023bdbbde9eddb9c4b4a0c5f30cbe4148a11d0e30e77",
+    "uiPriorLedger": "f84c260ec8cb0f8df618580e409c6fae27368799a3f28ae0ac5b00b5052beb47",
+    "orientations": {
+      "NC": {
+        "uiSteps": 48,
+        "uiOps": {
+          "create": 47,
+          "replace": 1
+        },
+        "uiRetain": 39,
+        "uiRetainBytes": 3324883,
+        "allSteps": 1963,
+        "last": "frontend/dist/index.html",
+        "oldLinksPreserved": true,
+        "doubleActions": 0
+      },
+      "CR": {
+        "uiSteps": 44,
+        "uiOps": {
+          "create": 39,
+          "remove": 4,
+          "replace": 1
+        },
+        "uiRetain": 43,
+        "uiRetainBytes": 3351256,
+        "allSteps": 1960,
+        "last": "frontend/dist/index.html",
+        "oldLinksPreserved": true,
+        "doubleActions": 0
+      },
+      "RC": {
+        "uiSteps": 48,
+        "uiOps": {
+          "create": 47,
+          "replace": 1
+        },
+        "uiRetain": 39,
+        "uiRetainBytes": 3324883,
+        "allSteps": 1964,
+        "last": "frontend/dist/index.html",
+        "oldLinksPreserved": true,
+        "doubleActions": 0
+      }
+    },
+    "controls": [
+      "same name different asset",
+      "index missing",
+      "case alias",
+      "C to N disallowed"
+    ],
+    "chain": [
+      {
+        "dir": "NC",
+        "reuse": 0,
+        "extra": 39,
+        "actualFrontend": 101
+      },
+      {
+        "dir": "CR",
+        "reuse": 39,
+        "extra": 43,
+        "actualFrontend": 97
+      },
+      {
+        "dir": "RC",
+        "reuse": 43,
+        "extra": 39,
+        "actualFrontend": 101
+      }
+    ]
+  },
+  "limits": [
+    "Uses old N and R identities and v4 backend hashes. Not a final-candidate pin.",
+    "No files installed. Asset reuse requires verified digests in the target environment.",
+    "No browser, HTTP or performance verdict. No authorization to switch."
+  ]
+}
