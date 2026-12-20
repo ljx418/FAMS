@@ -1,9 +1,15 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import test from 'node:test'
-import { verify } from './verify.mjs'
+import { verify as check } from './verify.mjs'
 
 const raw = fs.readFileSync(process.env.E48_H6_LOG)
+const target = process.env.E48_PROFILE ?? 'G6'
+const verify = bytes => check(bytes, target)
+test('reject unknown or different candidate', () => {
+  assert.throws(() => check(raw, 'AUTO'))
+  assert.throws(() => check(raw, target === 'G6' ? 'Q8' : 'G6'))
+})
 const lines = raw.toString().split('\n')
 const prefix = 'E48_PLAN_A_RECEIPT '
 const slot = lines.findIndex(line => line.startsWith(prefix))

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { read, sha } from '../integration/plan.mjs'
+import { q8 } from '../release/q8.mjs'
 
 const contract = JSON.parse(read(fileURLToPath(new URL('../integration/contract.json', import.meta.url)),
   'f0c894ce0722918fe38534311ce19cfeaa97620fd5e30af7f00404e79f803e77'))
@@ -21,18 +22,22 @@ function mismatch(result) {
   assert.equal(result.code, 'ACCOUNT_MISMATCH')
   unchanged(result.change)
 }
-export function verify(bytes) {
+export function verify(bytes, target = 'G6') {
+  assert(['G6', 'Q8'].includes(target), 'expected G6 or Q8')
+  const rows = target === 'Q8' ? { sha256: q8.ledger, bytes: contract.after.rows.bytes } : contract.after.rows
+  const backend = target === 'Q8' ? q8.C : contract.layers.C.digest
   const lines = bytes.toString().split('\n')
   function unique(prefix) {
     const found = lines.filter(line => line.startsWith(prefix))
     assert.equal(found.length, 1, prefix)
     return found[0].slice(prefix.length)
   }
-  assert.equal(unique('E48_G6_LEDGER_INSTALLED '), contract.after.rows.sha256)
+  assert.equal(unique('E48_G6_LEDGER_INSTALLED '), rows.sha256)
   const layers = JSON.parse(unique('D47E_LAYERS '))
   assert.equal(layers.rollback, 0)
   assert.equal(layers.candidate, 1)
-  assert.equal(layers.c.digest, contract.layers.C.digest)
+  assert.equal(layers.c.digest, backend)
+  assert.equal(layers.frozenDigest, backend)
   assert.equal(layers.n.digest, contract.layers.N.digest)
   for (const role of ['N', 'C', 'R']) {
     const tag = '{"dir":"/tmp/root/work/' + role + '/frontend/dist"'
@@ -147,11 +152,17 @@ export function verify(bytes) {
   const tag = '{"phase":"e48-cgroup-probe"'
   const usage = JSON.parse(tag + unique(tag))
   assert.equal(usage.available, true)
+  assert.equal(usage.memoryMaxBytes, 4294967296)
+  assert.equal(usage.swapMaxBytes, 0)
   assert.equal(usage.swapPeakBytes, 0)
+  assert.equal(usage.memoryEvents.oom_group_kill, 0)
+  const peak = Number(unique('C_UNIT_MEMORY_PEAK_BYTES='))
+  assert(usage.memoryPeakBytes > 0 && usage.memoryPeakBytes <= peak && peak <= usage.memoryMaxBytes)
+  assert.equal(unique('Memory swap peak: '), '0B')
   for (const key of ['high', 'max', 'oom', 'oom_kill']) assert.equal(usage.memoryEvents[key], 0)
   assert.equal(unique('Finished with result: '), 'success')
   assert.equal(unique('Main processes terminated with: '), 'code=exited/status=0')
-  return { scope: 'synthetic-attached-observation-only', rawSha256: sha(bytes), rows: contract.after.rows,
+  return { scope: 'synthetic-attached-observation-only', rawSha256: sha(bytes), rows,
     cells: ids, normalExits: 3, identityRefusals: 12, historyReads: 3, tables: 99,
     alipay: { status: 'not-started', blockers, refusedRuns: 4, extraWrites: 0 },
     broker: { generatedReadback: 'same review and operation', projections: 3,
@@ -161,6 +172,6 @@ export function verify(bytes) {
     memoryPeakBytes: usage.memoryPeakBytes, swapPeakBytes: usage.swapPeakBytes }
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  assert.equal(process.argv.length, 3, 'expected: isolated log.pipe')
-  console.log(JSON.stringify(verify(read(path.resolve(process.argv[2])))))
+  assert([3, 4].includes(process.argv.length), 'expected: isolated log.pipe [G6|Q8]')
+  console.log(JSON.stringify(verify(read(path.resolve(process.argv[2])), process.argv[3])))
 }

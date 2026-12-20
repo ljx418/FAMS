@@ -2,13 +2,14 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { createHash } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
-import { layers } from '../regression/matrix.mjs'
+import { profile } from './profile.mjs'
 
 const sha = b => createHash('sha256').update(b).digest('hex')
 const single = rows => { assert.equal(rows.length, 1); return rows[0] }
 const line = (lines, prefix) => single(lines.filter(x => x.startsWith(prefix))).slice(prefix.length)
 
-export function decode(bytes) {
+export function decode(bytes, target) {
+  const { layers, prefix: marker } = profile(target)
   const lines = bytes.toString().split(/\r?\n/)
   const probe = JSON.parse('{"phase":"e48-cgroup-probe",' + line(lines, '{"phase":"e48-cgroup-probe",'))
   const peak = Number(line(lines, 'C_UNIT_MEMORY_PEAK_BYTES='))
@@ -25,11 +26,12 @@ export function decode(bytes) {
     const prefix = '{"dir":"/tmp/root/work/' + tree + '/frontend/dist",'
     assert.equal(JSON.parse(prefix + line(lines, prefix)).digest, tree === 'C' ? layers.uiC : layers.uiN)
   }
-  return { receipt: JSON.parse(line(lines, 'E48_G6_CONTROL ')), peak, raw: sha(bytes) }
+  return { receipt: JSON.parse(line(lines, marker)), peak, raw: sha(bytes) }
 }
 
-export function verify(r) {
-  assert.equal(r.phase, 'e48-g6-control-ncrc')
+export function verify(r, target) {
+  const { layers, phase } = profile(target)
+  assert.equal(r.phase, phase)
   assert.equal(r.boot.isolatedLedger.sha256, layers.ledger)
   assert.equal(r.boot.isolatedLedger.bytes, 1113999)
   assert.equal(r.findings.length + r.failedChecks.length + r.findingIds.length, 0)
@@ -118,6 +120,6 @@ export function verify(r) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const { receipt, peak, raw } = decode(fs.readFileSync(process.argv[2]))
-  console.log(JSON.stringify({ raw, peak, ...verify(receipt) }, null, 2))
+  const { receipt, peak, raw } = decode(fs.readFileSync(process.argv[2]), process.argv[3])
+  console.log(JSON.stringify({ raw, peak, ...verify(receipt, process.argv[3]) }, null, 2))
 }

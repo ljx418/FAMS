@@ -1,0 +1,243 @@
+{
+  "scope": "E48-Q8-isolated-only",
+  "date": "2026-12-21",
+  "matrix": {
+    "schema": "Q8_MATRIX_AUDIT_1",
+    "id": "94eb76fcd496f6b37737a7d7adb772edb77e9805a7d7feb3ebffcf216abbe7e4",
+    "layers": {
+      "N": "396f09e3cba5ff534854df47f5fa1bb8a1a49255b33e5d55bbccda864ed9413c",
+      "C": "f91e354fe5b997ae9c059b67af143ba988bb7ecc5e9e9af7fe27993afc42f762",
+      "R": "deeb4bb4b7afef2fe3c41ebe98e0a135010c7c7b0c00c23bbf72f3ba85e57e7b",
+      "config": "bb0aadc06f635a15e19f27091d28d5441f86886246d72df448ade615e49dc6ab",
+      "none": "c13ae678126219a8e7440d41744adb3dead1ff9b11537660a3855515ae6d211d",
+      "control": "9ac627c46089cbc833b7e4f073304d491856dd0770581afbed64c46ef6001291",
+      "uiN": "0186cb0d2cf38d422b253e7d0b484df653480e837dce6458c4bbb717ff9a0acc",
+      "uiC": "6091b67925781843f0b3d010dbe8353340fac26f60a1f3f0136d39fd62170c28",
+      "ledger": "ce453abcebfa5cb49e211b78ba00a7610c0fa6b34aaa9e897583cc1ea90cea0e"
+    },
+    "units": 108,
+    "series": {
+      "primary": {
+        "files": 86,
+        "expected": 498,
+        "passed": 498,
+        "failed": 0,
+        "skipped": 0,
+        "cancelled": 0,
+        "todo": 0
+      },
+      "rollback": {
+        "files": 15,
+        "expected": 46,
+        "passed": 46,
+        "failed": 0,
+        "skipped": 0,
+        "cancelled": 0,
+        "todo": 0
+      },
+      "src-only": {
+        "files": 3,
+        "expected": 3,
+        "passed": 3,
+        "failed": 0,
+        "skipped": 0,
+        "cancelled": 0,
+        "todo": 0
+      },
+      "life": {
+        "files": 1,
+        "expected": 1,
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0,
+        "cancelled": 0,
+        "todo": 0
+      },
+      "none": {
+        "files": 2,
+        "expected": 2,
+        "passed": 2,
+        "failed": 0,
+        "skipped": 0,
+        "cancelled": 0,
+        "todo": 0
+      },
+      "control": {
+        "files": 1,
+        "expected": 1,
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0,
+        "cancelled": 0,
+        "todo": 0
+      }
+    },
+    "peak": 858771456,
+    "failures": [],
+    "receiptIndex": "048d146d079d5563e8c288d1a1c5208ebff5b9204a0b90744ca83cccb5d05472",
+    "ok": true
+  },
+  "control": {
+    "raw": "37d71754d886425c11b4ca6d98e192226ca1e7e2037cae4151eec481c281f0ee",
+    "peak": 854007808,
+    "checks": 54,
+    "legs": [
+      {
+        "version": "N",
+        "digest": "396f09e3cba5ff534854df47f5fa1bb8a1a49255b33e5d55bbccda864ed9413c",
+        "start": [
+          "queued",
+          "draining",
+          "starting",
+          "checking",
+          "succeeded"
+        ],
+        "stop": [
+          "queued",
+          "draining",
+          "stopping",
+          "succeeded"
+        ]
+      },
+      {
+        "version": "C",
+        "digest": "f91e354fe5b997ae9c059b67af143ba988bb7ecc5e9e9af7fe27993afc42f762",
+        "start": [
+          "queued",
+          "draining",
+          "starting",
+          "checking",
+          "succeeded"
+        ],
+        "stop": [
+          "queued",
+          "draining",
+          "stopping",
+          "succeeded"
+        ]
+      },
+      {
+        "version": "R",
+        "digest": "deeb4bb4b7afef2fe3c41ebe98e0a135010c7c7b0c00c23bbf72f3ba85e57e7b",
+        "start": [
+          "queued",
+          "draining",
+          "starting",
+          "checking",
+          "succeeded"
+        ],
+        "stop": [
+          "queued",
+          "draining",
+          "stopping",
+          "succeeded"
+        ]
+      },
+      {
+        "version": "C",
+        "digest": "f91e354fe5b997ae9c059b67af143ba988bb7ecc5e9e9af7fe27993afc42f762",
+        "start": [
+          "queued",
+          "draining",
+          "starting",
+          "checking",
+          "succeeded"
+        ],
+        "stop": [
+          "queued",
+          "draining",
+          "stopping",
+          "succeeded"
+        ]
+      }
+    ],
+    "projectionsVerified": 3,
+    "commands": 8,
+    "uniqueBackendPids": 4,
+    "replay": 200,
+    "conflict": 409,
+    "alipay": {
+      "refusal": 409,
+      "positiveVerified": false
+    },
+    "controllerRetired": true,
+    "fullSwitchDrills": 0
+  },
+  "business": {
+    "scope": "synthetic-attached-observation-only",
+    "rawSha256": "e5a9a2fdf5bf66d59428afb96644278cede9b1475094aec6af077091636ac92f",
+    "rows": {
+      "sha256": "ce453abcebfa5cb49e211b78ba00a7610c0fa6b34aaa9e897583cc1ea90cea0e",
+      "bytes": 1113999
+    },
+    "cells": [
+      "bound-both",
+      "bound-alipay-only",
+      "wrong-principal"
+    ],
+    "normalExits": 3,
+    "identityRefusals": 12,
+    "historyReads": 3,
+    "tables": 99,
+    "alipay": {
+      "status": "not-started",
+      "blockers": [
+        "ADVICE_ACCOUNT_BINDING_UNPROVEN",
+        "strict_llm_unavailable"
+      ],
+      "refusedRuns": 4,
+      "extraWrites": 0
+    },
+    "broker": {
+      "generatedReadback": "same review and operation",
+      "projections": 3,
+      "status": [
+        200,
+        200,
+        200,
+        200,
+        409
+      ],
+      "duplicate": "reused",
+      "changed": "CONFLICT",
+      "confirmationGrowth": {
+        "DailyReviewRun": 1,
+        "Operation": 1
+      },
+      "settledGrowth": {
+        "Advice": 1,
+        "AdviceInputSnapshot": 1,
+        "Alert": 1,
+        "DailyReviewRun": 1,
+        "Operation": 1,
+        "ProviderHealth": 4
+      },
+      "vol": "not established",
+      "denial": "VOL_FACTS_REQUIRED"
+    },
+    "memoryPeakBytes": 527544320,
+    "swapPeakBytes": 0
+  },
+  "tools": {
+    "regression": {
+      "matrix.mjs": "8201828095fe17d3ebe0d93fff0ebeeef366bddf78cc79f928c2213ae3d58811",
+      "audit.mjs": "2c54d51005e3e513d83bc796d0587418ee778dee366423b083c83b8d1d8ade85",
+      "negative.mjs": "ec722797197bf8a25fb19b39fa3a897104aad9374994e9b3e5c0c885f94ad9f9"
+    },
+    "controller": {
+      "e48-layer-cli.mjs": "0f6a03625acc366f70f9505f1962ed5e98ed8a8378c368830aa30171eaf4cfd7",
+      "e48-layer.mjs": "ae16d38a3075a5ba3168986907a1c2aa51e487e950795ecb6a9983f43874d2d7",
+      "e48-control-predicates-v3.mjs": "435c7b5a222b1465d91459f7ba8d9bd0c84fbedd20c290f379b6c533a452e19c",
+      "e48-h2.mjs": "371c7231fcd1ac527a407cf124b5c0dc8716e50d65db6abee1b482411ca3a534",
+      "e48-g5.mjs": "bd0886dd9c368e0c3cfe670706198a51f01304be7fc2cbbdbee2063e96a98c7b",
+      "e48-cgroup-probe.mjs": "01e604902a6cdb32bf32562e0912b0f03d6d48357ba003376e086a44ef4839b7",
+      "e48-closure-check.sh": "b21a955a2c0fb17977bfec96bbbc46d74c5b33ea6259da72be01c37b0e742d4a",
+      "e48-control-predicates-v2.mjs": "27fed6bff9e407b6706428195c9bc509be45b1d0937f7598053a630793831a23",
+      "e48-control-q8.mjs": "84f74c6f9785241abc34e12332becc16071f74a62876e0fdea2b44f572dd2030"
+    }
+  },
+  "preserved": {
+    "firstInterrupted": "bf5332c18e498a9904d639c35395cbe6e9629db3cc0637c7fb2c6c764562e6b8",
+    "leaseUnit": "25bb17f85ae3cac4d1697684d7ca01dad52ed01b623cc2f9437a30ccf6cc20af"
+  }
+}

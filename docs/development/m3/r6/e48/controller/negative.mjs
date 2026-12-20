@@ -1,10 +1,20 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import test from 'node:test'
-import { decode, verify } from './verify.mjs'
+import { decode as parse, verify as check } from './verify.mjs'
+
+const target = process.argv[3] ?? 'G6'
+const decode = bytes => parse(bytes, target)
+const verify = receipt => check(receipt, target)
 
 const raw = fs.readFileSync(process.argv[2])
 const { receipt } = decode(raw)
+test('reject unknown profile', () => assert.throws(() => parse(raw, 'AUTO')))
+test('reject other profile', () => {
+  const other = target === 'Q8' ? 'G6' : 'Q8'
+  assert.throws(() => parse(raw, other))
+  assert.throws(() => check(receipt, other))
+})
 test('N/C/R/C', () => assert.equal(verify(receipt).checks, 54))
 for (const [name, change] of Object.entries({
   missingHeader: r => delete r.projectionsR.reportHtml.metadataReviewId,

@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { layers } from '../regression/matrix.mjs'
+import { profile } from './profile.mjs'
 
 const pins = {
   "e48-layer-cli.mjs": "0f6a03625acc366f70f9505f1962ed5e98ed8a8378c368830aa30171eaf4cfd7",
@@ -15,7 +15,8 @@ const pins = {
   "e48-control-predicates-v2.mjs": "27fed6bff9e407b6706428195c9bc509be45b1d0937f7598053a630793831a23"
 }
 const sha = data => createHash('sha256').update(data).digest('hex')
-const [, , work, batch] = process.argv
+const [, , work, batch, target] = process.argv
+const { name, layers, bytes, phase, prefix, driver } = profile(target)
 assert.equal(fs.realpathSync(work), work)
 assert.match(batch, /^controller-\d{2}$/)
 const source = work + '/e48/plan-a-host-codex/tools'
@@ -38,15 +39,15 @@ function change(from, to) {
 }
 change('c162cd57af22bb1165f16fcb4f0f94d87daaf8f718a2516cef2a7446357c2ba0', layers.ledger)
 change('const V4_ROWS_BYTES = 1113996', 'const V4_ROWS_BYTES = 1113999')
-change('c162cd57 / 1113996 B', '5ab7a862 / 1113999 B')
+change('c162cd57 / 1113996 B', layers.ledger.slice(0, 8) + ' / 1113999 B')
 change('1c5e215c77a053f1bc9164739a4c4a7e76dd95c3a2e19361458ff874946c746a', layers.C)
-change('bytes: 24948220', 'bytes: 24950865')
+change('bytes: 24948220', 'bytes: ' + bytes)
 change('6396e1a304758af01c12461e14b20be403120bae33aceced6bbb1e7fdc3f6d62', layers.R)
 change('bytes: 28043067', 'bytes: 28045712')
 change('const DIST = {', `const DIST = {
   N: { dir: '/work/N/backend/dist', digest: '${layers.N}', files: 2704, bytes: 27999649 },`)
-change("phase: 'e48-v4-control-crc'", "phase: 'e48-g6-control-ncrc'")
-change('E48_V4_RECEIPT ', 'E48_G6_CONTROL ')
+change("phase: 'e48-v4-control-crc'", "phase: '" + phase + "'")
+change('E48_V4_RECEIPT ', prefix)
 change('const receipt = { phase:', 'const receipt = { lifecycle: [], phase:')
 change("  const loaded = mountDist(version)", `  assert.equal(LIFECYCLE.observe('backend'), null)
   assert.equal(backendProcesses().length, 0)
@@ -102,13 +103,13 @@ change('  receipt.checksTotal = receipt.checks.length', `  need('controller exit
   need('N/C/R/C handoffs', receipt.lifecycle.map(s => s.version ?? s.label).join(',') ===
     'N,N-before-C,C,C-before-R,R,R-before-C,C,C-final')
   receipt.checksTotal = receipt.checks.length`)
-code = code.replaceAll('v4 钉死', 'G6 钉死').replaceAll('v4 同轮', 'G6 同轮')
-  .replaceAll('e48-control-v4.mjs', 'e48-control-g6.mjs')
-  .replace('1c5e215c…（2042 / 24,948,220）', 'fdea0bf3…（2042 / 24,950,865）')
+code = code.replaceAll('v4 钉死', name + ' 钉死').replaceAll('v4 同轮', name + ' 同轮')
+  .replaceAll('e48-control-v4.mjs', driver)
+  .replace('1c5e215c…（2042 / 24,948,220）', layers.C.slice(0, 8) + '…（2042 / ' + bytes.toLocaleString('en-US') + '）')
   .replace('6396e1a3…（2706 / 28,043,067）', 'deeb4bb4…（2706 / 28,045,712）')
 
 delete input['e48-control-v4b.mjs']
-input['e48-control-g6.mjs'] = Buffer.from(code)
+input[driver] = Buffer.from(code)
 fs.mkdirSync(dir, { mode: 0o700 })
 const hashes = {}
 for (const [name, bytes] of Object.entries(input)) {
