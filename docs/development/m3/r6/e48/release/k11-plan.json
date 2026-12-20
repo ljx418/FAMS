@@ -1,0 +1,498 @@
+{
+  "scope": "K11 offline file plan only; Q8 install receipts do not transfer",
+  "base": "ce453abcebfa5cb49e211b78ba00a7610c0fa6b34aaa9e897583cc1ea90cea0e",
+  "trail": [
+    {
+      "batch": "k9",
+      "ledger": "57be8f241ec454f01ae7462842f5ae150bacd86f58f43b7932e290f60a3cd211",
+      "changes": 13,
+      "sources": [
+        "db/detailReads.ts",
+        "services/operation/operationService.ts",
+        "services/review/dailyReviewService.ts"
+      ]
+    },
+    {
+      "batch": "k10",
+      "ledger": "211ffa95b790c4d031fc8607a345fda056ee889a486456f7a8de808544b25b6e",
+      "changes": 5,
+      "sources": [
+        "db/detailReads.ts",
+        "services/position/positionService.ts"
+      ]
+    },
+    {
+      "batch": "k11",
+      "ledger": "2be785a91a17503cfef928bff392d3f173c81e5f13af46ca3bac7e22560bc9b6",
+      "changes": 3,
+      "sources": [
+        "services/runtime/serverAdmission.ts"
+      ]
+    }
+  ],
+  "contract": {
+    "before": {
+      "rows": {
+        "sha256": "c162cd57af22bb1165f16fcb4f0f94d87daaf8f718a2516cef2a7446357c2ba0",
+        "bytes": 1113996
+      },
+      "count": 3123,
+      "trees": {
+        "N": 2759,
+        "C": 2105,
+        "R": 2761
+      },
+      "legs": [
+        {
+          "from": "N",
+          "to": "C",
+          "digest": "47d9783fede6be8f7472c5d7289fcf5d4c51518cd1739a71aa2e9f081647e81b",
+          "actions": 1963,
+          "create": 363,
+          "replace": 622,
+          "remove": 978,
+          "reuse": 0,
+          "retain": 39,
+          "last": "frontend/dist/index.html"
+        },
+        {
+          "from": "C",
+          "to": "R",
+          "digest": "9abe997593ac552a2bb178c9da0aa8790f0f07eb440421c6fe7aa064170ae9ee",
+          "actions": 1921,
+          "create": 979,
+          "replace": 623,
+          "remove": 319,
+          "reuse": 39,
+          "retain": 43,
+          "last": "frontend/dist/index.html"
+        },
+        {
+          "from": "R",
+          "to": "C",
+          "digest": "b2c4c4fa72694bb745d9c24156f6ecdbe2d23ba6b7720ede33e5d4fba749c746",
+          "actions": 1921,
+          "create": 319,
+          "replace": 623,
+          "remove": 979,
+          "reuse": 43,
+          "retain": 39,
+          "last": "frontend/dist/index.html"
+        }
+      ]
+    },
+    "after": {
+      "rows": {
+        "sha256": "2be785a91a17503cfef928bff392d3f173c81e5f13af46ca3bac7e22560bc9b6",
+        "bytes": 1114787
+      },
+      "count": 3127,
+      "trees": {
+        "N": 2759,
+        "C": 2109,
+        "R": 2761
+      },
+      "legs": [
+        {
+          "from": "N",
+          "to": "C",
+          "digest": "e6dcd8a6b419f842757ad5da392cddaec35359027f8ba730347855563b6dab23",
+          "actions": 1968,
+          "create": 367,
+          "replace": 623,
+          "remove": 978,
+          "reuse": 0,
+          "retain": 39,
+          "last": "frontend/dist/index.html"
+        },
+        {
+          "from": "C",
+          "to": "R",
+          "digest": "16298a8428de386db7292ef667be07240c265de50a565627dfef4a47e580d4a7",
+          "actions": 1925,
+          "create": 979,
+          "replace": 623,
+          "remove": 323,
+          "reuse": 39,
+          "retain": 43,
+          "last": "frontend/dist/index.html"
+        },
+        {
+          "from": "R",
+          "to": "C",
+          "digest": "7dbbcd0d3143947992326afb5a5160991f6bf4a0b964f7eb7fdcd76ffe74b082",
+          "actions": 1925,
+          "create": 323,
+          "replace": 623,
+          "remove": 979,
+          "reuse": 43,
+          "retain": 39,
+          "last": "frontend/dist/index.html"
+        }
+      ]
+    },
+    "layers": {
+      "N": {
+        "files": 2704,
+        "bytes": 27999649,
+        "digest": "396f09e3cba5ff534854df47f5fa1bb8a1a49255b33e5d55bbccda864ed9413c"
+      },
+      "C": {
+        "files": 2046,
+        "bytes": 24982298,
+        "digest": "f02f6356da5ec4eba7704f042221c3147486be1bfdecbec0c48c4bea09fce956"
+      },
+      "R": {
+        "files": 2706,
+        "bytes": 28045712,
+        "digest": "deeb4bb4b7afef2fe3c41ebe98e0a135010c7c7b0c00c23bbf72f3ba85e57e7b"
+      },
+      "frontendC": "6091b67925781843f0b3d010dbe8353340fac26f60a1f3f0136d39fd62170c28",
+      "frontendN": "0186cb0d2cf38d422b253e7d0b484df653480e837dce6458c4bbb717ff9a0acc"
+    },
+    "source": {
+      "backend/src/platform/account-context/applicationHost.ts": [
+        "29b7ce5b3b26318bb5eade3b3e2dfc5659d51028586e937505dd2a8bc887166f",
+        "adde7cadc7f9bc71f562c6676dff2bb56c030bef6f13271d7d0bd346c1102e15"
+      ],
+      "frontend/src/pages/DailyReviews.tsx": [
+        "5768ad9f1d6da3aba8190a355a0351a77292db67e7441f9ad6b95fc86cb1f7c5",
+        "7afa37f03e80cf9ae78f590918669080c9f7f617ba07b97feba124c3ef317064"
+      ],
+      "frontend/src/lib/alipayRunFlow.ts": [
+        null,
+        "76f68ffec839574d70b0714f517eb33b3a181fbebbf8328ddb45c021cf233d36"
+      ],
+      "frontend/src/lib/brokerRunConfirmation.ts": [
+        null,
+        "a841799465ac4969514764079d197f3b2df331a038c3e79655b8cb616ce6ca89"
+      ],
+      "backend/src/services/runtime/serverAdmission.ts": [
+        "aeba308af3ca7688cb0dce85d2d490c9757c55adbfdb1f4d406ef84baa523bfb",
+        "3207d8e29395779d7104bbc6d57ba4b90e661b7bd181a93b28986100954e8d2d"
+      ],
+      "backend/src/db/detailReads.ts": [
+        null,
+        "5a56e0ead9f89a7232966d45fdf38f20729a83fb24e28546017ad0285be5ef12"
+      ],
+      "backend/src/services/operation/operationService.ts": [
+        "6ee3e3f4c60451faa5f26edb1fb2065d3a22733191ceab0d3c1c0771820787a9",
+        "bcc2434002fa1b65f35af8a8e74300a5ca00f0bed6bdbec348778d97cf2bc190"
+      ],
+      "backend/src/services/position/positionService.ts": [
+        "e552915b8fb8d2c97bb195bf43dced5452a54830b2da86f2fb958452609193f4",
+        "7e2e4601c16aa1a6637127782bbd93f2e125df2aaec4ee8a414511b19dbf2756"
+      ],
+      "backend/src/services/review/alipayOneClickReviewService.ts": [
+        "e521eff7c7cb3729c21f1191d38beb1831a9f638de160d0f05c3aee80044a8eb",
+        "e521eff7c7cb3729c21f1191d38beb1831a9f638de160d0f05c3aee80044a8eb"
+      ],
+      "backend/src/services/review/dailyReviewService.ts": [
+        "18265de08793d8cb7470a540fd57a9b02cc357cf26c1d452c62620136b22d690",
+        "480e96f6cf72a6b7128446fe7b96796057072b36406ac4ee5b914725ad7b24eb"
+      ]
+    },
+    "replacement": {
+      "backend/dist/services/runtime/serverAdmission.d.ts.map": {
+        "from": {
+          "sha256": "4d659adfb142448a162df8331aa5ae11374c2d0b0d000aa43eaf8159b174bfeb",
+          "bytes": 573
+        },
+        "to": {
+          "sha256": "43474ed6550bbaf4b1fc517a496adcb1efd3cda4f38272e39cac262f7eb65a02",
+          "bytes": 574
+        }
+      },
+      "backend/dist/services/runtime/serverAdmission.js": {
+        "from": {
+          "sha256": "8b407115423879db408d2e1ba985b6bc85aef2d28d2e3d679e9c8c480ab482d1",
+          "bytes": 6646
+        },
+        "to": {
+          "sha256": "39a45e9104adecd2ff0c0d9802b2e5daa42ef79c90aac02ebc839c94d29eca24",
+          "bytes": 8813
+        }
+      },
+      "backend/dist/services/runtime/serverAdmission.js.map": {
+        "from": {
+          "sha256": "ebeab279d4b12e8b86ab065e9c730287f7874d9158c9feb037f461ccdcc07b50",
+          "bytes": 6698
+        },
+        "to": {
+          "sha256": "9bdb6cf5f283e8ec4222bb32ac08e1099f48c87c467811d096e5542c711d2233",
+          "bytes": 8652
+        }
+      },
+      "backend/dist/db/detailReads.js.map": {
+        "from": null,
+        "to": {
+          "sha256": "499d6b0733ca61f2c252cd71796db0522bbdf795bbbca92de86d3c4a30cc4a5f",
+          "bytes": 9137
+        }
+      },
+      "backend/dist/db/detailReads.js": {
+        "from": null,
+        "to": {
+          "sha256": "6f5375b9c91d5333e7f20980d6c1739d28294b829b10234fc01391242c977680",
+          "bytes": 8082
+        }
+      },
+      "backend/dist/db/detailReads.d.ts.map": {
+        "from": null,
+        "to": {
+          "sha256": "565b00760fcebf5224a542140e75b2e83bca38d3dcc9a8a0b44bfa80952c27ba",
+          "bytes": 1275
+        }
+      },
+      "backend/dist/db/detailReads.d.ts": {
+        "from": null,
+        "to": {
+          "sha256": "a15d7d665465e953d4155f0d23e166c3c3abe4d4679794b608cd783a3766671a",
+          "bytes": 7019
+        }
+      },
+      "backend/dist/services/operation/operationService.js.map": {
+        "from": {
+          "sha256": "750fab41f54cb68870d12e1667d54751149ae04f4963389f91d411c07e60cd04",
+          "bytes": 170759
+        },
+        "to": {
+          "sha256": "6bb29c775c1da988c48be516896f27b3f8025e9829c2ab92e6c0dfa838ce29ce",
+          "bytes": 170884
+        }
+      },
+      "backend/dist/services/operation/operationService.js": {
+        "from": {
+          "sha256": "652f695f0023fe8439552f60c34fa14b918de9df48bbb33094db5b9a9d908caa",
+          "bytes": 209845
+        },
+        "to": {
+          "sha256": "3a0185895464cc8f82e0d240e5cf6695a170dee5999f84307a3136370f175c56",
+          "bytes": 209980
+        }
+      },
+      "backend/dist/services/operation/operationService.d.ts.map": {
+        "from": {
+          "sha256": "cea92ec81d409c6827b7001d86bcfc72db04a580fbdf90952e7c1b6572287645",
+          "bytes": 18483
+        },
+        "to": {
+          "sha256": "78a01729247e7daaed4687801a85cc6af9101bc3145e0ae90a568d4bbb531fbc",
+          "bytes": 18483
+        }
+      },
+      "backend/dist/services/review/dailyReviewService.js.map": {
+        "from": {
+          "sha256": "ad9a36a46593a59283b402330715b48eb98f34f5f22e01fdceaed47a7369db2d",
+          "bytes": 117761
+        },
+        "to": {
+          "sha256": "b577366e5b971326442a78fc7bde960b2f1d0b192acc410f0912120863adef97",
+          "bytes": 117890
+        }
+      },
+      "backend/dist/services/review/dailyReviewService.js": {
+        "from": {
+          "sha256": "821096d5f3ebdcf90a2e6c9e48d99554be8cf31c55cf40691b77cc97bdff6aed",
+          "bytes": 146544
+        },
+        "to": {
+          "sha256": "36c85d482ad2e40b58db3b95b0dff5efb68bfdcc82bcdf1bcf548e4c1cfaf783",
+          "bytes": 146689
+        }
+      },
+      "backend/dist/services/review/dailyReviewService.d.ts.map": {
+        "from": {
+          "sha256": "d50053c535b6902b50ef2b4a25f2aa93c842069588bd4a3753795e88015a1fc0",
+          "bytes": 4378
+        },
+        "to": {
+          "sha256": "779294ba5a4fc076f528e024fda3a2ddb2af9dea4df97459526cd225fefbe24e",
+          "bytes": 4378
+        }
+      },
+      "backend/dist/services/review/dailyReviewService.d.ts": {
+        "from": {
+          "sha256": "e58883a9a0ae555f45526705497ef1347d93a53d6be249e7740366e87cdf3be1",
+          "bytes": 24172
+        },
+        "to": {
+          "sha256": "c664aacc4b79ecfd24ddcd2b98e0d58cbd7a5b251b27279cf7c5dde79df80e39",
+          "bytes": 24172
+        }
+      },
+      "backend/dist/services/review/alipayOneClickReviewService.d.ts": {
+        "from": {
+          "sha256": "b71c45ba4d5681276f81ba1ffefc5380a193f422a426716bae9606449cf884f3",
+          "bytes": 31788
+        },
+        "to": {
+          "sha256": "7c54aed9e3443c7cf8520d00a92d3eae455b9f941bbafdbd6cb5ccb43eebd11c",
+          "bytes": 31788
+        }
+      },
+      "backend/dist/services/mcp/portfolioWorkflowFacade.d.ts": {
+        "from": {
+          "sha256": "eedb6e2f317a6f4c7179f8cdc710386ac97f5cd1f1b5e859d4f43ec61d4ce42a",
+          "bytes": 46399
+        },
+        "to": {
+          "sha256": "8f9de943b39cb0deb91a474ed86bde7710f0a4a1f8ee16313bb493f948d8b411",
+          "bytes": 46399
+        }
+      },
+      "backend/dist/services/position/positionService.js.map": {
+        "from": {
+          "sha256": "f2d0ce674b85ebe573069773c8a3d9a86b513d470032fa2820efbc8bcd61143c",
+          "bytes": 50344
+        },
+        "to": {
+          "sha256": "7b7426084e6eeba353d83c6b30cb288a52284e3423956032696419c925a864eb",
+          "bytes": 51016
+        }
+      },
+      "backend/dist/services/position/positionService.js": {
+        "from": {
+          "sha256": "464d36a3995a3533d7e62ee8f3ce91df5f370a4d3578ccdd190a250838a7a94c",
+          "bytes": 60841
+        },
+        "to": {
+          "sha256": "264ccaa0e05847dd5296e878ebc97b11d40aa539062fb481ce2ffcd782de5989",
+          "bytes": 61433
+        }
+      },
+      "backend/dist/services/position/positionService.d.ts.map": {
+        "from": {
+          "sha256": "2a1a5c418533347dfc6b90bb4b9e5319d66787e565cdc7bbd3db8b42cab3f17a",
+          "bytes": 4793
+        },
+        "to": {
+          "sha256": "3af6232225e55299bb42dbda6220cda660ff523a2053fff6ad5cc384e660a55d",
+          "bytes": 4793
+        }
+      }
+    }
+  },
+  "parts": {
+    "backend/dist/services/runtime/serverAdmission.d.ts.map": {
+      "sha256": "43474ed6550bbaf4b1fc517a496adcb1efd3cda4f38272e39cac262f7eb65a02",
+      "bytes": 574
+    },
+    "backend/dist/services/runtime/serverAdmission.js": {
+      "sha256": "39a45e9104adecd2ff0c0d9802b2e5daa42ef79c90aac02ebc839c94d29eca24",
+      "bytes": 8813
+    },
+    "backend/dist/services/runtime/serverAdmission.js.map": {
+      "sha256": "9bdb6cf5f283e8ec4222bb32ac08e1099f48c87c467811d096e5542c711d2233",
+      "bytes": 8652
+    },
+    "backend/dist/db/detailReads.js.map": {
+      "sha256": "499d6b0733ca61f2c252cd71796db0522bbdf795bbbca92de86d3c4a30cc4a5f",
+      "bytes": 9137
+    },
+    "backend/dist/db/detailReads.js": {
+      "sha256": "6f5375b9c91d5333e7f20980d6c1739d28294b829b10234fc01391242c977680",
+      "bytes": 8082
+    },
+    "backend/dist/db/detailReads.d.ts.map": {
+      "sha256": "565b00760fcebf5224a542140e75b2e83bca38d3dcc9a8a0b44bfa80952c27ba",
+      "bytes": 1275
+    },
+    "backend/dist/db/detailReads.d.ts": {
+      "sha256": "a15d7d665465e953d4155f0d23e166c3c3abe4d4679794b608cd783a3766671a",
+      "bytes": 7019
+    },
+    "backend/dist/services/operation/operationService.js.map": {
+      "sha256": "6bb29c775c1da988c48be516896f27b3f8025e9829c2ab92e6c0dfa838ce29ce",
+      "bytes": 170884
+    },
+    "backend/dist/services/operation/operationService.js": {
+      "sha256": "3a0185895464cc8f82e0d240e5cf6695a170dee5999f84307a3136370f175c56",
+      "bytes": 209980
+    },
+    "backend/dist/services/operation/operationService.d.ts.map": {
+      "sha256": "78a01729247e7daaed4687801a85cc6af9101bc3145e0ae90a568d4bbb531fbc",
+      "bytes": 18483
+    },
+    "backend/dist/services/review/dailyReviewService.js.map": {
+      "sha256": "b577366e5b971326442a78fc7bde960b2f1d0b192acc410f0912120863adef97",
+      "bytes": 117890
+    },
+    "backend/dist/services/review/dailyReviewService.js": {
+      "sha256": "36c85d482ad2e40b58db3b95b0dff5efb68bfdcc82bcdf1bcf548e4c1cfaf783",
+      "bytes": 146689
+    },
+    "backend/dist/services/review/dailyReviewService.d.ts.map": {
+      "sha256": "779294ba5a4fc076f528e024fda3a2ddb2af9dea4df97459526cd225fefbe24e",
+      "bytes": 4378
+    },
+    "backend/dist/services/review/dailyReviewService.d.ts": {
+      "sha256": "c664aacc4b79ecfd24ddcd2b98e0d58cbd7a5b251b27279cf7c5dde79df80e39",
+      "bytes": 24172
+    },
+    "backend/dist/services/review/alipayOneClickReviewService.d.ts": {
+      "sha256": "7c54aed9e3443c7cf8520d00a92d3eae455b9f941bbafdbd6cb5ccb43eebd11c",
+      "bytes": 31788
+    },
+    "backend/dist/services/mcp/portfolioWorkflowFacade.d.ts": {
+      "sha256": "8f9de943b39cb0deb91a474ed86bde7710f0a4a1f8ee16313bb493f948d8b411",
+      "bytes": 46399
+    },
+    "backend/dist/services/position/positionService.js.map": {
+      "sha256": "7b7426084e6eeba353d83c6b30cb288a52284e3423956032696419c925a864eb",
+      "bytes": 51016
+    },
+    "backend/dist/services/position/positionService.js": {
+      "sha256": "264ccaa0e05847dd5296e878ebc97b11d40aa539062fb481ce2ffcd782de5989",
+      "bytes": 61433
+    },
+    "backend/dist/services/position/positionService.d.ts.map": {
+      "sha256": "3af6232225e55299bb42dbda6220cda660ff523a2053fff6ad5cc384e660a55d",
+      "bytes": 4793
+    },
+    "backend/src/platform/account-context/applicationHost.ts": {
+      "sha256": "adde7cadc7f9bc71f562c6676dff2bb56c030bef6f13271d7d0bd346c1102e15",
+      "bytes": 4894
+    },
+    "backend/src/services/runtime/serverAdmission.ts": {
+      "sha256": "3207d8e29395779d7104bbc6d57ba4b90e661b7bd181a93b28986100954e8d2d",
+      "bytes": 8256
+    },
+    "backend/src/db/detailReads.ts": {
+      "sha256": "5a56e0ead9f89a7232966d45fdf38f20729a83fb24e28546017ad0285be5ef12",
+      "bytes": 8933
+    },
+    "backend/src/services/operation/operationService.ts": {
+      "sha256": "bcc2434002fa1b65f35af8a8e74300a5ca00f0bed6bdbec348778d97cf2bc190",
+      "bytes": 191637
+    },
+    "backend/src/services/position/positionService.ts": {
+      "sha256": "7e2e4601c16aa1a6637127782bbd93f2e125df2aaec4ee8a414511b19dbf2756",
+      "bytes": 58061
+    },
+    "backend/src/services/review/alipayOneClickReviewService.ts": {
+      "sha256": "e521eff7c7cb3729c21f1191d38beb1831a9f638de160d0f05c3aee80044a8eb",
+      "bytes": 54275
+    },
+    "backend/src/services/review/dailyReviewService.ts": {
+      "sha256": "480e96f6cf72a6b7128446fe7b96796057072b36406ac4ee5b914725ad7b24eb",
+      "bytes": 134039
+    },
+    "contract.json": {
+      "sha256": "508100dfb3b219dd23a097700aa471c79a84a16c5de2bf59659d0369a412ffc0",
+      "bytes": 10854
+    },
+    "install.mjs": {
+      "sha256": "17a125406b126de32ffe2be811867eb151facd6004e6d79d78cb9ff3f606f456",
+      "bytes": 9073
+    },
+    "plan.mjs": {
+      "sha256": "d8289b990c9bc79a8e3a5b350b4e8875979594a848113a6c2efcf7120cf650f4",
+      "bytes": 2843
+    },
+    "e48-v4-ledger-isolate.sh": {
+      "sha256": "bbfb5c5601dd46079ba643ada5ceda8d455b7083c85324586283cf6d7b93cf24",
+      "bytes": 9647
+    }
+  }
+}

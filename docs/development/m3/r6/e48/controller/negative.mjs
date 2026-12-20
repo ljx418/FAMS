@@ -15,8 +15,16 @@ test('reject other profile', () => {
   assert.throws(() => parse(raw, other))
   assert.throws(() => check(receipt, other))
 })
+test('reject mixed K11 control', () => {
+  const other = target === 'K11' ? 'G6' : 'K11'
+  assert.throws(() => parse(raw,other))
+  assert.throws(() => check(receipt,other))
+})
 test('N/C/R/C', () => assert.equal(verify(receipt).checks, 54))
 for (const [name, change] of Object.entries({
+  wrongLedgerBytes: r => { r.boot.isolatedLedger.bytes++ },
+  wrongFiles: r => { r.lifecycle[2].loaded.files-- },
+  wrongVolume: r => { r.lifecycle[6].loaded.bytes-- },
   missingHeader: r => delete r.projectionsR.reportHtml.metadataReviewId,
   wrongPage: r => { r.initialProjection.reportHtml.metadataReviewId = 'buy' },
   wrongFlow: r => { r.projections.thsNewId.workflow.reviewId = 'vol' },

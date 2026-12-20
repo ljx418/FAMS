@@ -1,0 +1,36 @@
+{
+  "scope": "K11 only, input plan; no service, test matrix or installation executed",
+  "matrix": {
+    "scope": "K11 plan only",
+    "ledger": "2be785a91a17503cfef928bff392d3f173c81e5f13af46ca3bac7e22560bc9b6",
+    "target": {
+      "C": "f02f6356da5ec4eba7704f042221c3147486be1bfdecbec0c48c4bea09fce956",
+      "none": "d3528dece3be1fe9527384f24adab6160217d9963791a2aa6d0417cd1125fe60",
+      "control": "4226f5f3efc66496bcbe593e9636b8f4f866a223d20a16e44d1211ec0fd64160"
+    },
+    "srcCount": 7,
+    "distCount": 27,
+    "units": 108,
+    "order": "81326cf6d8617aeb717a047f3b8c7c47de6d67975b8dd5e561e334d46dd962dc",
+    "scripts": {
+      "matrix.mjs": "7f87b00498dabc5f02ebf2b9990736398496a8c17800d0a5020c46a30b7ad8de",
+      "audit.mjs": "a9d8b52f670dd7cbfd3e3266d7ade814d12a3578c426276dc4ea4a0417a4067d",
+      "negative.mjs": "ccb9fc0ff45508029bb19283e61cde5507206d1f40717152785722ec08e28aa8"
+    }
+  },
+  "controller": {
+    "e48-layer-cli.mjs": "0f6a03625acc366f70f9505f1962ed5e98ed8a8378c368830aa30171eaf4cfd7",
+    "e48-layer.mjs": "ae16d38a3075a5ba3168986907a1c2aa51e487e950795ecb6a9983f43874d2d7",
+    "e48-control-predicates-v3.mjs": "435c7b5a222b1465d91459f7ba8d9bd0c84fbedd20c290f379b6c533a452e19c",
+    "e48-h2.mjs": "371c7231fcd1ac527a407cf124b5c0dc8716e50d65db6abee1b482411ca3a534",
+    "e48-g5.mjs": "bd0886dd9c368e0c3cfe670706198a51f01304be7fc2cbbdbee2063e96a98c7b",
+    "e48-cgroup-probe.mjs": "01e604902a6cdb32bf32562e0912b0f03d6d48357ba003376e086a44ef4839b7",
+    "e48-closure-check.sh": "b21a955a2c0fb17977bfec96bbbc46d74c5b33ea6259da72be01c37b0e742d4a",
+    "e48-control-predicates-v2.mjs": "27fed6bff9e407b6706428195c9bc509be45b1d0937f7598053a630793831a23",
+    "e48-control-k11.mjs": "ca7b48ed354d5b7744563a82085e0d8ff987dce23f6ca6f89296e95fefba42a6"
+  },
+  "legs": [
+    1821414,
+    "e9bf01d54088316a6c48fa5d611f5d80efb80fc04d465eac2ef52c31cc379bbc"
+  ]
+}

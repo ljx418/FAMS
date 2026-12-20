@@ -30,10 +30,10 @@ export function decode(bytes, target) {
 }
 
 export function verify(r, target) {
-  const { layers, phase } = profile(target)
+  const { layers, phase, files, bytes, ledgerBytes } = profile(target)
   assert.equal(r.phase, phase)
   assert.equal(r.boot.isolatedLedger.sha256, layers.ledger)
-  assert.equal(r.boot.isolatedLedger.bytes, 1113999)
+  assert.equal(r.boot.isolatedLedger.bytes, ledgerBytes)
   assert.equal(r.findings.length + r.failedChecks.length + r.findingIds.length, 0)
   assert.equal(r.checksTotal, 54)
   assert.equal(r.checks.length, 54)
@@ -47,6 +47,10 @@ export function verify(r, target) {
     assert.equal(on.version, version)
     assert.equal(on.loaded.version, version)
     assert.equal(on.loaded.digest, layers[version])
+    if (version === 'C') {
+      assert.equal(on.loaded.files, files)
+      assert.equal(on.loaded.bytes, bytes)
+    }
     assert(on.loaded.mountOptions.split(',').includes('ro'))
     assert.equal(off.label, ['N-before-C', 'C-before-R', 'R-before-C', 'C-final'][i])
     assert(Number.isSafeInteger(on.pid) && on.pid > 0)

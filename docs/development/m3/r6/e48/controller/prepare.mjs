@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { profile } from './profile.mjs'
@@ -16,9 +17,9 @@ const pins = {
 }
 const sha = data => createHash('sha256').update(data).digest('hex')
 const [, , work, batch, target] = process.argv
-const { name, layers, bytes, phase, prefix, driver } = profile(target)
+const { name, layers, bytes, files, ledgerBytes, phase, prefix, driver } = profile(target)
 assert.equal(fs.realpathSync(work), work)
-assert.match(batch, /^controller-\d{2}$/)
+if (batch !== '--plan') assert.match(batch, /^controller-\d{2}$/)
 const source = work + '/e48/plan-a-host-codex/tools'
 const dir = work + '/e48/plan-a-integration/' + batch
 assert.equal(fs.realpathSync(work + '/e48/plan-a-integration'), work + '/e48/plan-a-integration')
@@ -38,9 +39,10 @@ function change(from, to) {
   code = code.replace(from, () => to)
 }
 change('c162cd57af22bb1165f16fcb4f0f94d87daaf8f718a2516cef2a7446357c2ba0', layers.ledger)
-change('const V4_ROWS_BYTES = 1113996', 'const V4_ROWS_BYTES = 1113999')
-change('c162cd57 / 1113996 B', layers.ledger.slice(0, 8) + ' / 1113999 B')
+change('const V4_ROWS_BYTES = 1113996', 'const V4_ROWS_BYTES = ' + ledgerBytes)
+change('c162cd57 / 1113996 B', layers.ledger.slice(0, 8) + ' / ' + ledgerBytes + ' B')
 change('1c5e215c77a053f1bc9164739a4c4a7e76dd95c3a2e19361458ff874946c746a', layers.C)
+change('files: 2042', 'files: ' + files)
 change('bytes: 24948220', 'bytes: ' + bytes)
 change('6396e1a304758af01c12461e14b20be403120bae33aceced6bbb1e7fdc3f6d62', layers.R)
 change('bytes: 28043067', 'bytes: 28045712')
@@ -105,16 +107,21 @@ change('  receipt.checksTotal = receipt.checks.length', `  need('controller exit
   receipt.checksTotal = receipt.checks.length`)
 code = code.replaceAll('v4 钉死', name + ' 钉死').replaceAll('v4 同轮', name + ' 同轮')
   .replaceAll('e48-control-v4.mjs', driver)
-  .replace('1c5e215c…（2042 / 24,948,220）', layers.C.slice(0, 8) + '…（2042 / ' + bytes.toLocaleString('en-US') + '）')
+  .replace('1c5e215c…（2042 / 24,948,220）', layers.C.slice(0, 8) + '…（' + files + ' / ' + bytes.toLocaleString('en-US') + '）')
   .replace('6396e1a3…（2706 / 28,043,067）', 'deeb4bb4…（2706 / 28,045,712）')
 
 delete input['e48-control-v4b.mjs']
 input[driver] = Buffer.from(code)
-fs.mkdirSync(dir, { mode: 0o700 })
-const hashes = {}
-for (const [name, bytes] of Object.entries(input)) {
-  fs.writeFileSync(dir + '/' + name, bytes, { flag: 'wx', mode: 0o400 })
-  hashes[name] = sha(fs.readFileSync(dir + '/' + name))
-  assert.equal(hashes[name], sha(bytes))
+if (batch === '--plan') {
+  execFileSync(process.execPath,['--input-type=module','--check'],{input:code})
+  console.log(JSON.stringify(Object.fromEntries(Object.entries(input).map(([key,b])=>[key,sha(b)]))))
+} else {
+  fs.mkdirSync(dir, { mode: 0o700 })
+  const hashes = {}
+  for (const [name, bytes] of Object.entries(input)) {
+    fs.writeFileSync(dir + '/' + name, bytes, { flag: 'wx', mode: 0o400 })
+    hashes[name] = sha(fs.readFileSync(dir + '/' + name))
+    assert.equal(hashes[name], sha(bytes))
+  }
+  console.log(JSON.stringify(hashes))
 }
-console.log(JSON.stringify(hashes))

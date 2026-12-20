@@ -3,10 +3,12 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { plan, read, sha } from '../integration/plan.mjs'
+import { plan, read, sha, pin } from '../integration/plan.mjs'
+import { execFileSync } from 'node:child_process'
 
-const [work, flag] = process.argv.slice(2)
-assert(process.argv.length === 3 || (process.argv.length === 4 && flag === '--changes'))
+const [work,...flags] = process.argv.slice(2)
+assert(flags.every(f=>['--changes','--k11'].includes(f)) && new Set(flags).size===flags.length)
+const changesOnly = flags.includes('--changes')
 assert.equal(fs.realpathSync(work),work)
 assert.match(path.basename(work),/^r2-replay\.[A-Za-z0-9]{8}$/)
 const here = fileURLToPath(new URL('.',import.meta.url))
@@ -81,4 +83,16 @@ const record = {
   parts:bundle.components.map(({archive,sha256,bytes,entries})=>({archive,sha256,bytes,entries})),
   owner:owner.counts, receipts, tools, ...report,
 }
-console.log(JSON.stringify(flag === '--changes' ? actual.legs : record,null,2))
+if (flags.includes('--k11')) {
+  const { derive, buildParts } = await import('./k11.mjs')
+  const next = await derive(work,q8,rows,contract)
+  const pieces = buildParts(root,next.contract)
+  for (const name of ['install.mjs','plan.mjs'])
+    execFileSync(process.execPath,['--input-type=module','--check'],{input:pieces.get(name)})
+  execFileSync('/bin/bash',['-n'],{input:pieces.get('e48-v4-ledger-isolate.sh'),env:{}})
+  const parts = Object.fromEntries([...pieces].map(([name,data])=>[name,pin(data)]))
+  console.log(JSON.stringify(changesOnly ? next.legs : {
+    scope:'K11 offline file plan only; Q8 install receipts do not transfer',
+    base:q8.rows.sha256, trail:next.trail, contract:next.contract, parts
+  },null,2))
+} else console.log(JSON.stringify(changesOnly ? actual.legs : record,null,2))
