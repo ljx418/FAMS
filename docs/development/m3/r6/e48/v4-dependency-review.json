@@ -1,0 +1,504 @@
+{
+  "kind": "FAMS-M3-E48/v4/static-review",
+  "reviewed": "2026-12-21",
+  "revision": "7797de4186995fb8e03ead74fb982bcc1c28c296",
+  "receipt": "44ec2c267e68a806c00b99cae948680f6ed7355f04ff7ddb43ea8705352680ea",
+  "decision": "not-final / no install or switch / no research run",
+  "assembly": {
+    "ledger": "c162cd57af22bb1165f16fcb4f0f94d87daaf8f718a2516cef2a7446357c2ba0",
+    "rows": 2042,
+    "totalBytes": 24948220,
+    "layers": {
+      "D": 2016,
+      "Df": 14,
+      "v4": 12,
+      "original": 0
+    },
+    "matched": 2042,
+    "miss": 0,
+    "example": [],
+    "replacements": 26,
+    "overlayCounts": [
+      14,
+      12
+    ],
+    "byteMapSha": "0994dfce0009226b1a75063bd44d697111467394773c48cbecc68d0797d57234",
+    "byteMapOrder": "JSON.stringify(path -> {sha256, bytes}) in ledger order; C entries of backend/dist/ only",
+    "phaseRead": {
+      "beforeInBuildReady": null,
+      "NandR": "2470a88b6f832df5791378d12e86c02138b29c3844e024581cccdd9e3906fc79",
+      "C": "6aed268bbbcf82acd718ccb0849493c4b6363a69814617cb4ab7d9f2fc5a3403"
+    }
+  },
+  "static": {
+    "parser": "acorn 8.16.0",
+    "parsed": 766,
+    "parseErrors": 0,
+    "relative": {
+      "static": 2038,
+      "URL": 25,
+      "require": 1,
+      "import": 102
+    },
+    "distTargets": 2151,
+    "other": {
+      "directories": 6,
+      "sharedScripts": 2,
+      "config": 1,
+      "sourceOnlyTestUrls": 5,
+      "researchAcceptanceScript": 1
+    },
+    "nonliteralImports": 11,
+    "serverEntry": "backend/dist/normalServer.js",
+    "startupEntry": "backend/dist/index.js",
+    "reachByLiteral": {
+      "entry": 362,
+      "server": 337,
+      "serverMissing": 1,
+      "variables": 3
+    },
+    "notes": [
+      "Includes test modules and URL constructors. Not proof of load, reachability through variable imports, or transitive dependency closure.",
+      "Vendor targets checked against pinned remapping; unmaterialized links cannot be used as installation.",
+      "The two shared scripts below are accounted outside dist."
+    ],
+    "externalPackageNames": 20,
+    "externalSpecifiers": [
+      [
+        "dotenv/config",
+        "cd401a4aeb31f30ee55c295b0b65fccb6f1a0e3b7dfd2def4f69dd2a13a8fef2",
+        "module-resolve"
+      ],
+      [
+        "@prisma/client",
+        "0cfff057c91fcb7559bd1a3bb4891404e455829ced5b18a87c9393ee1721ace4",
+        "module-resolve"
+      ],
+      [
+        "fastify",
+        "d2f701f31b6fe129af0688c58a386dfdc824b93d18036e8f8a0219e4164cfd18",
+        "module-resolve"
+      ],
+      [
+        "@modelcontextprotocol/sdk/server/streamableHttp.js",
+        "e811d93af3f5e62497cf208ce162761c64cfd1c79fc4a0d8c77be59e0a77360b",
+        "module-resolve"
+      ],
+      [
+        "@modelcontextprotocol/sdk/server/stdio.js",
+        "91ccf96ee65c36dba922bba429f127865a8e4ad03d252126aca2e03c526c005a",
+        "module-resolve"
+      ],
+      [
+        "@modelcontextprotocol/sdk/server/mcp.js",
+        "a5caaddfa0f6aadea64604aa57136bab6540298b846bbe861a80bf7392ae5aad",
+        "module-resolve"
+      ],
+      [
+        "@modelcontextprotocol/sdk/client/index.js",
+        "db6cc643f5cc095b2fd0b70bf691d1775f07a317e97555e3928559e815f5e32a",
+        "module-resolve"
+      ],
+      [
+        "@modelcontextprotocol/sdk/client/stdio.js",
+        "298514feae7875117a119a2598b40f2346ef07c30152fa7ad2ffb6cfb51782bc",
+        "module-resolve"
+      ],
+      [
+        "@modelcontextprotocol/sdk/client/streamableHttp.js",
+        "a181da6a31e8a34acd3e011ce5e574e8f1381b17f4541f64afcfb6b7209bafa3",
+        "module-resolve"
+      ],
+      [
+        "@modelcontextprotocol/sdk/server/index.js",
+        "8b4fbdc0d0bbdc9ad74f385c41c0152d85445187f47cfc3941ff0d2a14a2696e",
+        "module-resolve"
+      ],
+      [
+        "@modelcontextprotocol/sdk/types.js",
+        "962836b0f8dad85bcd398ad3ddb5ba81a7c7530c706955aa846dd8dfc02dd6a9",
+        "module-resolve"
+      ],
+      [
+        "zod",
+        "6419c4ac0e637ff08463083e31886d10354f74cbcc4e584400b2b837e39ac881",
+        "module-resolve"
+      ],
+      [
+        "@fastify/cors",
+        "c84e3d1efa29ac5b8df919f1c495b21f6f335f19a81125f8a44e2546d7579128",
+        "module-resolve"
+      ],
+      [
+        "@fastify/swagger",
+        "4e9135ef5e1202c7de0eb9b359a47f8bdb398b0adc8912e5233802b673f436de",
+        "module-resolve"
+      ],
+      [
+        "@fastify/swagger-ui",
+        "c95ffa9b822465c2476f5c616f0a00dedbc4dd6cfe1bcc19e33d92322d1e6b7a",
+        "module-resolve"
+      ],
+      [
+        "@fastify/multipart",
+        "8e34e9d700a0031734927814784293bd4e3bdb307c041a0502edd1572720ae60",
+        "module-resolve"
+      ],
+      [
+        "js-yaml",
+        "efbc45850bf15f0c8ee3434983f512be656002d7507dc292c7ade4449b5d57fa",
+        "module-resolve"
+      ],
+      [
+        "bcryptjs",
+        "2565e8a47cea4a35f2e35065bbd3ee03e0c75e1f21de3fc2bd78a2a967a0b56c",
+        "module-resolve"
+      ],
+      [
+        "jsonwebtoken",
+        "aae460b3f08f3f8b1cb229ee226fb084540fec04b6ddc8fc01463068ebf4b7de",
+        "module-resolve"
+      ],
+      [
+        "xlsx",
+        "f3366db1313e47985ddd23c57989a35298ca613124f2971513fd0efca9e50df6",
+        "module-resolve"
+      ],
+      [
+        "axios",
+        "ce5fd14c88a2537dceadbbbb0e2341c5b572092f0e44390674ebbc38d06e209c",
+        "module-resolve"
+      ],
+      [
+        "@earendil-works/pi-ai",
+        "065e17cb5a956d4773544510ee0d5f00d1fb968d5716fe270205efbce6666cc0",
+        "sealed-vendor-self-export"
+      ],
+      [
+        "@earendil-works/pi-agent-core",
+        "c577fe64a3361cb74120db77d32ff67e532a39df50246ddbae88322b39997b8a",
+        "sealed-vendor-self-export"
+      ],
+      [
+        "node-cron",
+        "6fd1170e4682a0e6353875230fc641d854a901daa7ecf59f20634eaf03276dee",
+        "module-resolve"
+      ],
+      [
+        "pg",
+        "5ef4d06556eeb775987759c2c09229dca2139421ee40e819b566612db2b4a8dc",
+        "module-resolve"
+      ],
+      [
+        "pino",
+        "652939c55ec40eb5a14e42ac640c42b68a2bb2eed9063b3b60f23d46a8258cee",
+        "module-resolve"
+      ],
+      [
+        "iconv-lite",
+        "77d20e2fd5bcd9e324fb6cfdb909cd06fdaf6a91769adffcf4d7c4c066cce4c3",
+        "module-resolve"
+      ]
+    ],
+    "vendor": [
+      {
+        "link": "@earendil-works/pi-ai",
+        "digest": "e7a977ee27e381e4a5e3000fef4377a9f2cc6ae5f7a6d00f87736c6adc20e803"
+      },
+      {
+        "link": "@earendil-works/pi-agent-core",
+        "digest": "4ff6e109fa5fe4c824ae2898dc98b17429eac9a5668c06ad45bdea157ea8048f"
+      },
+      {
+        "link": ".bin/pi-ai",
+        "digest": "b8c98e35e341f9564e43a2ddbe185af6b8f7553dfadc02660715dc7c7f6bad61"
+      }
+    ],
+    "shared": [
+      {
+        "file": "fams-task-recovery-marker.mjs",
+        "sha256": "f3debc8ae73a41a59c7158ecd8d8c636e8516dc48bc84153a2efc6492c300761",
+        "bytes": 8387
+      },
+      {
+        "file": "fams-lifecycle-coordination.mjs",
+        "sha256": "bd09f46ddef4bc661e59a76193cde145138335589f9ce8e06838cda22feabbcb",
+        "bytes": 47292
+      }
+    ]
+  },
+  "workflowCheckpoints": [
+    {
+      "file": "backend/dist/normalServer.js",
+      "sha256": "a35c4fc9499ff502679f0600860da13f2c7e6431112de3b935b8971030c01007",
+      "lines": [
+        201
+      ]
+    },
+    {
+      "file": "backend/dist/services/investment-workflow/platformWorkflowComposition.js",
+      "sha256": "865a70d83ef4c87bb795745f2a366465bd14c505fc11d260ecb7f0fb45b8e4eb",
+      "lines": [
+        107,
+        111
+      ]
+    },
+    {
+      "file": "backend/dist/platform/account-context/normalRegistration.js",
+      "sha256": "21a0663069ecc3270860e67f013e861e1e2206fd22d50191b22ed65381f6f113",
+      "lines": [
+        50,
+        66,
+        67,
+        71
+      ]
+    },
+    {
+      "file": "backend/dist/platform/account-context/applicationHost.js",
+      "sha256": "81fa67107effbca6f72e6a9a348b392eda602993a714e64df16ddf100a215268",
+      "lines": [
+        53
+      ]
+    },
+    {
+      "file": "backend/dist/platform/account-context/currentAdviceConsumer.js",
+      "sha256": "38c57dea874712e945ccfa6944d4a079df472ef9666cfb0520b92230913c2f6c",
+      "lines": [
+        34
+      ]
+    },
+    {
+      "file": "backend/dist/platform/account-context/normalSources.js",
+      "sha256": "1f8a74793059de7d6e59a4ac82217e0ddb914404622d8dfcad6830e6320a8d62",
+      "lines": [
+        370,
+        753
+      ]
+    },
+    {
+      "file": "backend/dist/services/allocation/positionAdviceProvider.js",
+      "sha256": "e28f2e5b7d36ce6bdbf33aeb3fd0b2e313dd7412bb54c1f36696188a2746cd60",
+      "lines": [
+        18,
+        43,
+        47,
+        51
+      ]
+    },
+    {
+      "file": "backend/dist/services/investment-workflow/currentAdviceReadKernel.js",
+      "sha256": "9f9a6830e81fd264044aea9cc30efd10f0fcee14ee84dd80fa05186a0974e4e2",
+      "lines": [
+        54,
+        79,
+        88,
+        116,
+        661,
+        671
+      ]
+    },
+    {
+      "file": "backend/dist/config/llmConfig.js",
+      "sha256": "8eaec2a6ad7be1d3848db926d24df91e0adc1f5d49abce21a9d70374972c497d",
+      "lines": [
+        88,
+        94,
+        107
+      ]
+    },
+    {
+      "file": "backend/dist/services/review/dailyReviewSynthesisService.js",
+      "sha256": "6ae0d4dc98676f4a4929248497ea1186ece29d523663e76bae7a46473b0c5288",
+      "lines": [
+        104,
+        137,
+        174,
+        472,
+        473,
+        514
+      ]
+    },
+    {
+      "file": "backend/dist/routes/dailyReview.js",
+      "sha256": "03fd519f58e47236a3dc2482f45ab5144d15630b1ada1014dc17748f1e73c5bb",
+      "lines": [
+        78,
+        92,
+        102,
+        123,
+        165,
+        211,
+        228
+      ]
+    },
+    {
+      "file": "backend/dist/services/review/alipayOneClickReviewService.js",
+      "sha256": "9797d73a5c9abcfd0cf71b796c33b830c11721e97a911d5c2d1e5a65a197aa44",
+      "lines": [
+        137,
+        289,
+        290,
+        538
+      ]
+    },
+    {
+      "file": "backend/dist/services/review/dailyReviewService.js",
+      "sha256": "821096d5f3ebdcf90a2e6c9e48d99554be8cf31c55cf40691b77cc97bdff6aed",
+      "lines": [
+        1835
+      ]
+    },
+    {
+      "file": "backend/dist/services/review/volatilityWorkflowService.js",
+      "sha256": "b7b74dea15f1dbca0e5ebf173c15b0e54e8171a60d9f666e28d3861994157096",
+      "lines": [
+        463
+      ]
+    },
+    {
+      "file": "backend/dist/services/review/r4VolLedger.js",
+      "sha256": "4dc2ba7b762c82dcce5193ddc72f62a3cd2a9d135f9a9eca59b77309eaea77ca",
+      "lines": [
+        19,
+        48,
+        171,
+        172,
+        175,
+        178,
+        185,
+        196,
+        199,
+        206,
+        210,
+        243,
+        250,
+        261,
+        284
+      ]
+    },
+    {
+      "file": "backend/dist/services/review/r4VolExecutions.js",
+      "sha256": "ef15f1987f39a32dc1e8726467122cab2c7cee15b8a9715d2a66cf94d64bc3cf",
+      "lines": [
+        25,
+        27,
+        31
+      ]
+    },
+    {
+      "file": "backend/dist/platform/account-context/brokerSources.js",
+      "sha256": "8b97e9fca07c3c3255e3f189695862c29f3a62cc5bee5320b7b51ed44d9c30ff",
+      "lines": [
+        8,
+        11,
+        21,
+        22,
+        27,
+        37
+      ]
+    },
+    {
+      "file": "backend/dist/platform/account-context/volatilityAdapter.js",
+      "sha256": "6b84874498897fa4c42880401077095d4fb942e6205a26164c8df01c308c5769",
+      "lines": [
+        13
+      ]
+    }
+  ],
+  "researchDevelopment": {
+    "status": "incomplete in isolated package; verify support set separately, not an online service failure",
+    "unchangedCaller": "backend/dist/research/equity-leader-grid-backtest/risk-frontier/data-v1/controls.js",
+    "callerDigest": "a2934ef1ac73b54f01f6c0c9f990c8f3c9726aaa1fa15a2c7839477991cfb087",
+    "reverseLiteralClosure": [
+      "backend/dist/research/equity-leader-grid-backtest/risk-frontier/data-v1/controls.js",
+      "backend/dist/research/equity-leader-grid-backtest/risk-frontier/data-v1/acceptance.js"
+    ],
+    "reachedFromNormalServer": false,
+    "reachedFromIndex": false,
+    "missingReference": "backend/scripts/research/equity-leader-grid-backtest/risk-frontier/elg-d1-codex-facts-checks.js",
+    "versionSamples": [
+      {
+        "v": "C",
+        "declared": 9,
+        "available": 0
+      },
+      {
+        "v": "N",
+        "declared": 9,
+        "available": 0
+      },
+      {
+        "v": "R5",
+        "declared": 9,
+        "available": 0
+      },
+      {
+        "v": "R2",
+        "declared": 9,
+        "available": 0
+      }
+    ],
+    "commands": [
+      [
+        "package:equity-leader-grid-risk-frontier-er0",
+        "backend/scripts/research/equity-leader-grid-backtest/risk-frontier/elg-er0-package.ts"
+      ],
+      [
+        "test:equity-leader-grid-risk-frontier-er0",
+        "backend/scripts/research/equity-leader-grid-backtest/risk-frontier/elg-er0-tests.ts"
+      ],
+      [
+        "typecheck:equity-leader-grid-risk-frontier-er0",
+        "backend/tsconfig.elg-risk-frontier.json"
+      ],
+      [
+        "test:equity-leader-grid-risk-frontier-e1",
+        "backend/scripts/research/equity-leader-grid-backtest/risk-frontier/elg-e1-tests.ts"
+      ],
+      [
+        "verify:equity-leader-grid-risk-frontier-e1",
+        "backend/scripts/research/equity-leader-grid-backtest/risk-frontier/elg-e1-verify.ts"
+      ],
+      [
+        "typecheck:equity-leader-grid-risk-frontier-e1",
+        "backend/tsconfig.elg-e1.json"
+      ],
+      [
+        "run:equity-leader-grid-risk-frontier-e1-fixtures",
+        "backend/scripts/research/equity-leader-grid-backtest/risk-frontier/elg-e1-run-fixtures.ts"
+      ],
+      [
+        "package:equity-leader-grid-risk-frontier-e1",
+        "backend/scripts/research/equity-leader-grid-backtest/risk-frontier/elg-e1-package.ts"
+      ],
+      [
+        "verify:equity-leader-grid-risk-frontier-er0",
+        "backend/scripts/research/equity-leader-grid-backtest/risk-frontier/elg-er0-verify.ts"
+      ]
+    ],
+    "reviewedTypeScriptInputs": 81,
+    "sourceMatchesInC": 69,
+    "staticInputDigest": "59f0a12e77aa2690d7d0fe1a57a3347e6a0beed6b1f4e3a1a6c8db5d57c924a0",
+    "digestOrder": "JSON.stringify(sorted [path,sha256] pairs); only 81 literal source paths; excludes tsconfigs, dynamic files and data.",
+    "missingFromC": {
+      "backend/scripts/research/equity-leader-grid-backtest/risk-frontier/elg-d1-codex-facts-checks.ts": "1144c4742f781fa1cf1e881c4cde8c02f905ce52d0565e8cab6ce778e249ffcf",
+      "backend/scripts/research/equity-leader-grid-backtest/risk-frontier/elg-e1-common.ts": "9d47c4cc1d1de6e9dea206d6425c9975a5c49f6a302037d1723e4e7992e30016",
+      "backend/scripts/research/equity-leader-grid-backtest/risk-frontier/elg-e1-package.ts": "6543e47752760dbfcec08c022315415e201f6c26ccd525346719d811eb50782b",
+      "backend/scripts/research/equity-leader-grid-backtest/risk-frontier/elg-e1-payload.ts": "9989548217f42ebcebf0fcbea6d23a94b54b366b180a88b7cb0cf40b2c283fca",
+      "backend/scripts/research/equity-leader-grid-backtest/risk-frontier/elg-e1-run-fixtures.ts": "dba8ec64ea65152b55d09b27ce1ee05428c7e980cf9e19bd3beb7d489e55470d",
+      "backend/scripts/research/equity-leader-grid-backtest/risk-frontier/elg-e1-tests.ts": "084b1c501f8b135abfd8ded8e37cfdcf1a77f75d3064fbe6be077d4b67b7ef55",
+      "backend/scripts/research/equity-leader-grid-backtest/risk-frontier/elg-e1-verify.ts": "c5517408d62681cd178a93157a4ebe794a8b4c8c868038a50944f2524539e084",
+      "backend/scripts/research/equity-leader-grid-backtest/risk-frontier/elg-er0-common.ts": "1f7a864fe6ff18e274668ba16b8adbfb541320133a07f2dac13dcbcc22d600d5",
+      "backend/scripts/research/equity-leader-grid-backtest/risk-frontier/elg-er0-package.ts": "4b0cf1203c16f4594c230861f1bb5d54c1051d01aade502b65c50d7bc0ac7573",
+      "backend/scripts/research/equity-leader-grid-backtest/risk-frontier/elg-er0-selfcheck.ts": "60bf3729a58af6a41de339b143c5292b21fd54583eeea1cb91c370e9547b0ebe",
+      "backend/scripts/research/equity-leader-grid-backtest/risk-frontier/elg-er0-tests.ts": "81333e5f20f2a9490dde6783219f9e5e49399c8050e7ebecc2feb5d6ba877960",
+      "backend/scripts/research/equity-leader-grid-backtest/risk-frontier/elg-er0-verify.ts": "2bf488756250b4f66c6e28c8bf09eb974e940085bf551626c9b0a967905d4bea",
+      "backend/tsconfig.elg-e1.json": "57d38364a6d9a5cdbe8f20222059f1dcae38aac247d55a57a62e8f38d3e6b03f",
+      "backend/tsconfig.elg-risk-frontier.json": "de34370833bcb06a452f5ce75123815ff925ca4b791c908e46895cd6ce209c26"
+    },
+    "limits": [
+      "Two tsconfigs are outside the 81 sources. Only their paths and digests were reviewed, not executed.",
+      "No research fixtures or trials executed. This list is not an instruction to copy working-tree files into the candidate."
+    ]
+  }
+}
