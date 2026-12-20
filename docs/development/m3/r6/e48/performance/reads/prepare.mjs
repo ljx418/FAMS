@@ -4,7 +4,8 @@ import { read, sha } from '../history/files.mjs'
 import { replace } from './overlay.mjs'
 
 const [work, name] = process.argv.slice(2)
-assert.match(name,/^k9-checks-\d\d$/)
+assert.match(name,/^k9-(?:checks|snapshot)-\d\d$/)
+const snapshot = name.startsWith('k9-snapshot-')
 const root = work+'/e48/plan-a-integration'
 assert.equal(fs.realpathSync(root),root)
 const src=root+'/k9-run-01'
@@ -22,10 +23,11 @@ let template=read(new URL('../parts.ts',import.meta.url),'b43ef23af8de73cb623eab
 const start = template.indexOf("    for (const tree of ['N', 'C']) {")
 const end = template.lastIndexOf('  } finally {\n    witness.close()')
 assert(start>0 && end>start)
-const body = fs.readFileSync(new URL('checks.ts',import.meta.url),'utf8')
+const body = fs.readFileSync(new URL(snapshot ? 'snapshot.ts' : 'checks.ts',import.meta.url),'utf8')
 template=replace(template,template.slice(start,end),body+'\n')
 template=replace(template,'// @fences',code)
-template=replace(template,'G6 isolated history list components','K9 scoped detail differential')
+template=replace(template,'G6 isolated history list components',snapshot
+  ? 'K9 positions snapshot selection differential' : 'K9 scoped detail differential')
 const marker='incled="$E48_G6/rows.json"'
 const script=replace(read(src+'/entry.sh',known['entry.sh']).toString(),marker,[
   'k9test="$r/work/C/backend/tests/k9.test.ts"',
