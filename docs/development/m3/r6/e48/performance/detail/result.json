@@ -1,0 +1,42 @@
+{
+  "verdict": "NOT_PROMOTED",
+  "scope": "Q8 diagnostic, not an acceptance or product change",
+  "source": "13aa16f69b5fc3a6fa0d7d222acf95b4fb7c41006a2ac971d111a4fbc054049c",
+  "test": "b0549982c73f4f32653c35c137393c6bddcbfdb538285a4bae1674f4b9bd5d1c",
+  "unit": {
+    "hash": "390c18aadb974eaea6b93cb91b2fdf0af91c15a093eae507669718ceb0aafd06",
+    "exit": 0,
+    "clear": true,
+    "peak": 325238784,
+    "swapPeak": 0
+  },
+  "unitOfMeasurement": "ms [median,p95], 160 pairs per route",
+  "results": [
+    {
+      "id": "buy",
+      "length": 9900,
+      "controls": 7,
+      "before": [
+        0.028678,
+        0.041018
+      ],
+      "after": [
+        0.028708,
+        0.044797
+      ]
+    },
+    {
+      "id": "vol",
+      "length": 24881,
+      "controls": 7,
+      "before": [
+        0.219343,
+        0.343765
+      ],
+      "after": [
+        0.105348,
+        0.170348
+      ]
+    }
+  ]
+}

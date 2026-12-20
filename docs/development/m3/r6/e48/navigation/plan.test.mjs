@@ -1,0 +1,71 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { plan, score } from './plan.mjs'
+import { pages } from './guard.mjs'
+
+// Arithmetic controls only; no browser or request fixtures.
+function inputs() {
+  const checks = Object.fromEntries(('noReplay identity zeroWrite assetsVerified cleanExit freshProfile warmed boundAccount '
+    + 'holdingsVisible listAndDetail workflowSameId buyIdentity volIdentity taskList scheduler freshness opBuyDetail '
+    + 'reviewList firstVisibleId').split(' ').map(key => [key, true]))
+  return plan().map(target => ({
+    target, traceId:'control-' + target.seq, error:null, checks:{...checks},
+    readyMs:20, contentMs:target.client === 'N' ? 100 : 120,
+  }))
+}
+
+test('each width has a separate cold pair and ten balanced hot pairs per page', () => {
+  const rows = plan()
+  assert.equal(rows.length, 330)
+  for (const width of [390,768,1440]) for (const page of pages) {
+    const group = rows.filter(r => r.width === width && r.page === page).map(r => r.client).join('')
+    assert.match(group, /^(?:NC|CN)(?:(?:NCCN){5}|(?:CNNC){5})$/)
+  }
+})
+
+test('missing, repeated, reordered or cross-build receipts cannot be pooled', () => {
+  for (const mutate of [
+    xs => xs.pop(),
+    xs => { xs[1].traceId = xs[0].traceId },
+    xs => xs.reverse(),
+    xs => { xs[1].target.ledgerSha = 'old' },
+    xs => { xs[30].target.server = 'R' },
+    xs => { xs[0].target.api += '/' },
+  ]) {
+    const xs = inputs()
+    mutate(xs)
+    assert.throws(() => score(xs))
+  }
+})
+
+test('a selector, wrong detail, skipped call or failed navigation cannot score', () => {
+  const xs = inputs()
+  for (const [i, key] of ['boundAccount','buyIdentity','workflowSameId','opBuyDetail','firstVisibleId'].entries()) {
+    const r = xs.find(r => r.target.page === pages[i] && r.target.phase === 'hot')
+    delete r.checks[key]
+  }
+  xs[1].error = 'driver'
+  xs[2].contentMs = NaN
+  xs[3].readyMs = -1
+  const out = score(xs)
+  assert.equal(out.timingsWithinBudget, false)
+  assert.equal(out.failures.length, 8)
+  assert.equal(out.metrics.length, 0)
+})
+
+test('cold ready and valid content are distinct; index 29 of 30, unrounded, both limits', () => {
+  const xs = inputs()
+  xs[0].readyMs = 3000
+  xs[0].contentMs = 3500
+  const c = xs.filter(r => r.target.page === pages[0] && r.target.phase === 'hot' && r.target.client === 'C')
+  c[1].contentMs = 999
+  const first = score(xs)
+  assert.equal(first.timingsWithinBudget, true)
+  assert.equal(first.cold[0].contentMs, 3500)
+  assert.equal(first.metrics[0].limit, 120)
+  c[2].contentMs = 120.001
+  xs[0].readyMs += .001
+  assert.deepEqual(score(xs).failures.map(f => f.error), ['COLD_READY','HOT_P95'])
+  for (const row of xs) if (row.target.phase === 'hot') row.contentMs = 1000.001
+  assert.equal(score(xs).failures.filter(f => f.error === 'HOT_P95').length, 5)
+})

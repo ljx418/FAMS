@@ -1,0 +1,123 @@
+{
+  "ledger": "ce453abcebfa5cb49e211b78ba00a7610c0fa6b34aaa9e897583cc1ea90cea0e",
+  "scope": "static binding only",
+  "requests": [
+    {
+      "path": "/positions",
+      "previous": false,
+      "permitted": true
+    },
+    {
+      "path": "/daily-reviews/buy",
+      "previous": true,
+      "permitted": true
+    },
+    {
+      "path": "/daily-reviews/vol",
+      "previous": true,
+      "permitted": true
+    },
+    {
+      "path": "/operations?operationId=op-buy",
+      "previous": false,
+      "permitted": true
+    },
+    {
+      "path": "/daily-reviews",
+      "previous": false,
+      "permitted": true
+    },
+    {
+      "path": "/api/v1/platform-workflow/v2/capabilities",
+      "previous": false,
+      "permitted": true
+    },
+    {
+      "path": "/api/v1/operations?userId=default&limit=50",
+      "previous": false,
+      "permitted": true
+    },
+    {
+      "path": "/api/v1/operations/schedulers/factset-refresh",
+      "previous": false,
+      "permitted": true
+    },
+    {
+      "path": "/api/v1/operations/market-bar-freshness?userId=default&scope=active_strategy&limit=300",
+      "previous": false,
+      "permitted": true
+    },
+    {
+      "path": "/api/v1/operations/op-buy",
+      "previous": false,
+      "permitted": true
+    },
+    {
+      "path": "/api/v1/daily-reviews?userId=default&limit=50",
+      "previous": true,
+      "permitted": true
+    },
+    {
+      "path": "/api/v1/daily-reviews/buy?userId=default",
+      "previous": true,
+      "permitted": true
+    },
+    {
+      "path": "/api/v1/daily-reviews/buy/workflow?userId=default",
+      "previous": true,
+      "permitted": true
+    },
+    {
+      "path": "/api/v1/daily-reviews/vol?userId=default",
+      "previous": true,
+      "permitted": true
+    },
+    {
+      "path": "/api/v1/daily-reviews/vol/workflow?userId=default",
+      "previous": true,
+      "permitted": true
+    },
+    {
+      "path": "/api/v1/positions/by-tag/default",
+      "previous": false,
+      "permitted": false
+    },
+    {
+      "path": "/api/v1/positions/targets/default",
+      "previous": false,
+      "permitted": false
+    },
+    {
+      "path": "/api/v1/positions/allocation-plan/default",
+      "previous": false,
+      "permitted": false
+    },
+    {
+      "path": "/api/v1/daily-reviews?userId=default&limit=20",
+      "previous": true,
+      "permitted": true
+    },
+    {
+      "path": "/api/v1/alerts/unread?userId=default&limit=30",
+      "previous": true,
+      "permitted": true
+    },
+    {
+      "path": "/api/v1/daily-reviews/buy/report.html?userId=default",
+      "previous": false,
+      "permitted": false
+    },
+    {
+      "path": "/api/v1/daily-reviews/vol/report.html?userId=default",
+      "previous": false,
+      "permitted": false
+    }
+  ],
+  "assets": {
+    "N": 54,
+    "C": 58,
+    "R": 54
+  },
+  "rejected": 433,
+  "postDenied": 27
+}
