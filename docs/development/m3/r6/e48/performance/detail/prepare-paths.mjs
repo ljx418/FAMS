@@ -6,7 +6,7 @@ import { plan } from '../../regression/matrix.mjs'
 const [, , work, space, name] = process.argv
 const spec = plan(work, space)
 const sha = data => createHash('sha256').update(data).digest('hex')
-assert.match(name, /^(?:paths|narrow)-\d{2}$/)
+assert.match(name, /^(?:paths|narrow|keys|aggregate|flat)-\d{2}$/)
 const probe = name.split('-')[0]
 const base = work + '/d47/final/C/backend/'
 const read = (name, hash) => {
@@ -21,7 +21,10 @@ read('tests/r6switchEvidence.ts', '932f5bc8ea835d575b3a113683656eb24f7bd794b63f6
 const fences = index.slice(index.indexOf('function pinDatabase('), index.indexOf('async function start()'))
 assert(fences.includes('function bindWriterFence('))
 const source = fs.readFileSync(new URL('../parts.ts', import.meta.url), 'utf8')
-const additions = fs.readFileSync(new URL(probe + '.ts', import.meta.url), 'utf8')
+const fragment = key => fs.readFileSync(new URL(key + '.ts', import.meta.url), 'utf8')
+const additions = ['aggregate','flat'].includes(probe)
+  ? fragment('keys').replace('const aggregate = null', () => fragment(probe) + '\n      const aggregate = [readReview, readTasks]')
+  : fragment(probe)
 const anchor = 'incled="$E48_G6/rows.json"'
 const run = spec.root + '/history-01'
 const shell = fs.readFileSync(run + '/entry.sh', 'utf8')
