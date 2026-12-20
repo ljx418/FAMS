@@ -1,0 +1,272 @@
+{
+  "scope": "E48-isolated-files-only",
+  "bundle": "168a155f2d05c3cd55e91c7fe14e5c2f1efb2e2b021b2d752a835f638071ae8b",
+  "parts": [
+    {
+      "archive": "payload/C.tar.xz",
+      "sha256": "abb45c98c1eb21f98f0fc28c2a6bfa0e0374b94de9af67a5db113d1b46848457",
+      "bytes": 10216324,
+      "entries": 4296
+    },
+    {
+      "archive": "payload/N.tar.xz",
+      "sha256": "c1e6a28b52e684084a1145a2ba369fc215aa6a9cbdaa4d139dcafe27dfd4786f",
+      "bytes": 8614440,
+      "entries": 3812
+    },
+    {
+      "archive": "payload/R2.tar.xz",
+      "sha256": "dd035c9d56e8e1d11a2d19e7bdb58f891dc00feda1b1b2a03c48d4224aedae7f",
+      "bytes": 8625648,
+      "entries": 3819
+    },
+    {
+      "archive": "payload/R5.tar.xz",
+      "sha256": "7c45e4b61cb231bc5d29267f797e0e94f15da5a5b2282157ed313bd89f897eab",
+      "bytes": 9495800,
+      "entries": 4097
+    },
+    {
+      "archive": "payload/candidate.tar.xz",
+      "sha256": "cf3f8b943fc8f4b8514fb92cfb90c36a0d6742fb43045180cd6a59e9fd9b05fb",
+      "bytes": 30768,
+      "entries": 15
+    },
+    {
+      "archive": "payload/deps-backend-0.tar.xz",
+      "sha256": "6cee8d06d560e25e3aaabdc83a54f73c0e3750c9d35b2178fcb5916153a7802a",
+      "bytes": 60600376,
+      "entries": 7818
+    },
+    {
+      "archive": "payload/deps-backend-1.tar.xz",
+      "sha256": "df79ec4d8218b4919a2bb30f681ab1a4bf6cf96b34279c67bdc25cad17939e94",
+      "bytes": 5165712,
+      "entries": 1283
+    },
+    {
+      "archive": "payload/deps-backend-2.tar.xz",
+      "sha256": "63d234f8650cfca9f32f8ca5afa3e2340e1e69ee8baefdcd8f81dcf6bfaea4ce",
+      "bytes": 1922872,
+      "entries": 3127
+    },
+    {
+      "archive": "payload/deps-backend-3.tar.xz",
+      "sha256": "4ff7ae8be2802bb5d1344843d6fdd1c3e74e3f0b435b66d0d45e4940134748da",
+      "bytes": 1621804,
+      "entries": 2166
+    },
+    {
+      "archive": "payload/deps-backend-4.tar.xz",
+      "sha256": "c241da8a4499180562a731b4e93e38b70f17cb0c87a0cda33cedcefe1ab9c91a",
+      "bytes": 24986456,
+      "entries": 1159
+    },
+    {
+      "archive": "payload/deps-backend-5.tar.xz",
+      "sha256": "93b77b04f70722f9411ef8bce81d119d6c8e89109ec4995a89861c7a75850c11",
+      "bytes": 7266812,
+      "entries": 2065
+    },
+    {
+      "archive": "payload/deps-frontend-0.tar.xz",
+      "sha256": "244d7742b6ac9922b2313e83d1898769342a918d835e8f752b9853000d48821a",
+      "bytes": 37164792,
+      "entries": 19799
+    },
+    {
+      "archive": "payload/deps-frontend-1.tar.xz",
+      "sha256": "fcf928d571fe072962b56ed05967acb2cdcbc04cc3bc6a4470ee6b90d4c0c5ce",
+      "bytes": 15434488,
+      "entries": 3318
+    },
+    {
+      "archive": "payload/deps-frontend-2.tar.xz",
+      "sha256": "2619be0a9b017767ed7e909e4b65bc2f556c41357208c8b874e6ad8c7f42acb5",
+      "bytes": 784008,
+      "entries": 554
+    },
+    {
+      "archive": "payload/deps-frontend-3.tar.xz",
+      "sha256": "752598833868f40b32a9c4e0eb6798d5515ed75f376862bf9241708322453221",
+      "bytes": 389496,
+      "entries": 711
+    },
+    {
+      "archive": "payload/deps-frontend-4.tar.xz",
+      "sha256": "20c9f5288562e90105b6bb666ab7a9d9a5fc287165737a56fe90981ae8cfe5eb",
+      "bytes": 2357740,
+      "entries": 3743
+    },
+    {
+      "archive": "payload/deps-frontend-5.tar.xz",
+      "sha256": "7e48f896447348b1e42d61b641d97018925e4e77070c38fa8f46f640f8389ff9",
+      "bytes": 9172780,
+      "entries": 2477
+    },
+    {
+      "archive": "payload/entries.tar.xz",
+      "sha256": "9b01528ea3ef56a0e9c40982ff40c4295fb93d839e239142d723c328b195a8f4",
+      "bytes": 3420,
+      "entries": 4
+    },
+    {
+      "archive": "payload/frozen.tar.xz",
+      "sha256": "67da8430e7bd1217cd6479d401cb5f003c8c27adb5b83b8870123f73775c03b7",
+      "bytes": 17849036,
+      "entries": 8782
+    },
+    {
+      "archive": "payload/overlay.tar.xz",
+      "sha256": "40ca7910e5e6f11362deb90a3569367812fd24b007c9ce64c203655a8c718ca7",
+      "bytes": 3636,
+      "entries": 1
+    },
+    {
+      "archive": "payload/ui6.tar.xz",
+      "sha256": "7ca8e71df4db5c23fcc27ed6d3edf05fc0ae758ef687c602b8d46dc05bdd8a91",
+      "bytes": 2969012,
+      "entries": 121
+    },
+    {
+      "archive": "payload/vendor-deps.tar.xz",
+      "sha256": "f298d4f163467bb2b8e57b2f62b2ab3bf16b4575ee8a23e54ac22783f480937e",
+      "bytes": 7685680,
+      "entries": 15160
+    },
+    {
+      "archive": "payload/vendor-packages.tar.xz",
+      "sha256": "01678fa7077abe1fc27c36cad579a7b1ad672f0f19cd3d414a5a0852a0448b38",
+      "bytes": 1309316,
+      "entries": 607
+    }
+  ],
+  "owner": {
+    "entries": 88940,
+    "files": 81959,
+    "dirs": 6976,
+    "links": 5,
+    "odd": 0,
+    "nonZeroOwner": 0,
+    "setuidSetgid": 0,
+    "sticky": 0,
+    "multiLink": 0,
+    "bytes": 1082699751
+  },
+  "receipts": {
+    "v4-layers": "7102c864d63867c224bf3d0a94e6fa34dad56537accf62b7456f597107b71342",
+    "owner-audit": "276631cf4dcfecd82348d314cc6f68a7e761c4de7e53439f310d2c7cf0fe1d46",
+    "integrated": "ce60513a05d5307b9de4096a3064d2b6e71590c5e387d4a90db6e422caabf53f",
+    "install-proof": "4f6911cec02bc684f881e6d70376ea42070b2861fd6cce57fdefd05a25b51018",
+    "ledger-acceptance": "2b1bfb86680c50d5ad5e72b5b5f643ad5e270e09978b4da7d2bc22abe35c1569",
+    "v4-negatives": "78ae457f3f17569678b73c948998292da399aa1b476645fdb22c7ae0611564d5",
+    "v4-verify": "7c13d95acd013df6e12650241c3a222a36634b74540b2a52cd990279a533f114"
+  },
+  "tools": {
+    "install.mjs": "da99754a31ac6dbf8989f0111a1a75ef291761266119735070e809205d8c5e0a",
+    "plan.mjs": "d8289b990c9bc79a8e3a5b350b4e8875979594a848113a6c2efcf7120cf650f4",
+    "e48-v4-ledger-isolate.sh": "3f644f1ed36b706bd1eb098445e311a8eda2b1c36430d40b53e6373a791d4385",
+    "backend/dist/services/runtime/serverAdmission.d.ts.map": "51cf263822a5c0b306913306a0a973c83c13cd0e9b1a797c28aecaee5968422f",
+    "backend/dist/services/runtime/serverAdmission.js": "c86ef7df11af1207f322fc93d52b263b336ad863032ddc3be4bf2ac0a4dae4cd",
+    "backend/dist/services/runtime/serverAdmission.js.map": "044a9846dd9b36b91b0383e84c73ed63ab2152090e461d0de4dd32e2a5efa50e",
+    "backend/src/services/runtime/serverAdmission.ts": "80b52822f4966a019d7a7d2a3a53dd147b15b4a7fac2bab43d0864e711c73a7b"
+  },
+  "ok": true,
+  "contract": {
+    "rows": {
+      "sha256": "ce453abcebfa5cb49e211b78ba00a7610c0fa6b34aaa9e897583cc1ea90cea0e",
+      "bytes": 1113999
+    },
+    "count": 3123,
+    "trees": {
+      "N": 2759,
+      "C": 2105,
+      "R": 2761
+    },
+    "legs": [
+      {
+        "from": "N",
+        "to": "C",
+        "digest": "630729129918964273d4273a76c64b2eb9c5284c48ca16bc8d26179a6340d61b",
+        "actions": 1964,
+        "create": 363,
+        "replace": 623,
+        "remove": 978,
+        "reuse": 0,
+        "retain": 39,
+        "last": "frontend/dist/index.html"
+      },
+      {
+        "from": "C",
+        "to": "R",
+        "digest": "e6729c9b1d76d8715ca1fe1dc1baf9e436f956664b88f966094928009aed60b2",
+        "actions": 1921,
+        "create": 979,
+        "replace": 623,
+        "remove": 319,
+        "reuse": 39,
+        "retain": 43,
+        "last": "frontend/dist/index.html"
+      },
+      {
+        "from": "R",
+        "to": "C",
+        "digest": "16c0fb1d099725dec008fc7fee153a6bd5e300a825acf48e58932143ab78a56b",
+        "actions": 1921,
+        "create": 319,
+        "replace": 623,
+        "remove": 979,
+        "reuse": 43,
+        "retain": 39,
+        "last": "frontend/dist/index.html"
+      }
+    ]
+  },
+  "layers": {
+    "N": {
+      "backend": "396f09e3cba5ff534854df47f5fa1bb8a1a49255b33e5d55bbccda864ed9413c",
+      "frontend": "0186cb0d2cf38d422b253e7d0b484df653480e837dce6458c4bbb717ff9a0acc"
+    },
+    "C": {
+      "backend": "f91e354fe5b997ae9c059b67af143ba988bb7ecc5e9e9af7fe27993afc42f762",
+      "frontend": "6091b67925781843f0b3d010dbe8353340fac26f60a1f3f0136d39fd62170c28"
+    },
+    "R": {
+      "backend": "deeb4bb4b7afef2fe3c41ebe98e0a135010c7c7b0c00c23bbf72f3ba85e57e7b",
+      "frontend": "0186cb0d2cf38d422b253e7d0b484df653480e837dce6458c4bbb717ff9a0acc"
+    }
+  },
+  "checks": [
+    {
+      "from": "N",
+      "to": "C",
+      "verified": 2144,
+      "refusedCorruption": false,
+      "reused": 0,
+      "retained": 39
+    },
+    {
+      "from": "C",
+      "to": "R",
+      "verified": 2804,
+      "refusedCorruption": true,
+      "reused": 39,
+      "retained": 43
+    },
+    {
+      "from": "R",
+      "to": "C",
+      "verified": 2144,
+      "refusedCorruption": true,
+      "reused": 43,
+      "retained": 39
+    }
+  ],
+  "source": {
+    "backend/src/platform/account-context/applicationHost.ts": "adde7cadc7f9bc71f562c6676dff2bb56c030bef6f13271d7d0bd346c1102e15",
+    "frontend/src/pages/DailyReviews.tsx": "7afa37f03e80cf9ae78f590918669080c9f7f617ba07b97feba124c3ef317064",
+    "frontend/src/lib/alipayRunFlow.ts": "76f68ffec839574d70b0714f517eb33b3a181fbebbf8328ddb45c021cf233d36",
+    "frontend/src/lib/brokerRunConfirmation.ts": "a841799465ac4969514764079d197f3b2df331a038c3e79655b8cb616ce6ca89",
+    "backend/src/services/runtime/serverAdmission.ts": "80b52822f4966a019d7a7d2a3a53dd147b15b4a7fac2bab43d0864e711c73a7b"
+  }
+}
