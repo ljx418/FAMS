@@ -4,6 +4,8 @@
 
 2026-12-17 · 生产事实仍以 M1-R 为准。模块化单体，按包替换。[R2](R2.md) 与 [R3](R3.md) 为独立候选；[R4 隔离验收](R4.md) 已通过，[R5 隔离验收](R5.md) 通过，[R6a](R6.md) 集成中，生产切换另审。
 
+**2026-12-20 复核**：[当前阻塞、评审与出门条件](R6.md#review-20261220)。下方的架构、验收计划和隔离成果分别说明目标、标准和历史证据。公开检出优先阅读[独立域图](domains.html)与 [R6](R6.md)；实时队列、私有基线和部分源码引用须在完整本机工作树查看。
+
 [L0 → L1 → L2 交互架构](../architecture/fams-development-overview-v2.html#target) · [独立 L0 图](domains.html) · [Archify 图源](domains.architecture.json) · [现状底图](../architecture/fams-architecture-panorama.html) · [迁移与双向追踪](CONTRACTS.md) · [扩展指南](EXTENSIONS.md) · [连续性](CONTINUITY.md)
 
 | 审阅顺序 | 交付物 | 结论 |
