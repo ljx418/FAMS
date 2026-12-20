@@ -2,16 +2,31 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import test from 'node:test'
 import { verify as check } from './verify.mjs'
+import { k11Identity } from '../release/identity.mjs'
 
 const raw = fs.readFileSync(process.env.E48_H6_LOG)
 const target = process.env.E48_PROFILE ?? 'G6'
 const verify = bytes => check(bytes, target)
+const lines = raw.toString().split('\n')
 test('reject unknown or different candidate', () => {
   assert.throws(() => check(raw, 'AUTO'))
-  for (const profile of ['G6', 'Q8', 'Q8_MAPPING', 'Q8_STORAGE'])
+  for (const profile of ['G6', 'Q8', 'Q8_MAPPING', 'Q8_STORAGE', 'K11'])
     if (profile !== target) assert.throws(() => check(raw, profile))
 })
-const lines = raw.toString().split('\n')
+test('changing only the ledger cannot relabel a historical run as K11', () => {
+  const {ledger} = k11Identity()
+  const input = Buffer.from(raw.toString().replace(/^E48_G6_LEDGER_INSTALLED [a-f0-9]{64}$/m,
+    'E48_G6_LEDGER_INSTALLED '+ledger))
+  if (target !== 'K11') assert.throws(()=>check(input,'K11'),/digest/)
+  else assert.throws(()=>check(raw,'Q8'))
+})
+test('backend file count must agree with the pinned build', () => {
+  const prefix = 'D47E_LAYERS '
+  const i = lines.findIndex(line=>line.startsWith(prefix))
+  const layers = JSON.parse(lines[i].slice(prefix.length))
+  layers.c.files--
+  assert.throws(()=>verify(Buffer.from(lines.with(i,prefix+JSON.stringify(layers)).join('\n'))),/files/)
+})
 const prefix = 'E48_PLAN_A_RECEIPT '
 const slot = lines.findIndex(line => line.startsWith(prefix))
 const source = JSON.parse(lines[slot].slice(prefix.length))
@@ -29,6 +44,17 @@ for (const [kind, alter] of Object.entries({
   'differing request returned success': c => { c.observedPosts[4].status = 200 },
   'same counts, changed contents': c => { c.observedPosts[3].change.digestAfter = 'changed' },
   'same contents, changed data version': c => { c.alipay.duplicate.change.dataVersionAfter++ },
+  'unexpected confirmation write': c => { c.observedPosts[2].change.perTable.Other = 1 },
+  'partial confirmation capture': c => { c.observedPosts[2].change.complete = false },
+  'unexpected settlement write': c => { c.tableCounts.change.perTable.Other = 1 },
+  'settlement total disagrees with deltas': c => { c.tableCounts.change.total++ },
+  'settlement count disagrees with snapshots': c => { c.tableCounts.after.counts.Advice++ },
+  'settlement digest not captured': c => { delete c.tableCounts.change.digestAfter },
+  'snapshot and receipt disagree': c => { c.tableCounts.after.dataVersion++ },
+  'zero writes reported against different snapshot': c => {
+    const change = c.observedPosts[3].change
+    change.digestBefore = change.digestAfter = c.tableCounts.before.digest
+  },
   'missing denial': c => { c.projections.detail.auditDenied = null },
   'missing inner blocker': c => { c.alipay.run.innerBlockers.pop() },
   'forced exit': c => { c.exit.forcedKill = true },

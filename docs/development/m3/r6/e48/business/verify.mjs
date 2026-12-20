@@ -3,19 +3,58 @@ import assert from 'node:assert/strict'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { read, sha } from '../integration/plan.mjs'
+import { k11Identity } from '../release/identity.mjs'
 import { q8 } from '../release/q8.mjs'
 
 const contract = JSON.parse(read(fileURLToPath(new URL('../integration/contract.json', import.meta.url)),
   'f0c894ce0722918fe38534311ce19cfeaa97620fd5e30af7f00404e79f803e77'))
-function unchanged(change) {
-  assert.equal(change.zeroWrite, true)
+function checkChange(change, expected) {
+  const entries = Object.entries(expected)
+  const empty = entries.length === 0
+  assert.equal(change.zeroWrite, empty)
   assert.equal(change.complete, true)
-  assert.deepEqual(change.perTable, {})
+  assert.deepEqual(change.perTable, expected)
+  assert.equal(change.total, entries.reduce((sum,[,delta])=>sum+delta,0))
+  assert.equal(change.changedTables, entries.length)
+  assert.equal(change.noChange, empty)
   assert.deepEqual(change.unreadable, [])
-  assert.match(change.digestBefore, /^[0-9a-f]{64}$/)
-  assert.equal(change.digestBefore, change.digestAfter)
-  assert(Number.isSafeInteger(change.dataVersionBefore))
-  assert.equal(change.dataVersionBefore, change.dataVersionAfter)
+  for (const side of ['Before','After']) {
+    assert.match(change['digest'+side], /^[0-9a-f]{64}$/)
+    assert(Number.isSafeInteger(change['dataVersion'+side]))
+  }
+  for (const field of ['digest','dataVersion']) {
+    assert.equal(change[field+'Read'], true)
+    assert.equal(change[field+'Same'], empty)
+    assert.equal(change[field+'Before'] === change[field+'After'], empty)
+  }
+}
+function unchanged(change) {
+  checkChange(change,{})
+}
+function matchSnapshot(change, side, snapshot) {
+  assert.equal(change['digest'+side], snapshot.digest)
+  assert.equal(change['dataVersion'+side], snapshot.dataVersion)
+}
+// Only the attached observation scenario: submission and worker completion differ.
+function checkGrowth({before,after,change}, posts, projections) {
+  for (const snapshot of [before,after]) {
+    assert.equal(snapshot.dataVersionSource, 'pragma')
+    assert.equal(snapshot.error, null)
+    assert.deepEqual(snapshot.unreadable, [])
+    assert(Object.values(snapshot.counts).every(v=>Number.isSafeInteger(v) && v >= 0))
+  }
+  assert.deepEqual(Object.keys(before.counts).sort(),Object.keys(after.counts).sort())
+  const deltas = Object.entries(after.counts).map(([key,n])=>[key,n-before.counts[key]])
+  const submitted = {DailyReviewRun:1,Operation:1}
+  const settled = {...submitted,Advice:1,AdviceInputSnapshot:1,Alert:1,ProviderHealth:4}
+  assert.deepEqual(Object.fromEntries(deltas.filter(([,n])=>n!==0)), settled)
+  checkChange(posts[2].change,submitted)
+  checkChange(change,settled)
+  matchSnapshot(change,'Before',before)
+  matchSnapshot(change,'After',after)
+  for (const i of [0,1,2]) matchSnapshot(posts[i].change,'Before',before)
+  for (const i of [3,4]) matchSnapshot(posts[i].change,'Before',after)
+  matchSnapshot(projections,'Before',after)
 }
 function mismatch(result) {
   assert.equal(result.status, 403)
@@ -23,12 +62,14 @@ function mismatch(result) {
   unchanged(result.change)
 }
 export function verify(bytes, target = 'G6') {
-  assert(['G6', 'Q8', 'Q8_MAPPING', 'Q8_STORAGE'].includes(target), 'unknown evidence profile')
+  assert(['G6', 'Q8', 'Q8_MAPPING', 'Q8_STORAGE', 'K11'].includes(target), 'unknown evidence profile')
   const storageOnly = target === 'Q8_STORAGE'
   const mapped = storageOnly || target === 'Q8_MAPPING'
   const tables = storageOnly ? 103 : 99
-  const rows = target !== 'G6' ? { sha256: q8.ledger, bytes: contract.after.rows.bytes } : contract.after.rows
-  const backend = target !== 'G6' ? q8.C : contract.layers.C.digest
+  const version = target === 'K11' ? k11Identity() : target === 'G6' ? null : q8
+  const rows = version ? { sha256: version.ledger, bytes: version.ledgerBytes } : contract.after.rows
+  const backend = version ? { digest: version.C, bytes: version.bytes, files: version.files }
+    : contract.layers.C
   const lines = bytes.toString().split('\n')
   function unique(prefix) {
     const found = lines.filter(line => line.startsWith(prefix))
@@ -39,9 +80,11 @@ export function verify(bytes, target = 'G6') {
   const layers = JSON.parse(unique('D47E_LAYERS '))
   assert.equal(layers.rollback, 0)
   assert.equal(layers.candidate, 1)
-  assert.equal(layers.c.digest, backend)
-  assert.equal(layers.frozenDigest, backend)
-  assert.equal(layers.n.digest, contract.layers.N.digest)
+  for (const [actual,wanted] of [[layers.c,backend],[layers.n,contract.layers.N]]) {
+    assert.equal(actual.links,0)
+    for (const key of ['digest','bytes','files']) assert.equal(actual[key], wanted[key], key)
+  }
+  assert.equal(layers.frozenDigest, backend.digest)
   for (const role of ['N', 'C', 'R']) {
     const tag = '{"dir":"/tmp/root/work/' + role + '/frontend/dist"'
     const ui = JSON.parse(tag + unique(tag))
@@ -131,11 +174,7 @@ export function verify(bytes, target = 'G6') {
   assert.deepEqual(observedPosts.map(call => call.path), ['reconcile', 'run', 'run', 'run', 'run']
     .map(p => '/api/v1/daily-reviews/' + p))
   for (const i of [0, 1, 3, 4]) unchanged(observedPosts[i].change)
-  assert.equal(observedPosts[2].change.perTable.DailyReviewRun, 1)
-  assert.equal(observedPosts[2].change.perTable.Operation, 1)
-  assert.equal(tableCounts.change.perTable.DailyReviewRun, 1)
-  assert.equal(tableCounts.change.perTable.Operation, 1)
-  assert.deepEqual(tableCounts.change.unreadable, [])
+  checkGrowth(tableCounts,observedPosts,projectionReadChange)
   assert.equal(Object.keys(tableCounts.before.counts).length, tables)
   const emptyPlans = { PortfolioAllocationPlanApprovalEvent: 0, PortfolioAllocationPlanVersion: 0,
     PortfolioAllocationPlanVersionFloor: 0, PortfolioAllocationPlanVersionFloorEvent: 0 }
@@ -143,7 +182,6 @@ export function verify(bytes, target = 'G6') {
     const planTables = Object.entries(counts).filter(([key]) => key.startsWith('PortfolioAllocationPlan'))
     assert.deepEqual(Object.fromEntries(planTables), storageOnly ? emptyPlans : {})
   }
-  assert.deepEqual(Object.keys(tableCounts.before.counts), Object.keys(tableCounts.after.counts))
   const confirmed = flow.calls[2].business
   const { id, operationId } = confirmed
   for (const value of [id, operationId]) assert(typeof value === 'string' && value.trim())
@@ -200,6 +238,6 @@ export function verify(bytes, target = 'G6') {
     memoryPeakBytes: usage.memoryPeakBytes, swapPeakBytes: usage.swapPeakBytes }
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  assert([3, 4].includes(process.argv.length), 'expected: isolated log.pipe [G6|Q8|Q8_MAPPING|Q8_STORAGE]')
+  assert([3, 4].includes(process.argv.length), 'expected: isolated log.pipe [G6|Q8|Q8_MAPPING|Q8_STORAGE|K11]')
   console.log(JSON.stringify(verify(read(path.resolve(process.argv[2])), process.argv[3])))
 }
