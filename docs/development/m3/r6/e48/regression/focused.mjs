@@ -14,6 +14,7 @@ import { usedKiB, withStageLock } from '../release/stage-k11.mjs'
 import { k11LimitKiB } from '../release/matrix.mjs'
 import { fuseBoundPositionTest } from './position/r6boundPosition.mjs'
 import { addConditionalProjection } from './position/r6conditionalProjection.mjs'
+import { exposureBridge } from './position/r6exposureBridge.mjs'
 import { patchTest } from './position/analysis-conflict.mjs'
 import { historyHot } from './research/history-hot.mjs'
 import { profileStats } from './research/history-profile-stats.mjs'
@@ -24,6 +25,7 @@ import { withDetailChecks } from './research/history-detail-checks.mjs'
 const baseline = '9f04c9f66f1121e45357742223f25f4deb62cff7d239b7401e93f280c72694ed'
 const originalSuite = '4316901734d6bb6674dc931832694accd0d0c8cecdb72f7a8139722eb622cdc4'
 const targets = {
+  '958': ['058', 'position/r6boundPosition.test.ts', 1, '9b307fd86b8f90f72f1bac307da19dd25da9747abb56440c373c6dc4b9b12e41', 'assignment'],
   '858': ['058', 'position/r6localSession.test.ts', 1, '17851a02d3c56532a8306a2e256d87bb7d36aafb3e560fbb9815a311be8e24e3', 'local-session'],
   '758': ['058', 'position/r6localSession.test.ts', 1, 'd172d463dae90c289eafc18564b56ba141ac3c05d95a0f1ef2f214167744ffcb', 'local-session'],
   '658': ['058', 'position/r6alipayAnalysis.test.ts', 1, 'cc6dee47bc9b86fcd6bfe6a0c064b281ec02f58aafc9d0f5a3f19d692e7954ac', 'conflict'],
@@ -139,7 +141,7 @@ async function main(work, space, action, num) {
   if (setup) return
   assert(Object.hasOwn(targets, num), 'unknown focused row')
   // Do not rerun or repack one-off diagnostics, rejected changes or the original session failure.
-  if (['174', '274', '374', '758'].includes(num)) assert.equal(action, '--read', num + ' is diagnostic evidence only')
+  if (['174', '274', '374', '758', '958'].includes(num)) assert.equal(action, '--read', num + ' is diagnostic evidence only')
   assert(['--plan', '--run', '--read', '--pack', '--pack-input'].includes(action))
   const [source, path, expected, digest] = targets[num]
   const fixture = path.split('/').at(-1)
@@ -153,6 +155,13 @@ async function main(work, space, action, num) {
   const file = spec.root + '/' + input + '/' + fixture
   function fixtureBytes() {
     const local = (name, hash) => read(fileURLToPath(new URL(name, import.meta.url)), hash)
+    if (num === '958') {
+      const data = Buffer.from(exposureBridge(
+        local(targets['158'][1], targets['158'][3]).toString(),
+        local(targets['358'][1], targets['358'][3]).toString()))
+      assert.equal(sha(data), digest)
+      return data
+    }
     if (num === '274' || historyDetail) {
       const generate = historyDetail ? withDetailChecks : projectionProbe
       const data = Buffer.from(generate(local(path, targets['074'][3]).toString()))
@@ -216,6 +225,11 @@ async function main(work, space, action, num) {
   assert.deepEqual(bytes.toString().split(/\r?\n/).filter(l => l.startsWith('E48_FOCUSED ')),
     ['E48_FOCUSED ' + fixture + ' ' + digest])
   assert.deepEqual(m.inspect(row, bytes, unit, receipt.exit, receipt.peak), receipt)
+  if (num === '958') {
+    assert.equal(receipt.raw, '19fa5a42327093ee2608966d2872f00441ed7a589d37f84ef10d6169b26a4341')
+    assert.match(bytes.toString(), /legacy exposure: confirmed capture, one mixed source, matching four buckets; same head, zero grants/)
+    assert.equal(sha(fixtureBytes()), digest)
+  }
   if (historyDetail) {
     assert.equal(receipt.raw, '8361b83ade79c5c522c0d34bd70ff181e98e5d0ff107523d94f1538c27022c65')
     assert.equal(sha(fixtureBytes()), digest)
