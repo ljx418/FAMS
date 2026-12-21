@@ -1,5 +1,5 @@
 // Narrow recheck of E48: same K11LR assembly and fences as the regression matrix.
-// Inputs are applied only to the disposable tests directory after its preimage checks.
+// Default: tests only. Assignment rows add a pinned, read-only source overlay in the private mount namespace.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -12,10 +12,12 @@ import { checkArchive, identity, quiet, syncDir } from '../release/capture-archi
 import { stageTools } from '../release/stage-tools.mjs'
 import { usedKiB, withStageLock } from '../release/stage-k11.mjs'
 import { k11LimitKiB } from '../release/matrix.mjs'
+import { fuseBoundPositionTest } from './position/r6boundPosition.mjs'
 
 const baseline = '9f04c9f66f1121e45357742223f25f4deb62cff7d239b7401e93f280c72694ed'
 const originalSuite = '4316901734d6bb6674dc931832694accd0d0c8cecdb72f7a8139722eb622cdc4'
 const targets = {
+  '258': ['058', 'position/r6boundPosition.test.ts', 1, 'c4f7a0169204e14d9d10644761ae416369e717e42549c54bfc19018831197d1d', 'assignment'],
   '158': ['058', 'position/r6normalPosition.test.ts', 1, '3e6036798d010b4f2d97b9faedaf661c6b168642c25b4b5bd72bda39a1ec5fc2'],
   '359': ['059', 'volatile/r6joinedVol.test.ts', 1, 'b13b8f8cd975e9a0fb29df7fea9b2c792c450be3fd90cd55967334c99e8dfb89'],
   '073': ['073', 'research/r6researchSuite.ts', 8, 'f9ab7b335b7d0bf99731a7c0caa66a017cb66c4c2166df8a02de9b30b1520b92'],
@@ -30,7 +32,10 @@ function once(text, marker, insertion) {
   return text.replace(marker, () => insertion + marker)
 }
 
-async function assembly(work) {
+const assignmentBuild = '323a39b9a6087eec1e089c7a7b0d21ce6b9653884a88d5e23b39f64568616854'
+const assignmentAfter = '4c6e611aa9e24ad5ad2adbb9cc776cc8c13376ca8ca183dad3c52b5fe239b993'
+
+async function assembly(work, assignment) {
   const inputs = await matrixTools(work)
   let sh = once(inputs['entry.sh'].toString(), 'timeout "$limit" unshare',
     'E48_FOCUS="$E48_FOCUS" E48_FOCUS_SHA="$E48_FOCUS_SHA" ')
@@ -51,7 +56,34 @@ install -m 400 "$dir/$fixture" "$r/work/C/backend/tests/$fixture"
 check_script "$r/work/C/backend/tests/$fixture" "$E48_FOCUS_SHA"
 echo "E48_FOCUSED $fixture $E48_FOCUS_SHA"
 `)
+  if (assignment) {
+    inputs['assignment-build.mjs'] = read(fileURLToPath(new URL('position/assignment-build.mjs',import.meta.url)),assignmentBuild)
+    const overlay = Buffer.from(`import fs from 'node:fs'
+import { patchSource } from './assignment-build.mjs'
+const source = fs.readFileSync(process.argv[2], 'utf8')
+fs.writeFileSync('/tmp/assignment.ts', patchSource(source), { mode: 0o400, flag: 'wx' })
+`)
+    inputs['assignment-overlay.mjs'] = overlay
+    sh = once(sh, 'set +e\nif [[ $compile = capture ]]', `[[ "$mode" = candidate && "$decision" = 0 && ( "$5" = tests/r6boundPosition.test.ts || "$5" = tests/r6alipayAnalysis.test.ts ) ]] || exit 9
+check_script "$suite/assignment-build.mjs" ${assignmentBuild}
+rel=/work/C/backend/src/services/investment-workflow/twoStrategyApplicationService.ts
+check_script "$r$rel" 1e24e1bc1a6aa707431d8903982f2559bf68573867be90e6d7fb8c2942fa9088
+check_script "$suite/assignment-overlay.mjs" ${sha(overlay)}
+node "$suite/assignment-overlay.mjs" "$r$rel"
+check_script /tmp/assignment.ts ${assignmentAfter}
+mount --bind /tmp/assignment.ts "$r$rel"
+mount -o remount,bind,ro,nosuid,nodev,noexec "$r$rel"
+[[ $(/usr/sbin/chroot "$r" /usr/bin/sha256sum "$rel" | cut -d" " -f1) = ${assignmentAfter} ]] || exit 9
+echo "E48_ASSIGNMENT_SOURCE ${assignmentAfter}"
+`)
+    sh = sh.replace('tests/counter.test.mjs)', 'tests/counter.test.mjs|tests/r6boundPosition.test.ts|tests/r6alipayAnalysis.test.ts)')
+  }
   execFileSync('/bin/bash', ['-n'], { input: sh })
+  // The outer launcher passes one single-quoted script to the isolated bash.
+  const parts = sh.split("'")
+  assert.equal(parts.length, 3)
+  assert.ok(parts[0].endsWith('bash -eu -c ') && parts[2].startsWith(' e48 '))
+  execFileSync('/bin/bash', ['-n'], { input: parts[1] })
   inputs['entry.sh'] = Buffer.from(sh)
   return inputs
 }
@@ -59,9 +91,10 @@ echo "E48_FOCUSED $fixture $E48_FOCUS_SHA"
 async function main(work, space, action, num) {
   const ctx = await recheck(work, space)
   assert.equal(ctx.id, baseline)
-  const tools = await assembly(work)
+  const assignment = targets[num]?.[4] === 'assignment'
+  const tools = await assembly(work, assignment)
   const setup = ['--check', '--stage'].includes(action)
-  const batch = 'replay-43'
+  const batch = assignment ? 'replay-45' : 'replay-43'
   await stageTools(work, space, batch, setup ? action : '--verify', () => tools, 'entry.sh')
   if (setup) return
   assert(Object.hasOwn(targets, num), 'unknown focused row')
@@ -76,8 +109,19 @@ async function main(work, space, action, num) {
   const dir = spec.root + '/' + name
   const input = num === '073' ? 'focus-074' : name
   const file = spec.root + '/' + input + '/' + fixture
+  function fixtureBytes() {
+    const local = (name, hash) => read(fileURLToPath(new URL(name, import.meta.url)), hash)
+    const data = fixture === 'r6boundPosition.test.ts'
+      ? Buffer.from(fuseBoundPositionTest(
+          local(targets['158'][1], targets['158'][3]).toString(),
+          read(work + '/d47/final/C/backend/tests/r4positionFixture.ts',
+            '49d632439fb35b46b77328af41ad8bab7233991a7323ba0c3006a129baadf9b4').toString()))
+      : local(path, digest)
+    assert.equal(sha(data), digest)
+    return data
+  }
   if (action === '--plan' || action === '--run') {
-    const data = read(fileURLToPath(new URL(path, import.meta.url)), digest)
+    const data = fixtureBytes()
     if (input !== name) read(file, digest)
     await withStageLock(work, space, (root, check) => {
       assert.equal(root, spec.root)
@@ -111,6 +155,8 @@ async function main(work, space, action, num) {
     gunzipSync(read(pipe + '.gz'), { maxOutputLength: 4 * 2**20 })
   assert.equal(sha(bytes), receipt.raw)
   assertMounts(bytes, row)
+  assert.deepEqual(bytes.toString().split(/\r?\n/).filter(l => l.startsWith('E48_ASSIGNMENT_SOURCE ')),
+    assignment ? ['E48_ASSIGNMENT_SOURCE ' + assignmentAfter] : [])
   assert.deepEqual(bytes.toString().split(/\r?\n/).filter(l => l.startsWith('E48_FOCUSED ')),
     ['E48_FOCUSED ' + fixture + ' ' + digest])
   assert.deepEqual(m.inspect(row, bytes, unit, receipt.exit, receipt.peak), receipt)
@@ -135,7 +181,7 @@ async function main(work, space, action, num) {
       const before = identity(dir, fixture)
       const data = read(file, digest)
       assert(data.length <= 64 * 1024)
-      assert.deepEqual(read(fileURLToPath(new URL(path, import.meta.url)), digest), data)
+      assert.deepEqual(fixtureBytes(), data)
       const gz = gzipSync(data, { level: 9 })
       const blocks = Math.ceil(gz.length / 4096) * 4
       assert(blocks < fs.statSync(file).blocks / 2 && usedKiB(work, space) + blocks + 4 < k11LimitKiB)
@@ -152,7 +198,7 @@ async function main(work, space, action, num) {
       checkArchive(read(file + '.gz'), { bytes: data.length, sha256: digest })
     })
   }
-  console.log(JSON.stringify({ baseline, digest, receipt, used: usedKiB(work, space) }))
+  console.log(JSON.stringify({ baseline, ...(assignment ? { assignmentAfter } : {}), digest, receipt, used: usedKiB(work, space) }))
   if (!receipt.ok) process.exitCode = 1
 }
 
