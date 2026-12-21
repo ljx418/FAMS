@@ -5,6 +5,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { read } from '../performance/history/files.mjs'
 import { k11Identity } from '../release/identity.mjs'
+import { verify } from './verify.mjs'
 
 const ledger = 'ce453abcebfa5cb49e211b78ba00a7610c0fa6b34aaa9e897583cc1ea90cea0e'
 const prior = '5ab7a8626d00b48efdef452c680747ae9b475706243f354a508353430f8ddb73'
@@ -30,6 +31,18 @@ export function refusals() {
     Q8: { ledger, alipay, broker:{ trace:business.rawSha256, ...business.broker } },
     G6: { ledger:prior, contrastOnly:older },
   }
+}
+
+export function k11Observation(work) {
+  const expected = file('k11-observation.json','785889678af01a28260a149a1f46781a2809a540c4f57b1e64c78c2aa6718c53')
+  assert.equal(expected.rows.sha256, k11Identity().ledger)
+  const dir = path.join(work, 'e48/plan-a-host-codex/b6-k11-11')
+  assert.equal(fs.realpathSync(dir), dir)
+  const pipes = fs.readdirSync(dir).filter(name => name.endsWith('.log.pipe'))
+  assert.equal(pipes.length, 1)
+  const actual = verify(read(path.join(dir, pipes[0]), expected.rawSha256), 'K11')
+  assert.deepEqual(actual, expected)
+  return actual
 }
 
 // Line anchors are tied to the entire selected output digest. They are a source
@@ -118,6 +131,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const [, , work, target = 'Q8'] = process.argv
   const sourceOnly = locate(work,target)
   const report = target === 'Q8' ? {observed:refusals(),sourceOnly} :
-    {target, ledger:k11Identity().ledger, sourceOnly, observed:null}
+    {target, ledger:k11Identity().ledger, sourceOnly, observed:k11Observation(work)}
   console.log(JSON.stringify(report,null,2))
 }

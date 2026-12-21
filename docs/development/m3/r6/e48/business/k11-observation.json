@@ -1,0 +1,55 @@
+{
+  "scope": "synthetic-attached-observation-only",
+  "rawSha256": "e5264b5cd52c572851ae804f543e218a47403d1d567967c10d48d675912063e4",
+  "rows": {
+    "sha256": "2be785a91a17503cfef928bff392d3f173c81e5f13af46ca3bac7e22560bc9b6",
+    "bytes": 1114787
+  },
+  "cells": [
+    "bound-both",
+    "bound-alipay-only",
+    "wrong-principal"
+  ],
+  "normalExits": 3,
+  "identityRefusals": 12,
+  "historyReads": 3,
+  "tables": 99,
+  "alipay": {
+    "status": "not-started",
+    "blockers": [
+      "ADVICE_ACCOUNT_BINDING_UNPROVEN",
+      "strict_llm_unavailable"
+    ],
+    "refusedRuns": 4,
+    "extraWrites": 0
+  },
+  "broker": {
+    "generatedReadback": "same review and operation",
+    "projections": 3,
+    "status": [
+      200,
+      200,
+      200,
+      200,
+      409
+    ],
+    "duplicate": "reused",
+    "changed": "CONFLICT",
+    "confirmationGrowth": {
+      "DailyReviewRun": 1,
+      "Operation": 1
+    },
+    "settledGrowth": {
+      "Advice": 1,
+      "AdviceInputSnapshot": 1,
+      "Alert": 1,
+      "DailyReviewRun": 1,
+      "Operation": 1,
+      "ProviderHealth": 4
+    },
+    "vol": "not established",
+    "denial": "VOL_FACTS_REQUIRED"
+  },
+  "memoryPeakBytes": 525508608,
+  "swapPeakBytes": 0
+}
