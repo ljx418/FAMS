@@ -1,5 +1,28 @@
 # E48 · K11 隔离装配与同版验收
 
+<a id="c48-review"></a>
+
+## 当前交接：C48 用 source-51，不用 source-42
+
+**先看实际变更。** 旧 [644 件源包](#纠偏第一项离线源包)保留编译前像。第 51 批的构建器还会在内存中修订两个文件；直接解包或运行旧四件工具，看不到 C48 的账户绑定与复盘冲突处理。以 [26 件输入清单](c48-inputs.sha256)和[候选合同](candidate-48.json)为准。此处只核源，不是发布入口。
+
+只读检查只需本目录的 [c48-sources.mjs](c48-sources.mjs) 和清单、原私有根下清单列出的文件，以及原 Linux 工具链。传入已授权且无写者的绝对物理路径。工具只在内存还原，默认只给摘要。最后两条可选，输出的是私有源码，不进公开日志或 Git。
+
+```sh
+env -i PATH=/usr/bin:/bin LANG=C node c48-sources.mjs "$WORK"
+env -i PATH=/usr/bin:/bin LANG=C node c48-sources.mjs "$WORK" assignment
+env -i PATH=/usr/bin:/bin LANG=C node c48-sources.mjs "$WORK" position
+```
+
+| 清单相对根 | 接手所需原件 | 对应检查 |
+| --- | --- | --- |
+| `d47/bundle/` | 原卷索引、C 与 ui6 两卷、14 份依赖卷，共 189,054,037 B | 索引、压缩原件逐件核对，不重封原 23 卷。 |
+| `e48/plan-a-integration/` | 同层封存的源码与回退增量，及其子目录 `source-51/` 七件工具，共 710,155 B | 增量和工具保持只读。合同 `eceba89f`，驱动 `a3db255b`，装后用例 `8c0a77fc`。 |
+
+**12 月 21 日独立读回。** 清单摘要 `340224e6`。原生成端 `node source-delta.mjs "$WORK" "$SPACE" --verify source-51` 逐件一致；新入口不调用该生成端，不读工程区或 `d47/final`。从系统根目录调用，原包 `101367e4`；两份实际源码分别为 `twoStrategyApplicationService.ts` 510,176 B（`1e24e1bc` → `4c6e611a`）、`routes/position.ts` 10,243 B（`d13e122b` → `68527786`）。输出按字节比对。误传旧批号、任意路径、缺件根、相对根、含父目录跳转的根，五例均非零退出且标准输出为空。
+
+**构建另有前提。** 私有压缩件不是已展开的依赖，R 增量核摘要不是回退演练。未来获准复建时，使用原 D47f 串行执行器、空槽和唯一回执，在工作根以 `bash "$WORK/e48/plan-a-integration/source-51/source-rebuild.sh" outer "$WORK/d47/bundle" "$EXPANDED"` 作为围栏内命令。不得在宿主直接运行。原 `source-kit.py --deps` 比对只读的 `node_modules`、`frontend_modules`、`interview_service` 与 14 卷的文件、链接、执行位；缺件停在此处，不借用现役目录。仍需核对编译五件变化、N/C/R 三树、实际装后测试和完整外层退出。本次不重放第 51 批，不声称已验证新机器部署。
+
 ## 第 51 批：同一 C48 装后四例 11/11，外层回执不完整
 
 **验收范围。** D47f 原隔离单元 `fams-d47f-e48-source-51-20261221T092354Z-2179550`。唯一原管道 `$WORK/e48/plan-a-integration/source-result-51/*.log.pipe` SHA-256 `d9a3d7afded2f61f64ea4f70f996e6f5b1d47575bd910d3e6b91b595d097edef`。依赖 14 卷 58,546 件，编译和五件新像与第 48 批完全相同。N/C/R 前后 2,759 / 2,148 / 2,804 件和摘要逐项相等；末核合同 `eceba89f`，四次实际映射同一临时卷，最小启动余量 67,801,088 B。
