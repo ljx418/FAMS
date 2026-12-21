@@ -10,6 +10,13 @@
 - N→C→R→C 在实际服务目录绑定加载，54/54、同 ID 续办、353 静态件、21 请求、4 次停服与代理关闭。原管道不改。`node --experimental-import-meta-resolve compact-audit.mjs "$W" "$H"/compact-k11l-20/*.pipe` 复核；同参数运行 `compact-negative.mjs` 并追加 `"$H"/slots-k11l-19/*.pipe`，拒绝 26 个错序、中断游标错误、混版等异常；第 19 批原复判仍通过。H 为 W 下 e48/plan-a-host-codex。
 - 代码 80,856 → 61,972 KiB；从装配前到各检查点最大净增 83,396 KiB（第 19 批 102,272）。末点含数据库 8,136、自动备份 10,080、控制文件 416、日志 36、配置 56、意图 12 KiB，剩余差值 2,688 KiB 计入总量，不当作可用空间。这是**合成 tmpfs 采样**，不能据此声明 89 MiB 同类卷峰值、Windows 行为、完整排空、浏览器或六次正式切换达标。
 
+## H5 重复复建件
+
+已完成：实际 141,168 → 138,320 KiB，净释放 2,848 KiB，保留 6,072 KiB 后差额 3,064 KiB。归档后全量读回 40 项，其中 22 项由 gzip 还原；交接索引复核仍可读 108 份。
+
+**仅限 E48 总控的两棵重复复建树**，不是 H5 原件、现役服务、回退基线或失败证据。对照 [H5 重建规则](../host/README.md) 和 [清退边界](../../../../EXECUTION_ROUTING.md)，后续阶段引用的 `host-src`、`host-v1` 原样保留；无后续引用的 `src-rebuilt`、`payload-rebuilt` 各只压缩 11 个 payload/root 下的大文件（不含 assembled-R），不处理清单、回执、入口、数据库、转储或历史日志。
+[归档工具](rebuild-archive.mjs)固定四树身份、清单、独占锁、无挂载与无占用，逐件写新 gzip、同步、核验解压结果与两份原文相同，再按身份释放该临时副本的未压缩文件。预检 S+E 141,168 → 141,172 → 138,320 KiB，严格低于 141,384 KiB。可在本目录用 `node rebuild-archive.mjs "$E48_WORK" "$E48_SPACE" --verify` 校验。需要重建时在获准的新空目录以对应保留树为基准，将压缩文件去 .gz 解压后对照 files.txt 逐项读回；两份历史根不覆盖，恢复成本 3,876 KiB，先另核容量。
+
 ## UI6 临时输出归档
 
 仅限总控的 UI6 成功构建临时输出 `plan-a-integration/frontend/dist`，不是装配输入 `stage-01/frontend/dist`。按[清退规则](../../../../EXECUTION_ROUTING.md)核实独占写权和无持有者。证据：[原构建](../integration/evidence.json)、[62 件摘要](../ui6-projection.json)、[精确归档工具](capture-archive.mjs)。不消费 E4 夹具、原始回执、占用中或未知对象，不动三份 src、部署和回退。

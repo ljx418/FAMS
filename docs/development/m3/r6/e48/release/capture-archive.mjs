@@ -19,20 +19,20 @@ const reserved = 141260
 const files = Object.keys(manifest).sort()
 const blocks = b => 4 * Math.ceil(b.length / 4096)
 const stat = path => fs.lstatSync(path,{bigint:true})
-const identity = (base,name) => {
+export const identity = (base,name) => {
   const file = base + (name ? '/' + name : '')
   assert.equal(fs.realpathSync(file),file)
   const s = stat(file)
   assert((s.isFile() && s.nlink===1n || s.isDirectory()) && Number(s.uid)===process.getuid())
   return [name,s.dev,s.ino,s.mode,s.nlink,s.uid,s.gid,s.size,s.mtimeNs,s.ctimeNs].map(String)
 }
-function inventory(dir,expected) {
+export function inventory(dir,expected) {
   const list = ['',...fs.readdirSync(dir,{recursive:true}).sort()]
   const items = list.map(k=>identity(dir,k))
   assert.equal(sha(JSON.stringify(items)),expected,'wrong capture or retained copy')
   return new Map(items.map(item=>[item[0],item]))
 }
-function quiet(dir) {
+export function quiet(dir) {
   assert.equal(execFileSync('/usr/bin/systemctl',['--user','list-units','--state=active,activating','--no-legend','fams-*.service'],{encoding:'utf8',timeout:5000}).trim(),'')
   const check = spawnSync('/usr/bin/lsof',['-nP','-Fpc','+D',dir],{encoding:'utf8',timeout:10000})
   assert.deepEqual([check.status,check.signal,check.stdout,check.stderr],[1,null,'',''])
@@ -46,7 +46,7 @@ export function checkArchive(data, expected) {
   return restored
 }
 
-function syncDir(dir) {
+export function syncDir(dir) {
   const fd = fs.openSync(dir,fs.constants.O_DIRECTORY | fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW)
   try {fs.fsyncSync(fd)} finally {fs.closeSync(fd)}
 }
