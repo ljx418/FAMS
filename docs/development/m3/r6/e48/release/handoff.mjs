@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { read, sha } from '../integration/plan.mjs'
 import { k11Observation, k11Differentials } from '../business/diagnose.mjs'
+import { replayAudit } from '../business/replay-audit.mjs'
 import { decode, verify } from '../controller/verify.mjs'
 import { audit as proxyAudit } from '../navigation/proxy-audit.mjs'
 import { audit as perfAudit } from '../performance/audit.mjs'
@@ -98,6 +99,11 @@ export async function handoff(work, space) {
   const deps = await dependencies(work)
   assert.equal(deps.ledger, ledger)
   const units = await matrix(work, space, layers, adapted)
+  const replay = await replayAudit(work)
+  assert.deepEqual(replay, json('../business/k11-replay.json'))
+  assert.equal(replay.C, C)
+  assert.equal(replay.ledger, ledger)
+  for (const { num, test } of replay.results) assert.equal(units[num].test, test)
   const home = work + '/e48/plan-a-host-codex'
   const { performance, unusedVariantMetadata } = performanceReport(home, layers)
 
@@ -161,7 +167,7 @@ export async function handoff(work, space) {
     service: { firstRefusal: prior.raw, control: current.raw, checks: current.checks, commands: current.commands },
     maintenanceOnly: { firstRefusal: failed.raw, proxy: proxy.raw, script: proxy.maintenance,
       readbacks: proxy.continuedReadbacks, browser: proxy.browser, drills: proxy.fullSwitchDrills },
-    inflight, ack,
+    inflight, ack, replay,
     compactExercise: { raw:compact.raw, volume:compact.volume, filesKiB:compact.budget.kib,
       maxSampleDeltaKiB:Math.max(...compact.sampleDeltaKiB), windowsMeasured:compact.windowsMeasured,
       interruptedExit:compact.interruptedExit, checks:compact.checks, drills:compact.fullSwitchDrills },
