@@ -21,6 +21,8 @@ import { profileStats } from './research/history-profile-stats.mjs'
 const baseline = '9f04c9f66f1121e45357742223f25f4deb62cff7d239b7401e93f280c72694ed'
 const originalSuite = '4316901734d6bb6674dc931832694accd0d0c8cecdb72f7a8139722eb622cdc4'
 const targets = {
+  '858': ['058', 'position/r6localSession.test.ts', 1, '17851a02d3c56532a8306a2e256d87bb7d36aafb3e560fbb9815a311be8e24e3', 'local-session'],
+  '758': ['058', 'position/r6localSession.test.ts', 1, 'd172d463dae90c289eafc18564b56ba141ac3c05d95a0f1ef2f214167744ffcb', 'local-session'],
   '658': ['058', 'position/r6alipayAnalysis.test.ts', 1, 'cc6dee47bc9b86fcd6bfe6a0c064b281ec02f58aafc9d0f5a3f19d692e7954ac', 'conflict'],
   '458': ['058', 'position/r6boundPosition.test.ts', 1, '584c87d120e88caae38e04c82522c26436c0f24cd7764b7fe22b734922a6a9e2', 'assignment'],
   '358': ['058', 'position/r6alipayAnalysis.test.ts', 1, '034d7c52d4e13a83b2bbb4ebd70d4e0dfc50c90c3a5ad6a492b38cab8195bdeb', 'assignment'],
@@ -46,7 +48,7 @@ const assignmentAfter = '4c6e611aa9e24ad5ad2adbb9cc776cc8c13376ca8ca183dad3c52b5
 const analysisBuild = '2de9134d6d64a94351c12f3e82e147bf3963e4c5ef220dc9c7e77cf5dce1617a'
 const analysisAfter = '68527786fed4fa37ba519090af8532ad7f8bf9013beaf3a4184a0cd1007b66fb'
 
-async function assembly(work, assignment, conflict) {
+async function assembly(work, assignment, conflict, localSession) {
   const inputs = await matrixTools(work)
   let sh = once(inputs['entry.sh'].toString(), 'timeout "$limit" unshare',
     'E48_FOCUS="$E48_FOCUS" E48_FOCUS_SHA="$E48_FOCUS_SHA" ')
@@ -55,7 +57,7 @@ case "$5" in
   tests/r6researchCompatibility.test.ts|tests/r6researchBuild.test.ts)
     fixture=r6researchSuite.ts
     check_script "$r/work/C/backend/tests/$fixture" ${originalSuite} ;;
-  tests/r6normalVol.test.ts|tests/r6crossVol.test.ts|tests/r6joinedVol.test.ts|tests/r6normalPosition.test.ts|tests/counter.test.mjs)
+  ${localSession ? 'tests/r6localSession.test.ts' : 'tests/r6normalVol.test.ts|tests/r6crossVol.test.ts|tests/r6joinedVol.test.ts|tests/r6normalPosition.test.ts|tests/counter.test.mjs'})
     fixture="$(basename "$5")"
     [[ ! -e "$r/work/C/backend/tests/$fixture" && ! -L "$r/work/C/backend/tests/$fixture" ]] || exit 9 ;;
   *) exit 9 ;;
@@ -92,12 +94,14 @@ echo "E48_${id.toUpperCase()}_SOURCE ${after}"
     overlaySource('assignment', 'assignment-build.mjs', assignmentBuild,
       'services/investment-workflow/twoStrategyApplicationService.ts',
       '1e24e1bc1a6aa707431d8903982f2559bf68573867be90e6d7fb8c2942fa9088', assignmentAfter,
-      '[[ "$mode" = candidate && "$decision" = 0 && ( "$5" = tests/r6boundPosition.test.ts || "$5" = tests/r6alipayAnalysis.test.ts ) ]] || exit 9')
+      localSession ? '[[ "$mode" = candidate && "$decision" = 0 && "$5" = tests/r6localSession.test.ts ]] || exit 9'
+        : '[[ "$mode" = candidate && "$decision" = 0 && ( "$5" = tests/r6boundPosition.test.ts || "$5" = tests/r6alipayAnalysis.test.ts ) ]] || exit 9')
     if (conflict) overlaySource('analysis', 'analysis-conflict.mjs', analysisBuild,
       'routes/position.ts',
       'd13e122b9bce643b427926482b3cd7e0ddc22e2931bfdd217c7bd338365a1460', analysisAfter,
-      '[[ "$5" = tests/r6alipayAnalysis.test.ts ]] || exit 9')
-    sh = sh.replace('tests/counter.test.mjs)', 'tests/counter.test.mjs|tests/r6boundPosition.test.ts|tests/r6alipayAnalysis.test.ts)')
+      localSession ? '[[ "$5" = tests/r6localSession.test.ts ]] || exit 9'
+        : '[[ "$5" = tests/r6alipayAnalysis.test.ts ]] || exit 9')
+    if (!localSession) sh = sh.replace('tests/counter.test.mjs)', 'tests/counter.test.mjs|tests/r6boundPosition.test.ts|tests/r6alipayAnalysis.test.ts)')
   }
   execFileSync('/bin/bash', ['-n'], { input: sh })
   // The outer launcher passes one single-quoted script to the isolated bash.
@@ -112,16 +116,17 @@ echo "E48_${id.toUpperCase()}_SOURCE ${after}"
 async function main(work, space, action, num) {
   const ctx = await recheck(work, space)
   assert.equal(ctx.id, baseline)
-  const conflict = targets[num]?.[4] === 'conflict'
+  const localSession = targets[num]?.[4] === 'local-session'
+  const conflict = localSession || targets[num]?.[4] === 'conflict'
   const assignment = conflict || targets[num]?.[4] === 'assignment'
-  const tools = await assembly(work, assignment, conflict)
+  const tools = await assembly(work, assignment, conflict, localSession)
   const setup = ['--check', '--stage'].includes(action)
-  const batch = conflict ? 'replay-46' : assignment ? 'replay-45' : 'replay-43'
+  const batch = localSession ? 'replay-52' : conflict ? 'replay-46' : assignment ? 'replay-45' : 'replay-43'
   await stageTools(work, space, batch, setup ? action : '--verify', () => tools, 'entry.sh')
   if (setup) return
   assert(Object.hasOwn(targets, num), 'unknown focused row')
-  // 174 is a recorded, instrumented sample, not another performance attempt.
-  if (num === '174') assert.equal(action, '--read', '174 is diagnostic evidence only')
+  // Preserve the original profiling sample and the first, incorrect empty-account assertion.
+  if (num === '174' || num === '758') assert.equal(action, '--read', num + ' is diagnostic evidence only')
   assert(['--plan', '--run', '--read', '--pack', '--pack-input'].includes(action))
   const [source, path, expected, digest] = targets[num]
   const fixture = path.split('/').at(-1)
@@ -140,7 +145,7 @@ async function main(work, space, action, num) {
           local(targets['158'][1], targets['158'][3]).toString(),
           read(work + '/d47/final/C/backend/tests/r4positionFixture.ts',
             '49d632439fb35b46b77328af41ad8bab7233991a7323ba0c3006a129baadf9b4').toString()))
-      : conflict ? Buffer.from(patchTest(local(path, targets['358'][3]).toString())) : local(path, digest)
+      : conflict && !localSession ? Buffer.from(patchTest(local(path, targets['358'][3]).toString())) : local(path, digest)
     if (num === '458') {
       assert.equal(sha(data), targets['258'][3])
       data = Buffer.from(addConditionalProjection(data.toString()))

@@ -80,6 +80,12 @@ K11 独立复核了 N/C/R 的 54/58/54 件静态资源、9 种搭配的持仓入
 
 ## 持仓页为何还不能验收
 
+**先分清两个入口。** [R3a](../../../R3.md) 的固定单户结论适用于本机 REST 工作流。V2 持仓页另有会话与渠道选择：[858 定向通过](../regression/README.md#local-session)只覆盖隔离 Fastify 内的 API，不经过 3000 代理、不操作页面，也不改变下面的浏览器准入条件。
+
+核对 C 的前端源码：`navigation/workspaceNavigation.tsx:118`、`components/dashboard/WorkflowOverview.tsx:19` 都跳转到 `/positions`；`pages/Positions.tsx:671` 没有指定初始账户。`components/investment-workflow/SbAccountWorkspace.tsx:124,172–179,438–451` 在需要会话时提供显式连接按钮，账户取已授权的 `accountId` 或该主体已有的选择。无会话的首次进入与带账户跳转不是一个场景。不要把“服务返回两个可用渠道”写成“首屏已有持仓”，也不能默认取列表第一项。
+
+后续浏览器验收分开记录：冷开原路径是否见到实际持仓；从各渠道携带已授权账户跳转时，表格是否与该账户的独立固定快照匹配；会话失效后是否停止显示旧数据、禁止自动重投写操作。只有实际画面可证明可见性。不得用参数化跳转替换原路径的冷启动样本。
+
 [产物核对](positions.mjs) 从 Q8 清单按 SHA 和长度读取三个客户端和后端文件，不执行打包代码。N、C、R 的平台请求使用相对路径和同源凭据，角标则直连 API；九种搭配均有以下两处断点。**15/18 是历史清单的允许数，不是实际导航覆盖率。**
 
 1. 页面所在的 3000 端口收到相对路径 `/api/v1/platform-workflow/v2/capabilities`，守卫只准 4000 端口的该路径。实际请求会在转发前即被拒。**不是缺少 Vite 配置**：隔离版 `retire19/frontend/session.mjs` 向 `runtime.mjs` 传入受限回环目标，在私有根按 `inputs.sha256` 还原八份输入。用 `vite preview` 的 `preview.proxy['/api']`，而非主仓开发配置。绑定目标来自 `VITE_API_PROXY_TARGET`，不是客户端绝对地址。配置成立不证明已经转发。不能改页面请求地址或换主机名来通过。
