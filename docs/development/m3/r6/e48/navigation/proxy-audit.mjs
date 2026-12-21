@@ -15,12 +15,13 @@ const expected = [
   ['C', 101, 9372225, indexC, 39, 96, checkedC],
 ]
 
-export function audit(bytes, layout = 'copy') {
+export function audit(bytes, layout = 'copy', target = 'K11L') {
+  assert(target === 'K11L' || (target === 'K11LR' && layout === 'compact'))
   assert(['copy', 'slots', 'compact'].includes(layout))
   assert.equal(bytes.toString().split(/\r?\n/).some(l => l.startsWith('E48_SLOT ')), layout === 'slots')
   assert.equal(bytes.toString().split(/\r?\n/).some(l => l.startsWith('E48_COMPACT ')), layout === 'compact')
-  const { receipt, raw, peak } = decode(bytes, 'K11L')
-  const control = verify(receipt, 'K11L')
+  const { receipt, raw, peak } = decode(bytes, target)
+  const control = verify(receipt, target)
   const { reviewId, operationId } = receipt.projectionExpectation
   const continuation = sha(JSON.stringify([reviewId, operationId]))
   const events = []
@@ -59,7 +60,7 @@ export function audit(bytes, layout = 'copy') {
   assert.equal(events.length, 13)
   assert.deepEqual(events.at(-1), { state: 'closed', pid, portFree: true, exited: true })
   return {
-    profile: 'K11L', raw, peak, maintenance: amended, checks: control.checks,
+    profile: target, raw, peak, maintenance: amended, checks: control.checks,
     commands: control.commands, stop: receipt.controller.mode,
     processes: { preview: 1, backend: control.uniqueBackendPids },
     spans, continuedReadbacks: 3, versionStableWindows: 4,

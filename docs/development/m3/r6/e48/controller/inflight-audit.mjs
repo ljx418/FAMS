@@ -7,9 +7,9 @@ import { verifyCompact } from '../release/compact-audit.mjs'
 import { reconcile } from '../release/slots-prepare.mjs'
 import { decode } from './verify.mjs'
 
-export function verifyInflight(bytes,summary) {
-  const exercise=verifyCompact(bytes,summary)
-  const {receipt}=decode(bytes,'K11L')
+export function verifyInflight(bytes,summary,target='K11L') {
+  const exercise=verifyCompact(bytes,summary,target)
+  const {receipt}=decode(bytes,target)
   const [start,stop]=receipt.lifecycle.slice(2,4)
   const events=[], states=[]
   for(const line of bytes.toString().split(/\r?\n/)) {

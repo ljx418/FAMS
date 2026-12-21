@@ -2,6 +2,12 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 
+export function rollbackIdentity() {
+  const data = fs.readFileSync(new URL('rollback-scope.json',import.meta.url))
+  assert.equal(createHash('sha256').update(data).digest('hex'),'258f45bc141791b12cc6da466a9a2b7015045bf878c262d661a0acdf40264506')
+  return JSON.parse(data)
+}
+
 // Authoritative pin is local to the reviewer, never taken from a test report.
 export function k11Identity() {
   const data = fs.readFileSync(new URL('../performance/compat/admission.json',import.meta.url))

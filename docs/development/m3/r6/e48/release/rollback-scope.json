@@ -1,0 +1,120 @@
+{
+  "scope": "K11L-R rollback route only",
+  "ledgerBefore": "2be785a91a17503cfef928bff392d3f173c81e5f13af46ca3bac7e22560bc9b6",
+  "route": "backend/dist/routes/tradeLedger.js",
+  "preimage": {
+    "sha256": "b75d6e1f208abe40a5065b658563468f822636d93a225a1cdbcc0f69b84dc398",
+    "bytes": 6410
+  },
+  "postimage": {
+    "sha256": "4c8e6a14481549bd0300a149f59a71b0a88c910d81dc502fa0aef3ade0162eaa",
+    "bytes": 7505
+  },
+  "N": {
+    "files": 2704,
+    "bytes": 27999649,
+    "digest": "396f09e3cba5ff534854df47f5fa1bb8a1a49255b33e5d55bbccda864ed9413c"
+  },
+  "C": {
+    "files": 2046,
+    "bytes": 24982298,
+    "digest": "f02f6356da5ec4eba7704f042221c3147486be1bfdecbec0c48c4bea09fce956"
+  },
+  "prior": {
+    "files": 2706,
+    "bytes": 28045712,
+    "digest": "deeb4bb4b7afef2fe3c41ebe98e0a135010c7c7b0c00c23bbf72f3ba85e57e7b"
+  },
+  "R": {
+    "files": 2706,
+    "bytes": 28046807,
+    "digest": "b647a21e22c966d0822bbb0e7101c7393e9479ba881c380b680a20930b3dfdaa"
+  },
+  "contract": {
+    "rows": {
+      "sha256": "fa5d3fee62e592750c0f06afe4b346a96f45854e6cf047334c6e8fac1c18480d",
+      "bytes": 1114787
+    },
+    "count": 3127,
+    "trees": {
+      "N": 2759,
+      "C": 2109,
+      "R": 2761
+    },
+    "legs": [
+      {
+        "from": "N",
+        "to": "C",
+        "digest": "e6dcd8a6b419f842757ad5da392cddaec35359027f8ba730347855563b6dab23",
+        "actions": 1968,
+        "create": 367,
+        "replace": 623,
+        "remove": 978,
+        "reuse": 0,
+        "retain": 39,
+        "last": "frontend/dist/index.html"
+      },
+      {
+        "from": "C",
+        "to": "R",
+        "digest": "181b5601af82a71464c0c23703fcd02f45082aa558b45e976f5c8ffd986f251d",
+        "actions": 1925,
+        "create": 979,
+        "replace": 623,
+        "remove": 323,
+        "reuse": 39,
+        "retain": 43,
+        "last": "frontend/dist/index.html"
+      },
+      {
+        "from": "R",
+        "to": "C",
+        "digest": "a3260dc1dc6ff1c72028b43c59eed180b832480839719e82aa85e4ccafecba90",
+        "actions": 1925,
+        "create": 323,
+        "replace": 623,
+        "remove": 979,
+        "reuse": 43,
+        "retain": 39,
+        "last": "frontend/dist/index.html"
+      }
+    ]
+  },
+  "slots": {
+    "N": {
+      "files": 2759,
+      "hash": "916293da656a46cb94e36733da0cdb3eed6a8e8292ec8ae14ff04123a283b5d2",
+      "kib4": 38528
+    },
+    "C": {
+      "files": 2148,
+      "hash": "aafa2fb98a87d376fd9244820bc34a3fbe0632570245ba9207c78930035192fe",
+      "kib4": 38428
+    },
+    "R": {
+      "files": 2804,
+      "hash": "69f4774bb4a0e511196b5085bd20e9a5fc4d10aeb0bc2c79d9165698c838a815",
+      "kib4": 41944
+    },
+    "add": {
+      "files": 61,
+      "hash": "d1c74b668d00f475832f8973431f53b7c609d2bf42f1eacf891a7247217d282a",
+      "kib4": 3908
+    },
+    "save": {
+      "files": 16,
+      "hash": "176125295891ea7523361a85471ea5ce18bd0c4f1f512d08a7ca02c721dd0d9c",
+      "kib4": 492
+    }
+  },
+  "budget": {
+    "kib": 61980,
+    "consolidated": 580,
+    "retained": 43,
+    "moves": [
+      580,
+      657,
+      623
+    ]
+  }
+}

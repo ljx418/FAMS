@@ -5,12 +5,12 @@ import { pathToFileURL } from 'node:url'
 import { read } from '../integration/plan.mjs'
 import { audit as proxy } from '../navigation/proxy-audit.mjs'
 import { decode } from '../controller/verify.mjs'
-import { k11Identity } from './identity.mjs'
+import { k11Identity, rollbackIdentity } from './identity.mjs'
 import { reconcile } from './slots-prepare.mjs'
 
-export function verifyCompact(bytes,summary) {
-  const preview = proxy(bytes,'compact')
-  const {receipt} = decode(bytes,'K11L')
+export function verifyCompact(bytes,summary,target='K11L') {
+  const preview = proxy(bytes,'compact',target)
+  const {receipt} = decode(bytes,target)
   const states = [], events = []
   for (const line of bytes.toString().split(/\r?\n/)) {
     if (line.startsWith('E48_COMPACT ')) {
@@ -29,8 +29,15 @@ export function verifyCompact(bytes,summary) {
   ])
   const [begin,controls,n,start,c,crash,rollback,r,restore,end] = events
   const {ledger,before,budget} = begin
-  assert.equal(ledger,k11Identity().ledger)
-  assert.deepEqual(budget,{kib:61972,consolidated:580,retained:43,moves:[580,655,623]})
+  if(target==='K11LR') {
+    const spec=rollbackIdentity()
+    assert.deepEqual(summary,spec.slots)
+    assert.equal(ledger,spec.contract.rows.sha256)
+    assert.deepEqual(budget,spec.budget)
+  } else {
+    assert.equal(ledger,k11Identity().ledger)
+    assert.deepEqual(budget,{kib:61972,consolidated:580,retained:43,moves:[580,655,623]})
+  }
   assert.deepEqual(controls.checked,budget.moves.map(m=>m+1))
   assert(before>=112*2**20 && before<=256*2**20)
   assert.equal(before-begin.free,budget.kib*1024)

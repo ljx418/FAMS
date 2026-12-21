@@ -3,15 +3,23 @@ import fs from 'node:fs'
 import { createHash } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
 import { profile } from './profile.mjs'
+import { rollbackIdentity } from '../release/identity.mjs'
 import { amended, original, verifySet } from './group-stop.mjs'
 
 const sha = b => createHash('sha256').update(b).digest('hex')
 const single = rows => { assert.equal(rows.length, 1); return rows[0] }
 const line = (lines, prefix) => single(lines.filter(x => x.startsWith(prefix))).slice(prefix.length)
 
-// The application rows are unchanged. The lifecycle plane has its own
-// identity: do not admit K11L evidence as an original K11 controller run.
+const updatedStop = target => target === 'K11L' || target === 'K11LR'
+// Keep application, lifecycle and rollback amendments as distinct profiles.
 function controlProfile(target) {
+  if (target === 'K11LR') {
+    const { R, contract } = rollbackIdentity()
+    const base = profile('K11')
+    assert.equal(base.ledgerBytes, contract.rows.bytes)
+    return { ...base, phase: 'e48-k11lr-control-ncrc', prefix: 'E48_K11LR_CONTROL ',
+      layers: { ...base.layers, ledger: contract.rows.sha256, R: R.digest } }
+  }
   if (target !== 'K11L') return profile(target)
   return { ...profile('K11'), phase: 'e48-k11l-control-ncrc', prefix: 'E48_K11L_CONTROL ' }
 }
@@ -30,19 +38,27 @@ export function decode(bytes, target) {
   assert.equal(line(lines, 'Main processes terminated with: '), 'code=exited/status=0')
   assert.equal(line(lines, 'Memory swap peak: '), '0B')
   assert.equal(line(lines, 'E48_G6_LEDGER_INSTALLED '), layers.ledger)
+  if (target === 'K11LR') {
+    const { prior, R } = rollbackIdentity()
+    for (const [step, identity] of [['before', prior], ['after', R]]) {
+      const label = 'account-scope-' + step
+      const start = '{"label":"' + label + '",'
+      assert.deepEqual(JSON.parse(start + line(lines, start)), { label, ...identity, links: 0, ok: true, problems: [] })
+    }
+  }
   for (const tree of ['N', 'C', 'R']) {
     const prefix = '{"dir":"/tmp/root/work/' + tree + '/frontend/dist",'
     assert.equal(JSON.parse(prefix + line(lines, prefix)).digest, tree === 'C' ? layers.uiC : layers.uiN)
   }
   const receipt = JSON.parse(line(lines, marker))
-  if (target === 'K11' || target === 'K11L') {
+  if (target === 'K11' || updatedStop(target)) {
     const event = phase => {
       const start = '{"phase":"' + phase + '",'
       return JSON.parse(start + line(lines, start))
     }
     const digests = event('boot').scriptDigests
-    verifySet(digests, target === 'K11L' ? amended : original)
-    if (target === 'K11L') assert.deepEqual(receipt.boot.maintenance, digests)
+    verifySet(digests, updatedStop(target) ? amended : original)
+    if (updatedStop(target)) assert.deepEqual(receipt.boot.maintenance, digests)
     assert.deepEqual(event('controller-stop').controller, receipt.controller)
     assert.deepEqual(event('stop-trace'), { phase: 'stop-trace', result: 'returned', mode: receipt.controller.mode })
   }
@@ -86,7 +102,7 @@ export function verifyStop(stop) {
 export function verify(r, target) {
   const { layers, phase, files, bytes, ledgerBytes } = controlProfile(target)
   assert.equal(r.phase, phase)
-  if (target === 'K11L') verifySet(r.boot.maintenance, amended)
+  if (updatedStop(target)) verifySet(r.boot.maintenance, amended)
   else assert.equal(r.boot.maintenance, undefined)
   assert.equal(r.boot.isolatedLedger.sha256, layers.ledger)
   assert.equal(r.boot.isolatedLedger.bytes, ledgerBytes)
@@ -106,6 +122,10 @@ export function verify(r, target) {
     if (version === 'C') {
       assert.equal(on.loaded.files, files)
       assert.equal(on.loaded.bytes, bytes)
+    } else if (target === 'K11LR' && version === 'R') {
+      const { R } = rollbackIdentity()
+      assert.equal(on.loaded.files, R.files)
+      assert.equal(on.loaded.bytes, R.bytes)
     }
     assert(on.loaded.mountOptions.split(',').includes('ro'))
     assert.equal(off.label, ['N-before-C', 'C-before-R', 'R-before-C', 'C-final'][i])
@@ -132,7 +152,7 @@ export function verify(r, target) {
   assert.deepEqual(r.lifecycle.at(-1), r.finalStop)
   assert.equal(r.controller.stopped, true)
   assert.equal(r.controller.pid, r.boot.controllerPid)
-  if (target === 'K11' || target === 'K11L') verifyStop(r.controller)
+  if (target === 'K11' || updatedStop(target)) verifyStop(r.controller)
   assert.deepEqual(r.nHistory.map(x => x.reviewId), ['buy', 'vol'])
   assert(r.nHistory.every(x => x.http === 200 && x.userId === 'default' && x.status === 'completed'))
 

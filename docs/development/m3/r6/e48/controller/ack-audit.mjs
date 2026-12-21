@@ -5,9 +5,9 @@ import { reconcile } from '../release/slots-prepare.mjs'
 import { verifyInflight } from './inflight-audit.mjs'
 import { decode } from './verify.mjs'
 
-export function verifyAck(bytes,summary) {
-  const inflight=verifyInflight(bytes,summary)
-  const {receipt}=decode(bytes,'K11L')
+export function verifyAck(bytes,summary,target='K11L') {
+  const inflight=verifyInflight(bytes,summary,target)
+  const {receipt}=decode(bytes,target)
   const order=[],events=[]
   let committed
   for(const line of bytes.toString().split(/\r?\n/)) {

@@ -1,0 +1,142 @@
+{
+  "rejected": [
+    {
+      "batch": 36,
+      "raw": "9c7bd66e163ea22362d421645486a66d3e794463d164488941476f4b4dbb3603",
+      "otherChannel": [
+        200,
+        200,
+        403,
+        403
+      ],
+      "exit": 1
+    },
+    {
+      "batch": 37,
+      "raw": "aad26e559c67c792ec2e623d9cca9018895ab24ab848e309f705d4e3728d7d3a",
+      "stage": "rows-before-boot",
+      "exit": 1
+    }
+  ],
+  "batch": 38,
+  "profile": "K11LR",
+  "R": "b647a21e22c966d0822bbb0e7101c7393e9479ba881c380b680a20930b3dfdaa",
+  "manual": {
+    "inflight": {
+      "raw": "e0d668acb956d43434c9eedc87e6575fdd97f0c7834c1dbb20ec430c0fe0dc86",
+      "maintenance": "11a6b61da958f50fce83e82bccd081899246b5fd0026d1b65fe2c262628c5356",
+      "ledger": "fa5d3fee62e592750c0f06afe4b346a96f45854e6cf047334c6e8fac1c18480d",
+      "peak": 1350479872,
+      "checks": 54,
+      "confirmation": "first-attempt",
+      "admission": [
+        409,
+        202
+      ],
+      "conflict": "request_id_conflict",
+      "historyBytes": 12592840,
+      "queuedAtClose": 2581504,
+      "wireBytes": 12593271,
+      "writerHeld": true,
+      "denied": 403,
+      "extraEffects": false,
+      "sampleKiB": 83432,
+      "volume": "private tmpfs",
+      "browser": false,
+      "unknownWriter": false,
+      "fullSwitchDrills": 0
+    },
+    "consumed": false,
+    "manualKeyOnly": true,
+    "commits": 1,
+    "legs": [
+      {
+        "version": "R",
+        "read": 200,
+        "same": 200,
+        "changed": 409,
+        "legacy": [
+          200,
+          200
+        ]
+      },
+      {
+        "version": "C",
+        "read": 200,
+        "same": 200,
+        "changed": 409,
+        "legacy": [
+          200,
+          200,
+          200,
+          200,
+          403,
+          404,
+          403
+        ]
+      }
+    ]
+  },
+  "counts": [
+    [
+      0,
+      0,
+      0
+    ],
+    [
+      1,
+      3,
+      1
+    ],
+    [
+      2,
+      6,
+      2
+    ]
+  ],
+  "receipts": [
+    "blocked",
+    "blocked"
+  ],
+  "checks": [
+    {
+      "reader": "R",
+      "writer": "C",
+      "read": 200,
+      "same": 200,
+      "otherChannel": 403,
+      "changed": 409,
+      "consumed": 409
+    },
+    {
+      "reader": "R",
+      "writer": "R",
+      "read": 200,
+      "same": 200,
+      "otherChannel": 403,
+      "changed": 409,
+      "consumed": 409
+    },
+    {
+      "reader": "C",
+      "writer": "C",
+      "read": 200,
+      "same": 200,
+      "otherChannel": 403,
+      "changed": 409,
+      "consumed": 409
+    },
+    {
+      "reader": "C",
+      "writer": "R",
+      "read": 200,
+      "same": 200,
+      "otherChannel": 403,
+      "changed": 409,
+      "consumed": 409
+    }
+  ],
+  "syntheticOnly": true,
+  "positiveWorkflowAcceptance": false,
+  "production": false
+}
