@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { leaseFix } from '../../retirement/transaction/frontend/lease-fix.mjs'
 import { patchGroupStop } from '../controller/group-stop.mjs'
 import { pin, read, sha } from '../integration/plan.mjs'
@@ -16,11 +16,8 @@ import { rollbackIdentity } from './identity.mjs'
 
 const local = name => fileURLToPath(new URL(name, import.meta.url))
 const kit = JSON.parse(read(local('k11-source.json'))).rebuilt.kit
-const [,,work,space,mode,role='source'] = process.argv
-assert(process.argv.length<=6 && /^(source|rollback|source-\d{2})$/.test(role))
-assert(['--check','--stage','--verify'].includes(mode))
 
-async function input(root) {
+async function input(work, root) {
   const {files,summary} = await sourceLedger(work)
   assert.equal(summary.sha256,kit.entry)
   const pins = {}, parts = []
@@ -48,7 +45,7 @@ async function input(root) {
   return Buffer.concat([Buffer.from(inventory+'\n'),...parts])
 }
 
-async function rollback(root) {
+async function rollback(work, root) {
   const {manifest} = await prestage(work)
   const rows = JSON.parse(read(root+'/k11-run-01/rows.json',kit.ledger))
   const scope = JSON.parse(read(local('rollback-scope.json')))
@@ -69,7 +66,9 @@ async function rollback(root) {
   return execFileSync('/usr/bin/xz',['--stdout','--threads=1','-3'],{input:raw,timeout:10000})
 }
 
-if (role.startsWith('source-')) {
+// Test and install paths must consume the same sealed inputs, not local G1 copies.
+export async function sourceTools(role) {
+  assert.match(role, /^source-(42|44|47|48)$/)
   const tools = {'scope-contract.json':Buffer.from(JSON.stringify(rollbackIdentity()))}
   for (const name of ['source-kit.py','source-rebuild.sh','source-assemble.mjs'])
     tools[name] = read(local(name))
@@ -107,15 +106,17 @@ if (role.startsWith('source-')) {
   }
   execFileSync('/bin/bash',['-n'],{input:tools['source-rebuild.sh']})
   execFileSync(process.execPath,['--input-type=module','--check'],{input:tools['source-assemble.mjs']})
-  await stageTools(work,space,role,mode,()=>tools,'source-rebuild.sh')
-} else await withStageLock(work,space,async (root,checkLock)=>{
+  return tools
+}
+
+async function delta(work, space, mode, role, root, checkLock) {
   const target = root+'/k11-'+role+'.delta.xz'
   const run = (args,input) => execFileSync('/usr/bin/python3',
     ['-IS',local('source-kit.py'),work+'/d47/bundle/payload',...args],
     {input,cwd:'/',env:{PATH:'/usr/bin:/bin',LANG:'C'},timeout:30000,maxBuffer:600*1024})
   const before = usedKiB(work,space)
   if (mode !== '--verify') {
-    const bytes = role==='source' ? run(['--capture'],await input(root)) : await rollback(root)
+    const bytes = role==='source' ? run(['--capture'],await input(work,root)) : await rollback(work,root)
     const allocation = Math.ceil(bytes.length/4096)*4
     assert(bytes.length && allocation<=(role==='source'?600:96) && before+allocation+384<141384,'capacity')
     const stat = fs.statfsSync(root)
@@ -135,4 +136,16 @@ if (role.startsWith('source-')) {
   const after = usedKiB(work,space)
   assert(after<141384 && (mode!=='--verify' || after===before))
   console.log(JSON.stringify({before,after,...receipt}))
-})
+}
+
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  const [,,work,space,mode,role='source'] = process.argv
+  assert(process.argv.length<=6 && /^(source|rollback|source-\d{2})$/.test(role))
+  assert(['--check','--stage','--verify'].includes(mode))
+  if (role.startsWith('source-')) {
+    const tools = await sourceTools(role)
+    await stageTools(work,space,role,mode,()=>tools,'source-rebuild.sh')
+  } else {
+    await withStageLock(work,space,(root,checkLock)=>delta(work,space,mode,role,root,checkLock))
+  }
+}
