@@ -15,6 +15,7 @@ import { k11LimitKiB } from '../release/matrix.mjs'
 import { fuseBoundPositionTest } from './position/r6boundPosition.mjs'
 import { addConditionalProjection } from './position/r6conditionalProjection.mjs'
 import { exposureBridge } from './position/r6exposureBridge.mjs'
+import { reattach } from './position/r6policyReattach.mjs'
 import { patchTest } from './position/analysis-conflict.mjs'
 import { historyHot } from './research/history-hot.mjs'
 import { profileStats } from './research/history-profile-stats.mjs'
@@ -28,6 +29,7 @@ const baseline = '9f04c9f66f1121e45357742223f25f4deb62cff7d239b7401e93f280c72694
 const originalSuite = '4316901734d6bb6674dc931832694accd0d0c8cecdb72f7a8139722eb622cdc4'
 const targets = {
   '958': ['058', 'position/r6boundPosition.test.ts', 1, '9b307fd86b8f90f72f1bac307da19dd25da9747abb56440c373c6dc4b9b12e41', 'assignment'],
+  '558': ['058', 'position/r6boundPosition.test.ts', 1, 'd228b209ee4aa5d6554904e4c5692442398502e590c0e49c15ead9f33d589fb1', 'assignment'],
   '858': ['058', 'position/r6localSession.test.ts', 1, '17851a02d3c56532a8306a2e256d87bb7d36aafb3e560fbb9815a311be8e24e3', 'local-session'],
   '758': ['058', 'position/r6localSession.test.ts', 1, 'd172d463dae90c289eafc18564b56ba141ac3c05d95a0f1ef2f214167744ffcb', 'local-session'],
   '658': ['058', 'position/r6alipayAnalysis.test.ts', 1, 'cc6dee47bc9b86fcd6bfe6a0c064b281ec02f58aafc9d0f5a3f19d692e7954ac', 'conflict'],
@@ -145,7 +147,7 @@ async function main(work, space, action, num) {
   if (setup) return
   assert(Object.hasOwn(targets, num), 'unknown focused row')
   // Do not rerun or repack one-off diagnostics, rejected changes or the original session failure.
-  if (['174', '274', '374', '474', '574', '758', '958'].includes(num)) assert.equal(action, '--read', num + ' is diagnostic evidence only')
+  if (['174', '274', '374', '474', '558', '574', '758', '958'].includes(num)) assert.equal(action, '--read', num + ' is diagnostic evidence only')
   assert(['--plan', '--run', '--read', '--pack', '--pack-input'].includes(action))
   const [source, path, expected, digest] = targets[num]
   const fixture = path.split('/').at(-1)
@@ -159,8 +161,8 @@ async function main(work, space, action, num) {
   const file = spec.root + '/' + input + '/' + fixture
   function fixtureBytes() {
     const local = (name, hash) => read(fileURLToPath(new URL(name, import.meta.url)), hash)
-    if (num === '958') {
-      const data = Buffer.from(exposureBridge(
+    if (num === '958' || num === '558') {
+      const data = Buffer.from((num === '558' ? reattach : exposureBridge)(
         local(targets['158'][1], targets['158'][3]).toString(),
         local(targets['358'][1], targets['358'][3]).toString()))
       assert.equal(sha(data), digest)
@@ -229,6 +231,11 @@ async function main(work, space, action, num) {
   assert.deepEqual(bytes.toString().split(/\r?\n/).filter(l => l.startsWith('E48_FOCUSED ')),
     ['E48_FOCUSED ' + fixture + ' ' + digest])
   assert.deepEqual(m.inspect(row, bytes, unit, receipt.exit, receipt.peak), receipt)
+  if (num === '558') {
+    assert.equal(receipt.raw, 'b8667f10b9e8a2768df795bbd1fd23c49eee0307bc843bc77754894a6353a986')
+    assert.match(bytes.toString(), /reattach: same transition record, proposed scope, exposure and target; zero grants, no replay/)
+    assert.equal(sha(fixtureBytes()), digest)
+  }
   if (num === '958') {
     assert.equal(receipt.raw, '19fa5a42327093ee2608966d2872f00441ed7a589d37f84ef10d6169b26a4341')
     assert.match(bytes.toString(), /legacy exposure: confirmed capture, one mixed source, matching four buckets; same head, zero grants/)
