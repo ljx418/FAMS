@@ -23,6 +23,25 @@ env -i PATH=/usr/bin:/bin LANG=C node c48-sources.mjs "$WORK" position
 
 **构建另有前提。** 私有压缩件不是已展开的依赖，R 增量核摘要不是回退演练。未来获准复建时，使用原 D47f 串行执行器、空槽和唯一回执，在工作根以 `bash "$WORK/e48/plan-a-integration/source-51/source-rebuild.sh" outer "$WORK/d47/bundle" "$EXPANDED"` 作为围栏内命令。不得在宿主直接运行。原 `source-kit.py --deps` 比对只读的 `node_modules`、`frontend_modules`、`interview_service` 与 14 卷的文件、链接、执行位；缺件停在此处，不借用现役目录。仍需核对编译五件变化、N/C/R 三树、实际装后测试和完整外层退出。本次不重放第 51 批，不声称已验证新机器部署。
 
+<a id="sealed-fixtures"></a>
+
+### 定向用例从哪里来
+
+第 49–51 批[生成器](source-delta.mjs)已从[原 C 卷按名取件](targeted-inputs.mjs)，不再从 `d47/final` 生成九个测试文件。先核整卷 `abb45c98`，只取指定小文件到内存，再逐件核对。修订仍来自 Git。旧还原目录只用作本组测试的独立对照，不是用旧目录运行应用。
+
+| 入口 | 原件与修订 | 适用范围 |
+| --- | --- | --- |
+| 073 | `r6researchBuild.test.ts` · `8a29caa2`，调用 `dist` | 第 51 批装后八项。构建版夹具仍只改一处类型导入，摘要 `3f04b120`。 |
+| 074 | `r6researchCompatibility.test.ts` · `1bd53c6c`，调用 `src` | `historyInputs(bundle, '074')` 返回原入口和修正夹具，不会把它装进禁止出现源码的 073 目录。需单独映射 N 原源码（另用原 N 卷 `c1e6a28b`）和 C48 实际源码。未在最终候选执行。 |
+
+两路都从 `f9ab7b33` 起步，不能直接取卷内旧版 `43169017`。原 40 批整套入口属于 K11LR，不接续其批号、不拼入旧成绩。N 卷核了原摘要、路径、包声明、数据库接线和回测路由样本，非全树运行。**074 原性能失败仍有效。**
+
+```sh
+FAMS_R6_BUNDLE="$WORK/d47/bundle" FAMS_R6_RESTORED="$WORK/d47/final" node --test --test-concurrency=1 targeted-inputs.check.mjs installed-probes.check.mjs runtime-layer.check.mjs probe-budget.check.mjs ../regression/research/history-hot.test.mjs
+```
+
+12 月 21 日，以上生成与解析检查 27/27。用 `--verify` 分别比对 49、50、51，七件工具各自与原件一致，未改旧管道；S+E 仍为 139,224 KiB。另将生成主进程的可读范围限于 R6 代码与 C 卷、禁写，得到 `8c0a77fc` / `a3db255b` 和 074 原入口与修正夹具。此对照允许固定子进程解包和语法检查，不作为操作系统隔离证明。
+
 ## 第 51 批：同一 C48 装后四例 11/11，外层回执不完整
 
 **验收范围。** D47f 原隔离单元 `fams-d47f-e48-source-51-20261221T092354Z-2179550`。唯一原管道 `$WORK/e48/plan-a-integration/source-result-51/*.log.pipe` SHA-256 `d9a3d7afded2f61f64ea4f70f996e6f5b1d47575bd910d3e6b91b595d097edef`。依赖 14 卷 58,546 件，编译和五件新像与第 48 批完全相同。N/C/R 前后 2,759 / 2,148 / 2,804 件和摘要逐项相等；末核合同 `eceba89f`，四次实际映射同一临时卷，最小启动余量 67,801,088 B。

@@ -169,7 +169,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   assert(process.argv.length<=6 && /^(source|rollback|source-\d{2})$/.test(role))
   assert(['--check','--stage','--verify'].includes(mode))
   if (['source-49', 'source-50', 'source-51'].includes(role)) {
-    const { targetedInputs } = await import('./targeted-inputs.mjs')
+    const { targetedInputsFromBundle } = await import('./targeted-inputs.mjs')
     const { withProbes } = await import('./installed-probes.mjs')
     const layer = role === 'source-49' ? null : await import('./runtime-layer.mjs')
     const budget = role === 'source-51' ? await import('./probe-budget.mjs') : null
@@ -177,7 +177,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     await stageTools(work,space,role,mode,root => {
       const { shell, runner } = withProbes({
         shell: tools['source-rebuild.sh'].toString(),
-        fixtures: targetedInputs(root + '/d47/final'),
+        fixtures: targetedInputsFromBundle(root + '/d47/bundle'),
       })
       assert.equal(sha(shell), '0f72c3b09975292c750bc7e18e499337175496cdda5a9ef3e5c923d0525b24ce')
       assert.equal(sha(runner), '8c0a77fcb234d97be1802dce2f76ca74245d91c52a5eff8041be13be855590c0')
