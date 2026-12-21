@@ -28,6 +28,7 @@ import { withDetailChecks } from './research/history-detail-checks.mjs'
 const baseline = '9f04c9f66f1121e45357742223f25f4deb62cff7d239b7401e93f280c72694ed'
 const originalSuite = '4316901734d6bb6674dc931832694accd0d0c8cecdb72f7a8139722eb622cdc4'
 const targets = {
+  '857': ['058', 'position/r6localSession.test.ts', 1, '3e7bb9576f740070e3fe5945058537023763743638117cc97768e766c57e029c', 'local-session'],
   '958': ['058', 'position/r6boundPosition.test.ts', 1, '9b307fd86b8f90f72f1bac307da19dd25da9747abb56440c373c6dc4b9b12e41', 'assignment'],
   '558': ['058', 'position/r6boundPosition.test.ts', 1, 'd228b209ee4aa5d6554904e4c5692442398502e590c0e49c15ead9f33d589fb1', 'assignment'],
   '858': ['058', 'position/r6localSession.test.ts', 1, '17851a02d3c56532a8306a2e256d87bb7d36aafb3e560fbb9815a311be8e24e3', 'local-session'],
@@ -147,7 +148,7 @@ async function main(work, space, action, num) {
   if (setup) return
   assert(Object.hasOwn(targets, num), 'unknown focused row')
   // Do not rerun or repack one-off diagnostics, rejected changes or the original session failure.
-  if (['174', '274', '374', '474', '558', '574', '758', '958'].includes(num)) assert.equal(action, '--read', num + ' is diagnostic evidence only')
+  if (['174', '274', '374', '474', '558', '574', '758', '857', '958'].includes(num)) assert.equal(action, '--read', num + ' is diagnostic evidence only')
   assert(['--plan', '--run', '--read', '--pack', '--pack-input'].includes(action))
   const [source, path, expected, digest] = targets[num]
   const fixture = path.split('/').at(-1)
@@ -161,6 +162,35 @@ async function main(work, space, action, num) {
   const file = spec.root + '/' + input + '/' + fixture
   function fixtureBytes() {
     const local = (name, hash) => read(fileURLToPath(new URL(name, import.meta.url)), hash)
+    if (num === '857') {
+      const base = local(path, targets['858'][3]).toString()
+      const helpers = local('position/r6proxySession.ts', '26c4c2c56e9b302a035b6e444538d6774e83a0ec7354abcd6659c4854446c0ca')
+      // Preserve 858's initial confirmations and assertions. Only the rebuilt
+      // reader takes the Vite path. No failed HTTP call falls back to inject.
+      const src = base
+        .replace("  app.inject({ method: 'GET'", "  app === reader ? wire(url, cookie) : app.inject({ method: 'GET'")
+        .replace("  app.inject({ method: 'POST'", "  app === reader ? wire(url, cookie, true, extra) : app.inject({ method: 'POST'")
+        .replace('    const rebuilt = await buildApp()\n    try {', `    const web = await viaPreview()
+    const rebuilt = web.app
+    const db = new DatabaseSync('/work/C/test.db', { readOnly: true })
+    const rev = () => db.prepare('PRAGMA data_version').get()!.data_version
+    try {
+      const start = rev()
+      assert.equal(await capabilities(rebuilt, null), 401)
+      const missing = await wire('/session/local', null, true)
+      assert.equal(missing.statusCode, 403)
+      assert.equal(missing.json().code, 'LOCAL_SESSION_REFUSED')
+      assert.equal(missing.headers['set-cookie'].length, 0)`)
+        .replace('      const loggedOut =', '      await verifyObservations(cookie)\n      const loggedOut =')
+        .replace('    } finally {\n      await rebuilt.close()', `      assert.deepEqual(statuses, [401,403,401,200,200,200,200,200,200,200,401])
+      assert.equal(rev(), start)
+    } finally {
+      try { db.close() } finally { await web.close() }`)
+        .replace('  t.diagnostic(JSON.stringify(summary))', "  t.diagnostic(JSON.stringify({ ...summary, statuses, proxy: true, dataVersionUnchanged: true }))")
+      const data = Buffer.from(src + '\n' + helpers.toString())
+      assert.equal(sha(data), digest)
+      return data
+    }
     if (num === '958' || num === '558') {
       const data = Buffer.from((num === '558' ? reattach : exposureBridge)(
         local(targets['158'][1], targets['158'][3]).toString(),
@@ -231,6 +261,10 @@ async function main(work, space, action, num) {
   assert.deepEqual(bytes.toString().split(/\r?\n/).filter(l => l.startsWith('E48_FOCUSED ')),
     ['E48_FOCUSED ' + fixture + ' ' + digest])
   assert.deepEqual(m.inspect(row, bytes, unit, receipt.exit, receipt.peak), receipt)
+  if (num === '857') {
+    assert.equal(receipt.raw, 'cd51e7571b71d918530c3aab962d0e29b4540532e5e991e7c6d06b7da721dd63')
+    assert.equal(sha(fixtureBytes()), digest)
+  }
   if (num === '558') {
     assert.equal(receipt.raw, 'b8667f10b9e8a2768df795bbd1fd23c49eee0307bc843bc77754894a6353a986')
     assert.match(bytes.toString(), /reattach: same transition record, proposed scope, exposure and target; zero grants, no replay/)
