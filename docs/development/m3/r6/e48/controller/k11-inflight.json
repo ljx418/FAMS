@@ -1,0 +1,29 @@
+{
+  "scope": "Private K11L HTTP drain. Not unacknowledged commit recovery, loss of power or production.",
+  "fixture": "00075b73260c9ac3779485a4555fe64eba69e18391a89c5068428cf362873033",
+  "driver": "ff75c0baf8437ec5a72988dfaaeef1cc285d02e03695c6e5363cecfbca9ea38b",
+  "verified": {
+    "raw": "1a3f4d0c98d40777fa2010f2aac6072bbd543e49b598dee5a9ad4f946931d84a",
+    "maintenance": "11a6b61da958f50fce83e82bccd081899246b5fd0026d1b65fe2c262628c5356",
+    "ledger": "2be785a91a17503cfef928bff392d3f173c81e5f13af46ca3bac7e22560bc9b6",
+    "peak": 1287909376,
+    "checks": 54,
+    "confirmation": "restricted-confirmation",
+    "admission": [
+      409,
+      202
+    ],
+    "conflict": "request_id_conflict",
+    "historyBytes": 12592840,
+    "queuedAtClose": 2533888,
+    "wireBytes": 12593271,
+    "writerHeld": true,
+    "denied": 403,
+    "extraEffects": false,
+    "sampleKiB": 83396,
+    "volume": "private tmpfs",
+    "browser": false,
+    "unknownWriter": false,
+    "fullSwitchDrills": 0
+  }
+}

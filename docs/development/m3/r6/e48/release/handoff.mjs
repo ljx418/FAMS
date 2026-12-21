@@ -14,6 +14,7 @@ import { imageAudit } from './image-audit.mjs'
 import { k11Identity } from './identity.mjs'
 import { verifySlots } from './slots-audit.mjs'
 import { verifyCompact } from './compact-audit.mjs'
+import { verifyInflight } from '../controller/inflight-audit.mjs'
 import { reconcile } from './slots-prepare.mjs'
 
 const local = name => fileURLToPath(new URL(name, import.meta.url))
@@ -118,7 +119,13 @@ export async function handoff(work, space) {
   const compact = verifyCompact(pipe(home, 'compact-k11l-20', small.verified.raw),summary)
   assert.deepEqual(compact, small.verified)
   assert.equal(compact.maintenance, proxy.maintenance)
-  for (const [batch,inputs] of [['slots-19',staged.tools],['compact-20',small.tools]]) {
+  const traffic = json('../controller/k11-inflight.json')
+  read(work+'/d47/final/C/backend/tests/retire19/drain.fixture',traffic.fixture)
+  const inflight = verifyInflight(pipe(home, 'inflight-k11l-21', traffic.verified.raw),summary)
+  assert.deepEqual(inflight,traffic.verified)
+  assert.equal(inflight.maintenance,proxy.maintenance)
+  const inFlightTools = {...small.tools, 'e48-control-k11.mjs':traffic.driver}
+  for (const [batch,inputs] of [['slots-19',staged.tools],['compact-20',small.tools],['inflight-21',inFlightTools]]) {
     const dir = work + '/e48/plan-a-integration/' + batch + '/'
     assert.deepEqual(fs.readdirSync(dir).sort(),Object.keys(inputs).sort())
     for (const [name, hash] of Object.entries(inputs)) read(dir+name,hash)
@@ -146,6 +153,7 @@ export async function handoff(work, space) {
     service: { firstRefusal: prior.raw, control: current.raw, checks: current.checks, commands: current.commands },
     maintenanceOnly: { firstRefusal: failed.raw, proxy: proxy.raw, script: proxy.maintenance,
       readbacks: proxy.continuedReadbacks, browser: proxy.browser, drills: proxy.fullSwitchDrills },
+    inflight,
     compactExercise: { raw:compact.raw, volume:compact.volume, filesKiB:compact.budget.kib,
       maxSampleDeltaKiB:Math.max(...compact.sampleDeltaKiB), windowsMeasured:compact.windowsMeasured,
       interruptedExit:compact.interruptedExit, checks:compact.checks, drills:compact.fullSwitchDrills },
