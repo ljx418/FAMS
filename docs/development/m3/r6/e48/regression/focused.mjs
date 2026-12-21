@@ -4,11 +4,11 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { gunzipSync } from 'node:zlib'
+import { gunzipSync, gzipSync } from 'node:zlib'
 import { read, sha } from '../integration/plan.mjs'
 import { assertMounts, matrixTools, recheck } from '../release/rollback-matrix.mjs'
 import { seal, validate } from '../release/rollback-run.mjs'
-import { quiet } from '../release/capture-archive.mjs'
+import { checkArchive, identity, quiet, syncDir } from '../release/capture-archive.mjs'
 import { stageTools } from '../release/stage-tools.mjs'
 import { usedKiB, withStageLock } from '../release/stage-k11.mjs'
 import { k11LimitKiB } from '../release/matrix.mjs'
@@ -16,6 +16,7 @@ import { k11LimitKiB } from '../release/matrix.mjs'
 const baseline = '9f04c9f66f1121e45357742223f25f4deb62cff7d239b7401e93f280c72694ed'
 const originalSuite = '4316901734d6bb6674dc931832694accd0d0c8cecdb72f7a8139722eb622cdc4'
 const targets = {
+  '359': ['059', 'volatile/r6joinedVol.test.ts', 1, 'b13b8f8cd975e9a0fb29df7fea9b2c792c450be3fd90cd55967334c99e8dfb89'],
   '073': ['073', 'research/r6researchSuite.ts', 8, 'f9ab7b335b7d0bf99731a7c0caa66a017cb66c4c2166df8a02de9b30b1520b92'],
   '074': ['074', 'research/r6researchSuite.ts', 8, 'f9ab7b335b7d0bf99731a7c0caa66a017cb66c4c2166df8a02de9b30b1520b92'],
   '259': ['059', 'volatile/r6normalVol.test.ts', 1, 'bdeb7bac51312ec55489db6f93f841998d133ff36c61369840a5f2bb89ca650d'],
@@ -63,7 +64,7 @@ async function main(work, space, action, num) {
   await stageTools(work, space, batch, setup ? action : '--verify', () => tools, 'entry.sh')
   if (setup) return
   assert(Object.hasOwn(targets, num), 'unknown focused row')
-  assert(['--plan', '--run', '--read', '--pack'].includes(action))
+  assert(['--plan', '--run', '--read', '--pack', '--pack-input'].includes(action))
   const [source, path, expected, digest] = targets[num]
   const fixture = path.split('/').at(-1)
   const { m, spec } = ctx
@@ -97,7 +98,8 @@ async function main(work, space, action, num) {
     spec.variables = { ...spec.variables, TOOLS: spec.root + '/' + batch, FOCUS: input, FOCUS_SHA: digest }
     m.run(spec, dir, row)
   }
-  read(file, digest)
+  if (fs.lstatSync(file, { throwIfNoEntry: false })) read(file, digest)
+  else assert.equal(sha(gunzipSync(read(file + '.gz'), { maxOutputLength: 64 * 1024 })), digest)
   const { receipt, unit, state } = JSON.parse(read(dir + '/' + num + '.json'))
   assert.match(unit, new RegExp('^fams-d47f-e48-k11lr-' + num + '-[0-9]{8}T[0-9]{6}Z-[0-9]+$'))
   assert.match(state, /^MainPID=0$/m)
@@ -119,6 +121,34 @@ async function main(work, space, action, num) {
       quiet(dir)
       seal(ctx, dir, row, receipt, check)
       validate(ctx, dir, row)
+    })
+  }
+  if (action === '--pack-input') {
+    assert(receipt.ok && name === input)
+    await withStageLock(work, space, (root, check) => {
+      assert.equal(root, spec.root)
+      quiet(dir)
+      // Only compress a duplicate of a pinned fixture after its successful run is sealed.
+      validate(ctx, dir, row)
+      if (num === '074') validate(ctx, root + '/focus-073', spec.rows.find(r => r.num === '073'))
+      const before = identity(dir, fixture)
+      const data = read(file, digest)
+      assert(data.length <= 64 * 1024)
+      assert.deepEqual(read(fileURLToPath(new URL(path, import.meta.url)), digest), data)
+      const gz = gzipSync(data, { level: 9 })
+      const blocks = Math.ceil(gz.length / 4096) * 4
+      assert(blocks < fs.statSync(file).blocks / 2 && usedKiB(work, space) + blocks + 4 < k11LimitKiB)
+      check()
+      fs.writeFileSync(file + '.gz', gz, { flag: 'wx', mode: 0o400, flush: true })
+      syncDir(dir)
+      quiet(dir)
+      check()
+      assert.deepEqual(checkArchive(read(file + '.gz'), { bytes: data.length, sha256: digest }), data)
+      assert.deepEqual(identity(dir, fixture), before)
+      assert.deepEqual(read(file, digest), data)
+      fs.unlinkSync(file)
+      syncDir(dir)
+      checkArchive(read(file + '.gz'), { bytes: data.length, sha256: digest })
     })
   }
   console.log(JSON.stringify({ baseline, digest, receipt, used: usedKiB(work, space) }))
