@@ -15,6 +15,7 @@ import { k11LimitKiB } from '../release/matrix.mjs'
 import { fuseBoundPositionTest } from './position/r6boundPosition.mjs'
 import { addConditionalProjection } from './position/r6conditionalProjection.mjs'
 import { patchTest } from './position/analysis-conflict.mjs'
+import { historyHot } from './research/history-hot.mjs'
 
 const baseline = '9f04c9f66f1121e45357742223f25f4deb62cff7d239b7401e93f280c72694ed'
 const originalSuite = '4316901734d6bb6674dc931832694accd0d0c8cecdb72f7a8139722eb622cdc4'
@@ -223,8 +224,11 @@ async function main(work, space, action, num) {
       checkArchive(read(file + '.gz'), { bytes: data.length, sha256: digest })
     })
   }
-  console.log(JSON.stringify({ baseline, ...(assignment ? { assignmentAfter } : {}), digest, receipt, used: usedKiB(work, space) }))
-  if (!receipt.ok) process.exitCode = 1
+  // The original TAP receipt is functional evidence, not a latency verdict.
+  const performance = action === '--read' && receipt.ok && (num === '073' || num === '074')
+    ? historyHot(bytes) : undefined
+  console.log(JSON.stringify({ baseline, ...(assignment ? { assignmentAfter } : {}), digest, receipt, performance, used: usedKiB(work, space) }))
+  if (!receipt.ok || performance?.within === false) process.exitCode = 1
 }
 
 main(...process.argv.slice(2)).catch(error => {
