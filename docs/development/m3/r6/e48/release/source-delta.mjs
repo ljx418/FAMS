@@ -109,6 +109,32 @@ export async function sourceTools(role) {
   return tools
 }
 
+// Keep the old replay independent. The new driver consumes, never rewrites, its inputs.
+export async function installationTools() {
+  const { installation, pinned } = await import('./install48.mjs')
+  const tools = await sourceTools('source-48')
+  const contract = read(local('candidate-48.json'), pinned.contractFile)
+  const {build, assemble, shell} = installation({
+    build: tools['assignment-build.mjs'].toString(),
+    assemble: tools['source-assemble.mjs'].toString(),
+    shell: tools['source-rebuild.sh'].toString(),
+    contract: JSON.parse(contract),
+  })
+  assert.equal(sha(build), '42755d62f8133c7de774d7e0f73fce0d2ce21092b50f2568363418864d9ae41a')
+  assert.equal(sha(assemble), '249210c8b19f508dc26ea205f8508b89de19d08137ba952cbc659ab5795bd091')
+  assert.equal(sha(shell), 'b579ee1d70e8394bbb5ed7b25a0aac9e82ef4b3ed2ca26a536bcb192c91c9264')
+  for (const input of [build, assemble])
+    execFileSync(process.execPath, ['--input-type=module','--check'], {input})
+  execFileSync('/bin/bash', ['-n'], {input:shell})
+  return {
+    ...tools,
+    'scope-contract.json': contract,
+    'assignment-build.mjs': Buffer.from(build),
+    'source-assemble.mjs': Buffer.from(assemble),
+    'source-rebuild.sh': Buffer.from(shell),
+  }
+}
+
 async function delta(work, space, mode, role, root, checkLock) {
   const target = root+'/k11-'+role+'.delta.xz'
   const run = (args,input) => execFileSync('/usr/bin/python3',
@@ -142,7 +168,22 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   const [,,work,space,mode,role='source'] = process.argv
   assert(process.argv.length<=6 && /^(source|rollback|source-\d{2})$/.test(role))
   assert(['--check','--stage','--verify'].includes(mode))
-  if (role.startsWith('source-')) {
+  if (role === 'source-49') {
+    const { targetedInputs } = await import('./targeted-inputs.mjs')
+    const { withProbes } = await import('./installed-probes.mjs')
+    const tools = await installationTools()
+    await stageTools(work,space,role,mode,root => {
+      const { shell, runner } = withProbes({
+        shell: tools['source-rebuild.sh'].toString(),
+        fixtures: targetedInputs(root + '/d47/final'),
+      })
+      assert.equal(sha(shell), '0f72c3b09975292c750bc7e18e499337175496cdda5a9ef3e5c923d0525b24ce')
+      assert.equal(sha(runner), '8c0a77fcb234d97be1802dce2f76ca74245d91c52a5eff8041be13be855590c0')
+      execFileSync('/bin/bash', ['-n'], {input:shell})
+      execFileSync(process.execPath, ['--input-type=module','--check'], {input:runner})
+      return { ...tools, 'source-rebuild.sh':Buffer.from(shell), 'installed-probes.mjs':Buffer.from(runner) }
+    }, 'source-rebuild.sh')
+  } else if (role.startsWith('source-')) {
     const tools = await sourceTools(role)
     await stageTools(work,space,role,mode,()=>tools,'source-rebuild.sh')
   } else {

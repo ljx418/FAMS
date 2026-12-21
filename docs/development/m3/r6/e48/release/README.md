@@ -1,5 +1,15 @@
 # E48 · K11 隔离装配与同版验收
 
+## 第 49 批：空目录实装通过，运行未通过
+
+**2026-12-21。** 第 49 批首次实际装出 C48。实编 1,704 件与 48 一致，五件逐件比对，三槽 2,759 / 2,148 / 2,804 件及内容摘要均与[合同](candidate-48.json)相符。只认安装前半程；尚非可启动交付包。驱动 `0f72c3b0`、装后脚本 `8c0a77fc`，原管道 `a051a82cef7d649469b54a521aaf97489c156ba5a5784535166ebc3542b66ba4`。
+
+- 359 在环境初始化失败 0/1，余量 71,585,792 B。安装版 `dist/db/databaseUrl.js` 调用 `createRequire(import.meta.url)('../../../scripts/fams-environment-boundary.mjs')`，缺件 `MODULE_NOT_FOUND`。未进入业务。658、458、073 和末次槽位检查未运行。
+- 装配脚本只映射了后端构建和配置；脚本明明在还原根内，但在测试根不可见。原依赖检查按逻辑清单、直接 require 解析，漏掉即时创建的加载器。不删环境保护，不从宿主源码补件。恢复还原包中的只读脚本层，分开 N 与 C 的生命周期及维护版本。
+- S+E 139,656 → 139,888 KiB，工具 232 KiB，结果目录 20 KiB。组内峰值 3,502,972,928 B，交换 0，运行 90.917 秒。按 D47f 原始管道及进程退出 1 判失败；回收后 `.status` 的 success 不是本次结果。主进程、控制组、串行锁已释放，原目录保留不重用。
+
+在本目录执行 `FAMS_R6_RESTORED="$WORK/d47/final" node --test candidate48.test.mjs install48.test.mjs installed-probes.check.mjs`，主仓与原隔离输入共 21/21；旧工具 42、44、47、48 逐字节核对。用 `node source-delta.mjs "$WORK" "$SPACE" --verify source-49` 只核工具，不执行。
+
 ## 双修订候选清单（C48）
 
 **2026-12-21 · 清单已验，不是安装回执。** [复核入口](candidate-review.mjs)从已通过的第 48 批原管道和第 38 批 R 兼容修订恢复真实底账，按[五件固定变更](candidate48.mjs)重算[候选合同](candidate-48.json)。在本目录运行 `node --test candidate48.test.mjs`（7/7）及 `node candidate-review.mjs "$WORK"`（需原隔离根，缺件即拒绝；不启动应用）。
