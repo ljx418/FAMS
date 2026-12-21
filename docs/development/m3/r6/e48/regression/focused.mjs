@@ -1,5 +1,5 @@
 // Narrow recheck of E48: same K11LR assembly and fences as the regression matrix.
-// Default: tests only. Assignment rows add a pinned, read-only source overlay in the private mount namespace.
+// Default: tests only. Targeted fixes use pinned read-only overlays in the private mount namespace.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -18,6 +18,8 @@ import { patchTest } from './position/analysis-conflict.mjs'
 import { historyHot } from './research/history-hot.mjs'
 import { profileStats } from './research/history-profile-stats.mjs'
 import { projectionProbe, projectionStats } from './research/history-projection.mjs'
+import * as detail from './research/history-detail.mjs'
+import { withDetailChecks } from './research/history-detail-checks.mjs'
 
 const baseline = '9f04c9f66f1121e45357742223f25f4deb62cff7d239b7401e93f280c72694ed'
 const originalSuite = '4316901734d6bb6674dc931832694accd0d0c8cecdb72f7a8139722eb622cdc4'
@@ -34,6 +36,7 @@ const targets = {
   '074': ['074', 'research/r6researchSuite.ts', 8, 'f9ab7b335b7d0bf99731a7c0caa66a017cb66c4c2166df8a02de9b30b1520b92'],
   '174': ['074', 'research/r6researchSuite.ts', 8, '593c6c4dbcdf8fd53b8673eab5ea8a793da6302a63938c93bd5c0397af3b642c'],
   '274': ['074', 'research/r6researchSuite.ts', 1, 'aa12663593db58efced971d9f2f54887cb1cf1f9b2348502f07a3368863afbf2'],
+  '374': ['074', 'research/r6researchSuite.ts', 9, '78d3076944496133fbe680dd02f03d68506d5bade8a073536fc9606733802c91', 'history-detail'],
   '259': ['059', 'volatile/r6normalVol.test.ts', 1, 'bdeb7bac51312ec55489db6f93f841998d133ff36c61369840a5f2bb89ca650d'],
   '159': ['059', 'volatile/r6normalVol.test.ts', 1, '4129e10d5e45a5a7c57e3c401b22c868fb099f0d1b43e51174923abab1d4c7b2'],
   '165': ['065', 'volatile/r6crossVol.test.ts', 2, 'd31ede1a0215eba00f32ffbbc9eb4d042efc40e9796aa9f2ddf8ca22d734a8ee'],
@@ -50,7 +53,7 @@ const assignmentAfter = '4c6e611aa9e24ad5ad2adbb9cc776cc8c13376ca8ca183dad3c52b5
 const analysisBuild = '2de9134d6d64a94351c12f3e82e147bf3963e4c5ef220dc9c7e77cf5dce1617a'
 const analysisAfter = '68527786fed4fa37ba519090af8532ad7f8bf9013beaf3a4184a0cd1007b66fb'
 
-async function assembly(work, assignment, conflict, localSession) {
+async function assembly(work, assignment, conflict, localSession, historyDetail) {
   const inputs = await matrixTools(work)
   let sh = once(inputs['entry.sh'].toString(), 'timeout "$limit" unshare',
     'E48_FOCUS="$E48_FOCUS" E48_FOCUS_SHA="$E48_FOCUS_SHA" ')
@@ -71,8 +74,8 @@ install -m 400 "$dir/$fixture" "$r/work/C/backend/tests/$fixture"
 check_script "$r/work/C/backend/tests/$fixture" "$E48_FOCUS_SHA"
 echo "E48_FOCUSED $fixture $E48_FOCUS_SHA"
 `)
-  function overlaySource(id, tool, digest, target, before, after, guard) {
-    inputs[tool] = read(fileURLToPath(new URL('position/' + tool, import.meta.url)), digest)
+  function overlaySource(id, tool, digest, target, before, after, guard, area = 'position') {
+    inputs[tool] = read(fileURLToPath(new URL(area + '/' + tool, import.meta.url)), digest)
     const overlay = Buffer.from(`import fs from 'node:fs'
 import { patchSource } from './${tool}'
 const source = fs.readFileSync(process.argv[2], 'utf8')
@@ -91,6 +94,13 @@ mount -o remount,bind,ro,nosuid,nodev,noexec "$r$rel"
 [[ $(/usr/sbin/chroot "$r" /usr/bin/sha256sum "$rel" | cut -d" " -f1) = ${after} ]] || exit 9
 echo "E48_${id.toUpperCase()}_SOURCE ${after}"
 `)
+  }
+  if (historyDetail) {
+    const digest = '64a4fedd57b2fddd400fd239a8d1dcca4ec75f0ae64210c128db38fc4ad1b5bf'
+    const guard = '[[ "$mode" = candidate && "$decision" = 0 && "$5" = tests/r6researchCompatibility.test.ts && "$E48_FOCUS" = focus-374 ]] || exit 9'
+    for (const [id, target, before] of [['historysvc', detail.service, detail.base], ['historyroute', detail.route, detail.handler]]) {
+      overlaySource(id, 'history-detail.mjs', digest, target, before, detail.results[before], guard, 'research')
+    }
   }
   if (assignment) {
     overlaySource('assignment', 'assignment-build.mjs', assignmentBuild,
@@ -121,14 +131,15 @@ async function main(work, space, action, num) {
   const localSession = targets[num]?.[4] === 'local-session'
   const conflict = localSession || targets[num]?.[4] === 'conflict'
   const assignment = conflict || targets[num]?.[4] === 'assignment'
-  const tools = await assembly(work, assignment, conflict, localSession)
+  const historyDetail = targets[num]?.[4] === 'history-detail'
+  const tools = await assembly(work, assignment, conflict, localSession, historyDetail)
   const setup = ['--check', '--stage'].includes(action)
-  const batch = localSession ? 'replay-52' : conflict ? 'replay-46' : assignment ? 'replay-45' : 'replay-43'
+  const batch = historyDetail ? 'replay-53' : localSession ? 'replay-52' : conflict ? 'replay-46' : assignment ? 'replay-45' : 'replay-43'
   await stageTools(work, space, batch, setup ? action : '--verify', () => tools, 'entry.sh')
   if (setup) return
   assert(Object.hasOwn(targets, num), 'unknown focused row')
-  // Preserve the original profiling sample and the first, incorrect empty-account assertion.
-  if (['174', '274', '758'].includes(num)) assert.equal(action, '--read', num + ' is diagnostic evidence only')
+  // Do not rerun or repack one-off diagnostics, rejected changes or the original session failure.
+  if (['174', '274', '374', '758'].includes(num)) assert.equal(action, '--read', num + ' is diagnostic evidence only')
   assert(['--plan', '--run', '--read', '--pack', '--pack-input'].includes(action))
   const [source, path, expected, digest] = targets[num]
   const fixture = path.split('/').at(-1)
@@ -142,8 +153,9 @@ async function main(work, space, action, num) {
   const file = spec.root + '/' + input + '/' + fixture
   function fixtureBytes() {
     const local = (name, hash) => read(fileURLToPath(new URL(name, import.meta.url)), hash)
-    if (num === '274') {
-      const data = Buffer.from(projectionProbe(local(path, targets['074'][3]).toString()))
+    if (num === '274' || historyDetail) {
+      const generate = historyDetail ? withDetailChecks : projectionProbe
+      const data = Buffer.from(generate(local(path, targets['074'][3]).toString()))
       assert.equal(sha(data), digest)
       return data
     }
@@ -195,6 +207,8 @@ async function main(work, space, action, num) {
     gunzipSync(read(pipe + '.gz'), { maxOutputLength: 4 * 2**20 })
   assert.equal(sha(bytes), receipt.raw)
   assertMounts(bytes, row)
+  assert.deepEqual(bytes.toString().split(/\r?\n/).filter(l => /^E48_HISTORY\w+_SOURCE /.test(l)),
+    historyDetail ? ['E48_HISTORYSVC_SOURCE ' + detail.results[detail.base], 'E48_HISTORYROUTE_SOURCE ' + detail.results[detail.handler]] : [])
   assert.deepEqual(bytes.toString().split(/\r?\n/).filter(l => l.startsWith('E48_ASSIGNMENT_SOURCE ')),
     assignment ? ['E48_ASSIGNMENT_SOURCE ' + assignmentAfter] : [])
   assert.deepEqual(bytes.toString().split(/\r?\n/).filter(l => l.startsWith('E48_ANALYSIS_SOURCE ')),
@@ -202,6 +216,10 @@ async function main(work, space, action, num) {
   assert.deepEqual(bytes.toString().split(/\r?\n/).filter(l => l.startsWith('E48_FOCUSED ')),
     ['E48_FOCUSED ' + fixture + ' ' + digest])
   assert.deepEqual(m.inspect(row, bytes, unit, receipt.exit, receipt.peak), receipt)
+  if (historyDetail) {
+    assert.equal(receipt.raw, '8361b83ade79c5c522c0d34bd70ff181e98e5d0ff107523d94f1538c27022c65')
+    assert.equal(sha(fixtureBytes()), digest)
+  }
   if (receipt.ok) validate(ctx, dir, row, bytes)
   if (action === '--pack') {
     assert.equal(receipt.ok, true)
@@ -241,7 +259,7 @@ async function main(work, space, action, num) {
     })
   }
   // The original TAP receipt is functional evidence, not a latency verdict.
-  const performance = action === '--read' && receipt.ok && (num === '073' || num === '074')
+  const performance = receipt.ok && (historyDetail || (action === '--read' && (num === '073' || num === '074')))
     ? historyHot(bytes) : undefined
   let diagnosticOnly
   if (num === '174' && receipt.ok) {
