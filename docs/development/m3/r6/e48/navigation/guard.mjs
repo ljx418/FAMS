@@ -74,7 +74,7 @@ function scope(page, manual) {
   return allowed
 }
 
-function valid(request) {
+export function valid(request) {
   if (!request || request.method !== 'GET' || typeof request.url !== 'string'
     || request.redirectedFrom !== null || request.postData !== null) return false
   const headers = request.headers

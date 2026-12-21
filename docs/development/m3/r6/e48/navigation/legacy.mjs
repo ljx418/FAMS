@@ -6,6 +6,9 @@ import { after } from 'node:test'
 import assert from 'node:assert/strict'
 import { read, inputs, request, policies } from './verify.mjs'
 import { configure, calls } from './observe.mjs'
+import { pages } from './guard.mjs'
+import { shellProfile } from './shell-profile.mjs'
+import { guideProfile } from './guide-profile.mjs'
 
 assert([4,5].includes(process.argv.length))
 const [work, space, target] = process.argv.slice(2)
@@ -19,9 +22,16 @@ const tests = [
 })
 const legacy = (await import(pathToFileURL(original))).allowed
 const profiles = policies(rows, target)
+const sessions = target !== 'K11' ? [] : pages.slice(1).map(page =>
+  shellProfile({ rows, client:'N', server:'C', page, committed:{
+    reviewId:'00000000-0000-4000-8000-000000000001',
+    operationId:'00000000-0000-4000-8000-000000000002'
+  } }))
+if (target === 'K11') sessions.push(guideProfile(rows))
 configure(legacy, (method, url) => {
   for (const type of ['document','xhr','fetch','script','stylesheet']) {
     assert(!profiles.some(p => p.allowed(request(url,type,{method}))), String(url))
+    assert(sessions.every(p => p.describe(request(url,type,{method})) === null), String(url))
   }
 })
 const hooks = registerHooks({
