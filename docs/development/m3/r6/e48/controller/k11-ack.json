@@ -1,0 +1,61 @@
+{
+  "scope": "Isolated manual HTTP request without a consumed reply. No trade or production access.",
+  "evidence": "932f5bc8ea835d575b3a113683656eb24f7bd794b63f6639ac23a67fe368261a",
+  "driver": "e670d774ed8d5e817ed101caae65b84e3e567687f2eb74034582088c955e6307",
+  "verified": {
+    "inflight": {
+      "raw": "91170d450595c0291e6a8c43c0c568cf792c89f53a79cf3c9cb5885fedf6fe06",
+      "maintenance": "11a6b61da958f50fce83e82bccd081899246b5fd0026d1b65fe2c262628c5356",
+      "ledger": "2be785a91a17503cfef928bff392d3f173c81e5f13af46ca3bac7e22560bc9b6",
+      "peak": 1326243840,
+      "checks": 54,
+      "confirmation": "first-attempt",
+      "admission": [
+        409,
+        202
+      ],
+      "conflict": "request_id_conflict",
+      "historyBytes": 12592840,
+      "queuedAtClose": 4147905,
+      "wireBytes": 12593271,
+      "writerHeld": true,
+      "denied": 403,
+      "extraEffects": false,
+      "sampleKiB": 83404,
+      "volume": "private tmpfs",
+      "browser": false,
+      "unknownWriter": false,
+      "fullSwitchDrills": 0
+    },
+    "consumed": false,
+    "manualKeyOnly": true,
+    "commits": 1,
+    "legs": [
+      {
+        "version": "R",
+        "read": 200,
+        "same": 200,
+        "changed": 409,
+        "legacy": [
+          200,
+          200
+        ]
+      },
+      {
+        "version": "C",
+        "read": 200,
+        "same": 200,
+        "changed": 409,
+        "legacy": [
+          200,
+          200,
+          200,
+          200,
+          403,
+          404,
+          403
+        ]
+      }
+    ]
+  }
+}

@@ -15,6 +15,7 @@ import { k11Identity } from './identity.mjs'
 import { verifySlots } from './slots-audit.mjs'
 import { verifyCompact } from './compact-audit.mjs'
 import { verifyInflight } from '../controller/inflight-audit.mjs'
+import { verifyAck } from '../controller/ack-audit.mjs'
 import { reconcile } from './slots-prepare.mjs'
 
 const local = name => fileURLToPath(new URL(name, import.meta.url))
@@ -125,7 +126,14 @@ export async function handoff(work, space) {
   assert.deepEqual(inflight,traffic.verified)
   assert.equal(inflight.maintenance,proxy.maintenance)
   const inFlightTools = {...small.tools, 'e48-control-k11.mjs':traffic.driver}
-  for (const [batch,inputs] of [['slots-19',staged.tools],['compact-20',small.tools],['inflight-21',inFlightTools]]) {
+  const ackData = json('../controller/k11-ack.json')
+  read(work+'/d47/final/C/backend/tests/r6switchEvidence.ts',ackData.evidence)
+  const ack = verifyAck(pipe(home,'ack-k11l-22',ackData.verified.inflight.raw),summary)
+  assert.deepEqual(ack,ackData.verified)
+  const ackTools = {...small.tools,'e48-control-k11.mjs':ackData.driver}
+  const toolBatches = [['slots-19',staged.tools],['compact-20',small.tools],
+    ['inflight-21',inFlightTools],['ack-22',ackTools]]
+  for (const [batch,inputs] of toolBatches) {
     const dir = work + '/e48/plan-a-integration/' + batch + '/'
     assert.deepEqual(fs.readdirSync(dir).sort(),Object.keys(inputs).sort())
     for (const [name, hash] of Object.entries(inputs)) read(dir+name,hash)
@@ -153,7 +161,7 @@ export async function handoff(work, space) {
     service: { firstRefusal: prior.raw, control: current.raw, checks: current.checks, commands: current.commands },
     maintenanceOnly: { firstRefusal: failed.raw, proxy: proxy.raw, script: proxy.maintenance,
       readbacks: proxy.continuedReadbacks, browser: proxy.browser, drills: proxy.fullSwitchDrills },
-    inflight,
+    inflight, ack,
     compactExercise: { raw:compact.raw, volume:compact.volume, filesKiB:compact.budget.kib,
       maxSampleDeltaKiB:Math.max(...compact.sampleDeltaKiB), windowsMeasured:compact.windowsMeasured,
       interruptedExit:compact.interruptedExit, checks:compact.checks, drills:compact.fullSwitchDrills },
