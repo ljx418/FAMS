@@ -14,7 +14,7 @@ export async function stageTools(work, space, batch, mode, prepare, driver) {
     const inputs = prepare(work)
     const files = Object.keys(inputs)
     for (const name of files) {
-      assert.match(name, /^(?:[\w-]+\.(?:mjs|sh)|(?:phase-read-manifest|scope-contract)\.json|retained-kernel\.js)$/)
+      assert.match(name, /^(?:[\w-]+\.(?:mjs|sh)|(?:phase-read-manifest|scope-contract)\.json|retained-kernel\.js|source-kit\.py)$/)
       assert(Buffer.isBuffer(inputs[name]))
     }
     const used = usedKiB(work, space)

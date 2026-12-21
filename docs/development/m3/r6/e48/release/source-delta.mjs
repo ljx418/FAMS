@@ -1,0 +1,106 @@
+// Capture from the qualified workspace once. Restore needs only the delta and two sealed volumes.
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import fs from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { leaseFix } from '../../retirement/transaction/frontend/lease-fix.mjs'
+import { patchGroupStop } from '../controller/group-stop.mjs'
+import { pin, read, sha } from '../integration/plan.mjs'
+import { sourceLedger } from './image-source.mjs'
+import { prestage } from './prestage.mjs'
+import { patchLedger } from './rollback-ledger.mjs'
+import { webTypes } from './source-prepare.mjs'
+import { usedKiB, withStageLock } from './stage-k11.mjs'
+import { stageTools } from './stage-tools.mjs'
+import { rollbackIdentity } from './identity.mjs'
+
+const local = name => fileURLToPath(new URL(name, import.meta.url))
+const kit = JSON.parse(read(local('k11-source.json'))).rebuilt.kit
+const [,,work,space,mode,role='source'] = process.argv
+assert(process.argv.length<=6 && /^(source|rollback|source-\d{2})$/.test(role))
+assert(['--check','--stage','--verify'].includes(mode))
+
+async function input(root) {
+  const {files,summary} = await sourceLedger(work)
+  assert.equal(summary.sha256,kit.entry)
+  const pins = {}, parts = []
+  function add(name,bytes) {
+    assert(!Object.hasOwn(pins,name))
+    // Inventory bytes are part of the original tar, including JSON field order.
+    pins[name] = {bytes:bytes.length,sha256:sha(bytes)}
+    parts.push(bytes)
+  }
+  for (const [name,sha256] of Object.entries(webTypes))
+    files[name] = {source:'d47/final/C/'+name,sha256}
+  for (const [name,f] of Object.entries(files)) {
+    let bytes = read(work+'/'+f.source,f.sha256)
+    if (f.effective || f.maintenanceOnly) add('build/preimage/'+name,bytes)
+    if (f.effective) bytes = leaseFix('src',name.slice('backend/src/'.length),bytes)
+    if (f.maintenanceOnly) bytes = patchGroupStop(bytes)
+    assert.equal(sha(bytes),(f.effective??f.maintenanceOnly??f).sha256,name)
+    add(/^(?:backend|frontend|scripts)\//.test(name)?'C/'+name:name,bytes)
+  }
+  for (const n of ['retained-kernel.js','phase-read-manifest.json','source-build.mjs'])
+    add('build/'+n,read(root+'/source-27/'+n))
+  add('build/rows.json',read(root+'/k11-run-01/rows.json',kit.ledger))
+  const inventory = JSON.stringify({entry:kit.entry,ledger:kit.ledger,pins})
+  assert.equal(sha(inventory),kit.inventory)
+  return Buffer.concat([Buffer.from(inventory+'\n'),...parts])
+}
+
+async function rollback(root) {
+  const {manifest} = await prestage(work)
+  const rows = JSON.parse(read(root+'/k11-run-01/rows.json',kit.ledger))
+  const scope = JSON.parse(read(local('rollback-scope.json')))
+  const parts = []
+  for (const row of rows) {
+    if (row.path===scope.route) {
+      const updated = patchLedger(read(work+'/'+manifest.R[row.path].source,scope.preimage.sha256))
+      row.R = pin(updated)
+      assert.deepEqual(row.R,scope.postimage)
+      parts.push(updated)
+    } else if (row.R && row.R.sha256!==row.N?.sha256 && row.R.sha256!==row.C?.sha256)
+      parts.push(read(work+'/'+manifest.R[row.path].source,row.R.sha256))
+  }
+  assert.equal(sha(JSON.stringify(rows)),scope.contract.rows.sha256)
+  assert.equal(parts.length,17)
+  const raw = Buffer.concat(parts)
+  assert.equal(sha(raw),'16c3274c658b3650b023f5489e4269abe1f2467e55b2ed7aad20d5e68221556b')
+  return execFileSync('/usr/bin/xz',['--stdout','--threads=1','-3'],{input:raw,timeout:10000})
+}
+
+if (role.startsWith('source-')) {
+  const tools = {'scope-contract.json':Buffer.from(JSON.stringify(rollbackIdentity()))}
+  for (const name of ['source-kit.py','source-rebuild.sh','source-assemble.mjs'])
+    tools[name] = read(local(name))
+  execFileSync('/bin/bash',['-n'],{input:tools['source-rebuild.sh']})
+  execFileSync(process.execPath,['--input-type=module','--check'],{input:tools['source-assemble.mjs']})
+  await stageTools(work,space,role,mode,()=>tools,'source-rebuild.sh')
+} else await withStageLock(work,space,async (root,checkLock)=>{
+  const target = root+'/k11-'+role+'.delta.xz'
+  const run = (args,input) => execFileSync('/usr/bin/python3',
+    ['-IS',local('source-kit.py'),work+'/d47/bundle/payload',...args],
+    {input,cwd:'/',env:{PATH:'/usr/bin:/bin',LANG:'C'},timeout:30000,maxBuffer:600*1024})
+  const before = usedKiB(work,space)
+  if (mode !== '--verify') {
+    const bytes = role==='source' ? run(['--capture'],await input(root)) : await rollback(root)
+    const allocation = Math.ceil(bytes.length/4096)*4
+    assert(bytes.length && allocation<=(role==='source'?600:96) && before+allocation+384<141384,'capacity')
+    const stat = fs.statfsSync(root)
+    assert(stat.bavail*stat.bsize>2**30,'disk reserve')
+    if (mode==='--check') return console.log(JSON.stringify({before,allocation,...pin(bytes)}))
+    checkLock()
+    assert.equal(usedKiB(work,space),before)
+    fs.writeFileSync(target,bytes,{mode:0o400,flag:'wx',flush:true})
+    read(target,sha(bytes))
+  }
+  checkLock()
+  const args = ['--delta',root+'/k11-source.delta.xz']
+  if (role==='rollback') args.push('--rollback',target)
+  const receipt = JSON.parse(run(args))
+  assert.equal(role==='source'?receipt.delta:receipt.rollback,sha(read(target)))
+  for (const key of ['tar','bytes','files','inventory']) assert.equal(receipt[key],kit[key])
+  const after = usedKiB(work,space)
+  assert(after<141384 && (mode!=='--verify' || after===before))
+  console.log(JSON.stringify({before,after,...receipt}))
+})
