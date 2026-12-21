@@ -61,12 +61,15 @@ function mismatch(result) {
   assert.equal(result.code, 'ACCOUNT_MISMATCH')
   unchanged(result.change)
 }
+export const profiles = Object.freeze(['G6', 'Q8', 'Q8_MAPPING', 'Q8_STORAGE', 'K11', 'K11_STORAGE', 'K11_VOL_FIXED'])
+
 export function verify(bytes, target = 'G6') {
-  assert(['G6', 'Q8', 'Q8_MAPPING', 'Q8_STORAGE', 'K11'].includes(target), 'unknown evidence profile')
-  const storageOnly = target === 'Q8_STORAGE'
+  assert(profiles.includes(target), 'unknown evidence profile')
+  const fixed = target === 'K11_VOL_FIXED'
+  const storageOnly = target === 'Q8_STORAGE' || target === 'K11_STORAGE'
   const mapped = storageOnly || target === 'Q8_MAPPING'
   const tables = storageOnly ? 103 : 99
-  const version = target === 'K11' ? k11Identity() : target === 'G6' ? null : q8
+  const version = target.startsWith('K11') ? k11Identity() : target === 'G6' ? null : q8
   const rows = version ? { sha256: version.ledger, bytes: version.ledgerBytes } : contract.after.rows
   const backend = version ? { digest: version.C, bytes: version.bytes, files: version.files }
     : contract.layers.C
@@ -91,7 +94,11 @@ export function verify(bytes, target = 'G6') {
     assert.equal(ui.ok, true)
     assert.equal(ui.digest, role === 'C' ? contract.layers.frontendC : contract.layers.frontendN)
   }
-  const receipt = JSON.parse(unique('E48_PLAN_A_RECEIPT '))
+  const envelope = fixed ? 'E48_VOL_DIAGNOSTIC ' : 'E48_PLAN_A_RECEIPT '
+  assert.equal(lines.filter(line => /^E48_(VOL_DIAGNOSTIC|PLAN_A_RECEIPT) /.test(line)).length, 1)
+  const receipt = JSON.parse(unique(envelope))
+  // The reused driver names the experiment, not the build. The installed
+  // ledger, backend and frontend above determine the actual candidate.
   const expectedPhase = storageOnly ? 'e48-q8-empty-plan-storage'
     : mapped ? 'e48-q8-observed-mapping' : 'e48-plan-a-attached'
   assert.equal(receipt.phase, expectedPhase)
@@ -109,7 +116,7 @@ export function verify(bytes, target = 'G6') {
   assert.equal(storage.attachedAfterInit, 'host-opened')
   assert(storage.initClosed === true && storage.attachClosed === true && storage.after.ok === true)
   assert.equal(storage.after.layout, 'prisma')
-  const ids = ['bound-both', 'bound-alipay-only', 'wrong-principal']
+  const ids = fixed ? ['bound-both'] : ['bound-both', 'bound-alipay-only', 'wrong-principal']
   const original = ['ADVICE_ACCOUNT_BINDING_UNPROVEN', 'strict_llm_unavailable']
   const first = storageOnly ? 'CURRENT_ADVICE_ACTIVE_PLAN_REQUIRED' : 'CURRENT_ADVICE_CONSUMER_NOT_READY'
   const blockers = mapped ? [first, 'strict_llm_unavailable'] : original
@@ -201,7 +208,24 @@ export function verify(bytes, target = 'G6') {
   assert.equal(detail.operationId, operationId)
   assert.equal(detail.userId, 'default')
   assert.equal(detail.status, 'completed')
-  assert.equal(detail.auditDenied, 'VOL_FACTS_REQUIRED')
+  assert.equal(detail.auditDenied, fixed ? 'VOL_NO_ACTIVE_DRAFT' : 'VOL_FACTS_REQUIRED')
+  if (fixed) {
+    const state = '{"phase":"fixed-state",'
+    assert.deepEqual(JSON.parse(state + unique(state)), { phase: 'fixed-state', syntheticOnly: true,
+      sha256: '59a5443487568b248f86d484bed236d7f266eff9951010595c6fcfb5760c662b' })
+    const zero = { fresh: true, zeroAccepted: true }
+    assert.deepEqual(receipt.cells[0].volDiagnosis, {
+      denied: detail.auditDenied,
+      tests: { input: true, orders: true, reconciled: true, noFallback: true,
+        noBlockers: true, preflightClear: true, noErrors: true },
+      failed: [],
+      readiness: { captures: { holdings: { fresh: true }, trades: zero, ordinaryOrders: zero, conditionalOrders: zero },
+        holdingsComplete: true, status: 'ready', account: true, positions: 2 },
+      differences: [], pending: [], blockers: [], preflight: [], errors: [],
+      activeStrategies: 0, hasStrategyVersion: true, missingState: false, actions: 0,
+      trading: false, automatic: false, create: false, released: false,
+    })
+  }
   assert.equal(workflow.reviewId, id)
   assert.equal(workflow.reviewStatus, 'completed')
   assert.equal(workflow.sessionType, 'manual')
@@ -227,10 +251,12 @@ export function verify(bytes, target = 'G6') {
   for (const key of ['high', 'max', 'oom', 'oom_kill']) assert.equal(usage.memoryEvents[key], 0)
   assert.equal(unique('Finished with result: '), 'success')
   assert.equal(unique('Main processes terminated with: '), 'code=exited/status=0')
-  return { scope: 'synthetic-attached-observation-only', rawSha256: sha(bytes), rows,
-    cells: ids, normalExits: 3, identityRefusals: 12, historyReads: 3, tables,
+  return { scope: fixed ? 'synthetic-future-state-negative-only' : 'synthetic-attached-observation-only',
+    rawSha256: sha(bytes), rows,
+    cells: ids, normalExits: ids.length, identityRefusals: 4 * ids.length, historyReads: ids.length, tables,
+    ...(fixed ? { volDiagnosis: receipt.cells[0].volDiagnosis } : {}),
     ...(mapped ? { mapping: { profile: target, controlBlockers: original, grants: 0, storage: receipt.planState } } : {}),
-    alipay: { status: 'not-started', blockers, refusedRuns: 4, extraWrites: 0 },
+    alipay: { status: 'not-started', blockers, refusedRuns: fixed ? 2 : 4, extraWrites: 0 },
     broker: { generatedReadback: 'same review and operation', projections: 3,
       status: observedPosts.map(r => r.status), duplicate: 'reused', changed: 'CONFLICT',
       confirmationGrowth: observedPosts[2].change.perTable, settledGrowth: tableCounts.change.perTable,
@@ -238,6 +264,6 @@ export function verify(bytes, target = 'G6') {
     memoryPeakBytes: usage.memoryPeakBytes, swapPeakBytes: usage.swapPeakBytes }
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  assert([3, 4].includes(process.argv.length), 'expected: isolated log.pipe [G6|Q8|Q8_MAPPING|Q8_STORAGE|K11]')
+  assert([3, 4].includes(process.argv.length), 'expected: isolated log.pipe [' + profiles.join('|') + ']')
   console.log(JSON.stringify(verify(read(path.resolve(process.argv[2])), process.argv[3])))
 }

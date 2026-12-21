@@ -33,16 +33,32 @@ export function refusals() {
   }
 }
 
-export function k11Observation(work) {
-  const expected = file('k11-observation.json','785889678af01a28260a149a1f46781a2809a540c4f57b1e64c78c2aa6718c53')
+function k11Run(work, batch, profile, expected) {
   assert.equal(expected.rows.sha256, k11Identity().ledger)
-  const dir = path.join(work, 'e48/plan-a-host-codex/b6-k11-11')
+  const dir = path.join(work, 'e48/plan-a-host-codex', batch)
   assert.equal(fs.realpathSync(dir), dir)
   const pipes = fs.readdirSync(dir).filter(name => name.endsWith('.log.pipe'))
   assert.equal(pipes.length, 1)
-  const actual = verify(read(path.join(dir, pipes[0]), expected.rawSha256), 'K11')
+  const actual = verify(read(path.join(dir, pipes[0]), expected.rawSha256), profile)
   assert.deepEqual(actual, expected)
   return actual
+}
+
+export function k11Observation(work) {
+  const expected = file('k11-observation.json','785889678af01a28260a149a1f46781a2809a540c4f57b1e64c78c2aa6718c53')
+  return k11Run(work, 'b6-k11-11', 'K11', expected)
+}
+
+export function k11Differentials(work) {
+  const { drivers, reports } = file('k11-differentials.json','952f5be5cfe46b8795f097c8ad27a3c6cb90efc76bce2403a565e3971ad3f1bf')
+  read(path.join(work, 'e48/plan-a-integration/mapping-03/attached-mapping.mjs'), drivers.K11_STORAGE)
+  const tools = path.join(work, 'e48/plan-a-host-codex/tools')
+  read(path.join(tools, 'vol-state-g6.mjs'), drivers.K11_VOL_FIXED)
+  read(path.join(tools, 'inspect-vol-g6.mjs'), 'af38eda660c0448e5da58a1a12fa66ccc05c44e1d61cd086af189fc350d73f34')
+  return {
+    storage: k11Run(work, 'binding-k11-14', 'K11_STORAGE', reports.K11_STORAGE),
+    futureControlOnly: k11Run(work, 'vfixed-k11-15', 'K11_VOL_FIXED', reports.K11_VOL_FIXED),
+  }
 }
 
 // Line anchors are tied to the entire selected output digest. They are a source
@@ -131,6 +147,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const [, , work, target = 'Q8'] = process.argv
   const sourceOnly = locate(work,target)
   const report = target === 'Q8' ? {observed:refusals(),sourceOnly} :
-    {target, ledger:k11Identity().ledger, sourceOnly, observed:k11Observation(work)}
+    {target, ledger:k11Identity().ledger, sourceOnly, observed:k11Observation(work),
+      differentials:k11Differentials(work)}
   console.log(JSON.stringify(report,null,2))
 }

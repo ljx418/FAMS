@@ -1,0 +1,180 @@
+{
+  "date": "2026-12-21",
+  "scope": "Isolated negative controls only. No active plan, valid draft, approval or trade.",
+  "drivers": {
+    "K11_STORAGE": "c9adcc559d8ec5f5c2a17a90bbd58a8660ff4ccb2eda5b8ae256cb3419cdf813",
+    "K11_VOL_FIXED": "6f2d2bbb6321eb698849b1eef27a4dffab3c90f6043ba9271c9a48eaf708807e"
+  },
+  "reports": {
+    "K11_STORAGE": {
+      "scope": "synthetic-attached-observation-only",
+      "rawSha256": "695cf7a0bef0a95f13a4ed970f5df7976aa85368b2e5e3280734d4e893e44921",
+      "rows": {
+        "sha256": "2be785a91a17503cfef928bff392d3f173c81e5f13af46ca3bac7e22560bc9b6",
+        "bytes": 1114787
+      },
+      "cells": [
+        "bound-both",
+        "bound-alipay-only",
+        "wrong-principal"
+      ],
+      "normalExits": 3,
+      "identityRefusals": 12,
+      "historyReads": 3,
+      "tables": 103,
+      "mapping": {
+        "profile": "K11_STORAGE",
+        "controlBlockers": [
+          "ADVICE_ACCOUNT_BINDING_UNPROVEN",
+          "strict_llm_unavailable"
+        ],
+        "grants": 0,
+        "storage": {
+          "missing": true,
+          "initialized": true,
+          "empty": true
+        }
+      },
+      "alipay": {
+        "status": "not-started",
+        "blockers": [
+          "CURRENT_ADVICE_ACTIVE_PLAN_REQUIRED",
+          "strict_llm_unavailable"
+        ],
+        "refusedRuns": 4,
+        "extraWrites": 0
+      },
+      "broker": {
+        "generatedReadback": "same review and operation",
+        "projections": 3,
+        "status": [
+          200,
+          200,
+          200,
+          200,
+          409
+        ],
+        "duplicate": "reused",
+        "changed": "CONFLICT",
+        "confirmationGrowth": {
+          "DailyReviewRun": 1,
+          "Operation": 1
+        },
+        "settledGrowth": {
+          "Advice": 1,
+          "AdviceInputSnapshot": 1,
+          "Alert": 1,
+          "DailyReviewRun": 1,
+          "Operation": 1,
+          "ProviderHealth": 4
+        },
+        "vol": "not established",
+        "denial": "VOL_FACTS_REQUIRED"
+      },
+      "memoryPeakBytes": 531214336,
+      "swapPeakBytes": 0
+    },
+    "K11_VOL_FIXED": {
+      "scope": "synthetic-future-state-negative-only",
+      "rawSha256": "c28020ddfd0a44eeb99ea83039f248537668154f6ee02af8c78f326a4a9811e0",
+      "rows": {
+        "sha256": "2be785a91a17503cfef928bff392d3f173c81e5f13af46ca3bac7e22560bc9b6",
+        "bytes": 1114787
+      },
+      "cells": [
+        "bound-both"
+      ],
+      "normalExits": 1,
+      "identityRefusals": 4,
+      "historyReads": 1,
+      "tables": 99,
+      "volDiagnosis": {
+        "denied": "VOL_NO_ACTIVE_DRAFT",
+        "tests": {
+          "input": true,
+          "orders": true,
+          "reconciled": true,
+          "noFallback": true,
+          "noBlockers": true,
+          "preflightClear": true,
+          "noErrors": true
+        },
+        "failed": [],
+        "readiness": {
+          "captures": {
+            "holdings": {
+              "fresh": true
+            },
+            "trades": {
+              "fresh": true,
+              "zeroAccepted": true
+            },
+            "ordinaryOrders": {
+              "fresh": true,
+              "zeroAccepted": true
+            },
+            "conditionalOrders": {
+              "fresh": true,
+              "zeroAccepted": true
+            }
+          },
+          "holdingsComplete": true,
+          "status": "ready",
+          "account": true,
+          "positions": 2
+        },
+        "differences": [],
+        "pending": [],
+        "blockers": [],
+        "preflight": [],
+        "errors": [],
+        "activeStrategies": 0,
+        "hasStrategyVersion": true,
+        "missingState": false,
+        "actions": 0,
+        "trading": false,
+        "automatic": false,
+        "create": false,
+        "released": false
+      },
+      "alipay": {
+        "status": "not-started",
+        "blockers": [
+          "ADVICE_ACCOUNT_BINDING_UNPROVEN",
+          "strict_llm_unavailable"
+        ],
+        "refusedRuns": 2,
+        "extraWrites": 0
+      },
+      "broker": {
+        "generatedReadback": "same review and operation",
+        "projections": 3,
+        "status": [
+          200,
+          200,
+          200,
+          200,
+          409
+        ],
+        "duplicate": "reused",
+        "changed": "CONFLICT",
+        "confirmationGrowth": {
+          "DailyReviewRun": 1,
+          "Operation": 1
+        },
+        "settledGrowth": {
+          "Advice": 1,
+          "AdviceInputSnapshot": 1,
+          "Alert": 1,
+          "DailyReviewRun": 1,
+          "Operation": 1,
+          "ProviderHealth": 4
+        },
+        "vol": "not established",
+        "denial": "VOL_NO_ACTIVE_DRAFT"
+      },
+      "memoryPeakBytes": 515256320,
+      "swapPeakBytes": 0
+    }
+  }
+}

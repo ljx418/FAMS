@@ -1,23 +1,24 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import test from 'node:test'
-import { verify as check } from './verify.mjs'
+import { profiles, verify as check } from './verify.mjs'
 import { k11Identity } from '../release/identity.mjs'
 
 const raw = fs.readFileSync(process.env.E48_H6_LOG)
 const target = process.env.E48_PROFILE ?? 'G6'
+const fixed = target === 'K11_VOL_FIXED'
 const verify = bytes => check(bytes, target)
 const lines = raw.toString().split('\n')
 test('reject unknown or different candidate', () => {
   assert.throws(() => check(raw, 'AUTO'))
-  for (const profile of ['G6', 'Q8', 'Q8_MAPPING', 'Q8_STORAGE', 'K11'])
+  for (const profile of profiles)
     if (profile !== target) assert.throws(() => check(raw, profile))
 })
 test('changing only the ledger cannot relabel a historical run as K11', () => {
   const {ledger} = k11Identity()
   const input = Buffer.from(raw.toString().replace(/^E48_G6_LEDGER_INSTALLED [a-f0-9]{64}$/m,
     'E48_G6_LEDGER_INSTALLED '+ledger))
-  if (target !== 'K11') assert.throws(()=>check(input,'K11'),/digest/)
+  if (!target.startsWith('K11')) assert.throws(()=>check(input,'K11'),/digest/)
   else assert.throws(()=>check(raw,'Q8'))
 })
 test('backend file count must agree with the pinned build', () => {
@@ -27,11 +28,27 @@ test('backend file count must agree with the pinned build', () => {
   layers.c.files--
   assert.throws(()=>verify(Buffer.from(lines.with(i,prefix+JSON.stringify(layers)).join('\n'))),/files/)
 })
-const prefix = 'E48_PLAN_A_RECEIPT '
+const prefix = fixed ? 'E48_VOL_DIAGNOSTIC ' : 'E48_PLAN_A_RECEIPT '
 const slot = lines.findIndex(line => line.startsWith(prefix))
 const source = JSON.parse(lines[slot].slice(prefix.length))
 test('original complete diagnostic receipt', () => {
-  assert.equal(verify(raw).broker.vol, 'not established')
+  const result = verify(raw)
+  assert.equal(result.broker.vol, 'not established')
+  assert.equal(result.normalExits, fixed ? 1 : 3)
+  assert.equal(result.alipay.refusedRuns, fixed ? 2 : 4)
+})
+test('mixed receipt families must not be counted together', () => {
+  const other = fixed ? 'E48_PLAN_A_RECEIPT ' : 'E48_VOL_DIAGNOSTIC '
+  assert.throws(() => verify(Buffer.from([...lines, other + '{}'].join('\n'))))
+})
+if (fixed) test('the fixed future state cannot be relabeled as current', () => {
+  const i = lines.findIndex(line => line.startsWith('{"phase":"fixed-state",'))
+  assert(i >= 0)
+  const original = JSON.parse(lines[i])
+  for (const change of [{ sha256: 'a'.repeat(64) }, { syntheticOnly: false }]) {
+    const input = lines.with(i, JSON.stringify({ ...original, ...change }))
+    assert.throws(() => verify(Buffer.from(input.join('\n'))))
+  }
 })
 test('absent, duplicate or interrupted envelope rejects', () => {
   for (const input of [lines.filter((_, i) => i !== slot), [...lines, lines[slot]], lines.slice(0, slot + 1)]) {
@@ -59,7 +76,15 @@ for (const [kind, alter] of Object.entries({
   'missing inner blocker': c => { c.alipay.run.innerBlockers.pop() },
   'forced exit': c => { c.exit.forcedKill = true },
   'unexpected plan': c => { c.tableCounts.after.counts.PortfolioAllocationPlanVersion = 1 },
-  ...(target.startsWith('Q8_') ? {
+  ...(fixed ? {
+    'missing strategy state': c => { c.volDiagnosis.missingState = true },
+    'unconfirmed ordinary orders': c => { c.volDiagnosis.readiness.captures.ordinaryOrders.zeroAccepted = false },
+    'synthetic order': c => { c.volDiagnosis.actions = 1 },
+    'falsely attributed eligibility': c => { c.volDiagnosis.activeStrategies = 1 },
+    'automatic release': c => { c.volDiagnosis.automatic = true },
+    'preflight blocker': c => { c.volDiagnosis.tests.preflightClear = false },
+  } : {}),
+  ...(target.startsWith('Q8_') || target === 'K11_STORAGE' ? {
     'additional authority': c => { c.evidence.grants++ },
     'wrong capture': c => { c.evidence.sourceRef = 'screenshot-capture:other' },
     'writable source': c => { c.mounts.observation = 'rw' },
