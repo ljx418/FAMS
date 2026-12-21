@@ -13,6 +13,7 @@ import { installed } from './installed.mjs'
 import { imageAudit } from './image-audit.mjs'
 import { k11Identity } from './identity.mjs'
 import { verifySlots } from './slots-audit.mjs'
+import { verifyCompact } from './compact-audit.mjs'
 import { reconcile } from './slots-prepare.mjs'
 
 const local = name => fileURLToPath(new URL(name, import.meta.url))
@@ -109,12 +110,21 @@ export async function handoff(work, space) {
   assert.deepEqual(proxy, verified)
   assert.equal(proxy.maintenance, report.inputs.controller.amended)
   const staged = json('k11-slots.json')
-  const slots = verifySlots(pipe(home, 'slots-k11l-19', staged.verified.raw),await reconcile(work))
+  const summary = await reconcile(work)
+  const slots = verifySlots(pipe(home, 'slots-k11l-19', staged.verified.raw),summary)
   assert.deepEqual(slots, staged.verified)
   assert.equal(slots.maintenance, proxy.maintenance)
-  const tools = work + '/e48/plan-a-integration/slots-19/'
-  assert.deepEqual(fs.readdirSync(tools).sort(), Object.keys(staged.tools).sort())
-  for (const [name, hash] of Object.entries(staged.tools)) read(tools + name,hash)
+  const small = json('k11-compact.json')
+  const compact = verifyCompact(pipe(home, 'compact-k11l-20', small.verified.raw),summary)
+  assert.deepEqual(compact, small.verified)
+  assert.equal(compact.maintenance, proxy.maintenance)
+  for (const [batch,inputs] of [['slots-19',staged.tools],['compact-20',small.tools]]) {
+    const dir = work + '/e48/plan-a-integration/' + batch + '/'
+    assert.deepEqual(fs.readdirSync(dir).sort(),Object.keys(inputs).sort())
+    for (const [name, hash] of Object.entries(inputs)) read(dir+name,hash)
+  }
+
+
   const base = k11Observation(work)
   const { storage, futureControlOnly } = k11Differentials(work)
   for (const [batch, hash] of [['webproxy-16', failed.driver], ['webproxy-17', driver]])
@@ -136,6 +146,9 @@ export async function handoff(work, space) {
     service: { firstRefusal: prior.raw, control: current.raw, checks: current.checks, commands: current.commands },
     maintenanceOnly: { firstRefusal: failed.raw, proxy: proxy.raw, script: proxy.maintenance,
       readbacks: proxy.continuedReadbacks, browser: proxy.browser, drills: proxy.fullSwitchDrills },
+    compactExercise: { raw:compact.raw, volume:compact.volume, filesKiB:compact.budget.kib,
+      maxSampleDeltaKiB:Math.max(...compact.sampleDeltaKiB), windowsMeasured:compact.windowsMeasured,
+      interruptedExit:compact.interruptedExit, checks:compact.checks, drills:compact.fullSwitchDrills },
     slotExercise: { raw: slots.raw, volume: slots.volume, filesKiB: slots.fileBlocksKiB,
       maxSampleDeltaKiB: (slots.freeBytesAtCheckpoints[0] - Math.min(...slots.freeBytesAtCheckpoints)) / 1024,
       interruptedExit: slots.interruptedExit, checks: slots.checks, drills: slots.fullSwitchDrills },

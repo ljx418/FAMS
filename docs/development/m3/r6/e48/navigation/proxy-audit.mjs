@@ -16,8 +16,9 @@ const expected = [
 ]
 
 export function audit(bytes, layout = 'copy') {
-  assert(['copy', 'slots'].includes(layout))
+  assert(['copy', 'slots', 'compact'].includes(layout))
   assert.equal(bytes.toString().split(/\r?\n/).some(l => l.startsWith('E48_SLOT ')), layout === 'slots')
+  assert.equal(bytes.toString().split(/\r?\n/).some(l => l.startsWith('E48_COMPACT ')), layout === 'compact')
   const { receipt, raw, peak } = decode(bytes, 'K11L')
   const control = verify(receipt, 'K11L')
   const { reviewId, operationId } = receipt.projectionExpectation

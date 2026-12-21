@@ -1,0 +1,162 @@
+{
+  "scope": "E48 K11L private compact handoff only. No Windows calibration, browser, production or release.",
+  "tools": {
+    "e48-layer-cli.mjs": "0f6a03625acc366f70f9505f1962ed5e98ed8a8378c368830aa30171eaf4cfd7",
+    "e48-layer.mjs": "ae16d38a3075a5ba3168986907a1c2aa51e487e950795ecb6a9983f43874d2d7",
+    "e48-control-predicates-v3.mjs": "435c7b5a222b1465d91459f7ba8d9bd0c84fbedd20c290f379b6c533a452e19c",
+    "e48-h2.mjs": "371c7231fcd1ac527a407cf124b5c0dc8716e50d65db6abee1b482411ca3a534",
+    "e48-g5.mjs": "bd0886dd9c368e0c3cfe670706198a51f01304be7fc2cbbdbee2063e96a98c7b",
+    "e48-cgroup-probe.mjs": "01e604902a6cdb32bf32562e0912b0f03d6d48357ba003376e086a44ef4839b7",
+    "e48-closure-check.sh": "b21a955a2c0fb17977bfec96bbbc46d74c5b33ea6259da72be01c37b0e742d4a",
+    "e48-control-predicates-v2.mjs": "27fed6bff9e407b6706428195c9bc509be45b1d0937f7598053a630793831a23",
+    "e48-control-k11.mjs": "76f84f0f539816a4c9c97d2fb988c2dbd95ff9ad7c9c5287793a5449348d9607",
+    "runtime-k11.mjs": "1031e4633e295003127b4b693636053a2e69dc4adcfcaf97313ce9e71ecac331",
+    "proxy-scope.mjs": "3383ba7a0a9488165bfd587a3f1db2ad8dd37597da35eb7aece3949fab5cd41f",
+    "proxy-assets.mjs": "fb6d98147199b1b5de2d1b567e1783e8d234277daecfefdcaa121092a66e1c75",
+    "slots.mjs": "364edfb2f3dacc6996807d54d0a41a1d41c17e9456e3002e6094b370a38bdb67",
+    "compact.mjs": "98e7ef983aa36c0f969d0419e9e3f5d480af5e1071905ef1ad155cc80b0d6fef",
+    "compact-live.mjs": "ca2c4aff01c5c04e7d868757d3d82d63b65ee2e73c011351db15cb53889cf4ff"
+  },
+  "verified": {
+    "profile": "K11L",
+    "raw": "ab22d3d7846a3799e71dfb47b753e196a58ca63a3060603891d4d9c802a31e66",
+    "peak": 1158201344,
+    "maintenance": "11a6b61da958f50fce83e82bccd081899246b5fd0026d1b65fe2c262628c5356",
+    "checks": 54,
+    "commands": 8,
+    "stop": "restricted-confirmation",
+    "processes": {
+      "preview": 1,
+      "backend": 4
+    },
+    "spans": [
+      {
+        "role": "N",
+        "files": 54,
+        "bytes": 5061126,
+        "retained": 0,
+        "matchingBytes": 0,
+        "responses": [
+          200,
+          200
+        ],
+        "offlineStatus": 500
+      },
+      {
+        "role": "C",
+        "files": 101,
+        "bytes": 9372225,
+        "retained": 39,
+        "matchingBytes": 53,
+        "responses": [
+          200,
+          200,
+          200,
+          200,
+          403,
+          404,
+          403,
+          200
+        ],
+        "offlineStatus": 500
+      },
+      {
+        "role": "R",
+        "files": 97,
+        "bytes": 8412382,
+        "retained": 43,
+        "matchingBytes": 96,
+        "responses": [
+          200,
+          200,
+          200
+        ],
+        "offlineStatus": 500
+      },
+      {
+        "role": "C",
+        "files": 101,
+        "bytes": 9372225,
+        "retained": 39,
+        "matchingBytes": 96,
+        "responses": [
+          200,
+          200,
+          200,
+          200,
+          403,
+          404,
+          403,
+          200
+        ],
+        "offlineStatus": 500
+      }
+    ],
+    "continuedReadbacks": 3,
+    "versionStableWindows": 4,
+    "browser": false,
+    "fullSwitchDrills": 0,
+    "alipayPositive": false,
+    "ledger": "2be785a91a17503cfef928bff392d3f173c81e5f13af46ca3bac7e22560bc9b6",
+    "budget": {
+      "kib": 61972,
+      "consolidated": 580,
+      "retained": 43,
+      "moves": [
+        580,
+        655,
+        623
+      ]
+    },
+    "checked": [
+      581,
+      656,
+      624
+    ],
+    "transitions": [
+      {
+        "stage": 1,
+        "offset": 0,
+        "moved": 580,
+        "repeated": 0
+      },
+      {
+        "stage": 2,
+        "offset": 327,
+        "moved": 328,
+        "repeated": 0
+      },
+      {
+        "stage": 3,
+        "offset": 0,
+        "moved": 623,
+        "repeated": 0
+      }
+    ],
+    "interruptedExit": 74,
+    "sampleDeltaKiB": [
+      61972,
+      61972,
+      83252,
+      83340,
+      83340,
+      83380,
+      83380,
+      83380,
+      83396,
+      83396
+    ],
+    "lastAllocationKiB": {
+      "database": 8136,
+      "backup": 10080,
+      "control": 416,
+      "logs": 36,
+      "config": 56,
+      "journal": 12
+    },
+    "volume": "private tmpfs",
+    "windowsMeasured": false,
+    "powerLossTested": false,
+    "production": false
+  }
+}
