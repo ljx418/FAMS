@@ -14,10 +14,12 @@ import { usedKiB, withStageLock } from '../release/stage-k11.mjs'
 import { k11LimitKiB } from '../release/matrix.mjs'
 import { fuseBoundPositionTest } from './position/r6boundPosition.mjs'
 import { addConditionalProjection } from './position/r6conditionalProjection.mjs'
+import { patchTest } from './position/analysis-conflict.mjs'
 
 const baseline = '9f04c9f66f1121e45357742223f25f4deb62cff7d239b7401e93f280c72694ed'
 const originalSuite = '4316901734d6bb6674dc931832694accd0d0c8cecdb72f7a8139722eb622cdc4'
 const targets = {
+  '658': ['058', 'position/r6alipayAnalysis.test.ts', 1, 'cc6dee47bc9b86fcd6bfe6a0c064b281ec02f58aafc9d0f5a3f19d692e7954ac', 'conflict'],
   '458': ['058', 'position/r6boundPosition.test.ts', 1, '584c87d120e88caae38e04c82522c26436c0f24cd7764b7fe22b734922a6a9e2', 'assignment'],
   '358': ['058', 'position/r6alipayAnalysis.test.ts', 1, '034d7c52d4e13a83b2bbb4ebd70d4e0dfc50c90c3a5ad6a492b38cab8195bdeb', 'assignment'],
   '258': ['058', 'position/r6boundPosition.test.ts', 1, 'c4f7a0169204e14d9d10644761ae416369e717e42549c54bfc19018831197d1d', 'assignment'],
@@ -38,7 +40,10 @@ function once(text, marker, insertion) {
 const assignmentBuild = '323a39b9a6087eec1e089c7a7b0d21ce6b9653884a88d5e23b39f64568616854'
 const assignmentAfter = '4c6e611aa9e24ad5ad2adbb9cc776cc8c13376ca8ca183dad3c52b5fe239b993'
 
-async function assembly(work, assignment) {
+const analysisBuild = '2de9134d6d64a94351c12f3e82e147bf3963e4c5ef220dc9c7e77cf5dce1617a'
+const analysisAfter = '68527786fed4fa37ba519090af8532ad7f8bf9013beaf3a4184a0cd1007b66fb'
+
+async function assembly(work, assignment, conflict) {
   const inputs = await matrixTools(work)
   let sh = once(inputs['entry.sh'].toString(), 'timeout "$limit" unshare',
     'E48_FOCUS="$E48_FOCUS" E48_FOCUS_SHA="$E48_FOCUS_SHA" ')
@@ -59,26 +64,36 @@ install -m 400 "$dir/$fixture" "$r/work/C/backend/tests/$fixture"
 check_script "$r/work/C/backend/tests/$fixture" "$E48_FOCUS_SHA"
 echo "E48_FOCUSED $fixture $E48_FOCUS_SHA"
 `)
-  if (assignment) {
-    inputs['assignment-build.mjs'] = read(fileURLToPath(new URL('position/assignment-build.mjs',import.meta.url)),assignmentBuild)
+  function overlaySource(id, tool, digest, target, before, after, guard) {
+    inputs[tool] = read(fileURLToPath(new URL('position/' + tool, import.meta.url)), digest)
     const overlay = Buffer.from(`import fs from 'node:fs'
-import { patchSource } from './assignment-build.mjs'
+import { patchSource } from './${tool}'
 const source = fs.readFileSync(process.argv[2], 'utf8')
-fs.writeFileSync('/tmp/assignment.ts', patchSource(source), { mode: 0o400, flag: 'wx' })
+fs.writeFileSync('/tmp/${id}.ts', patchSource(source), { mode: 0o400, flag: 'wx' })
 `)
-    inputs['assignment-overlay.mjs'] = overlay
-    sh = once(sh, 'set +e\nif [[ $compile = capture ]]', `[[ "$mode" = candidate && "$decision" = 0 && ( "$5" = tests/r6boundPosition.test.ts || "$5" = tests/r6alipayAnalysis.test.ts ) ]] || exit 9
-check_script "$suite/assignment-build.mjs" ${assignmentBuild}
-rel=/work/C/backend/src/services/investment-workflow/twoStrategyApplicationService.ts
-check_script "$r$rel" 1e24e1bc1a6aa707431d8903982f2559bf68573867be90e6d7fb8c2942fa9088
-check_script "$suite/assignment-overlay.mjs" ${sha(overlay)}
-node "$suite/assignment-overlay.mjs" "$r$rel"
-check_script /tmp/assignment.ts ${assignmentAfter}
-mount --bind /tmp/assignment.ts "$r$rel"
+    inputs[id + '-overlay.mjs'] = overlay
+    sh = once(sh, 'set +e\nif [[ $compile = capture ]]', `${guard}
+check_script "$suite/${tool}" ${digest}
+rel=/work/C/backend/src/${target}
+check_script "$r$rel" ${before}
+check_script "$suite/${id}-overlay.mjs" ${sha(overlay)}
+node "$suite/${id}-overlay.mjs" "$r$rel"
+check_script /tmp/${id}.ts ${after}
+mount --bind /tmp/${id}.ts "$r$rel"
 mount -o remount,bind,ro,nosuid,nodev,noexec "$r$rel"
-[[ $(/usr/sbin/chroot "$r" /usr/bin/sha256sum "$rel" | cut -d" " -f1) = ${assignmentAfter} ]] || exit 9
-echo "E48_ASSIGNMENT_SOURCE ${assignmentAfter}"
+[[ $(/usr/sbin/chroot "$r" /usr/bin/sha256sum "$rel" | cut -d" " -f1) = ${after} ]] || exit 9
+echo "E48_${id.toUpperCase()}_SOURCE ${after}"
 `)
+  }
+  if (assignment) {
+    overlaySource('assignment', 'assignment-build.mjs', assignmentBuild,
+      'services/investment-workflow/twoStrategyApplicationService.ts',
+      '1e24e1bc1a6aa707431d8903982f2559bf68573867be90e6d7fb8c2942fa9088', assignmentAfter,
+      '[[ "$mode" = candidate && "$decision" = 0 && ( "$5" = tests/r6boundPosition.test.ts || "$5" = tests/r6alipayAnalysis.test.ts ) ]] || exit 9')
+    if (conflict) overlaySource('analysis', 'analysis-conflict.mjs', analysisBuild,
+      'routes/position.ts',
+      'd13e122b9bce643b427926482b3cd7e0ddc22e2931bfdd217c7bd338365a1460', analysisAfter,
+      '[[ "$5" = tests/r6alipayAnalysis.test.ts ]] || exit 9')
     sh = sh.replace('tests/counter.test.mjs)', 'tests/counter.test.mjs|tests/r6boundPosition.test.ts|tests/r6alipayAnalysis.test.ts)')
   }
   execFileSync('/bin/bash', ['-n'], { input: sh })
@@ -94,10 +109,11 @@ echo "E48_ASSIGNMENT_SOURCE ${assignmentAfter}"
 async function main(work, space, action, num) {
   const ctx = await recheck(work, space)
   assert.equal(ctx.id, baseline)
-  const assignment = targets[num]?.[4] === 'assignment'
-  const tools = await assembly(work, assignment)
+  const conflict = targets[num]?.[4] === 'conflict'
+  const assignment = conflict || targets[num]?.[4] === 'assignment'
+  const tools = await assembly(work, assignment, conflict)
   const setup = ['--check', '--stage'].includes(action)
-  const batch = assignment ? 'replay-45' : 'replay-43'
+  const batch = conflict ? 'replay-46' : assignment ? 'replay-45' : 'replay-43'
   await stageTools(work, space, batch, setup ? action : '--verify', () => tools, 'entry.sh')
   if (setup) return
   assert(Object.hasOwn(targets, num), 'unknown focused row')
@@ -119,7 +135,7 @@ async function main(work, space, action, num) {
           local(targets['158'][1], targets['158'][3]).toString(),
           read(work + '/d47/final/C/backend/tests/r4positionFixture.ts',
             '49d632439fb35b46b77328af41ad8bab7233991a7323ba0c3006a129baadf9b4').toString()))
-      : local(path, digest)
+      : conflict ? Buffer.from(patchTest(local(path, targets['358'][3]).toString())) : local(path, digest)
     if (num === '458') {
       assert.equal(sha(data), targets['258'][3])
       data = Buffer.from(addConditionalProjection(data.toString()))
@@ -164,6 +180,8 @@ async function main(work, space, action, num) {
   assertMounts(bytes, row)
   assert.deepEqual(bytes.toString().split(/\r?\n/).filter(l => l.startsWith('E48_ASSIGNMENT_SOURCE ')),
     assignment ? ['E48_ASSIGNMENT_SOURCE ' + assignmentAfter] : [])
+  assert.deepEqual(bytes.toString().split(/\r?\n/).filter(l => l.startsWith('E48_ANALYSIS_SOURCE ')),
+    conflict ? ['E48_ANALYSIS_SOURCE ' + analysisAfter] : [])
   assert.deepEqual(bytes.toString().split(/\r?\n/).filter(l => l.startsWith('E48_FOCUSED ')),
     ['E48_FOCUSED ' + fixture + ' ' + digest])
   assert.deepEqual(m.inspect(row, bytes, unit, receipt.exit, receipt.peak), receipt)
