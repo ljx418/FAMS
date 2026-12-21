@@ -18,8 +18,11 @@ const roots = ['backend/dist/index.js', 'backend/dist/normalServer.js',
 const detail = 'backend/dist/db/detailReads.js'
 const research = audit.researchDevelopment.missingReference
 
+const importUrl = node => node?.type === 'MemberExpression' && !node.computed
+  && node.object.type === 'MetaProperty' && node.object.meta.name === 'import'
+  && node.object.property.name === 'meta' && node.property.name === 'url'
 const urlArgument = node => node?.type === 'NewExpression' && node.callee.name === 'URL'
-    && node.arguments[1]?.object?.type === 'MetaProperty' && node.arguments[1].property?.name === 'url'
+    && importUrl(node.arguments[1])
   ? node.arguments[0] : undefined
 
 function references(parse, source, file) {
@@ -62,6 +65,13 @@ function references(parse, source, file) {
         break
       case 'CallExpression':
         if (node.callee.name === 'require') arg = node.arguments[0]
+        // databaseUrl loads its boundary with createRequire(import.meta.url)(specifier).
+        if (node.callee.type === 'CallExpression' && node.callee.callee.name === 'createRequire'
+            && importUrl(node.callee.arguments[0])) {
+          const ref = node.arguments[0]
+          // The nested URL is already visited separately in sqliteWriterShutdown.
+          if (!(ref?.callee?.name === 'fileURLToPath' && urlArgument(ref.arguments[0]))) arg = ref
+        }
         if (node.callee.name === 'resolve') {
           const config = resolveLiteral(node)
           if (config?.startsWith('backend/config/') && config.endsWith('.json'))

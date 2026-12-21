@@ -19,6 +19,12 @@ test('pinned K11 dependency closure', {skip:work ? false : 'requires isolated E4
     await t.test(role+' roots and snapshots', () => {
       assert.equal(Object.keys(reachable).length,5)
       const graph = new Map(Object.entries(edges))
+      const db = 'backend/dist/db/databaseUrl.js'
+      const boundary = 'scripts/fams-environment-boundary.mjs'
+      assert(graph.get(db).includes(boundary))
+      const withoutBoundary = new Map(graph)
+      assert(withoutBoundary.delete(boundary))
+      assert.throws(()=>reach(withoutBoundary,db),{message:'missing module: '+boundary})
       for (const [key,{files,digest}] of Object.entries(reachable)) {
         assert.deepEqual([...reach(graph,key)].sort(),Object.keys(files))
         assert.equal(sha(JSON.stringify(files)),digest)
