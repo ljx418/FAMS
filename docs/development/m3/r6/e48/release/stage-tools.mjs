@@ -7,7 +7,7 @@ import { usedKiB, withStageLock } from './stage-k11.mjs'
 import { k11LimitKiB } from './matrix.mjs'
 
 export async function stageTools(work, space, batch, mode, prepare, driver) {
-  assert.match(batch, /^(controltrace|webproxy|image)-\d{2}$/)
+  assert.match(batch, /^(controltrace|webproxy|image|slots)-\d{2}$/)
   assert(['--check', '--stage', '--verify'].includes(mode))
   await withStageLock(work, space, (root, checkLock) => {
     const dir = root + '/' + batch

@@ -1,0 +1,140 @@
+{
+  "scope": "E48 private K11L two-slot handoff only. No Windows calibration, browser, production or release.",
+  "tools": {
+    "e48-layer-cli.mjs": "0f6a03625acc366f70f9505f1962ed5e98ed8a8378c368830aa30171eaf4cfd7",
+    "e48-layer.mjs": "ae16d38a3075a5ba3168986907a1c2aa51e487e950795ecb6a9983f43874d2d7",
+    "e48-control-predicates-v3.mjs": "435c7b5a222b1465d91459f7ba8d9bd0c84fbedd20c290f379b6c533a452e19c",
+    "e48-h2.mjs": "371c7231fcd1ac527a407cf124b5c0dc8716e50d65db6abee1b482411ca3a534",
+    "e48-g5.mjs": "bd0886dd9c368e0c3cfe670706198a51f01304be7fc2cbbdbee2063e96a98c7b",
+    "e48-cgroup-probe.mjs": "01e604902a6cdb32bf32562e0912b0f03d6d48357ba003376e086a44ef4839b7",
+    "e48-closure-check.sh": "b21a955a2c0fb17977bfec96bbbc46d74c5b33ea6259da72be01c37b0e742d4a",
+    "e48-control-predicates-v2.mjs": "27fed6bff9e407b6706428195c9bc509be45b1d0937f7598053a630793831a23",
+    "e48-control-k11.mjs": "907f479da29eb2e95581cfd54b441e5847f2ec26014158a910cb2367bf233e28",
+    "runtime-k11.mjs": "1031e4633e295003127b4b693636053a2e69dc4adcfcaf97313ce9e71ecac331",
+    "proxy-scope.mjs": "3383ba7a0a9488165bfd587a3f1db2ad8dd37597da35eb7aece3949fab5cd41f",
+    "proxy-assets.mjs": "fb6d98147199b1b5de2d1b567e1783e8d234277daecfefdcaa121092a66e1c75",
+    "slots.mjs": "242b6e235ad29fa90d7aca52ac223c33b9a6a7c052c1d7e05fba484fbce82caa"
+  },
+  "verified": {
+    "profile": "K11L",
+    "raw": "83d8f67e13344a9ee8ec3e29cb60b09a0a9b59392c030c3a23e9ad9fd78c1e2f",
+    "peak": 1150369792,
+    "maintenance": "11a6b61da958f50fce83e82bccd081899246b5fd0026d1b65fe2c262628c5356",
+    "checks": 54,
+    "commands": 8,
+    "stop": "restricted-confirmation",
+    "processes": {
+      "preview": 1,
+      "backend": 4
+    },
+    "spans": [
+      {
+        "role": "N",
+        "files": 54,
+        "bytes": 5061126,
+        "retained": 0,
+        "matchingBytes": 0,
+        "responses": [
+          200,
+          200
+        ],
+        "offlineStatus": 500
+      },
+      {
+        "role": "C",
+        "files": 101,
+        "bytes": 9372225,
+        "retained": 39,
+        "matchingBytes": 53,
+        "responses": [
+          200,
+          200,
+          200,
+          200,
+          403,
+          404,
+          403,
+          200
+        ],
+        "offlineStatus": 500
+      },
+      {
+        "role": "R",
+        "files": 97,
+        "bytes": 8412382,
+        "retained": 43,
+        "matchingBytes": 96,
+        "responses": [
+          200,
+          200,
+          200
+        ],
+        "offlineStatus": 500
+      },
+      {
+        "role": "C",
+        "files": 101,
+        "bytes": 9372225,
+        "retained": 39,
+        "matchingBytes": 96,
+        "responses": [
+          200,
+          200,
+          200,
+          200,
+          403,
+          404,
+          403,
+          200
+        ],
+        "offlineStatus": 500
+      }
+    ],
+    "continuedReadbacks": 3,
+    "versionStableWindows": 4,
+    "browser": false,
+    "fullSwitchDrills": 0,
+    "alipayPositive": false,
+    "ledger": "2be785a91a17503cfef928bff392d3f173c81e5f13af46ca3bac7e22560bc9b6",
+    "summary": {
+      "N": {
+        "files": 2759,
+        "hash": "916293da656a46cb94e36733da0cdb3eed6a8e8292ec8ae14ff04123a283b5d2",
+        "kib4": 38528
+      },
+      "C": {
+        "files": 2148,
+        "hash": "aafa2fb98a87d376fd9244820bc34a3fbe0632570245ba9207c78930035192fe",
+        "kib4": 38428
+      },
+      "R": {
+        "files": 2804,
+        "hash": "19279780db5fbbd2f0997bfade4fbafa5345398c76bfbb1204404b328ca222d0",
+        "kib4": 41944
+      },
+      "add": {
+        "files": 60,
+        "hash": "0a4956216ce14b72755df47af6df791e3500ab66af7f3aadd5df81ce3fdfd028",
+        "kib4": 3900
+      },
+      "save": {
+        "files": 15,
+        "hash": "860f0152f1dbb2991acee68fc686b4e459f43b4f90d4b0491f42f79c2aa2a5e4",
+        "kib4": 484
+      }
+    },
+    "fileBlocksKiB": 80856,
+    "freeBytesAtCheckpoints": [
+      195547136,
+      112750592,
+      90959872,
+      90873856,
+      90832896,
+      90820608
+    ],
+    "interruptedExit": 74,
+    "rebootAfterPowerLoss": false,
+    "volume": "private tmpfs",
+    "production": false
+  }
+}

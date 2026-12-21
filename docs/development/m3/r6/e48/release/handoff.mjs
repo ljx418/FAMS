@@ -12,6 +12,8 @@ import { dependencies } from './dependencies.mjs'
 import { installed } from './installed.mjs'
 import { imageAudit } from './image-audit.mjs'
 import { k11Identity } from './identity.mjs'
+import { verifySlots } from './slots-audit.mjs'
+import { reconcile } from './slots-prepare.mjs'
 
 const local = name => fileURLToPath(new URL(name, import.meta.url))
 const json = (name, hash) => JSON.parse(read(local(name), hash))
@@ -106,6 +108,13 @@ export async function handoff(work, space) {
   const proxy = proxyAudit(pipe(home, 'webproxy-k11l-17', verified.raw))
   assert.deepEqual(proxy, verified)
   assert.equal(proxy.maintenance, report.inputs.controller.amended)
+  const staged = json('k11-slots.json')
+  const slots = verifySlots(pipe(home, 'slots-k11l-19', staged.verified.raw),await reconcile(work))
+  assert.deepEqual(slots, staged.verified)
+  assert.equal(slots.maintenance, proxy.maintenance)
+  const tools = work + '/e48/plan-a-integration/slots-19/'
+  assert.deepEqual(fs.readdirSync(tools).sort(), Object.keys(staged.tools).sort())
+  for (const [name, hash] of Object.entries(staged.tools)) read(tools + name,hash)
   const base = k11Observation(work)
   const { storage, futureControlOnly } = k11Differentials(work)
   for (const [batch, hash] of [['webproxy-16', failed.driver], ['webproxy-17', driver]])
@@ -127,6 +136,9 @@ export async function handoff(work, space) {
     service: { firstRefusal: prior.raw, control: current.raw, checks: current.checks, commands: current.commands },
     maintenanceOnly: { firstRefusal: failed.raw, proxy: proxy.raw, script: proxy.maintenance,
       readbacks: proxy.continuedReadbacks, browser: proxy.browser, drills: proxy.fullSwitchDrills },
+    slotExercise: { raw: slots.raw, volume: slots.volume, filesKiB: slots.fileBlocksKiB,
+      maxSampleDeltaKiB: (slots.freeBytesAtCheckpoints[0] - Math.min(...slots.freeBytesAtCheckpoints)) / 1024,
+      interruptedExit: slots.interruptedExit, checks: slots.checks, drills: slots.fullSwitchDrills },
     outstanding: ['P_CURRENT_PLAN_AND_MODEL', 'V_CURRENT_ELIGIBILITY_AND_LEDGER', 'BROWSER_JOURNEYS',
       'FINAL_SOURCE_AND_MAINTENANCE_PACKAGE', 'SAME_VOLUME_CALIBRATION_AND_SIX_DRILLS', 'HUMAN_REVIEW'],
     productionAuthorized: false,

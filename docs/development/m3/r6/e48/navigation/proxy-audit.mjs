@@ -15,7 +15,9 @@ const expected = [
   ['C', 101, 9372225, indexC, 39, 96, checkedC],
 ]
 
-export function audit(bytes) {
+export function audit(bytes, layout = 'copy') {
+  assert(['copy', 'slots'].includes(layout))
+  assert.equal(bytes.toString().split(/\r?\n/).some(l => l.startsWith('E48_SLOT ')), layout === 'slots')
   const { receipt, raw, peak } = decode(bytes, 'K11L')
   const control = verify(receipt, 'K11L')
   const { reviewId, operationId } = receipt.projectionExpectation
@@ -46,11 +48,12 @@ export function audit(bytes) {
   const spans = expected.map(([role, files, size, index, retained, reused, requests], seq) => {
     const [served, online, offline] = events.slice(3 * seq, 3 * seq + 3)
     assert.deepEqual(served, { version: role, pid, proxy: true, files, bytes: size, index })
-    assert.deepEqual(online, { seq, role, state: 'online', pid, index, files, retained, reused,
+    const overlap = layout === 'copy' ? {reused} : {matchingBytes:reused}
+    assert.deepEqual(online, { seq, role, state: 'online', pid, index, files, retained, ...overlap,
       requests, unchanged: true, continuation: seq ? continuation : null })
     assert([500, 502, 503].includes(offline.status))
     assert.deepEqual(offline, { seq, state: 'offline', pid, index, status: offline.status })
-    return { role, files, bytes: size, retained, reused, responses: requests, offlineStatus: offline.status }
+    return { role, files, bytes: size, retained, ...overlap, responses: requests, offlineStatus: offline.status }
   })
   assert.equal(events.length, 13)
   assert.deepEqual(events.at(-1), { state: 'closed', pid, portFree: true, exited: true })
