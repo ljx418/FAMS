@@ -168,10 +168,11 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   const [,,work,space,mode,role='source'] = process.argv
   assert(process.argv.length<=6 && /^(source|rollback|source-\d{2})$/.test(role))
   assert(['--check','--stage','--verify'].includes(mode))
-  if (role === 'source-49' || role === 'source-50') {
+  if (['source-49', 'source-50', 'source-51'].includes(role)) {
     const { targetedInputs } = await import('./targeted-inputs.mjs')
     const { withProbes } = await import('./installed-probes.mjs')
-    const layer = role === 'source-50' ? await import('./runtime-layer.mjs') : null
+    const layer = role === 'source-49' ? null : await import('./runtime-layer.mjs')
+    const budget = role === 'source-51' ? await import('./probe-budget.mjs') : null
     const tools = await installationTools()
     await stageTools(work,space,role,mode,root => {
       const { shell, runner } = withProbes({
@@ -180,8 +181,10 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
       })
       assert.equal(sha(shell), '0f72c3b09975292c750bc7e18e499337175496cdda5a9ef3e5c923d0525b24ce')
       assert.equal(sha(runner), '8c0a77fcb234d97be1802dce2f76ca74245d91c52a5eff8041be13be855590c0')
-      const driver = layer ? layer.withRuntimeLayer(shell) : shell
-      if (layer) assert.equal(sha(driver), 'fdde11440fda3696e51d864763e20c050b153b8f0e8f23af25815a10555c8acd')
+      const mounted = layer ? layer.withRuntimeLayer(shell) : shell
+      if (layer) assert.equal(sha(mounted), 'fdde11440fda3696e51d864763e20c050b153b8f0e8f23af25815a10555c8acd')
+      const driver = budget ? budget.withProbeBudget(mounted) : mounted
+      if (budget) assert.equal(sha(driver), 'a3db255b884eab74fd85529d25f69daddde9e6e9cecf380182a4834676809337')
       execFileSync('/bin/bash', ['-n'], {input:driver})
       execFileSync(process.execPath, ['--input-type=module','--check'], {input:runner})
       return { ...tools, 'source-rebuild.sh':Buffer.from(driver), 'installed-probes.mjs':Buffer.from(runner) }
