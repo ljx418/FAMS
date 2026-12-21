@@ -10,7 +10,7 @@ assert.equal(process.argv.length,4)
 const run = (tool,...args) => execFileSync(process.execPath,
   [fileURLToPath(new URL(tool,import.meta.url)),work,...args],{maxBuffer:4*1024*1024,timeout:30000})
 const proof = (file,hash) => JSON.parse(read(fileURLToPath(new URL(file,import.meta.url)),hash))
-const inputs = proof('k11-inputs.json','183a5b8ef0de47ca72ae0a766c443f10f26fbdbcfc985bc688f1f313237f22f1')
+const inputs = proof('k11-inputs.json','6491c1b5223c0aef6438c22fcc1208bc06a3dceb1ac6a5211bde019565c6959f')
 const planned = proof('k11-plan.json','c42d813803a8a5a6b0fa11408ff6e3fa10119ab88ff25b5b3c916cbdfb2dc42b')
 const identity = k11Identity()
 assert.equal(planned.contract.after.rows.sha256,identity.ledger)

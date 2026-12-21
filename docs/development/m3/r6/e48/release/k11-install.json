@@ -1,0 +1,35 @@
+{
+  "scope": "isolated file installation only",
+  "target": "K11",
+  "batch": "11",
+  "ledger": "2be785a91a17503cfef928bff392d3f173c81e5f13af46ca3bac7e22560bc9b6",
+  "checks": [
+    {
+      "from": "N",
+      "to": "C",
+      "verified": 2148,
+      "refusedCorruption": false,
+      "reused": 0,
+      "retained": 39
+    },
+    {
+      "from": "C",
+      "to": "R",
+      "verified": 2804,
+      "refusedCorruption": true,
+      "reused": 39,
+      "retained": 43
+    },
+    {
+      "from": "R",
+      "to": "C",
+      "verified": 2148,
+      "refusedCorruption": true,
+      "reused": 43,
+      "retained": 39
+    }
+  ],
+  "receipts": 7,
+  "pipe": "a92397b5bbf8e583cfcbfab7f6962fa04cbd6a5beefe7b9add52aa6d7dcdf6d2",
+  "peak": 1830244352
+}

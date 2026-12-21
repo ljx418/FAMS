@@ -8,6 +8,9 @@ import { execFileSync } from 'node:child_process'
 import { k11Identity } from './identity.mjs'
 import { q8 } from './q8.mjs'
 
+// S+E only. The frozen G6 and Q8 tools keep their original 128 MiB profile.
+export const k11LimitKiB = 144 * 1024 - 6072
+
 const sha = data => createHash('sha256').update(data).digest('hex')
 const templates = {
   'matrix.mjs': '7cfd05154ee948fc205274de1ae4907bc435df4a44f28f11b6d9b3a91302c501',
@@ -88,6 +91,11 @@ export async function matrixInputs(work,space,name) {
     const src = fs.readFileSync(new URL('../regression/' + file, import.meta.url), 'utf8')
     assert.equal(sha(src), digest)
     let text = src.replaceAll('e48-g6-', 'e48-'+batch+'-').replaceAll('G6_MATRIX_AUDIT_1', batch.toUpperCase()+'_MATRIX_AUDIT_1')
+    if (k11 && (file === 'matrix.mjs' || file === 'audit.mjs')) {
+      const oldLimit = 'kib < 125000'
+      assert.equal(text.split(oldLimit).length, 2, file)
+      text = text.replace(oldLimit, 'kib < '+k11LimitKiB)
+    }
     if (file === 'matrix.mjs') {
       const updates = [
         ...Object.keys(original).map(key => [original[key], target[key]]),

@@ -5,18 +5,17 @@ import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 import { buildParts } from './k11.mjs'
-import { matrixInputs } from './matrix.mjs'
+import { k11LimitKiB, matrixInputs } from './matrix.mjs'
 import { controllerInputs } from '../controller/prepare.mjs'
 import { read, sha, pin } from '../integration/plan.mjs'
 
-const controls = { total:131072, reserve:6072, inputs:1792, install:3456, matrix:3072 }
+const controls = { inputs:1792, install:3456, matrix:3072 }
 
 export function capacity(used, inputs) {
   assert(Number.isSafeInteger(used) && used>0)
   assert(Number.isSafeInteger(inputs) && inputs>0 && inputs<=controls.inputs)
   const end = used+controls.inputs+controls.install+controls.matrix
-  const limit = controls.total-controls.reserve
-  return {used,inputs,projected:end,exclusiveLimit:limit,ready:end<limit}
+  return {used,inputs,projected:end,exclusiveLimit:k11LimitKiB,ready:end<k11LimitKiB}
 }
 
 export function inventory(groups) {
@@ -43,7 +42,7 @@ async function inputs(work,space,root,id) {
   // Recompute the full inheritance chain, not just the supplied final ledger.
   execFileSync(process.execPath,[local('check-inputs.mjs'),work,space],{timeout:60000})
   const plan = JSON.parse(read(local('k11-plan.json'),'c42d813803a8a5a6b0fa11408ff6e3fa10119ab88ff25b5b3c916cbdfb2dc42b'))
-  const pins = JSON.parse(read(local('k11-inputs.json'),'183a5b8ef0de47ca72ae0a766c443f10f26fbdbcfc985bc688f1f313237f22f1'))
+  const pins = JSON.parse(read(local('k11-inputs.json'),'6491c1b5223c0aef6438c22fcc1208bc06a3dceb1ac6a5211bde019565c6959f'))
   const files = buildParts(root,plan.contract)
   assert.deepEqual(Object.fromEntries([...files].map(([name,data])=>[name,pin(data)])),plan.parts)
   const {report,scripts} = await matrixInputs(work,space,'--plan-k11')

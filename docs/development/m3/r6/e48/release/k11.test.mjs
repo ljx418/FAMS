@@ -18,11 +18,15 @@ test('create and replace leave the previous map unchanged',()=>{
 })
 
 test('capacity accounts for all three stages and rejects the exclusive threshold',()=>{
-  assert.equal(capacity(116679,1792).ready,true)
-  assert.deepEqual(capacity(116680,1792),{
-    used:116680,inputs:1792,projected:125000,exclusiveLimit:125000,ready:false
+  assert.equal(capacity(133063,1792).ready,true)
+  assert.deepEqual(capacity(133064,1792),{
+    used:133064,inputs:1792,projected:141384,exclusiveLimit:141384,ready:false
   })
-  assert.equal(capacity(128836,1664).ready,false)
+  assert.equal(capacity(133065,1792).ready,false)
+  const current = capacity(128836,1664)
+  assert.equal(current.projected,137156)
+  assert.equal(144*1024-current.exclusiveLimit,6072)
+  assert.equal(current.ready,true)
   for (const n of [0,-1,NaN,Infinity]) assert.throws(()=>capacity(n,1664))
   assert.throws(()=>capacity(1,1793))
 })
