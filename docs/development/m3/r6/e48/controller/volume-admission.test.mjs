@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { readFileSync } from 'node:fs'
+import { assess, evidence, identity } from './volume-admission.mjs'
+
+const {name,id} = evidence()
+const root = [{name,id}]
+const current = {name,id:['72',id[1]]}
+const stat = {dev:72n,ino:2n**53n,isDirectory:()=>true,isSymbolicLink:()=>false}
+
+test('large adjacent indices do not alias',()=>{
+  const other = {...stat,ino:stat.ino+1n}
+  assert.equal(Number(stat.ino),Number(other.ino))
+  assert.notDeepEqual(identity(stat),identity(other))
+  for (const ino of [Number(stat.ino),0n,-1n,'42',undefined]) assert.throws(()=>identity({...stat,ino}))
+  assert.throws(()=>identity({...stat,isSymbolicLink:()=>true}))
+  assert.throws(()=>identity({...stat,isDirectory:()=>false}))
+})
+
+test('same name and inode on another device cannot authorize old root',()=>{
+  const rows = [current, ...[1,2,3,4].map(i=>({name:'fams-r6-0000000'+i,id:['72',String(i)]}))]
+  const sample = assess(rows,rows,[88148,88104,81984,208,0].map(k=>k*2))
+  assert.deepEqual(sample,JSON.parse(readFileSync(new URL('./volume-evidence.json',import.meta.url))))
+  assert.equal(sample.shortageKiB,88148)
+  assert.equal(sample.minimumWholeMiB,343)
+  assert.equal(sample.matchesOriginalIdentity,false)
+  assert.equal(sample.matchesOriginalIndex,true)
+})
+
+test('root swaps, aliases, unknowns, dropped or unsafe accounting fail closed',()=>{
+  assert.throws(()=>assess(root,[current],[1]))
+  for(const rows of [[],[...root,...root],[...root,{name:'fams-r6-00000001',id}],[{name:'../test',id}],
+    [{name,id:[id[0],Number(id[1])]}],[{name,id:[id[0],'0']}],[{name,id:[]}]]) {
+    assert.throws(()=>assess(rows,rows,rows.map(()=>1)))
+  }
+  for(const counts of [[],[1,2],[-1],[1.1],[NaN],[Infinity],[2**53],['1']])
+    assert.throws(()=>assess(root,root,counts))
+})
+
+test('whole KiB reserve rounds up and capacity is never authority',()=>{
+  const ok = assess(root,root,[170296*2])
+  assert.equal(ok.matchesOriginalIdentity,true)
+  assert.equal(ok.freeKiB-ok.peakKiB,712)
+  assert.equal(ok.capacity,'FITS_ONLY')
+  assert.equal(ok.retirement,'NOT_AUTHORIZED')
+  assert.equal(ok.launch,'NOT_AUTHORIZED')
+  assert.equal(assess(root,root,[170296*2+1]).shortageKiB,1)
+  const other = [{name:'fams-r6-bbbbbbbb',id:['4','1']}]
+  assert.equal(assess(other,other,[1]).matchesOriginalIdentity,false)
+  assert.equal(assess(other,other,[1]).observedDevice,null)
+})
