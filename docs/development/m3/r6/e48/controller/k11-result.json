@@ -1,0 +1,110 @@
+{
+  "schema": "K11_CONTROLLER_DIAGNOSIS_1",
+  "scope": "isolated synthetic D47f, not a timed switch",
+  "date": "2026-12-21",
+  "prior": {
+    "raw": "9998e31c5c53e4fb5c200b09a50b80083ffac9ae8b03624c7a8d24fe96dbbc18",
+    "exit": 1,
+    "peak": 919875584,
+    "passed": 53,
+    "checks": 54,
+    "failed": [
+      "controller-stop-failed",
+      "controller exited"
+    ],
+    "detail": "stop confirmation refused (wrapped_cause_present): SERVICE_STOP_PENDING SIGTERM exit or identity is unconfirmed: controller",
+    "ok": false
+  },
+  "underlyingCause": null,
+  "traceDriver": "1a3c746c9aef0ec463af661c564978416746f0b2d9be935329cd5cc16ce805d8",
+  "stop": {
+    "result": "returned",
+    "mode": "first-attempt"
+  },
+  "current": {
+    "raw": "f279d65bbca34345ca304582ca22fed36b3464c63c5578ac2594adb6671413d0",
+    "peak": 884924416,
+    "checks": 54,
+    "legs": [
+      {
+        "version": "N",
+        "digest": "396f09e3cba5ff534854df47f5fa1bb8a1a49255b33e5d55bbccda864ed9413c",
+        "start": [
+          "queued",
+          "draining",
+          "starting",
+          "checking",
+          "succeeded"
+        ],
+        "stop": [
+          "queued",
+          "draining",
+          "stopping",
+          "succeeded"
+        ]
+      },
+      {
+        "version": "C",
+        "digest": "f02f6356da5ec4eba7704f042221c3147486be1bfdecbec0c48c4bea09fce956",
+        "start": [
+          "queued",
+          "draining",
+          "starting",
+          "checking",
+          "succeeded"
+        ],
+        "stop": [
+          "queued",
+          "draining",
+          "stopping",
+          "succeeded"
+        ]
+      },
+      {
+        "version": "R",
+        "digest": "deeb4bb4b7afef2fe3c41ebe98e0a135010c7c7b0c00c23bbf72f3ba85e57e7b",
+        "start": [
+          "queued",
+          "draining",
+          "starting",
+          "checking",
+          "succeeded"
+        ],
+        "stop": [
+          "queued",
+          "draining",
+          "stopping",
+          "succeeded"
+        ]
+      },
+      {
+        "version": "C",
+        "digest": "f02f6356da5ec4eba7704f042221c3147486be1bfdecbec0c48c4bea09fce956",
+        "start": [
+          "queued",
+          "draining",
+          "starting",
+          "checking",
+          "succeeded"
+        ],
+        "stop": [
+          "queued",
+          "draining",
+          "stopping",
+          "succeeded"
+        ]
+      }
+    ],
+    "projectionsVerified": 3,
+    "commands": 8,
+    "uniqueBackendPids": 4,
+    "replay": 200,
+    "conflict": 409,
+    "alipay": {
+      "refusal": 409,
+      "positiveVerified": false
+    },
+    "controllerRetired": true,
+    "fullSwitchDrills": 0
+  }
+}

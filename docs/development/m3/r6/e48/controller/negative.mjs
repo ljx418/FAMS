@@ -50,3 +50,24 @@ for (const [name, change] of Object.entries({
 }
 test('duplicate unit receipt', () => assert.throws(() => decode(Buffer.concat([raw, raw]))))
 test('resource event', () => assert.throws(() => decode(raw.toString().replace('"max":0', '"max":1'))))
+
+if (target === 'K11') {
+  const lines = raw.toString().split('\n')
+  const trace = lines.find(line => line.startsWith('{"phase":"stop-trace",'))
+  const stop = lines.find(line => line.startsWith('{"phase":"controller-stop",'))
+  const altered = (line, patch) => JSON.stringify({ ...JSON.parse(line), ...patch })
+  for (const [name, from, to] of [
+    ['missing stop trace', trace, ''],
+    ['duplicate stop trace', trace, trace + '\n' + trace],
+    ['stop exception hidden by a later exit', trace, altered(trace, { result: 'threw' })],
+    ['inconsistent confirmation mode', trace, altered(trace, { mode: 'unknown' })],
+    ['controller-stop missing', stop, ''],
+    ['controller-stop contradicts receipt', stop, altered(stop, { controller: { stopped: false } })],
+  ]) {
+    test(name, () => {
+      assert(from && lines.filter(line => line === from).length === 1)
+      const changed = lines.map(line => line === from ? to : line).join('\n')
+      assert.throws(() => decode(changed))
+    })
+  }
+}

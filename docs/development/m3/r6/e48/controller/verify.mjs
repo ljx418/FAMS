@@ -26,7 +26,50 @@ export function decode(bytes, target) {
     const prefix = '{"dir":"/tmp/root/work/' + tree + '/frontend/dist",'
     assert.equal(JSON.parse(prefix + line(lines, prefix)).digest, tree === 'C' ? layers.uiC : layers.uiN)
   }
-  return { receipt: JSON.parse(line(lines, marker)), peak, raw: sha(bytes) }
+  const receipt = JSON.parse(line(lines, marker))
+  if (target === 'K11') {
+    const event = phase => {
+      const start = '{"phase":"' + phase + '",'
+      return JSON.parse(start + line(lines, start))
+    }
+    assert.deepEqual(event('controller-stop').controller, receipt.controller)
+    assert.deepEqual(event('stop-trace'), { phase: 'stop-trace', result: 'returned', mode: receipt.controller.mode })
+  }
+  return { receipt, peak, raw: sha(bytes) }
+}
+
+// Check the existing stopConfirmation v2 result. A clean cgroup later
+// cannot repair a rejected stop or prove a signal was safely delivered.
+export function verifyStop(stop) {
+  assert.equal(stop.stopped, true)
+  if (stop.mode === 'first-attempt') {
+    assert.equal(stop.verifiedBy, 'lifecycle.stop')
+    assert.equal(stop.lifecycleStopError, null)
+    assert.equal(stop.confirmation, null)
+    return
+  }
+  assert.equal(stop.mode, 'restricted-confirmation')
+  assert.equal(stop.verifiedBy, stop.mode)
+  const c = stop.confirmation
+  assert.equal(c.mode, stop.mode)
+  assert.equal(c.confirmed, true)
+  assert.equal(c.protocol, 'fams.c46.stop-confirmation.v2')
+  assert.equal(c.side, 'controller')
+  assert.equal(c.port, 4011)
+  assert.equal(c.pid, stop.pid)
+  assert.equal(c.pgid, stop.pid)
+  assert.equal(c.budgetMs, 20000)
+  assert(Number.isSafeInteger(c.observedMs) && c.observedMs >= 0 && c.observedMs < c.budgetMs)
+  const error = c.originalError
+  assert.equal(error.code, 'SERVICE_STOP_PENDING')
+  assert.equal(error.cause, null)
+  assert(error.signalStarted === true || error.signalStarted === null)
+  assert(['Previous SIGTERM is unconfirmed: controller',
+    'Stop identity could not be verified: controller'].includes(error.message))
+  assert.deepEqual(stop.lifecycleStopError, { code: error.code, message: error.message })
+  assert(c.checks.pidState === null || c.checks.pidState === 'Z')
+  assert.deepEqual(c.checks, { fence: true, records: true, boot: true, members: 0, liveMembers: 0,
+    ports: 0, pidState: c.checks.pidState, lifecycleObserve: null })
 }
 
 export function verify(r, target) {
@@ -76,6 +119,7 @@ export function verify(r, target) {
   assert.deepEqual(r.lifecycle.at(-1), r.finalStop)
   assert.equal(r.controller.stopped, true)
   assert.equal(r.controller.pid, r.boot.controllerPid)
+  if (target === 'K11') verifyStop(r.controller)
   assert.deepEqual(r.nHistory.map(x => x.reviewId), ['buy', 'vol'])
   assert(r.nHistory.every(x => x.http === 200 && x.userId === 'default' && x.status === 'completed'))
 
