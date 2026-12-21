@@ -1,0 +1,68 @@
+{
+  "previous": {
+    "24": "7159e14066a6d45b191703198a56cd2e39cc082a2af8fc9f73fb72a82b36fcac",
+    "25": "74fc8a78239736e12bcd132ff663ee44600df00a6c8742f831a93ec322dd16c1",
+    "26": "247dfd11c64abc20ba9f9422b9deba202c6e880f8badb78c0707b789f73326e0"
+  },
+  "rebuilt": {
+    "image": {
+      "files": 2046,
+      "links": 0,
+      "bytes": 24982298,
+      "digest": "f02f6356da5ec4eba7704f042221c3147486be1bfdecbec0c48c4bea09fce956"
+    },
+    "ledger": "2be785a91a17503cfef928bff392d3f173c81e5f13af46ca3bac7e22560bc9b6",
+    "kit": {
+      "entry": "ac9dc5d445b1992171d41256b3a65df9e3ac707beffc8a45635fb9ec29d3e175",
+      "ledger": "2be785a91a17503cfef928bff392d3f173c81e5f13af46ca3bac7e22560bc9b6",
+      "files": 644,
+      "inventory": "6fac3f4b537822673c5e462a781f2ac11c89354c494b04646a9a1a3261afc74b",
+      "webTypes": {
+        "backend/src/research/equity-leader-grid-backtest/results-product/contracts.ts": "915c50544326feb44a725bd2fea7efb49fbc2fda2a0076e68cbd6365891c385a",
+        "backend/src/research/equity-leader-grid-backtest/results-product/selection-diagnostic.ts": "c3a29e46200d38ca8d2067a046fed2309142e826b127d1969546480f732745c1"
+      },
+      "bytes": 15636480,
+      "tar": "101367e4f664e610d911a1b1570406dd6b6db71a826736e390aa7ef0f086357e",
+      "driver": "9a78385b75243d6fd254e437f67c5185d6484b17002a198afb3e80f41aafb240"
+    },
+    "web": {
+      "side": "frontend",
+      "inputs": 169,
+      "dependencies": {
+        "typescript": "5.9.3",
+        "vite": "5.4.21",
+        "@vitejs/plugin-react": "4.7.0",
+        "react": "18.3.1",
+        "react-dom": "18.3.1",
+        "antd": "5.29.3",
+        "echarts": "5.6.0",
+        "echarts-for-react": "3.0.6",
+        "postcss": "8.5.9",
+        "tailwindcss": "3.4.19",
+        "autoprefixer": "10.4.27",
+        "esbuild": "0.21.5",
+        "rollup": "4.60.1"
+      },
+      "adapter": "4a9c89d8ab037ab23401670fd38755f3fda9b9c8ff3c82895e38cd3af7db7ecd",
+      "strictErrors": 0,
+      "matched": 62
+    },
+    "server": {
+      "side": "backend",
+      "automatic": 21,
+      "roots": 405,
+      "read": 430,
+      "emitted": 1704,
+      "fromN": 340,
+      "additions": 2,
+      "strictErrors": 0,
+      "matched": 2046
+    },
+    "observedDelta": 73957376,
+    "peak": 2597195776,
+    "runtime": "1min 12.603s",
+    "pipe": "a185b58e9945ebaf7fa2740ba96b1ad7c43c7656ad68c375fb2487055ed9a91b"
+  },
+  "persistentPayload": false,
+  "productionAuthorized": false
+}

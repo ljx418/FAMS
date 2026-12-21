@@ -104,6 +104,23 @@ node --experimental-import-meta-resolve handoff.mjs "$W" "$M" --tests
 - `node image-negative.mjs "$W"` 20 项；`E48_WORK="$W" node --experimental-import-meta-resolve --test *.test.mjs` 33 项零跳过。首次未带模块解析参数的依赖用例失败，补回上游既定命令后通过，未修改应用或断言。
 - 受限复现：`node image-prepare.mjs "$W" "$M" image-18 --verify` 仅核对封存工具。需要新实跑时，先核算 S+E、新工具、日志和互斥，再给全新编号依次 `--check`、`--stage`，仅由原串行 D47f 启动器绑定 K11 入口与该工具集，以 `--candidate -- node --max-old-space-size=2600 /work/e48-tools/image-driver.mjs` 执行[内层驱动](image-driver.mjs)。不可在宿主调用内层脚本、重用已完成目录或将一次重建等同于 R6b 放行。
 
+### K11 源码交付演练
+
+24 批计划：D47f 私有隔离器，CPU 2 / 4 GiB / 零交换，串行编译。S+E 起点 138,084 KiB；新增仅构建驱动、清单、缺少的模板和锁文件等小件（上界 768 KiB），每次另留 192 KiB 回执；严格小于 141,384 KiB，6,072 KiB 不挪用。源包只在内存中组装、在自有 256 MiB 临时卷内空目录恢复，预计两份源和两端构建输出合计增量小于 96 MiB；卷余量不足就不启动。只读原始来源与固定依赖，原 N 保留件单列，不复制整棵依赖或安装树到持久盘。无现场部署、数据库或外网。临时卷退出释放，L0 留回执及退役责任。
+
+**27 批完成源码归档与一次空目录双端重建**：[回执](k11-source.json) · [准备](source-prepare.mjs) · [归档](source-driver.mjs) · [编译](source-build.mjs) · [复核](source-audit.mjs)。从本目录运行 `node source-audit.mjs "$W"` 核对；`node source-prepare.mjs "$W" "$M" source-27 --verify` 只验工具。不可在宿主直接执行内层程序。
+
+| 批次 | 实际结果 | 原因与处理 |
+| --- | --- | --- |
+| 24 | 进程退出 1；服务回收状态为 success 不能抵销失败。 | MCP 声明映射 200 B 而非 260 B。 |
+| 25 | 单文件对照复现两份摘要。 | 父目录自动类型 0；显式指定解包后的 tsconfig 时为 21，含 Node，声明与映射均恢复原摘要。 |
+| 26 | 后端 2,046 件一致；前端找不到 TypeScript，整包失败。 | 原 UI6 从 frontend_modules/vite 查找相邻 node_modules。将相邻入口指回原只读依赖，校对 13 项实际解析位置；另补 2 个原载荷已有、仅前端类型检查引用的研究合同。 |
+| 27 | 同一次进程依次匹配前端 62、后端 2,046 件，严格检查零错误。 | 72.603 秒是离线构建，不计入切换；内存峰值 2,597,195,776 B、零交换、临时卷检查点最大增量 73,957,376 B，S+E 139,076 KiB。保留过期浏览器数据、空分块与输出目录提示，不变更既有依赖。 |
+
+源包 635 项（原 633 + 两个研究合同），另附 4 个前像、2 个增量件、构建器、安装行表及索引，共 644 件。仅修改构建时定位：3 处编译时应用的修正按生效字节进入源码树，1 处 K11L 维护修正与应用分账，UI6 演示资源来自包内。临时归档 15,636,480 B，解包后同序打包 SHA-256 `101367e4`，构建后原件未变。
+
+这是可重建的增量源码交付路径，不是常驻的二进制分发包。依赖原只读 N 的 340 件、既有编译及运行依赖；后续新编号须先核容量和隔离锁，再用 `source-NN --check`、`--stage`、`--verify`，仅原 D47f 启动器绑定工具集执行 `--candidate -- node /work/e48-tools/source-driver.mjs`。27 的临时 tar 已随挂载释放；不复制整树，不占用失败目录。复核测试：`E48_WORK="$W" node --experimental-import-meta-resolve --test *.test.mjs ../business/replay-audit.test.mjs` 49/49，原 `node image-negative.mjs "$W"` 20/20。不能替代当期业务、同类卷或浏览器。
+
 ### K11 入口依赖
 
 2026-12-21 · [只读工具](dependencies.mjs)在本目录使用原工程隔离根 W 和 Node 22.22.1；不安装依赖、不加载应用。先按上节核对整树，再解析编译后的 JS、维护脚本和配置引用。要求解析器 Acorn 8.16.0 匹配封存摘要。第二条生成逐入口的相对路径、完整 SHA 和依赖边到标准输出，不写工作区：

@@ -12,6 +12,7 @@ import { layers as g6 } from '../regression/matrix.mjs'
 import { dependencies } from './dependencies.mjs'
 import { installed } from './installed.mjs'
 import { imageAudit } from './image-audit.mjs'
+import { sourceAudit } from './source-audit.mjs'
 import { k11Identity } from './identity.mjs'
 import { verifySlots } from './slots-audit.mjs'
 import { verifyCompact } from './compact-audit.mjs'
@@ -96,6 +97,10 @@ export async function handoff(work, space) {
   assert.equal(install.ledger, ledger)
   const { report } = await imageAudit(work)
   assert.deepEqual(report, json('k11-image.json'))
+  const source = await sourceAudit(work)
+  assert.deepEqual(source,json('k11-source.json'))
+  assert.equal(source.rebuilt.ledger,ledger)
+  assert.equal(source.rebuilt.kit.entry,report.inputs.sha256)
   const deps = await dependencies(work)
   assert.equal(deps.ledger, ledger)
   const units = await matrix(work, space, layers, adapted)
@@ -167,7 +172,7 @@ export async function handoff(work, space) {
     service: { firstRefusal: prior.raw, control: current.raw, checks: current.checks, commands: current.commands },
     maintenanceOnly: { firstRefusal: failed.raw, proxy: proxy.raw, script: proxy.maintenance,
       readbacks: proxy.continuedReadbacks, browser: proxy.browser, drills: proxy.fullSwitchDrills },
-    inflight, ack, replay,
+    inflight, ack, replay, source,
     compactExercise: { raw:compact.raw, volume:compact.volume, filesKiB:compact.budget.kib,
       maxSampleDeltaKiB:Math.max(...compact.sampleDeltaKiB), windowsMeasured:compact.windowsMeasured,
       interruptedExit:compact.interruptedExit, checks:compact.checks, drills:compact.fullSwitchDrills },
@@ -175,7 +180,7 @@ export async function handoff(work, space) {
       maxSampleDeltaKiB: (slots.freeBytesAtCheckpoints[0] - Math.min(...slots.freeBytesAtCheckpoints)) / 1024,
       interruptedExit: slots.interruptedExit, checks: slots.checks, drills: slots.fullSwitchDrills },
     outstanding: ['P_CURRENT_PLAN_AND_MODEL', 'V_CURRENT_ELIGIBILITY_AND_LEDGER', 'BROWSER_JOURNEYS',
-      'FINAL_SOURCE_AND_MAINTENANCE_PACKAGE', 'SAME_VOLUME_CALIBRATION_AND_SIX_DRILLS', 'HUMAN_REVIEW'],
+      'FINAL_DELIVERY_AND_MAINTENANCE_PACKAGE', 'SAME_VOLUME_CALIBRATION_AND_SIX_DRILLS', 'HUMAN_REVIEW'],
     productionAuthorized: false,
   }
   return { reportIndex, units }

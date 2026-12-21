@@ -10,7 +10,7 @@ import { imageInputs } from './image-prepare.mjs'
 
 const local = name => fileURLToPath(new URL(name, import.meta.url))
 
-export function checkBuild(raw, status, summary) {
+export function checkBuildSession(raw, status, checkPayload) {
   const expected = k11Identity()
   const lines = raw.split('\n')
   let cursor = -1
@@ -35,10 +35,7 @@ export function checkBuild(raw, status, summary) {
   assert.equal(layers.config.ok, true)
   const isolation = once('D47E_ISOLATION_VERIFIED ')
   assert.match(isolation, /^base=\/\S+\/d47\/final candidate=1 rollback=0 decision=0 source=0 lifecycle=0 compile=none variant=none$/)
-  const result = JSON.parse(once('E48_IMAGE '))
-  const { read: count, sourceDigest, groups, transformed } = summary
-  assert.deepEqual(result, { ledger: expected.ledger, image, version: '5.9.3', roots: 405, read: count,
-    sourceDigest, transformed, groups, phaseReferences: 10, installedMatches: expected.files })
+  const detail = checkPayload(once, expected, image)
   const marker = '{"phase":"e48-cgroup-probe",'
   const probe = JSON.parse(marker + once(marker))
   once('C_UNIT_MEMORY_PEAK_BYTES=')
@@ -46,9 +43,19 @@ export function checkBuild(raw, status, summary) {
   assert(probe.available && probe.memoryPeakBytes > 0 && probe.memoryPeakBytes <= peak)
   assert.deepEqual([probe.memoryMaxBytes, probe.swapPeakBytes, probe.swapMaxBytes], [4294967296, 0, 0])
   for (const k of ['high', 'max', 'oom', 'oom_kill', 'oom_group_kill']) assert.equal(probe.memoryEvents[k], 0)
-  return { image, ledger: expected.ledger, installedMatches: result.installedMatches,
-    compiler: result.version, roots: result.roots, phaseReferences: result.phaseReferences, peak,
+  return { image, ledger: expected.ledger, ...detail, peak,
     runtime: once('Service runtime: '), pipe: sha(raw) }
+}
+
+export function checkBuild(raw, status, summary) {
+  return checkBuildSession(raw, status, (once, expected, image) => {
+    const result = JSON.parse(once('E48_IMAGE '))
+    const { read: count, sourceDigest, groups, transformed } = summary
+    assert.deepEqual(result, { ledger: expected.ledger, image, version: '5.9.3', roots: 405, read: count,
+      sourceDigest, transformed, groups, phaseReferences: 10, installedMatches: expected.files })
+    return { installedMatches: result.installedMatches, compiler: result.version,
+      roots: result.roots, phaseReferences: result.phaseReferences }
+  })
 }
 
 export function checkWeb(files, rows) {
