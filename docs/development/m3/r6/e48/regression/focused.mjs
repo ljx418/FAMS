@@ -1,0 +1,131 @@
+// Narrow recheck of E48: same K11LR assembly and fences as the regression matrix.
+// Inputs are applied only to the disposable tests directory after its preimage checks.
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import fs from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { gunzipSync } from 'node:zlib'
+import { read, sha } from '../integration/plan.mjs'
+import { assertMounts, matrixTools, recheck } from '../release/rollback-matrix.mjs'
+import { seal, validate } from '../release/rollback-run.mjs'
+import { quiet } from '../release/capture-archive.mjs'
+import { stageTools } from '../release/stage-tools.mjs'
+import { usedKiB, withStageLock } from '../release/stage-k11.mjs'
+import { k11LimitKiB } from '../release/matrix.mjs'
+
+const baseline = '9f04c9f66f1121e45357742223f25f4deb62cff7d239b7401e93f280c72694ed'
+const originalSuite = '4316901734d6bb6674dc931832694accd0d0c8cecdb72f7a8139722eb622cdc4'
+const targets = {
+  '073': ['073', 'research/r6researchSuite.ts', 8, 'f9ab7b335b7d0bf99731a7c0caa66a017cb66c4c2166df8a02de9b30b1520b92'],
+  '074': ['074', 'research/r6researchSuite.ts', 8, 'f9ab7b335b7d0bf99731a7c0caa66a017cb66c4c2166df8a02de9b30b1520b92'],
+  '259': ['059', 'volatile/r6normalVol.test.ts', 1, 'bdeb7bac51312ec55489db6f93f841998d133ff36c61369840a5f2bb89ca650d'],
+  '159': ['059', 'volatile/r6normalVol.test.ts', 1, '4129e10d5e45a5a7c57e3c401b22c868fb099f0d1b43e51174923abab1d4c7b2'],
+  '165': ['065', 'volatile/r6crossVol.test.ts', 2, 'd31ede1a0215eba00f32ffbbc9eb4d042efc40e9796aa9f2ddf8ca22d734a8ee'],
+}
+
+function once(text, marker, insertion) {
+  assert.equal(text.split(marker).length, 2)
+  return text.replace(marker, () => insertion + marker)
+}
+
+async function assembly(work) {
+  const inputs = await matrixTools(work)
+  let sh = once(inputs['entry.sh'].toString(), 'timeout "$limit" unshare',
+    'E48_FOCUS="$E48_FOCUS" E48_FOCUS_SHA="$E48_FOCUS_SHA" ')
+  sh = once(sh, 'incled="$E48_G6/rows.json"', `[[ "$E48_FOCUS" =~ ^focus-[0-9]{3}$ && "$E48_FOCUS_SHA" =~ ^[0-9a-f]{64}$ ]] || exit 9
+case "$5" in
+  tests/r6researchCompatibility.test.ts|tests/r6researchBuild.test.ts)
+    fixture=r6researchSuite.ts
+    check_script "$r/work/C/backend/tests/$fixture" ${originalSuite} ;;
+  tests/r6normalVol.test.ts|tests/r6crossVol.test.ts|tests/r6joinedVol.test.ts|tests/r6normalPosition.test.ts|tests/counter.test.mjs)
+    fixture="$(basename "$5")"
+    [[ ! -e "$r/work/C/backend/tests/$fixture" && ! -L "$r/work/C/backend/tests/$fixture" ]] || exit 9 ;;
+  *) exit 9 ;;
+esac
+dir="$(dirname "$suite")/$E48_FOCUS"
+[[ "$(realpath -e "$dir")" = "$dir" ]] || exit 9
+check_script "$dir/$fixture" "$E48_FOCUS_SHA"
+install -m 400 "$dir/$fixture" "$r/work/C/backend/tests/$fixture"
+check_script "$r/work/C/backend/tests/$fixture" "$E48_FOCUS_SHA"
+echo "E48_FOCUSED $fixture $E48_FOCUS_SHA"
+`)
+  execFileSync('/bin/bash', ['-n'], { input: sh })
+  inputs['entry.sh'] = Buffer.from(sh)
+  return inputs
+}
+
+async function main(work, space, action, num) {
+  const ctx = await recheck(work, space)
+  assert.equal(ctx.id, baseline)
+  const tools = await assembly(work)
+  const setup = ['--check', '--stage'].includes(action)
+  const batch = 'replay-43'
+  await stageTools(work, space, batch, setup ? action : '--verify', () => tools, 'entry.sh')
+  if (setup) return
+  assert(Object.hasOwn(targets, num), 'unknown focused row')
+  assert(['--plan', '--run', '--read', '--pack'].includes(action))
+  const [source, path, expected, digest] = targets[num]
+  const fixture = path.split('/').at(-1)
+  const { m, spec } = ctx
+  const template = spec.rows.find(r => r.num === source)
+  assert.deepEqual(template.flags, ['--candidate'])
+  const row = { ...template, num, expected, test: fixture === 'r6researchSuite.ts' ? template.test : fixture }
+  const name = 'focus-' + num
+  const dir = spec.root + '/' + name
+  const input = num === '073' ? 'focus-074' : name
+  const file = spec.root + '/' + input + '/' + fixture
+  if (action === '--plan' || action === '--run') {
+    const data = read(fileURLToPath(new URL(path, import.meta.url)), digest)
+    if (input !== name) read(file, digest)
+    await withStageLock(work, space, (root, check) => {
+      assert.equal(root, spec.root)
+      assert.equal(fs.lstatSync(dir, { throwIfNoEntry: false }), undefined)
+      const kib = usedKiB(work, space)
+      const size = 4 + (input !== name ? 0 : Math.ceil(data.length / 4096) * 4)
+      assert(kib + size + 128 < k11LimitKiB)
+      const disk = fs.statfsSync(root)
+      assert(disk.bavail * disk.bsize > 1024 ** 3)
+      console.log(JSON.stringify({ row, source, digest, kib, size }))
+      if (action === '--plan') return
+      check()
+      fs.mkdirSync(dir, { mode: 0o700 })
+      if (input === name) fs.writeFileSync(file, data, { flag: 'wx', mode: 0o400 })
+      read(file, digest)
+      assert(usedKiB(work, space) <= kib + size)
+    })
+    if (action === '--plan') return
+    spec.variables = { ...spec.variables, TOOLS: spec.root + '/' + batch, FOCUS: input, FOCUS_SHA: digest }
+    m.run(spec, dir, row)
+  }
+  read(file, digest)
+  const { receipt, unit, state } = JSON.parse(read(dir + '/' + num + '.json'))
+  assert.match(unit, new RegExp('^fams-d47f-e48-k11lr-' + num + '-[0-9]{8}T[0-9]{6}Z-[0-9]+$'))
+  assert.match(state, /^MainPID=0$/m)
+  assert.match(state, /^ControlGroup=$/m)
+  assert.match(state, /^ActiveState=inactive$/m)
+  const pipe = dir + '/' + unit + '.log.pipe'
+  const bytes = fs.existsSync(pipe) ? read(pipe, receipt.raw) :
+    gunzipSync(read(pipe + '.gz'), { maxOutputLength: 4 * 2**20 })
+  assert.equal(sha(bytes), receipt.raw)
+  assertMounts(bytes, row)
+  assert.deepEqual(bytes.toString().split(/\r?\n/).filter(l => l.startsWith('E48_FOCUSED ')),
+    ['E48_FOCUSED ' + fixture + ' ' + digest])
+  assert.deepEqual(m.inspect(row, bytes, unit, receipt.exit, receipt.peak), receipt)
+  if (receipt.ok) validate(ctx, dir, row, bytes)
+  if (action === '--pack') {
+    assert.equal(receipt.ok, true)
+    await withStageLock(work, space, (_root, check) => {
+      assert(usedKiB(work, space) + 64 < k11LimitKiB)
+      quiet(dir)
+      seal(ctx, dir, row, receipt, check)
+      validate(ctx, dir, row)
+    })
+  }
+  console.log(JSON.stringify({ baseline, digest, receipt, used: usedKiB(work, space) }))
+  if (!receipt.ok) process.exitCode = 1
+}
+
+main(...process.argv.slice(2)).catch(error => {
+  console.error(String(error.message).slice(0, 400))
+  process.exitCode = 2
+})

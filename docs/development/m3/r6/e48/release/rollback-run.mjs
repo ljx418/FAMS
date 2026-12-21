@@ -38,7 +38,7 @@ export function validate(ctx,dir,row,source) {
   return record
 }
 
-function seal(ctx,dir,row,receipt,lock) {
+export function seal(ctx,dir,row,receipt,lock) {
   const {unit}=load(dir+'/'+row.num+'.json')
   assert.match(unit,/^fams-d47f-e48-k11lr-\d{3}-\d{8}T\d{6}Z-\d+$/)
   const name=unit+'.log.pipe', file=dir+'/'+name

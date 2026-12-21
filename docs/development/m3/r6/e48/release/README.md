@@ -35,7 +35,7 @@ python3 -IS source-kit.py "$BUNDLE/payload" --delta "$DELTA/k11-source.delta.xz"
 
 ## K11LR 同版回归
 
-**第 40 批未通过，停止整跑。** [驱动](rollback-run.mjs)及[装配](rollback-matrix.mjs)对应计划 `9f04c9f6`。原 004 为 9/9；先完成 83 个文件、460 项，随后 074 `r6researchCompatibility.test.ts` 4/8，未跑 24 个文件。失败管道 `ac2891670eb260b440b14be041a79fb36d7d68b8237e88fa249102e56437aff8`，单元已退出。独审只读：按 `recheck().order` 对前 83 份逐个 `validate`，对 074 原管道核 SHA、挂载层、退出 1 和 inspect 回执，余项无回执。完整汇总必须拒绝不完整批次，不能用 `--run` 续写或补签。实占 140,344 KiB，保留 6,072 KiB 后余 1,040 KiB。先按[复审](../../../R6.md#r6-reset-20261221)核 074 首错。
+**第 40 批未通过，停止整跑。** [驱动](rollback-run.mjs)及[装配](rollback-matrix.mjs)对应计划 `9f04c9f6`。原 004 为 9/9；先完成 83 个文件、460 项，随后 074 `r6researchCompatibility.test.ts` 4/8，未跑 24 个文件。失败管道 `ac2891670eb260b440b14be041a79fb36d7d68b8237e88fa249102e56437aff8`，单元已退出。独审只读：按 `recheck().order` 对前 83 份逐个 `validate`，对 074 原管道核 SHA、挂载层、退出 1 和 inspect 回执，余项无回执。完整汇总必须拒绝不完整批次，不能用 `--run` 续写或补签。实占 140,344 KiB，保留 6,072 KiB 后余 1,040 KiB。[074 纠偏](../regression/README.md)已独立核验，原批判定不变。
 
 **第 39 批未通过**：23 个文件通过后，004 报 `readReviewDetail` 缺具名导出，管道 `0aa8834a` 退出 1。总控误接第 11 批的驱动，遗漏了[第 13 批验证过的十个测试钩子](../regression/MATRIX.md)。只修测试入口。第 40 批固定 `k11hooks-13` 的整套身份，复核每项实际注入摘要或 none；首跑 004 等十个受影响测试，然后同一版本跑余项。旧测试结果不能计入本次。S+E 138,800 + 工具 60 + 回执估算 2,200 + 临时余量 128 = 141,188 KiB；串行、逐件退出与下述资源不变。
 
