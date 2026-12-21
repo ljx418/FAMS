@@ -17,6 +17,7 @@ import { fuseBoundPositionTest } from './position/r6boundPosition.mjs'
 const baseline = '9f04c9f66f1121e45357742223f25f4deb62cff7d239b7401e93f280c72694ed'
 const originalSuite = '4316901734d6bb6674dc931832694accd0d0c8cecdb72f7a8139722eb622cdc4'
 const targets = {
+  '358': ['058', 'position/r6alipayAnalysis.test.ts', 1, '034d7c52d4e13a83b2bbb4ebd70d4e0dfc50c90c3a5ad6a492b38cab8195bdeb', 'assignment'],
   '258': ['058', 'position/r6boundPosition.test.ts', 1, 'c4f7a0169204e14d9d10644761ae416369e717e42549c54bfc19018831197d1d', 'assignment'],
   '158': ['058', 'position/r6normalPosition.test.ts', 1, '3e6036798d010b4f2d97b9faedaf661c6b168642c25b4b5bd72bda39a1ec5fc2'],
   '359': ['059', 'volatile/r6joinedVol.test.ts', 1, 'b13b8f8cd975e9a0fb29df7fea9b2c792c450be3fd90cd55967334c99e8dfb89'],
