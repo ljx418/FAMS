@@ -51,7 +51,7 @@ for (const [name, change] of Object.entries({
 test('duplicate unit receipt', () => assert.throws(() => decode(Buffer.concat([raw, raw]))))
 test('resource event', () => assert.throws(() => decode(raw.toString().replace('"max":0', '"max":1'))))
 
-if (target === 'K11') {
+if (target === 'K11' || target === 'K11L') {
   const lines = raw.toString().split('\n')
   const trace = lines.find(line => line.startsWith('{"phase":"stop-trace",'))
   const stop = lines.find(line => line.startsWith('{"phase":"controller-stop",'))

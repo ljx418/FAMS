@@ -3,13 +3,21 @@ import fs from 'node:fs'
 import { createHash } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
 import { profile } from './profile.mjs'
+import { amended, original, verifySet } from './group-stop.mjs'
 
 const sha = b => createHash('sha256').update(b).digest('hex')
 const single = rows => { assert.equal(rows.length, 1); return rows[0] }
 const line = (lines, prefix) => single(lines.filter(x => x.startsWith(prefix))).slice(prefix.length)
 
+// The application rows are unchanged. The lifecycle plane has its own
+// identity: do not admit K11L evidence as an original K11 controller run.
+function controlProfile(target) {
+  if (target !== 'K11L') return profile(target)
+  return { ...profile('K11'), phase: 'e48-k11l-control-ncrc', prefix: 'E48_K11L_CONTROL ' }
+}
+
 export function decode(bytes, target) {
-  const { layers, prefix: marker } = profile(target)
+  const { layers, prefix: marker } = controlProfile(target)
   const lines = bytes.toString().split(/\r?\n/)
   const probe = JSON.parse('{"phase":"e48-cgroup-probe",' + line(lines, '{"phase":"e48-cgroup-probe",'))
   const peak = Number(line(lines, 'C_UNIT_MEMORY_PEAK_BYTES='))
@@ -27,11 +35,14 @@ export function decode(bytes, target) {
     assert.equal(JSON.parse(prefix + line(lines, prefix)).digest, tree === 'C' ? layers.uiC : layers.uiN)
   }
   const receipt = JSON.parse(line(lines, marker))
-  if (target === 'K11') {
+  if (target === 'K11' || target === 'K11L') {
     const event = phase => {
       const start = '{"phase":"' + phase + '",'
       return JSON.parse(start + line(lines, start))
     }
+    const digests = event('boot').scriptDigests
+    verifySet(digests, target === 'K11L' ? amended : original)
+    if (target === 'K11L') assert.deepEqual(receipt.boot.maintenance, digests)
     assert.deepEqual(event('controller-stop').controller, receipt.controller)
     assert.deepEqual(event('stop-trace'), { phase: 'stop-trace', result: 'returned', mode: receipt.controller.mode })
   }
@@ -73,8 +84,10 @@ export function verifyStop(stop) {
 }
 
 export function verify(r, target) {
-  const { layers, phase, files, bytes, ledgerBytes } = profile(target)
+  const { layers, phase, files, bytes, ledgerBytes } = controlProfile(target)
   assert.equal(r.phase, phase)
+  if (target === 'K11L') verifySet(r.boot.maintenance, amended)
+  else assert.equal(r.boot.maintenance, undefined)
   assert.equal(r.boot.isolatedLedger.sha256, layers.ledger)
   assert.equal(r.boot.isolatedLedger.bytes, ledgerBytes)
   assert.equal(r.findings.length + r.failedChecks.length + r.findingIds.length, 0)
@@ -119,7 +132,7 @@ export function verify(r, target) {
   assert.deepEqual(r.lifecycle.at(-1), r.finalStop)
   assert.equal(r.controller.stopped, true)
   assert.equal(r.controller.pid, r.boot.controllerPid)
-  if (target === 'K11') verifyStop(r.controller)
+  if (target === 'K11' || target === 'K11L') verifyStop(r.controller)
   assert.deepEqual(r.nHistory.map(x => x.reviewId), ['buy', 'vol'])
   assert(r.nHistory.every(x => x.http === 200 && x.userId === 'default' && x.status === 'completed'))
 

@@ -1,0 +1,71 @@
+{
+  "date": "2026-12-21",
+  "scope": "isolated HTTP and lifecycle only",
+  "failed": {
+    "profile": "K11",
+    "raw": "00df4906ec4be6af5463d53c038c091cdd7f599f32ae6a8d3ecb785833fbd39b",
+    "driver": "55e00ca0a50b44e3fde0585c7ea0404c54103d550620fa07d46afd9ac73120e6",
+    "passed": 53,
+    "total": 54,
+    "exit": 1,
+    "reason": "wrapped_cause_present",
+    "kind": "owned process disappeared"
+  },
+  "verified": {
+    "driver": "019e0b5f3a7249192318f43523c4653812006ac67a147b1f874fab0c98b0a310",
+    "profile": "K11L",
+    "raw": "463b7103cae102bf7ab96e7f7005be38637b76aa2309c53bd537feaca60d9630",
+    "peak": 1045270528,
+    "maintenance": "11a6b61da958f50fce83e82bccd081899246b5fd0026d1b65fe2c262628c5356",
+    "checks": 54,
+    "commands": 8,
+    "stop": "first-attempt",
+    "processes": {
+      "preview": 1,
+      "backend": 4
+    },
+    "spans": [
+      {
+        "role": "N",
+        "files": 54,
+        "bytes": 5061126,
+        "retained": 0,
+        "reused": 0,
+        "responses": [200, 200],
+        "offlineStatus": 500
+      },
+      {
+        "role": "C",
+        "files": 101,
+        "bytes": 9372225,
+        "retained": 39,
+        "reused": 53,
+        "responses": [200, 200, 200, 200, 403, 404, 403, 200],
+        "offlineStatus": 500
+      },
+      {
+        "role": "R",
+        "files": 97,
+        "bytes": 8412382,
+        "retained": 43,
+        "reused": 96,
+        "responses": [200, 200, 200],
+        "offlineStatus": 500
+      },
+      {
+        "role": "C",
+        "files": 101,
+        "bytes": 9372225,
+        "retained": 39,
+        "reused": 96,
+        "responses": [200, 200, 200, 200, 403, 404, 403, 200],
+        "offlineStatus": 500
+      }
+    ],
+    "continuedReadbacks": 3,
+    "versionStableWindows": 4,
+    "browser": false,
+    "fullSwitchDrills": 0,
+    "alipayPositive": false
+  }
+}
