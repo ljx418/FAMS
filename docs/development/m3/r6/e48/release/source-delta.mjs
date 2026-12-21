@@ -73,6 +73,17 @@ if (role.startsWith('source-')) {
   const tools = {'scope-contract.json':Buffer.from(JSON.stringify(rollbackIdentity()))}
   for (const name of ['source-kit.py','source-rebuild.sh','source-assemble.mjs'])
     tools[name] = read(local(name))
+  if (role === 'source-44') {
+    // Preserve the sealed source-42 rebuild. The additional comparison sees its verified tree in memory.
+    assert.equal(sha(tools['source-rebuild.sh']),'95a87cf62b33f6831cbebcbc1a6a602eed5d0c1b2cad3719fda509ed985ecad4')
+    const delta = read(local('../regression/position/assignment-build.mjs'),
+      '323a39b9a6087eec1e089c7a7b0d21ce6b9653884a88d5e23b39f64568616854')
+    execFileSync(process.execPath,['--input-type=module','--check'],{input:delta})
+    tools['assignment-build.mjs'] = delta
+    tools['source-rebuild.sh'] = Buffer.from(tools['source-rebuild.sh'].toString()
+      .replace('{source-assemble.mjs,scope-contract.json}', '{source-assemble.mjs,scope-contract.json,assignment-build.mjs}')
+      .replace('node /work/source-assemble.mjs', 'node /work/source-assemble.mjs\ntimeout 135 node --max-old-space-size=2600 /work/assignment-build.mjs'))
+  }
   execFileSync('/bin/bash',['-n'],{input:tools['source-rebuild.sh']})
   execFileSync(process.execPath,['--input-type=module','--check'],{input:tools['source-assemble.mjs']})
   await stageTools(work,space,role,mode,()=>tools,'source-rebuild.sh')
