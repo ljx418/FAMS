@@ -31,7 +31,10 @@ export function browserInputs(work, batch = 'browser-30') {
   files['entry.sh'] = Buffer.from(replace(entry, 'mount -t proc proc "$r/proc"',
     b.toString().split('\n').slice(177, 186).join('\n')))
   execFileSync('bash', ['-n'], {input:files['entry.sh']})
-  const guard = replace(local('guard.mjs').toString(), 'export function valid(', 'function valid(')
+  // Preserve the exact prior GET-only guard in the original K11L browser batches.
+  let guard = replace(local('guard.mjs').toString(), 'export function valid(', 'function valid(')
+  guard = replace(guard, 'import { k11Identity, rollbackIdentity }', 'import { k11Identity }')
+  guard = replace(guard, "  if (target === 'K11LR') return {folder:null, ledger:rollbackIdentity().contract.rows.sha256}\n", '')
   assert.equal(sha(guard), '8451a567f2bb2ecb3b106ae3d8236d70516953afa39722f4671bb0105346dfe7')
   files['guard.mjs'] = Buffer.from(replace(guard.toString(), "import { k11Identity } from '../release/identity.mjs'",
     'const k11Identity = () => (' + JSON.stringify({ledger:k11Identity().ledger}) + ')'))

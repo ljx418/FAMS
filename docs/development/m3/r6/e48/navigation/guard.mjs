@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { k11Identity } from '../release/identity.mjs'
+import { k11Identity, rollbackIdentity } from '../release/identity.mjs'
 
 // Source-review policy only. Binding is not a grant to launch a browser.
 export const ledgerSha = 'ce453abcebfa5cb49e211b78ba00a7610c0fa6b34aaa9e897583cc1ea90cea0e'
 export function navigationBuild(target = 'Q8') {
+  if (target === 'K11LR') return {folder:null, ledger:rollbackIdentity().contract.rows.sha256}
   if (target === 'Q8') return {folder:'history-01', ledger:ledgerSha}
   assert.equal(target,'K11','unknown navigation build')
   return {folder:'k11-run-01', ledger:k11Identity().ledger}

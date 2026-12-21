@@ -3,9 +3,11 @@ import { inputs, request } from './verify.mjs'
 import { shellProfile } from './shell-profile.mjs'
 import { api, origin, pages } from './guard.mjs'
 
-const {rows} = inputs(...process.argv.slice(2,4),'K11')
+const [work, space, target = 'K11'] = process.argv.slice(2)
+assert(['K11','K11LR'].includes(target))
+const {rows} = inputs(work,space,target)
 const committed = { reviewId:'00000000-0000-4000-8000-000000000001', operationId:'00000000-0000-4000-8000-000000000002' }
-const baseline = {rows,client:'C',server:'R',page:pages[4],committed}
+const baseline = {rows,target,client:'C',server:'R',page:pages[4],committed}
 let checks=0, denied=0
 for (const page of pages.slice(1)) {
   const p = shellProfile({...baseline,page})
@@ -39,6 +41,6 @@ for (const page of pages.slice(1)) {
 for (const changes of [
   {committed:undefined},{committed:{...committed,reviewId:'../foreign'}},
   {committed:{...committed,reviewId:committed.operationId}},
-  {page:pages[0]},{server:'unknown'},{rows:Buffer.from('[]')}
+  {page:pages[0]},{server:'unknown'},{target:target==='K11'?'K11LR':'K11'},{rows:Buffer.from('[]')}
 ]) assert.throws(()=>shellProfile({...baseline,...changes}))
 console.log(JSON.stringify({checks,denied}))

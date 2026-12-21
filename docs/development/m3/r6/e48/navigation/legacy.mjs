@@ -22,12 +22,13 @@ const tests = [
 })
 const legacy = (await import(pathToFileURL(original))).allowed
 const profiles = policies(rows, target)
-const sessions = target !== 'K11' ? [] : pages.slice(1).map(page =>
-  shellProfile({ rows, client:'N', server:'C', page, committed:{
+const scoped = ['K11','K11LR'].includes(target)
+const sessions = !scoped ? [] : pages.slice(1).map(page =>
+  shellProfile({ rows, target, client:'N', server:'C', page, committed:{
     reviewId:'00000000-0000-4000-8000-000000000001',
     operationId:'00000000-0000-4000-8000-000000000002'
   } }))
-if (target === 'K11') sessions.push(guideProfile(rows))
+if (scoped) sessions.push(guideProfile(rows, target))
 configure(legacy, (method, url) => {
   for (const type of ['document','xhr','fetch','script','stylesheet']) {
     assert(!profiles.some(p => p.allowed(request(url,type,{method}))), String(url))

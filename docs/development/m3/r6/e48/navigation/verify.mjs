@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
 import { bindNavigation, navigationBuild, origin, api, pages } from './guard.mjs'
+import { rollbackIdentity } from '../release/identity.mjs'
 
 export function read(file, expected) {
   assert.equal(fs.realpathSync(file), file)
@@ -23,9 +24,23 @@ export function inputs(w, m, target) {
   const original = guard + '/guard.mjs'
   read(original, '26ec0d4a6f6da2235db2d8094425f61f220e1122aaeac2974ed7df97fa2646f5')
   const {folder, ledger} = navigationBuild(target)
-  const rows = read(g + '/' + folder + '/rows.json', ledger)
+  const rows = target === 'K11LR' ? scopedRows(g) : read(g + '/' + folder + '/rows.json', ledger)
   return { navigation, rows, guard, original, dirs: { N: base + '/ui6/Nbaseline/dist',
     R: base + '/ui6/Nbaseline/dist', C: g + '/stage-01/frontend/dist' } }
+}
+
+// The new ledger is ephemeral. Never write it over the validated K11 input.
+function scopedRows(g) {
+  const s = rollbackIdentity()
+  const rows = JSON.parse(read(g + '/k11-run-01/rows.json', s.ledgerBefore))
+  const amended = rows.filter(r => r.path === s.route)
+  assert.equal(amended.length, 1)
+  assert.deepEqual(amended[0].R, s.preimage)
+  amended[0].R = s.postimage
+  const data = Buffer.from(JSON.stringify(rows))
+  assert.equal(data.length, s.contract.rows.bytes)
+  assert.equal(createHash('sha256').update(data).digest('hex'), s.contract.rows.sha256)
+  return data
 }
 
 export const request = (url, resourceType = 'fetch', overrides = {}) => ({

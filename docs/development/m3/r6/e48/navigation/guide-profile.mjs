@@ -3,8 +3,8 @@ import { bindNavigation, origin, pages, valid } from './guard.mjs'
 
 // Boot only the bundled N guide (no readiness call); the real page handles
 // navigation after C takes over. No endpoint is admissible during this step.
-export function guideProfile(rows) {
-  const scope = bindNavigation({ rows, client:'N',server:'N',page:pages[1],subject:'synthetic:default',target:'K11' })
+export function guideProfile(rows, target = 'K11') {
+  const scope = bindNavigation({ rows, client:'N',server:'N',page:pages[1],subject:'synthetic:default',target })
   const index = JSON.parse(rows).find(r=>r.path==='frontend/dist/index.html').N
   const describe = req => {
     if (!valid(req)) return null

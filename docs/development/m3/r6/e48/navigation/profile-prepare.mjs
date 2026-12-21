@@ -44,11 +44,16 @@ export function profileInputs(work, batch = 'browser-31') {
   for (const [name,data] of Object.entries(files)) read(dir+name, sha(data))
   let scope = once(files['proxy-scope.mjs'].toString(), "from './page-probe.mjs'", "from './page-session.mjs'")
   scope = once(scope, 'ui.online({seq,role,rows})', 'ui.online({seq,role,rows,committed:expected})')
+  // Reproduce the fixed K11 profiles for the original batches, never the amended R ledger.
+  const frozen = (file, argument) => {
+    const code = once(local(file).toString(), argument + ", target = 'K11'", argument)
+    return Buffer.from(once(code, "subject:'synthetic:default',target", "subject:'synthetic:default',target:'K11'"))
+  }
   const delta = {
     'guard.mjs': Buffer.from(once(files['guard.mjs'].toString(), 'function valid(', 'export function valid(')),
     'proxy-scope.mjs': Buffer.from(scope),
     'page-probe.mjs': local('page-probe.mjs'),
-    'read-profile.mjs': local('read-profile.mjs'),
+    'read-profile.mjs': frozen('read-profile.mjs', 'committed'),
     'page-session.mjs': local('page-http.mjs')
   }
   if (batch === 'browser-34') {
@@ -80,7 +85,7 @@ export function profileInputs(work, batch = 'browser-31') {
         delta['live-tab.mjs'] = read(archive+'live-tab.mjs','2182a71c5158ec13277152c63344b48fc4e8e6f1f3eef744c4687355042d0014')
       } else {
         delta['live-tab.mjs'] = local('live-tab.mjs')
-        delta['guide-profile.mjs'] = local('guide-profile.mjs')
+        delta['guide-profile.mjs'] = frozen('guide-profile.mjs', 'rows')
       }
       delta['shell-profile.mjs'] = local('shell-profile.mjs')
     }

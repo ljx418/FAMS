@@ -22,6 +22,18 @@ function inputs(build) {
   }))
 }
 
+test('rollback-only changes still require separate browser traces', () => {
+  const current = inputs('K11LR')
+  const old = inputs('K11')
+  assert.equal(current.length, 330)
+  assert.notEqual(current[0].target.ledgerSha, old[0].target.ledgerSha)
+  assert.equal(evaluate(current,pin,'K11LR').metrics.length,5)
+  assert.throws(()=>evaluate(current,pin,'K11'))
+  assert.throws(()=>evaluate(old,pin,'K11LR'))
+  current[329] = old[329]
+  assert.throws(()=>evaluate(current,pin,'K11LR'))
+})
+
 test('the caller selects the build, not the trace; reject mixing either direction', () => {
   assert.throws(()=>plan('latest'), /unknown navigation build/)
   const old = inputs()

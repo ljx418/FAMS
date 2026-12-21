@@ -6,9 +6,9 @@ const key = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12
 
 // Only the commit identified independently by the synthetic controller is
 // readable from the history landing page. Do not take an ID from the DOM.
-export function readProfile({ rows, client, server, page, committed }) {
+export function readProfile({ rows, client, server, page, committed, target = 'K11' }) {
   assert(pages.slice(1).includes(page))
-  const scope = bindNavigation({rows,client,server,page,subject:'synthetic:default',target:'K11'})
+  const scope = bindNavigation({rows,client,server,page,subject:'synthetic:default',target})
   const task = page === pages[3]
   const list = page === pages[4]
   const selected = list && server !== 'N' ? committed?.reviewId
