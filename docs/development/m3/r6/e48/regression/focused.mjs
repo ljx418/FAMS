@@ -19,6 +19,7 @@ import { patchTest } from './position/analysis-conflict.mjs'
 import { historyHot } from './research/history-hot.mjs'
 import { profileStats } from './research/history-profile-stats.mjs'
 import { withClock, clockStats } from './research/history-clock.mjs'
+import { withEngineClock, engineStats } from './research/history-engine.mjs'
 import { projectionProbe, projectionStats } from './research/history-projection.mjs'
 import * as detail from './research/history-detail.mjs'
 import { withDetailChecks } from './research/history-detail-checks.mjs'
@@ -41,6 +42,7 @@ const targets = {
   '274': ['074', 'research/r6researchSuite.ts', 1, 'aa12663593db58efced971d9f2f54887cb1cf1f9b2348502f07a3368863afbf2'],
   '374': ['074', 'research/r6researchSuite.ts', 9, '78d3076944496133fbe680dd02f03d68506d5bade8a073536fc9606733802c91', 'history-detail'],
   '474': ['074', 'research/r6researchSuite.ts', 8, '4d9a350738f0c25588aa7c901fa17723473e4420f284ed86f726e9de67685122'],
+  '574': ['074', 'research/r6researchSuite.ts', 8, '46988b9663e82bcf4d9219edc84aeb0e66bb1dd0b5b94b35e2aa790aee72ca49'],
   '259': ['059', 'volatile/r6normalVol.test.ts', 1, 'bdeb7bac51312ec55489db6f93f841998d133ff36c61369840a5f2bb89ca650d'],
   '159': ['059', 'volatile/r6normalVol.test.ts', 1, '4129e10d5e45a5a7c57e3c401b22c868fb099f0d1b43e51174923abab1d4c7b2'],
   '165': ['065', 'volatile/r6crossVol.test.ts', 2, 'd31ede1a0215eba00f32ffbbc9eb4d042efc40e9796aa9f2ddf8ca22d734a8ee'],
@@ -143,7 +145,7 @@ async function main(work, space, action, num) {
   if (setup) return
   assert(Object.hasOwn(targets, num), 'unknown focused row')
   // Do not rerun or repack one-off diagnostics, rejected changes or the original session failure.
-  if (['174', '274', '374', '474', '758', '958'].includes(num)) assert.equal(action, '--read', num + ' is diagnostic evidence only')
+  if (['174', '274', '374', '474', '574', '758', '958'].includes(num)) assert.equal(action, '--read', num + ' is diagnostic evidence only')
   assert(['--plan', '--run', '--read', '--pack', '--pack-input'].includes(action))
   const [source, path, expected, digest] = targets[num]
   const fixture = path.split('/').at(-1)
@@ -164,8 +166,8 @@ async function main(work, space, action, num) {
       assert.equal(sha(data), digest)
       return data
     }
-    if (num === '274' || historyDetail || num === '474') {
-      const generate = historyDetail ? withDetailChecks : num === '474' ? withClock : projectionProbe
+    const generate = { '274': projectionProbe, '374': withDetailChecks, '474': withClock, '574': withEngineClock }[num]
+    if (generate) {
       const data = Buffer.from(generate(local(path, targets['074'][3]).toString()))
       assert.equal(sha(data), digest)
       return data
@@ -278,6 +280,11 @@ async function main(work, space, action, num) {
   const performance = receipt.ok && (historyDetail || (action === '--read' && (num === '073' || num === '074')))
     ? historyHot(bytes) : undefined
   let diagnosticOnly
+  if (num === '574' && receipt.ok) {
+    assert.equal(receipt.raw, 'c29154301ac910faa450fb51fea350bc849039045a55f4880a98da99b3e0fc4a')
+    assert.equal(sha(fixtureBytes()), digest)
+    diagnosticOnly = { profile: 'engine', groups: engineStats(bytes) }
+  }
   if (num === '474' && receipt.ok) {
     assert.equal(receipt.raw, '09c35149899f8df2e2d9eb02143fbc3256b777a94929b73a751bb21ab2709d89')
     assert.equal(sha(fixtureBytes()), digest)

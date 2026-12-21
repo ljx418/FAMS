@@ -30,7 +30,7 @@ export function withClock(source) {
   return text
 }
 
-export function clockStats(bytes) {
+export function clockStats(bytes, visit) {
   const profile = profileStats(bytes)
   const rows = bytes.toString().split(/\r?\n/).filter(s => s.startsWith('# {')).map(s => JSON.parse(s.slice(2)))
   const clocks = rows.filter(r => r.probe === 'clock')
@@ -57,6 +57,7 @@ export function clockStats(bytes) {
         const [total, orm] = group.samples[i]
         const start = starts[cursor++], query = starts[cursor++]
         assert(start >= last && query >= start && query + orm <= start + total + 1e-6)
+        visit?.({ name: key(group), round: i + 1, total, query, orm, overlaps })
         last = start + total
         if (overlaps(start, total)) hits.gc.push(i + 1)
         if (overlaps(query, orm)) hits.inOrm.push(i + 1)
