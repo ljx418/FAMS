@@ -1,5 +1,27 @@
 # E48 · K11 隔离装配与同版验收
 
+## 第 48 批：账户上下文和复盘冲突处理联合复建
+
+**2026-12-21 · 隔离编译通过，未安装。** 复建第 42 批的原版 N、候选 C 和回退 R 后，只在内存内同时应用第 44 批账户上下文修订和 [658 冲突修订](../regression/README.md)。原文件保持不变。405 个根、21 组隐式类型，严格诊断 0；1,704 件中 1,699 件字节相同。声明本体 `routes/position.d.ts` 仍为 `4d9e4154`，映射只有末坐标偏移 10 行。以下五件逐一比对前后完整 SHA-256；表中仅列前八位。
+
+| C 后端相对输出路径 | 原件 | 两项修订后 |
+| --- | --- | --- |
+| `routes/position.d.ts.map` | `2d7eb2b1` | `9fb8ad5e` |
+| `routes/position.js` | `125087ae` | `7cb8ccc7` |
+| `routes/position.js.map` | `38a7733b` | `383ea108` |
+| `services/investment-workflow/twoStrategyApplicationService.js` | `0d998b2f` | `cfd2cef0` |
+| `services/investment-workflow/twoStrategyApplicationService.js.map` | `80822e98` | `631e8cc1` |
+
+- [保留原差分](../regression/position/joint-build.mjs)，[仅对 48 校正预期](../regression/position/joint-map.mjs)。数量断言前打印实际差分清单，拒绝重复、缺少、多出、错误前后像和声明漂移。四组定向测试 29/29。第 47 批失败不改写。
+- [来源驱动](source-delta.mjs)：复用外壳 `41525527`，48 的编译校验输入 `10622b516ff825eacbac651903a86a9a864a736c5e8c198c5b222fab236f8502`。核原封存件：在本目录执行 `node source-delta.mjs "$WORK" "$SPACE" --verify source-48`，变量同下方第 42 批。此命令不重跑编译。
+- 管道 SHA-256 `557ae48536d33d4f402eb20e8aaaf3a885b0392eb675b37ed33430b43faa29d5`，退出 0，111.002 秒，单元峰值 3,493,117,952 B、单元交换峰值 0 B。已退出、串行锁可用。该时间为离线复建耗时，**不是**切换计时。业务分项回执没有因此变成新版装后回归。
+
+## 第 47 批：两项修订首次合编
+
+**2026-12-21 · 失败保留。** 对第 44 批分配修订和[658 过渡分析](../regression/README.md)同时应用[内存增量](../regression/position/joint-build.mjs)。`source-47` 驱动 `41525527`、生成结果 `5720e570`。七处锚点、隔离和源码检查 21/21 不等于实编通过。管道 `1e1b714e92bd9b7a3b606e5b9d285b406b2c4b224fde4bbe3e70d3dad2b46639`，退出 1。原三段正常还原；严格编译后仅 1,699 项不变，预期 1,700；原检查先断数量，未打印第五个文件名。
+
+**最小复现。** 原路由位于 `C/backend/src/routes/position.ts`。用同一 TypeScript 在内存内对修订前后做单文件声明发射，原件摘要同时匹配 K11 的声明和声明映射。`position.d.ts` 均为 158 字节，`4d9e4154`。声明映射 `2d7eb2b1` → `9fb8ad5e`，两者均为 206 字节。`decodeMappings` 解得 16 个坐标，仅末项源码行 270 → 280（从 1 计），对应路由新增 10 行；生成行列、源列、导出签名未变。单文件诊断不计入完整编译；须对两组 JS、两组 JS 映射和这份声明映射共五件逐项核整文件摘要，声明本体及其余件必须字节不变。
+
 ## 第 44 批：账户上下文修订的编译差分
 
 **2026-12-21，隔离验证通过，未换候选。** 第 158 项中，分配预览和确认向规划器传入实例视图；该视图刻意不包含整户覆盖和估值。行业 ETF 读器在没有 `sources.currentAccount` 时回落到这个视图，完整账户也会报缺覆盖。[M4 修订与总控编译核验](../regression/position/assignment-build.mjs)只在这两处传入 `{ ...this.sources, currentAccount: projection }`，不扩大实例持仓范围，不更改资格判断。源码前像 `1e24e1bc` → `4c6e611a`，510,114 → 510,176 B。读盘前像不变；不修改 N、C 或 R 原件。

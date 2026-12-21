@@ -73,15 +73,36 @@ if (role.startsWith('source-')) {
   const tools = {'scope-contract.json':Buffer.from(JSON.stringify(rollbackIdentity()))}
   for (const name of ['source-kit.py','source-rebuild.sh','source-assemble.mjs'])
     tools[name] = read(local(name))
-  if (role === 'source-44') {
+  const joint = role === 'source-47' || role === 'source-48'
+  if (role === 'source-44' || joint) {
     // Preserve the sealed source-42 rebuild. The additional comparison sees its verified tree in memory.
     assert.equal(sha(tools['source-rebuild.sh']),'95a87cf62b33f6831cbebcbc1a6a602eed5d0c1b2cad3719fda509ed985ecad4')
-    const delta = read(local('../regression/position/assignment-build.mjs'),
+    let delta = read(local('../regression/position/assignment-build.mjs'),
       '323a39b9a6087eec1e089c7a7b0d21ce6b9653884a88d5e23b39f64568616854')
+    if (joint) {
+      const script = '../regression/position/joint-build.mjs'
+      read(local(script), '8a99934835e8abfb8935e840b811bf786b45eef38a7922b192efe18800530c1c')
+      const { withAnalysisConflict } = await import(script)
+      delta = Buffer.from(withAnalysisConflict(delta.toString('utf8')))
+      assert.equal(sha(delta), '5720e570721a8928e7ef58def1d58987b51217e9caf7f15581dcb75d2bf69e44')
+      if (role === 'source-48') {
+        const correction = '../regression/position/joint-map.mjs'
+        read(local(correction), 'ffd0262d55ec3f770aa03d391f87423b8d7067e27ce27116baafcae1670772e3')
+        const { withDeclarationMap } = await import(correction)
+        delta = Buffer.from(withDeclarationMap(delta.toString('utf8')))
+        assert.equal(sha(delta), '10622b516ff825eacbac651903a86a9a864a736c5e8c198c5b222fab236f8502')
+      }
+      const route = read(local('../regression/position/analysis-conflict.mjs'),
+        '2de9134d6d64a94351c12f3e82e147bf3963e4c5ef220dc9c7e77cf5dce1617a')
+      execFileSync(process.execPath, ['--input-type=module','--check'], {input:route})
+      tools['analysis-conflict.mjs'] = route
+    }
     execFileSync(process.execPath,['--input-type=module','--check'],{input:delta})
     tools['assignment-build.mjs'] = delta
     tools['source-rebuild.sh'] = Buffer.from(tools['source-rebuild.sh'].toString()
-      .replace('{source-assemble.mjs,scope-contract.json}', '{source-assemble.mjs,scope-contract.json,assignment-build.mjs}')
+      .replace('{source-assemble.mjs,scope-contract.json}', joint
+        ? '{source-assemble.mjs,scope-contract.json,assignment-build.mjs,analysis-conflict.mjs}'
+        : '{source-assemble.mjs,scope-contract.json,assignment-build.mjs}')
       .replace('node /work/source-assemble.mjs', 'node /work/source-assemble.mjs\ntimeout 135 node --max-old-space-size=2600 /work/assignment-build.mjs'))
   }
   execFileSync('/bin/bash',['-n'],{input:tools['source-rebuild.sh']})
