@@ -13,10 +13,12 @@ import { stageTools } from '../release/stage-tools.mjs'
 import { usedKiB, withStageLock } from '../release/stage-k11.mjs'
 import { k11LimitKiB } from '../release/matrix.mjs'
 import { fuseBoundPositionTest } from './position/r6boundPosition.mjs'
+import { addConditionalProjection } from './position/r6conditionalProjection.mjs'
 
 const baseline = '9f04c9f66f1121e45357742223f25f4deb62cff7d239b7401e93f280c72694ed'
 const originalSuite = '4316901734d6bb6674dc931832694accd0d0c8cecdb72f7a8139722eb622cdc4'
 const targets = {
+  '458': ['058', 'position/r6boundPosition.test.ts', 1, '584c87d120e88caae38e04c82522c26436c0f24cd7764b7fe22b734922a6a9e2', 'assignment'],
   '358': ['058', 'position/r6alipayAnalysis.test.ts', 1, '034d7c52d4e13a83b2bbb4ebd70d4e0dfc50c90c3a5ad6a492b38cab8195bdeb', 'assignment'],
   '258': ['058', 'position/r6boundPosition.test.ts', 1, 'c4f7a0169204e14d9d10644761ae416369e717e42549c54bfc19018831197d1d', 'assignment'],
   '158': ['058', 'position/r6normalPosition.test.ts', 1, '3e6036798d010b4f2d97b9faedaf661c6b168642c25b4b5bd72bda39a1ec5fc2'],
@@ -112,12 +114,16 @@ async function main(work, space, action, num) {
   const file = spec.root + '/' + input + '/' + fixture
   function fixtureBytes() {
     const local = (name, hash) => read(fileURLToPath(new URL(name, import.meta.url)), hash)
-    const data = fixture === 'r6boundPosition.test.ts'
+    let data = fixture === 'r6boundPosition.test.ts'
       ? Buffer.from(fuseBoundPositionTest(
           local(targets['158'][1], targets['158'][3]).toString(),
           read(work + '/d47/final/C/backend/tests/r4positionFixture.ts',
             '49d632439fb35b46b77328af41ad8bab7233991a7323ba0c3006a129baadf9b4').toString()))
       : local(path, digest)
+    if (num === '458') {
+      assert.equal(sha(data), targets['258'][3])
+      data = Buffer.from(addConditionalProjection(data.toString()))
+    }
     assert.equal(sha(data), digest)
     return data
   }
