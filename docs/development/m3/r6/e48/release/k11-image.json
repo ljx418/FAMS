@@ -1,0 +1,74 @@
+{
+  "batch": "K11-18",
+  "build": {
+    "image": {
+      "files": 2046,
+      "links": 0,
+      "bytes": 24982298,
+      "digest": "f02f6356da5ec4eba7704f042221c3147486be1bfdecbec0c48c4bea09fce956"
+    },
+    "ledger": "2be785a91a17503cfef928bff392d3f173c81e5f13af46ca3bac7e22560bc9b6",
+    "installedMatches": 2046,
+    "compiler": "5.9.3",
+    "roots": 405,
+    "phaseReferences": 10,
+    "peak": 2022555648,
+    "runtime": "23.401s",
+    "pipe": "0356606611ad35572477ef3f97bbb16ea9c4bbf7105c8790ba265d3d702e3a2a"
+  },
+  "frontend": {
+    "inputs": 169,
+    "inputDigest": "866a92ca7bb6ebb761f60efe5d1526bd301f0d0a16a83d686416dd9e614cca09",
+    "outputs": 62,
+    "outputDigest": "6c82526ecb63d1c9d943e25003680be6725aa86b602376fd8f53590ba5b2825a",
+    "strictErrors": 0
+  },
+  "inputs": {
+    "entries": 633,
+    "sha256": "ac9dc5d445b1992171d41256b3a65df9e3ac707beffc8a45635fb9ec29d3e175",
+    "groups": {
+      "compiled": {
+        "files": 1704,
+        "sha256": "73f1cc213d9528311eaa56621c718e8207442dcde298ad5292c1157574e6453c"
+      },
+      "legacy": {
+        "files": 15,
+        "sha256": "ca1a0a3af1354e8dfb6d4da36c737d8e6ed376c2c947108727b5241c1141e58b"
+      },
+      "phase": {
+        "files": 1,
+        "sha256": "1fcc4689907110e6375185951e7926f8d9dec79a2b14a72ecd0d1910f4398aa5"
+      },
+      "research": {
+        "files": 325,
+        "sha256": "cf0ea0cf5315c783aa17c7f52afb249c6ddda0ea373642a003a7bae14f8ddfd2"
+      },
+      "retainedOverride": {
+        "files": 1,
+        "sha256": "129d60c04a6b9e925bee484354c6093b33d2449ab51427a69185fcfba1437ea3"
+      }
+    },
+    "read": 430,
+    "sourceDigest": "94d7bd393378c1fd12b425c13f960e0f1c4439340ed043e52721faef159c46b8",
+    "transformed": {
+      "normalServer.ts": [
+        "2d94c587ccecbeb533adf58711d093c59f28d2042bdf1df30811b82ad0490e14",
+        "0189fa625ebe50ce8e7e3185261d9aeb6a0caa962c9517234657ace49e4a388e"
+      ],
+      "services/review/alipayResearchWorkflowScheduler.ts": [
+        "cb3ef946f2c30d13b1cd2f35d711d51bf022b3c89f79ba73c7fabbda03c88f18",
+        "6cd204b4f7f2dff86bdd64ec40c66c1c2a953519b211540ba52450d0a08ed405"
+      ],
+      "services/review/alipayResearchWorkflowService.ts": [
+        "064d8e34a3a005353364b5c68b600158d55fdff59787f58308f66aafed317cd5",
+        "5497b9feada42b2e44c0d1e3bc2b9b4c02ba17321f60104e0c1d31f22f9e90b0"
+      ]
+    },
+    "frontendSources": 163,
+    "controller": {
+      "original": "6b317c92f43aa57275438bd5555284305af0bda1463f89648d9cdca33b8c29ce",
+      "amended": "11a6b61da958f50fce83e82bccd081899246b5fd0026d1b65fe2c262628c5356"
+    }
+  },
+  "driver": "401fd71c80261226b99064a329e9d432afb698ffc1d282d21697235bc77cc1b4"
+}
