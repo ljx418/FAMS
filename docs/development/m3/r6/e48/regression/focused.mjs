@@ -17,6 +17,7 @@ import { addConditionalProjection } from './position/r6conditionalProjection.mjs
 import { patchTest } from './position/analysis-conflict.mjs'
 import { historyHot } from './research/history-hot.mjs'
 import { profileStats } from './research/history-profile-stats.mjs'
+import { projectionProbe, projectionStats } from './research/history-projection.mjs'
 
 const baseline = '9f04c9f66f1121e45357742223f25f4deb62cff7d239b7401e93f280c72694ed'
 const originalSuite = '4316901734d6bb6674dc931832694accd0d0c8cecdb72f7a8139722eb622cdc4'
@@ -32,6 +33,7 @@ const targets = {
   '073': ['073', 'research/r6researchSuite.ts', 8, 'f9ab7b335b7d0bf99731a7c0caa66a017cb66c4c2166df8a02de9b30b1520b92'],
   '074': ['074', 'research/r6researchSuite.ts', 8, 'f9ab7b335b7d0bf99731a7c0caa66a017cb66c4c2166df8a02de9b30b1520b92'],
   '174': ['074', 'research/r6researchSuite.ts', 8, '593c6c4dbcdf8fd53b8673eab5ea8a793da6302a63938c93bd5c0397af3b642c'],
+  '274': ['074', 'research/r6researchSuite.ts', 1, 'aa12663593db58efced971d9f2f54887cb1cf1f9b2348502f07a3368863afbf2'],
   '259': ['059', 'volatile/r6normalVol.test.ts', 1, 'bdeb7bac51312ec55489db6f93f841998d133ff36c61369840a5f2bb89ca650d'],
   '159': ['059', 'volatile/r6normalVol.test.ts', 1, '4129e10d5e45a5a7c57e3c401b22c868fb099f0d1b43e51174923abab1d4c7b2'],
   '165': ['065', 'volatile/r6crossVol.test.ts', 2, 'd31ede1a0215eba00f32ffbbc9eb4d042efc40e9796aa9f2ddf8ca22d734a8ee'],
@@ -126,7 +128,7 @@ async function main(work, space, action, num) {
   if (setup) return
   assert(Object.hasOwn(targets, num), 'unknown focused row')
   // Preserve the original profiling sample and the first, incorrect empty-account assertion.
-  if (num === '174' || num === '758') assert.equal(action, '--read', num + ' is diagnostic evidence only')
+  if (['174', '274', '758'].includes(num)) assert.equal(action, '--read', num + ' is diagnostic evidence only')
   assert(['--plan', '--run', '--read', '--pack', '--pack-input'].includes(action))
   const [source, path, expected, digest] = targets[num]
   const fixture = path.split('/').at(-1)
@@ -140,6 +142,11 @@ async function main(work, space, action, num) {
   const file = spec.root + '/' + input + '/' + fixture
   function fixtureBytes() {
     const local = (name, hash) => read(fileURLToPath(new URL(name, import.meta.url)), hash)
+    if (num === '274') {
+      const data = Buffer.from(projectionProbe(local(path, targets['074'][3]).toString()))
+      assert.equal(sha(data), digest)
+      return data
+    }
     let data = fixture === 'r6boundPosition.test.ts'
       ? Buffer.from(fuseBoundPositionTest(
           local(targets['158'][1], targets['158'][3]).toString(),
@@ -236,9 +243,15 @@ async function main(work, space, action, num) {
   // The original TAP receipt is functional evidence, not a latency verdict.
   const performance = action === '--read' && receipt.ok && (num === '073' || num === '074')
     ? historyHot(bytes) : undefined
-  const diagnosticOnly = num === '174' && receipt.ok
-    ? { profile: '074-v1', samplesPerGroup: 90, columns: ['totalMs','ormMs','serviceOtherMs','httpOtherMs'], groups: profileStats(bytes) }
-    : undefined
+  let diagnosticOnly
+  if (num === '174' && receipt.ok) {
+    diagnosticOnly = { profile: '074-v1', samplesPerGroup: 90, columns: ['totalMs','ormMs','serviceOtherMs','httpOtherMs'], groups: profileStats(bytes) }
+  }
+  if (num === '274' && receipt.ok) {
+    assert.equal(receipt.raw, '3557c60c559ce09996206cee12afa7e44f97845c393bb1fb00a3f4303a17dad3')
+    assert.equal(sha(fixtureBytes()), digest)
+    diagnosticOnly = { profile: 'projection', pairsPerGroup: 90, columns: ['full','projected'], groups: projectionStats(bytes) }
+  }
   console.log(JSON.stringify({ baseline, ...(assignment ? { assignmentAfter } : {}), digest, receipt, performance, diagnosticOnly, used: usedKiB(work, space) }))
   if (!receipt.ok || performance?.within === false) process.exitCode = 1
 }
