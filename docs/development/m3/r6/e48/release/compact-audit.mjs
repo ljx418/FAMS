@@ -6,6 +6,7 @@ import { read } from '../integration/plan.mjs'
 import { audit as proxy } from '../navigation/proxy-audit.mjs'
 import { decode } from '../controller/verify.mjs'
 import { k11Identity, rollbackIdentity } from './identity.mjs'
+import { candidateIdentity } from './candidate-review.mjs'
 import { reconcile } from './slots-prepare.mjs'
 
 export function verifyCompact(bytes,summary,target='K11L') {
@@ -29,8 +30,8 @@ export function verifyCompact(bytes,summary,target='K11L') {
   ])
   const [begin,controls,n,start,c,crash,rollback,r,restore,end] = events
   const {ledger,before,budget} = begin
-  if(target==='K11LR') {
-    const spec=rollbackIdentity()
+  if(target==='K11LR' || target==='C48') {
+    const spec=target==='C48' ? candidateIdentity() : rollbackIdentity()
     assert.deepEqual(summary,spec.slots)
     assert.equal(ledger,spec.contract.rows.sha256)
     assert.deepEqual(budget,spec.budget)

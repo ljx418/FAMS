@@ -16,7 +16,7 @@ const expected = [
 ]
 
 export function audit(bytes, layout = 'copy', target = 'K11L') {
-  assert(target === 'K11L' || (target === 'K11LR' && layout === 'compact'))
+  assert(target === 'K11L' || (['K11LR','C48'].includes(target) && layout === 'compact'))
   assert(['copy', 'slots', 'compact'].includes(layout))
   assert.equal(bytes.toString().split(/\r?\n/).some(l => l.startsWith('E48_SLOT ')), layout === 'slots')
   assert.equal(bytes.toString().split(/\r?\n/).some(l => l.startsWith('E48_COMPACT ')), layout === 'compact')

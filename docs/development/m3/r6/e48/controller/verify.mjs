@@ -4,15 +4,25 @@ import { createHash } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
 import { profile } from './profile.mjs'
 import { rollbackIdentity } from '../release/identity.mjs'
+import { candidateIdentity } from '../release/candidate-review.mjs'
 import { amended, original, verifySet } from './group-stop.mjs'
 
 const sha = b => createHash('sha256').update(b).digest('hex')
 const single = rows => { assert.equal(rows.length, 1); return rows[0] }
 const line = (lines, prefix) => single(lines.filter(x => x.startsWith(prefix))).slice(prefix.length)
 
-const updatedStop = target => target === 'K11L' || target === 'K11LR'
+const updatedStop = target => ['K11L','K11LR','C48'].includes(target)
 // Keep application, lifecycle and rollback amendments as distinct profiles.
 function controlProfile(target) {
+  if (target === 'C48') {
+    const base = controlProfile('K11LR')
+    const { C, R, N, contract } = candidateIdentity()
+    assert.equal(base.layers.N, N.digest)
+    assert.equal(base.layers.R, R.digest)
+    return { ...base, name:target, phase:'e48-c48-control-ncrc', prefix:'E48_C48_CONTROL ',
+      layers:{ ...base.layers, C:C.digest, ledger:contract.rows.sha256 },
+      files:C.files, bytes:C.bytes, ledgerBytes:contract.rows.bytes }
+  }
   if (target === 'K11LR') {
     const { R, contract } = rollbackIdentity()
     const base = profile('K11')
@@ -38,7 +48,18 @@ export function decode(bytes, target) {
   assert.equal(line(lines, 'Main processes terminated with: '), 'code=exited/status=0')
   assert.equal(line(lines, 'Memory swap peak: '), '0B')
   assert.equal(line(lines, 'E48_G6_LEDGER_INSTALLED '), layers.ledger)
-  if (target === 'K11LR') {
+  if (target === 'C48') {
+    const { ledgerBefore, C, changes } = candidateIdentity()
+    assert.equal(line(lines, 'E48_G6_LEDGER_PRIOR '),ledgerBefore)
+    assert.deepEqual(JSON.parse(line(lines, 'E48_C48_COMPILED ')), {
+      files:430, emitted:1704, changes:changes.map(c=>c.name).sort(), ledger:layers.ledger,
+    })
+    for (const label of ['c48-input','c48-runtime']) {
+      const start = '{"label":"' + label + '",'
+      assert.deepEqual(JSON.parse(start + line(lines,start)), { label, ...C, links:0, ok:true, problems:[] })
+    }
+  }
+  if (target === 'K11LR' || target === 'C48') {
     const { prior, R } = rollbackIdentity()
     for (const [step, identity] of [['before', prior], ['after', R]]) {
       const label = 'account-scope-' + step
@@ -122,7 +143,7 @@ export function verify(r, target) {
     if (version === 'C') {
       assert.equal(on.loaded.files, files)
       assert.equal(on.loaded.bytes, bytes)
-    } else if (target === 'K11LR' && version === 'R') {
+    } else if ((target === 'K11LR' || target === 'C48') && version === 'R') {
       const { R } = rollbackIdentity()
       assert.equal(on.loaded.files, R.files)
       assert.equal(on.loaded.bytes, R.bytes)
