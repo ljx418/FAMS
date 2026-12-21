@@ -1,0 +1,214 @@
+{
+  "schema": "K11_TEST_HOOK_CORRECTION_1",
+  "date": "2026-12-21",
+  "scope": "D47f isolated functional checks only",
+  "layers": {
+    "N": "396f09e3cba5ff534854df47f5fa1bb8a1a49255b33e5d55bbccda864ed9413c",
+    "C": "f02f6356da5ec4eba7704f042221c3147486be1bfdecbec0c48c4bea09fce956",
+    "R": "deeb4bb4b7afef2fe3c41ebe98e0a135010c7c7b0c00c23bbf72f3ba85e57e7b",
+    "config": "bb0aadc06f635a15e19f27091d28d5441f86886246d72df448ade615e49dc6ab",
+    "none": "d3528dece3be1fe9527384f24adab6160217d9963791a2aa6d0417cd1125fe60",
+    "control": "4226f5f3efc66496bcbe593e9636b8f4f866a223d20a16e44d1211ec0fd64160",
+    "uiN": "0186cb0d2cf38d422b253e7d0b484df653480e837dce6458c4bbb717ff9a0acc",
+    "uiC": "6091b67925781843f0b3d010dbe8353340fac26f60a1f3f0136d39fd62170c28",
+    "ledger": "2be785a91a17503cfef928bff392d3f173c81e5f13af46ca3bac7e22560bc9b6"
+  },
+  "original": {
+    "id": "11632ec8a90658760839f7fa258c39329e8e39ef05794925f64a95b08da32dee",
+    "units": 108,
+    "series": {
+      "primary": {
+        "files": 86,
+        "expected": 498,
+        "passed": 420,
+        "failed": 10,
+        "skipped": 0,
+        "cancelled": 0,
+        "todo": 0
+      },
+      "rollback": {
+        "files": 15,
+        "expected": 46,
+        "passed": 46,
+        "failed": 0,
+        "skipped": 0,
+        "cancelled": 0,
+        "todo": 0
+      },
+      "src-only": {
+        "files": 3,
+        "expected": 3,
+        "passed": 3,
+        "failed": 0,
+        "skipped": 0,
+        "cancelled": 0,
+        "todo": 0
+      },
+      "life": {
+        "files": 1,
+        "expected": 1,
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0,
+        "cancelled": 0,
+        "todo": 0
+      },
+      "none": {
+        "files": 2,
+        "expected": 2,
+        "passed": 2,
+        "failed": 0,
+        "skipped": 0,
+        "cancelled": 0,
+        "todo": 0
+      },
+      "control": {
+        "files": 1,
+        "expected": 1,
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0,
+        "cancelled": 0,
+        "todo": 0
+      }
+    },
+    "peak": 900079616,
+    "failures": [
+      {
+        "num": "004",
+        "test": "m3r0-volatility.test.ts",
+        "exit": 1
+      },
+      {
+        "num": "009",
+        "test": "r2operation-race.test.ts",
+        "exit": 1
+      },
+      {
+        "num": "010",
+        "test": "r2operation.test.ts",
+        "exit": 1
+      },
+      {
+        "num": "011",
+        "test": "r2review.test.ts",
+        "exit": 1
+      },
+      {
+        "num": "012",
+        "test": "r2route.test.ts",
+        "exit": 1
+      },
+      {
+        "num": "015",
+        "test": "r3auth.test.ts",
+        "exit": 1
+      },
+      {
+        "num": "019",
+        "test": "r3ops-continuity.test.ts",
+        "exit": 1
+      },
+      {
+        "num": "027",
+        "test": "r4binding.test.ts",
+        "exit": 1
+      },
+      {
+        "num": "032",
+        "test": "r4positionRead.test.ts",
+        "exit": 1
+      },
+      {
+        "num": "034",
+        "test": "r4vol-baseline.test.ts",
+        "exit": 1
+      }
+    ],
+    "receiptIndex": "1c905c10faeefe872e522da966e3df8397908d46882fabb3e75345e69a0afd2d",
+    "case060": "43666662df2669a8aca5335445dfa1b8e02526d6cca4e7b57d06f73761479b9e",
+    "ok": false
+  },
+  "adapted": {
+    "hooks": "3de1b4efce93d0754e1cb94684bfd21b5c6a3eeda303913b227ede2a43e996b2",
+    "files": {
+      "m3r0-volatility.test.ts": "58e080d916c529793a14a9774e1edbe140e575ae8a52dfe4280b1232f411a069",
+      "r2operation-race.test.ts": "e8233d9b704c92d01a6365f8dca59b49178cb2a23099ff6da7f003262799eb02",
+      "r2operation.test.ts": "40aac546b922b92c638a9727fbe9aa6f4e99be2d41c244c8d596996b12f81635",
+      "r2review.test.ts": "e2fa637cd0190d5069912fe7afd82c1c244a85a9d3ddd87915e816651d830943",
+      "r2route.test.ts": "651095503a2df258b886e5c94abd42bba37cc493f3df0fa1a5432f758cc00a54",
+      "r3auth.test.ts": "f2fbeabfc443c934db98896adb14ac183e5ca8e8c27d6c5c32b8eb90e5f76fd1",
+      "r3ops-continuity.test.ts": "34a7b5cd4bc3f641f5e462ab72277d90b077e76b44d2d82e31ac8800c7ca086b",
+      "r4binding.test.ts": "5787b766a1f8dd08a0d916a76e0202f4af8e9afdf728061d02dcfac1313e8cb8",
+      "r4positionRead.test.ts": "a14989f0782835a09e295df5f59b0643fdb922c00a412017301105facb15f73b",
+      "r4vol-baseline.test.ts": "6fa54e44b168a108e57fef4d3c3dca23be07f644cb4512d5cd9446fb1498839b",
+      "entry.sh": "fa1caca344e50b2bbc488e633c3784d6a8f8ab5ed4f8639fa99be6eb58d67dc0",
+      "matrix.mjs": "71697abd89b884ac586c59fa25b123429e26aa8645ce2b0ffa782c687c1d24b7",
+      "audit.mjs": "66c2a0c3ae8bcea3787704200cddf8425c7ea3f5f69328b2108dbe0511b2c765",
+      "negative.mjs": "ccb9fc0ff45508029bb19283e61cde5507206d1f40717152785722ec08e28aa8"
+    },
+    "id": "c8adcea722e47182b071c55e36dc3953922d25c7a6d36fdd6929941b89837a0e",
+    "units": 108,
+    "series": {
+      "primary": {
+        "files": 86,
+        "expected": 498,
+        "passed": 498,
+        "failed": 0,
+        "skipped": 0,
+        "cancelled": 0,
+        "todo": 0
+      },
+      "rollback": {
+        "files": 15,
+        "expected": 46,
+        "passed": 46,
+        "failed": 0,
+        "skipped": 0,
+        "cancelled": 0,
+        "todo": 0
+      },
+      "src-only": {
+        "files": 3,
+        "expected": 3,
+        "passed": 3,
+        "failed": 0,
+        "skipped": 0,
+        "cancelled": 0,
+        "todo": 0
+      },
+      "life": {
+        "files": 1,
+        "expected": 1,
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0,
+        "cancelled": 0,
+        "todo": 0
+      },
+      "none": {
+        "files": 2,
+        "expected": 2,
+        "passed": 2,
+        "failed": 0,
+        "skipped": 0,
+        "cancelled": 0,
+        "todo": 0
+      },
+      "control": {
+        "files": 1,
+        "expected": 1,
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0,
+        "cancelled": 0,
+        "todo": 0
+      }
+    },
+    "peak": 891064320,
+    "failures": [],
+    "receiptIndex": "be9b3694c6b416424ba8fef205985c8259049083ccb539a9759aee611e6e1f50",
+    "case060": "a7d5c53292e28ca2c945940dbffb26772df377058fc1360ef3817c8f3a29adf1",
+    "ok": true
+  }
+}

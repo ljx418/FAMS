@@ -54,7 +54,7 @@ async function inputs(work,space,root,id) {
     ['controller-'+id,new Map(Object.entries(controller))]])
 }
 
-function usedKiB(work,space) {
+export function usedKiB(work,space) {
   const paths = [space+'/ui48',work+'/e48']
   for (const dir of paths) assert.equal(fs.realpathSync(dir),dir)
   const out = execFileSync('/usr/bin/du',['-sk',...paths],{encoding:'utf8',timeout:15000})
@@ -68,10 +68,7 @@ function usedKiB(work,space) {
   },0)
 }
 
-async function main(work,space,id,mode) {
-  assert.equal(process.argv.length,6)
-  assert(mode==='--check' || mode==='--stage')
-  assert.match(id,/^\d{2}$/)
+export async function withStageLock(work,space,run) {
   assert.match(path.basename(work),/^r2-replay\.[A-Za-z0-9]{8}$/)
   assert.equal(path.dirname(space),work)
   const root = work+'/e48/plan-a-integration'
@@ -85,6 +82,15 @@ async function main(work,space,id,mode) {
     const file = fs.fstatSync(lock)
     assert(file.isFile() && file.uid===process.getuid() && file.nlink===1)
     execFileSync('/usr/bin/flock',['-n','3'],{stdio:['ignore','ignore','pipe',lock]})
+    return await run(root,()=>assert.equal(fs.lstatSync(work+'/.serial').ino,file.ino))
+  } finally { fs.closeSync(lock) }
+}
+
+async function main(work,space,id,mode) {
+  assert.equal(process.argv.length,6)
+  assert(mode==='--check' || mode==='--stage')
+  assert.match(id,/^\d{2}$/)
+  await withStageLock(work,space,async (root,checkLock)=>{
     const groups = await inputs(work,space,root,id)
     for (const key of groups.keys()) assert.equal(fs.lstatSync(root+'/'+key,{throwIfNoEntry:false}),undefined)
     const summary = capacity(usedKiB(work,space),inventory(groups))
@@ -96,7 +102,7 @@ async function main(work,space,id,mode) {
     }
     const stat = fs.statfsSync(root)
     assert(stat.bsize*stat.bavail>1024**3)
-    assert.equal(fs.lstatSync(work+'/.serial').ino,file.ino)
+    checkLock()
     for (const [folder,parts] of groups) {
       const base = root+'/'+folder
       fs.mkdirSync(base,{mode:0o700})
@@ -110,7 +116,7 @@ async function main(work,space,id,mode) {
     const after = usedKiB(work,space)
     assert(after<=summary.used+controls.inputs)
     console.log(JSON.stringify({staged:true,count,after,folders:[...groups.keys()]}))
-  } finally { fs.closeSync(lock) }
+  })
 }
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href)

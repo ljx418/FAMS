@@ -1,0 +1,12 @@
+{
+  "m3r0-volatility.test.ts": "4f327c2ec8d9f98c148670d9da6aafe7ee22865b1ab5e38179c342f1fdf43c1d",
+  "r2operation-race.test.ts": "9e934f47632f97407748f78fef784e6df00e7e7df23f00adbc07e529e6803df6",
+  "r2operation.test.ts": "1798cc3041eb36e6e5d437b4432b9fbd64b9cf408d588777a2dc604b910a89bd",
+  "r2review.test.ts": "8d1598f1b13ef2d677d97e9c2209f35f99faed1aa2f664a82e16fbdd109959f1",
+  "r2route.test.ts": "7792ab9b30f4eac781e135970f793b35ec8ef876b00952ce832828b727f0bb42",
+  "r3auth.test.ts": "336dbb840d2febef581b695649b605a502781ad1032dc1e4ca8861c2b56f4086",
+  "r3ops-continuity.test.ts": "bb509edef857a7460252866f63b7644d95ad8652b49c3ef53f06fb3fe3bfbc5c",
+  "r4binding.test.ts": "d6b66ddb8a865e18dd2a479531cee12668a7d8489b2e1f8d2aab575ea1ecad6d",
+  "r4positionRead.test.ts": "b1a6970d5cb68a0c2beb6a957e5438da6bfe2f0c32c27a6fd9be1131d82d8000",
+  "r4vol-baseline.test.ts": "a1033b9304402690733ed66e80ebf02924e6791db7ab986b51e33918aff161fe"
+}
