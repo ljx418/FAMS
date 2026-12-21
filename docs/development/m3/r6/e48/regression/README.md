@@ -71,7 +71,17 @@ M4 初稿 `024b2e1a` 交付后，原窗修订停在输入附件，未收到修�
 
 ## 12 月 21 日 · 纠偏后首轮
 
-后续装配见 [073/074 原入口及修正夹具](../release/README.md#sealed-fixtures)。原 40 批与第 51 批不是同一候选，不能接号合算。074 要求 N/C 源码，不得用装后 073 替代。
+<a id="history-source"></a>
+
+**073/074 接续。** 见 [原入口及修正夹具](../release/README.md#sealed-fixtures)。原 40 批与第 51 批不是同一候选，不能接号合算。073 保留无源码断言；074 使用单独临时根，测试从 `src` 加载。以下是 12 月 21 日的只读装配核对，**没有运行 074，没有新的性能结论**。
+
+| 074 所需 | 如何复核和取得 | 结果 |
+| --- | --- | --- |
+| 原 N | 另取原封存 `N.tar.xz`（`c1e6a28b`），只比对 `N/backend/src`、`N/backend/package.json` 与只读原还原根。核文件集合、逐件内容及 GNU tar compare。 | 850 份源码和 1 份包声明，21,547,109 B，索引 `12113f60d5f6e87ee5872ada9effca1222366b51135c87bae742752209120c11`，比较退出 0。 |
+| 有效 C48 | 从 `101367e4` 的 inventory 取 `C/backend/src/`，逐件验长度和摘要，替入 [两份实际编译输入](../release/README.md#c48-review)，不修改原件。 | 432 份 TypeScript，8,485,998 B，索引 `5de70bd10b642c7e0bec9ad9d27f1f771025ae24761f24a4110e64ce8113f322`。 |
+| 跨目录 | 按 C48 行清单找 `currentAdviceReadKernel.js`、`currentAdvice.js`；按源包另取 `fams-task-recovery-marker.mjs`、`fams-environment-boundary.mjs`。 | 分别为 `9f9a6830`、`29a3c93b`、`f3debc8a`、`c01dc378`。后两项是脚本层，不当作编译产物。 |
+
+索引为带 N/C 前缀的相对路径按字典序排序后，对 `JSON.stringify([[path, bytes, sha256], ...])` 的 UTF-8 字节取 SHA-256。用封存 TypeScript 5.9.3 解析修正夹具 `f9ab7b33` 的 14 处加载，N 4、C 10；静态相对依赖分别到达 109、173 个文件，含类型引用，未见缺失。C 的两个动态导入与上表两份 JS 对应。九个外部包在隔离依赖根按 Node require 规则可解析，不代表运行时已加载。后续仍须核完整映射、实际执行及冷热计时，不以静态路径代替。
 
 [复审任务](../../../R6.md#r6-reset-20261221)｜[限定入口](focused.mjs)｜[原第 40 批](../release/README.md)。
 沿用第 40 批 K11LR 装配 `9f04c9f6`，C 后端 `f02f6356`、R `b647a21e`、原十个钩子和组级围栏不变。43 号定向入口 `36664dca` 只在一次性测试目录应用相应夹具。不拼接为最终成绩。
