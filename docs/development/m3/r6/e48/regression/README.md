@@ -16,7 +16,11 @@
 
 **只解释后置诊断，不改原计时。** M4 原件 4/4。接入 [873](research/history-scheduling.mjs) 后读回 360 行、12 个零写窗口，按同一侧和轮次匹配请求、ORM、引擎 Promise、GC 与主线程读数。另取 v3 C 第 86–90 顺位：22、10、41 轮等待引擎时事件循环空闲 1.035 / 2.779 / 2.787 ms，对应调用线程排队增量均为 0；61、38 轮与 GC 重叠。这里不是 SQL 计时，更不能排除独立执行线程、I/O 或其它进程等待。诊断 v4 也有长尾，但未插桩 v4 达标。禁止用不同请求的分位数相减归因。
 
-**纠偏。** 不再换号重采 074 或修改未经过的准入层。接下来先核两棵树实际执行的查询投影和数据量；没有可证实的差异，不改保护、查询与样本。离线复核：从 `research/` 运行 `node --test --test-concurrency=1 history-scheduling.test.mjs history-clock.test.mjs history-profile.test.mjs history-profile-stats.test.mjs history-paired.test.mjs`，25/25。运行结果见[安装复核](../release/README.md#installed84)。
+**同版代码核对。** 从本次底账和 C84 的 21 件差分复核：N / C 的 `db/prisma.js`（`f536e955` / `f2c6d575`）仅相差映射注释；`alipayResearchWorkflowService.js`（`4c47e017` / `99dba910`）的 `loadStudy` 均按 `id`、`userId`、`type` 做一次 `Operation.findFirst`，无 `select`。合成 v3、v4 来自同一个测试库的相应行，旧 [274](#projection-274) 的整行 JSON 量为 1,428 / 1,454 B，不是本次物理传输计量。`routes/portfolioBacktest.js`（`ef22b2d3` / `76749b38`）的详情都调用该方法，C 另返回 `currentAdviceReadiness`，保留身份、来源和受限历史保护。两侧查询参数相同不等于已采集 SQL 或证明引擎耗时相同。
+
+**处理决定。** 873 的 v3 C 第 10、41 轮总 3.238 / 3.382 ms，等待引擎 Promise 2.890 / 2.933 ms。等待覆盖客户端到回调，不是 SQL 独占时间。未发现二次查询或更大的读取投影，不采用 [已拒绝的 374](#history-374)、674 或跳过鉴权的跨请求缓存。保留原失败，不再做同输入的单批性能重测；新优化须指明共同热路径、哪项开销能被消除及身份、更新、撤回和坏载荷反例，最终用同版原用例判定。
+
+**离线复核。**从 `research/` 运行 `node --test --test-concurrency=1 history-scheduling.test.mjs history-clock.test.mjs history-profile.test.mjs history-profile-stats.test.mjs history-paired.test.mjs`，25/25。运行结果见[安装复核](../release/README.md#installed84)。
 
 **历史装后证据。** [第 61 批](../release/README.md)以 C60 从空槽复建。359 同花顺、658 支付宝冻结分析、458 一键拒绝、073 历史读取共 11/11，658 另核 9 项展示。经典历史热读相对超限，458 不是正例。[第 62 批](../controller/README.md)单次控制器交接 N → C60 → R → C60 通过，不是正式演练。下文第 51 批及之前的分项只追溯各自版本，不跨版累加。
 

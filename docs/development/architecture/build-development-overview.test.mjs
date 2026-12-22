@@ -35,11 +35,24 @@ const withoutProof = (state, status) => {
   return state
 }
 
+function embeddedData(script) {
+  const line = script.split('\n', 1)[0]
+  const prefix = 'const {snapshot,graph,base} = '
+  assert.ok(line.startsWith(prefix) && line.endsWith(';'), 'missing overview declaration')
+  return JSON.parse(line.slice(prefix.length, -1))
+}
+
+test('budget equations in the snapshot do not truncate the embedded JSON', () => {
+  const data = {snapshot:{independent:'140,444 + 800 = 141,244 KiB'},graph:{},base:'x=='}
+  assert.deepEqual(embeddedData('const {snapshot,graph,base} = ' + JSON.stringify(data) + ';\n'), data)
+})
+
 test('committed output matches source, embeds exact frozen bytes and valid viewer script',()=>{
   build(undefined,true)
   const script = readFileSync(join(here,output),'utf8').match(/<script>\n([\s\S]*?)<\/script>/)[1]
   new Script(script)
-  const data = JSON.parse(script.split('\n')[0].split(' = ')[1].slice(0,-1))
+  const data = embeddedData(script)
+  assert.deepEqual(data.snapshot, snapshot())
   assert.deepEqual(Buffer.from(data.base,'base64'),readFileSync(join(here,'fams-architecture-panorama.html')))
   const inner = Buffer.from(data.base,'base64').toString('utf8').match(/^const data = (.+);$/m)
   const svg = JSON.parse(inner[1]).view

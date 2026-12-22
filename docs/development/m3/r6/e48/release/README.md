@@ -4,6 +4,12 @@
 
 ## 第 86 批 · C84 装后定向验收
 
+**86 后容量。** G1 `inputs-86/p23-to-p24.inputs.tar.gz` 18,087 B，`18c29d8ea9ca3e2d03527073ea5c07ed03a7f2f485ded630efdad9bd98ceae2f`；在 G1 评审根的独立空副本用 `tar --keep-old-files` 解出 `inputs-{86,87}` 下的 6 件 `.in`，按各自保留的 `SHA256SUMS` 核对。归档后重读逐件一致，原任务、合同、输出不动，净减 36 KiB，G1 800 KiB。
+
+**归档前预算。** 只归档既有 `e4-selftest/run-6` 的重复合成自测（非测试回执）；保留原编号及 1、7、8，禁止重用。四树逐路径、模式、长度和内容一致：308 文件 150,884 B、209 子目录。锁内核无占用、无挂载、写前后身份、两次解包比对及逐件恢复再释放重复展开件。140,444 + 800 + 48（归档）+ 8（目录增长预留）= 141,300 KiB，低于 141,384 KiB，另留 6,072 KiB。由 L0 保管；如需还原须另备 2,116 KiB 至独立私有空目录，不覆盖原件。
+
+**归档核回。** `e4-selftest/run-6.tar.gz` 45,763 B，`0dffee877d532b79a45afb385072686765be837c6ce551391bce15a7efb99489`。持原锁逐件解包，清退后从归档独立还原 518 项并和 run-1 比对。含 G1 起 141,244、峰 141,292、终 139,180 KiB，净减 2,064 KiB。保留 run-6 空入口。恢复须核 SHA 后在隔离空目录 `tar -xzf "$ARCHIVE" --keep-old-files -C "$ISOLATED_EMPTY"`。
+
 **判定：空根复建和安装通过；性能与支付宝新请求未通过。** 只核本次隔离产物，不替代实际切换。原管道 `2d2977f85792cb42937462d5a4176512fd4138e21ea83ed01a7e2c117158c95b`，实退 0、153.947 秒（含编译和测试，不是切换耗时）、峰值 3,673,382,912 B、单元交换 0，锁释放。9 件工具、14 卷 58,546 项、两次 5 条链接无越界；前后端 62 / 2,046 匹配，严格错误 0。1,704 件中未变 1,683，21 项差分，N / C84 / R 安装及装后再读槽位均为 `916293da / 89098110 / 69f4774b`。本次不是源码覆盖部署，临时槽均随隔离单元退出回收。
 
 只读复核（本目录）：`node installed84.mjs "$WORK" "$SPACE" --verify`；`node installed84-receipt.mjs "$WORK"` **应退出 2**，保留 [v3 超限及缺件](../regression/README.md#p24)。`FAMS_R6_WORK="$WORK" node --test --test-concurrency=1 installed84.check.mjs detached-build.check.mjs detached-receipt.check.mjs install84.test.mjs install48.test.mjs readback-install.test.mjs core-build.test.mjs` 29/29。禁止重用原运行目录。
