@@ -74,9 +74,8 @@ export async function inspect60(work) {
   return { manifest, inputs, rows, next }
 }
 
-// Verify the retained installed run without invoking application or DB code.
-// Functional checks and relative latency have separate verdicts.
-function checkInstalled(lines, manifest) {
+// Empty-root assembly and installed business probes have separate verdicts.
+export function checkAssembly(lines, manifest) {
   const list = key => lines.filter(line => line.startsWith(key + ' ')).map(line => JSON.parse(line.slice(key.length + 1)))
   const one = key => {
     const hits = list(key)
@@ -92,6 +91,12 @@ function checkInstalled(lines, manifest) {
     scope: manifest.scope, ledger: manifest.contract.rows.sha256,
     files: manifest.changes.map(c => 'backend/dist/' + c.name).sort(), writes: 15,
   })
+  return { list, one, slots }
+}
+
+// Verify the retained installed run without invoking application or DB code.
+function checkInstalled(lines, manifest) {
+  const { list, one, slots } = checkAssembly(lines, manifest)
   const cases = ['359','658','458','073']
   assert.deepEqual(lines.filter(l => /^E48_PROBE_(BEGIN|END) /.test(l)),
     cases.flatMap(n => ['E48_PROBE_BEGIN ' + n, 'E48_PROBE_END ' + n]))

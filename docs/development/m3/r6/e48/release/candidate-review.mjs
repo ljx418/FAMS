@@ -26,6 +26,10 @@ export function installedReceipt(root) {
   return receipt(root, 61, 'b3fe750ef0405fb21c8c03bbddb74dcc888fc2a7480e8db29185188bd9bf2f1b')
 }
 
+export function detachedReceipt(root) {
+  return receipt(root, 78, '8546da8da49c38d21f9354aca2620e7e0e481ed8126f4ba3fec1220021495b09')
+}
+
 export function readBuild(root, batch, digest, unchanged) {
   const prefix = 'E48_ASSIGNMENT_BUILD '
   const lines = receipt(root, batch, digest).filter(line => line.startsWith(prefix))
