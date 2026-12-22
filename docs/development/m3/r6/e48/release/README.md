@@ -25,6 +25,22 @@ env -i PATH=/usr/bin:/bin LANG=C node --max-old-space-size=256 c48-sources.mjs -
 
 复核提交时，对每条路径使用 `git cat-file blob "7e041d55:$path"` 的原始字节算 SHA-256；先查 Git 树是否有该路径，读取失败不能计成不一致或空文件。这里 440 项须从候选取件，不代表 440 项功能故障。后续交付仍须单列源码、构建辅助输入和离线依赖，一起在独立目录复查。
 
+### Git 路径缺件与可还原件
+
+12 月 22 日补核。逐项对照同一份清单，**不要合并三列或把本机文件当成已交付**。Git 以 `6fe869bb` 为准，暂存区与工作目录是本次只读观测，不作为取件源。
+
+| 621 个原路径 | 提交树 | 暂存区 | 工作目录 |
+| --- | ---: | ---: | ---: |
+| 原字节一致 | 181 | 370 | 475 |
+| 路径相同、内容不同 | 96 | 86 | 93 |
+| 没有同路径文件 | 344 | 165 | 53 |
+
+**工作目录缺的 53 件并未丢失。** 只用该提交的补丁或工具，在内存还原 43 件后端、10 件前端；另外 21 件由该提交的同路径后端原文加补丁还原。74 件共 671,995 B，与原有 181 件不重合。即使计入这 74 件，Git 路径和本次已证的还原路线也只覆盖 255/621；剩余 366 件仍以同版封存件为准，不代表全仓历史中绝无副本。
+
+- 以 `git cat-file blob` 取原字节。按 R2 → R6 顺序，核各阶段 `candidate.patch`、R4–R6 的 `web.patch` 及 R6 的 `binding/candidate.patch`、`next/src.patch`、`e48/ui6.patch`、[旧任务声明补丁](../../scope/native-phase.patch)。只从匹配的原件或补丁声明的新文件开始；逐步核 `index` 前后对象标识，末端核清单全长 SHA-256。共 71 件直接匹配；这不是在 HEAD 上整包应用补丁。
+- 另三件：从 [读取模块](../performance/reads/backend/src/db/detailReads.ts) 按[数值兼容修订](../performance/compat/source.mjs)还原 `detailReads.ts`；从[准入模块](../performance/history/backend/src/services/runtime/serverAdmission.ts)按[准入修订](../performance/compat/admission.mjs)还原 `serverAdmission.ts`。仓位投影 `r4PositionProjection.ts` 先经 R4、R6 至 `f0488c2d…`，再按[构建器](readback-build.mjs)先对转换工具作类型修订（工具 `8cce63c1…`），再转换源码至 `046218fb…`。未作类型修订会得到 `6e203cb8…`，不能使用。
+- 这项核对只回答源码是否有可追溯副本。按 [R2 的基线边界](../../../r2/README.md)，不得将检出目录、暂存区或拼出的局部源码替代原封存卷；不得将整批未提交内容推到远端。
+
 ### 九件维护脚本：先核来源，再核实际启动
 
 12 月 22 日离线复核。**621 项清单记的是修订后的 C，不是第 88 批控制器的输入前像。** 两种取件方式不可叠加。
