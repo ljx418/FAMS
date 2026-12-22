@@ -3,9 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { read, sha } from '../integration/plan.mjs'
-import { rollbackIdentity } from '../release/identity.mjs'
-import { candidateIdentity } from '../release/candidate-review.mjs'
-import { decode } from './verify.mjs'
+import { controlManifest, decode, isCandidate } from './verify.mjs'
 import { observedLegs } from './observe.mjs'
 import { verifyAck } from './ack-audit.mjs'
 
@@ -49,8 +47,7 @@ function timeline(bytes) {
 }
 
 export function verifyContinuation(bytes, profile='K11LR') {
-  assert(['K11LR','C48'].includes(profile))
-  const spec=profile==='C48'?candidateIdentity():rollbackIdentity()
+  const spec=controlManifest(profile)
   const manual=verifyAck(bytes,spec.slots,profile)
   const {entries,committed}=timeline(bytes)
   const [c,old,r,next,first,second]=entries
@@ -77,8 +74,8 @@ export function verifyContinuation(bytes, profile='K11LR') {
       sameReceiptOnMismatch:false,statuses:[403,409,409],codes:['ACCOUNT_MISMATCH','CONFLICT','CONFLICT'],
     })
   }
-  const observed = profile==='C48'
-    ? observedLegs(bytes,decode(bytes,profile).receipt.lifecycle,manual.inflight) : undefined
+  const observed = isCandidate(profile)
+    ? observedLegs(bytes,decode(bytes,profile).receipt.lifecycle,manual.inflight,profile) : undefined
   return {profile,R:spec.R.digest,manual,counts,receipts:[c.status,r.status],
     ...(observed ? {observed} : {}),
     checks:checks.map(([event,written])=>({

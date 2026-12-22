@@ -1,10 +1,11 @@
-// Prepare a new isolated controller overlay from the accepted #38 tools and C48 contract.
+// Prepare an isolated controller from the accepted #38 tools and a pinned candidate.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { read, sha } from '../integration/plan.mjs'
 import { sourceLedger } from '../release/image-source.mjs'
 import { candidateIdentity, reviewInputs } from '../release/candidate-review.mjs'
+import { replaceHtmlMaps, review60 } from '../release/candidate60.mjs'
 import { deriveCandidate } from '../release/candidate48.mjs'
 import { rollbackIdentity } from '../release/identity.mjs'
 import { stageTools } from '../release/stage-tools.mjs'
@@ -21,7 +22,7 @@ function once(text, from, to) {
   return pieces.join(to)
 }
 
-function overlay(manifest, source, wire) {
+function overlay(manifest, source, wire, id) {
   const { C, changes, contract } = manifest
   const bind = (file, target, hash) => {
     for (const name of [file, target]) {
@@ -32,7 +33,7 @@ function overlay(manifest, source, wire) {
     return 'bind_post ' + file + ' ' + target + ' ' + hash
   }
   const inputs = Object.entries(source).filter(([, [before, after]])=>before !== after)
-  assert.equal(inputs.length, 5)
+  assert.equal(inputs.length, id === 'C60' ? 8 : 5)
   const start = 'timeout 135 /usr/sbin/chroot "$r" bash -eu -c "cd /work/C/backend; exec node --max-old-space-size=2600 /work/e48-tools/control-overlay.mjs '
   return [
     '[[ $# = 5 && $1 = node && $2 = --import && $3 = tsx && $4 = /work/e48-tools/e48-control-k11.mjs && $5 = diagnose ]]',
@@ -55,22 +56,56 @@ function overlay(manifest, source, wire) {
     bind('rows.json','C/backend/tests/retire19/rows.json',contract.rows.sha256),
     'echo "E48_G6_LEDGER_INSTALLED $(sha256sum "$r/work/C/backend/tests/retire19/rows.json" | cut -d" " -f1)"',
     ...['C/backend/dist','inputs/C'].map((p,i) =>
-      'node "$tools/e48-layer-cli.mjs" "$r/work/'+p+'" --label c48-'+(i?'input':'runtime')+
+      'node "$tools/e48-layer-cli.mjs" "$r/work/'+p+'" --label '+id.toLowerCase()+'-'+(i?'input':'runtime')+
       ' --expect '+C.digest+' --files '+C.files+' --bytes '+C.bytes),
     'export E48_G5_DIGEST='+C.digest+' E48_G5_BYTES='+C.bytes+' E48_G5_FILES='+C.files,
   ].join('\n')
 }
 
-export async function observedInputs(work) {
+// The old slots and ledger still have to pass before the candidate is mounted.
+function typedOverlay(original) {
+  let text = once(original.toString(), "import * as conflict", "import * as view from './transition-readback.mjs'\nimport * as conflict")
+  const gate = '    assert.equal(sha(next), pair[1], name)'
+  text = once(text, gate, `    const target = Object.keys(view.inputs).find(key => name === 'src/services/review/' + key + '.ts')
+    if (target) {
+      assert.equal(sha(next), view.inputs[target])
+      next = Buffer.from(view.patchSource(next.toString()))
+    }
+` + gate)
+  text = once(text, 'assert.equal(changed, 5)', 'assert.equal(changed, 8)')
+  text = once(text, '  const post = Buffer.from(JSON.stringify(ledger))',
+    '  replaceHtmlMaps(ledger)\n  const post = Buffer.from(JSON.stringify(ledger))')
+  return Buffer.from(once(text, 'E48_C48_COMPILED ', 'E48_C60_COMPILED ') + '\n' + replaceHtmlMaps.toString() + '\n')
+}
+
+function bindStorage(data, prior, manifest) {
+  const { N, C, R, add, save } = manifest.slots
+  const kib = N.kib4 + C.kib4 + add.kib4
+  assert.equal(kib, R.kib4 + C.kib4 + save.kib4)
+  const counts = JSON.stringify([N,C,R,add,save].map(slot => slot.files))
+  const slots = once(data['slots.mjs'].toString(), '[2759,2148,2804,60,15]', counts)
+  data['slots.mjs'] = Buffer.from(once(slots, 'assert.equal(kib,80856)', 'assert.equal(kib,' + kib + ')'))
+  const live = once(data['compact-live.mjs'].toString(), JSON.stringify(prior.budget), JSON.stringify(manifest.budget))
+  data['compact-live.mjs'] = Buffer.from(once(live, 'assert.equal(kib,' + prior.budget.kib + ')',
+    'assert.equal(kib,' + manifest.budget.kib + ')'))
+}
+
+export async function observedInputs(work, id = 'C48') {
+  assert(['C48','C60'].includes(id))
+  const typed = id === 'C60'
   const old = await scopeInputs(work)
   for(const [file, data] of Object.entries(old))
     read(work+'/e48/plan-a-integration/scope-38/'+file, sha(data))
   const prior = rollbackIdentity()
-  const manifest = candidateIdentity()
-  assert.deepEqual((await deriveCandidate(await reviewInputs(work))).manifest, manifest)
-  for(const key of ['N','R','budget']) assert.deepEqual(prior[key],manifest[key])
+  const manifest = typed ? await review60(work) : candidateIdentity()
+  if (!typed) {
+    assert.deepEqual((await deriveCandidate(await reviewInputs(work))).manifest, manifest)
+    assert.deepEqual(prior.budget, manifest.budget)
+  }
+  for (const key of ['N','R']) assert.deepEqual(prior[key],manifest[key])
   assert.equal(prior.contract.rows.sha256,manifest.ledgerBefore)
-  assert.equal(prior.contract.rows.bytes,manifest.contract.rows.bytes)
+  assert.equal(prior.contract.rows.bytes, 1114787)
+  assert.equal(manifest.contract.rows.bytes, typed ? 1114796 : 1114787)
   const { files, summary } = await sourceLedger(work)
   assert.equal(summary.sha256,'ac9dc5d445b1992171d41256b3a65df9e3ac707beffc8a45635fb9ec29d3e175')
   const source = {}
@@ -81,12 +116,31 @@ export async function observedInputs(work) {
     source[name.slice(8)] = [pin.sha256, fix?.AFTER ?? pin.effective?.sha256 ?? pin.sha256]
   }
   assert.equal(Object.keys(source).length, 430)
+  const control = local('control-overlay.mjs','c55cd705ecaba03c0910e32f4e8dee268be3dbfa9a1002042b206c9c64c0fba4')
+  const extra = {}
+  if (typed) {
+    const file = work + '/e48/plan-a-integration/source-61/transition-readback.mjs'
+    extra['transition-readback.mjs'] = read(file, '8cce63c1eea927994ee8c08fe102378eee61a492202b73339c090b52d84ba0bd')
+    const { inputs } = await import(pathToFileURL(file))
+    const targets = {
+      "r4PositionProjection": "046218fb433beb3f7416da7522b1ee32a1a15ffa0035bdc8523f3c9004969d64",
+      "dailyReviewWorkflowService": "e048b3c70db8c4316b644ce0561ad4cb10a49045cb7edd5ba015319e436fbb3a",
+      "dailyReviewHtmlService": "d92ddfcc546cdf4e4dd6a737ef7ee3994f4b9b11e2e187a025a3517252b5fc8f"
+    }
+    assert.deepEqual(Object.keys(targets).sort(), Object.keys(inputs).sort())
+    for (const [key, hash] of Object.entries(targets)) {
+      const pair = source['src/services/review/' + key + '.ts']
+      assert.deepEqual(pair, [inputs[key], inputs[key]])
+      pair[1] = hash
+    }
+  }
   const root = work+'/d47/final/C/backend/tests/retire19/'
   const observed = withClock(old[driver], read(root+'drain.fixture',drainPin))
   const { fixture } = observed
   const wire = { before:drainPin, next:fixture.toString() }
   const delta = {
-    'control-overlay.mjs':local('control-overlay.mjs'),
+    ...extra,
+    'control-overlay.mjs': typed ? typedOverlay(control) : control,
     'control-inputs.mjs':Buffer.from('export const { manifest, source, wire } = '+JSON.stringify({manifest,source,wire})+'\n'),
     'assignment-build.mjs':local('../regression/position/assignment-build.mjs','323a39b9a6087eec1e089c7a7b0d21ce6b9653884a88d5e23b39f64568616854'),
     'analysis-conflict.mjs':local('../regression/position/analysis-conflict.mjs','2de9134d6d64a94351c12f3e82e147bf3963e4c5ef220dc9c7e77cf5dce1617a'),
@@ -98,12 +152,17 @@ export async function observedInputs(work) {
     [manifest.ledgerBefore,manifest.contract.rows.sha256],
     ['fa5d3fee /',manifest.contract.rows.sha256.slice(0,8)+' /'],
     [prior.C.digest,manifest.C.digest], [String(prior.C.bytes),String(manifest.C.bytes)],
-    ['f02f6356…','d1283c64…'], ['24,982,298','24,983,347'],
-    ['e48-k11lr-control-ncrc','e48-c48-control-ncrc'], ['E48_K11LR_CONTROL ','E48_C48_CONTROL '],
+    ['f02f6356…',manifest.C.digest.slice(0,8)+'…'], ['24,982,298',manifest.C.bytes.toLocaleString('en-US')],
+    ['e48-k11lr-control-ncrc','e48-'+id.toLowerCase()+'-control-ncrc'], ['E48_K11LR_CONTROL ','E48_'+id+'_CONTROL '],
   ]) code = once(code, from, to)
-  const data = {...old, ...delta, [driver]:Buffer.from(code.replaceAll('K11 钉死','C48 钉死').replace('K11 同轮','C48 同轮'))}
+  if (typed) {
+    code = once(code, 'const V4_ROWS_BYTES = 1114787', 'const V4_ROWS_BYTES = ' + manifest.contract.rows.bytes)
+    code = once(code, '/ 1114787 B）', '/ ' + manifest.contract.rows.bytes + ' B）')
+  }
+  const data = {...old, ...delta, [driver]:Buffer.from(code.replaceAll('K11 钉死',id+' 钉死').replace('K11 同轮',id+' 同轮'))}
   for (const name of ['runtime-k11.mjs','slots.mjs'])
     data[name] = Buffer.from(once(old[name].toString(),manifest.ledgerBefore,manifest.contract.rows.sha256))
+  if (typed) bindStorage(data, prior, manifest)
   let script = old['entry.sh'].toString()
   const copies = []
   for (const [name, bytes] of Object.entries(data)) {
@@ -117,7 +176,7 @@ export async function observedInputs(work) {
   }
   script = once(script,'r=/tmp/root',copies.join('\n')+'\nr=/tmp/root')
   script = once(script,'echo "E48_G6_LEDGER_INSTALLED ','echo "E48_G6_LEDGER_PRIOR ')
-  script = once(script,'\nset +e\n','\n'+overlay(manifest,source,fixture)+'\nset +e\n')
+  script = once(script,'\nset +e\n','\n'+overlay(manifest,source,fixture,id)+'\nset +e\n')
   execFileSync('bash',['-n'],{input:script})
   execFileSync('bash',['-n'],{input:script.split("bash -eu -c '\n")[1].split("\n' e48 ")[0]})
   data['entry.sh'] = Buffer.from(script)
@@ -125,8 +184,9 @@ export async function observedInputs(work) {
 }
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
-  const [,,work,space,batch,mode] = process.argv
+  const [,,work,space,batch,mode,id] = process.argv
+  assert(process.argv.length === 6 || (process.argv.length === 7 && id === 'C60'))
   assert.match(batch,/^scope-\d{2}$/)
-  const data = await observedInputs(work)
+  const data = await observedInputs(work, id)
   await stageTools(work,space,batch,mode,()=>data,driver)
 }

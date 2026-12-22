@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { pathToFileURL } from 'node:url'
 import { read, sha } from '../integration/plan.mjs'
-import { decode, verify } from '../controller/verify.mjs'
+import { decode, isCandidate, verify } from '../controller/verify.mjs'
 import { amended } from '../controller/group-stop.mjs'
 
 const indexN = '95f53d55e753ef205ad6ecccdd39e43b9d92ea785394c33afdf59f1d78a21f1d'
@@ -16,7 +16,7 @@ const expected = [
 ]
 
 export function audit(bytes, layout = 'copy', target = 'K11L') {
-  assert(target === 'K11L' || (['K11LR','C48'].includes(target) && layout === 'compact'))
+  assert(target === 'K11L' || ((target === 'K11LR' || isCandidate(target)) && layout === 'compact'))
   assert(['copy', 'slots', 'compact'].includes(layout))
   assert.equal(bytes.toString().split(/\r?\n/).some(l => l.startsWith('E48_SLOT ')), layout === 'slots')
   assert.equal(bytes.toString().split(/\r?\n/).some(l => l.startsWith('E48_COMPACT ')), layout === 'compact')

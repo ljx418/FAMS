@@ -71,10 +71,10 @@ export function withClock(driver, fixture) {
 
 // Only consume alongside an independently verified controller and in-flight
 // receipt. A writer check is not a workflow readiness or handoff SLA.
-export function observedLegs(bytes, lifecycle, inflight) {
+export function observedLegs(bytes, lifecycle, inflight, profile) {
   const prefix = 'E48_OBSERVATION '
   const lines = bytes.toString().split(/\r?\n/)
-  const end = lines.findIndex(s=>s.startsWith('E48_C48_CONTROL '))
+  const end = lines.findIndex(s=>s.startsWith('E48_'+profile+'_CONTROL '))
   assert(end > 0 && !lines.slice(end).some(s=>s.startsWith(prefix)), 'missing or late observation')
   const rows = []
   const positions = []

@@ -3,11 +3,24 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { candidateIdentity } from '../release/candidate-review.mjs'
 import { verifyContinuation } from './continuation-audit.mjs'
+import { controlManifest } from './verify.mjs'
 import { switchClock, withClock } from './observe.mjs'
 import { read } from '../integration/plan.mjs'
 
 const saved = JSON.parse(readFileSync(new URL('observed-result.json',import.meta.url)))
+const current = JSON.parse(readFileSync(new URL('observed-60.json',import.meta.url)))
 const check = data => verifyContinuation(data,'C48')
+
+test('controller uses the exact candidate budget, layer and prior ledger', () => {
+  const a = controlManifest('C48'), b = controlManifest('C60')
+  assert.throws(()=>controlManifest('C61'), /unknown controller candidate/)
+  for (const key of ['N','R','ledgerBefore']) assert.deepEqual(a[key],b[key])
+  assert.notEqual(a.C.digest,b.C.digest)
+  assert.notEqual(a.contract.rows.sha256,b.contract.rows.sha256)
+  assert.deepEqual([a.contract.rows.bytes,b.contract.rows.bytes],[1114787,1114796])
+  assert.deepEqual([a.changes.length,b.changes.length],[5,15])
+  assert.deepEqual(b.budget,{kib:62000,consolidated:579,retained:43,moves:[579,656,622]})
+})
 
 test('clock preserves a partial observation and has no synthetic completion', () => {
   const out = []
@@ -34,11 +47,41 @@ test('archived controller diagnostic is not switch or business acceptance', () =
     assert(leg.requestToVacantMs <= leg.requestToMountMs && leg.requestToMountMs < leg.requestToWriterCheckMs)
 })
 
+test('C60 archive is a distinct isolated handoff with one synthetic commit', () => {
+  assert.equal(current.profile,'C60')
+  assert.notEqual(current.manual.inflight.raw,saved.manual.inflight.raw)
+  assert.equal(current.manual.inflight.ledger,controlManifest('C60').contract.rows.sha256)
+  assert.equal(current.manual.commits,1)
+  assert.equal(current.manual.inflight.checks,54)
+  assert.equal(current.manual.inflight.fullSwitchDrills,0)
+  assert.equal(current.observed.samples,38)
+  assert(current.syntheticOnly && !current.production && !current.positiveWorkflowAcceptance)
+})
+
+if (process.env.E48_CONTROL_PIPE_C60) {
+  const data = read(process.env.E48_CONTROL_PIPE_C60, current.manual.inflight.raw)
+  test('C60 replay requires both verified layers and the complete build receipt', () => {
+    assert.deepEqual(verifyContinuation(data,'C60'),current)
+    assert.throws(()=>verifyContinuation(data,'C48'))
+    const rows = data.toString().split('\n')
+    for (const prefix of ['E48_C60_COMPILED ','E48_G6_LEDGER_PRIOR ','{"label":"c60-runtime",',
+      '{"label":"c60-input",','E48_C60_CONTROL ','E48_OBSERVATION ']) {
+      const i = rows.findIndex(x=>x.startsWith(prefix))
+      assert(i>=0,prefix)
+      assert.throws(()=>verifyContinuation(rows.toSpliced(i,1).join('\n'),'C60'))
+    }
+    const altered = data.toString().replace(current.manual.inflight.ledger,saved.manual.inflight.ledger)
+    assert.throws(()=>verifyContinuation(altered,'C60'))
+  })
+}
+
 if (process.env.E48_CONTROL_PIPE) {
   const b = read(process.env.E48_CONTROL_PIPE, saved.manual.inflight.raw)
   test('reconcile all events with the original commands and ledger', () => {
     assert.deepEqual(check(b),saved)
     assert.throws(()=>verifyContinuation(b))
+    assert.throws(()=>verifyContinuation(b,'C60'))
+    assert.throws(()=>verifyContinuation(b.toString().replaceAll('C48','C60').replaceAll('c48','c60'),'C60'))
   })
   test('reject missing, changed, delayed or wrongly attributed evidence', () => {
     const lines = b.toString().split('\n')

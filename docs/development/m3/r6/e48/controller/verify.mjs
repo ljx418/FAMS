@@ -5,21 +5,28 @@ import { pathToFileURL } from 'node:url'
 import { profile } from './profile.mjs'
 import { rollbackIdentity } from '../release/identity.mjs'
 import { candidateIdentity } from '../release/candidate-review.mjs'
+import { contract60 } from '../release/candidate60.mjs'
 import { amended, original, verifySet } from './group-stop.mjs'
 
 const sha = b => createHash('sha256').update(b).digest('hex')
 const single = rows => { assert.equal(rows.length, 1); return rows[0] }
 const line = (lines, prefix) => single(lines.filter(x => x.startsWith(prefix))).slice(prefix.length)
 
-const updatedStop = target => ['K11L','K11LR','C48'].includes(target)
+export const isCandidate = target => target === 'C48' || target === 'C60'
+export function controlManifest(target) {
+  if (target === 'K11LR') return rollbackIdentity()
+  assert(isCandidate(target), 'unknown controller candidate')
+  return target === 'C60' ? JSON.parse(contract60()) : candidateIdentity()
+}
+const updatedStop = target => ['K11L','K11LR'].includes(target) || isCandidate(target)
 // Keep application, lifecycle and rollback amendments as distinct profiles.
 function controlProfile(target) {
-  if (target === 'C48') {
+  if (isCandidate(target)) {
     const base = controlProfile('K11LR')
-    const { C, R, N, contract } = candidateIdentity()
+    const { C, R, N, contract } = controlManifest(target)
     assert.equal(base.layers.N, N.digest)
     assert.equal(base.layers.R, R.digest)
-    return { ...base, name:target, phase:'e48-c48-control-ncrc', prefix:'E48_C48_CONTROL ',
+    return { ...base, name:target, phase:'e48-'+target.toLowerCase()+'-control-ncrc', prefix:'E48_'+target+'_CONTROL ',
       layers:{ ...base.layers, C:C.digest, ledger:contract.rows.sha256 },
       files:C.files, bytes:C.bytes, ledgerBytes:contract.rows.bytes }
   }
@@ -48,18 +55,19 @@ export function decode(bytes, target) {
   assert.equal(line(lines, 'Main processes terminated with: '), 'code=exited/status=0')
   assert.equal(line(lines, 'Memory swap peak: '), '0B')
   assert.equal(line(lines, 'E48_G6_LEDGER_INSTALLED '), layers.ledger)
-  if (target === 'C48') {
-    const { ledgerBefore, C, changes } = candidateIdentity()
+  if (isCandidate(target)) {
+    const { ledgerBefore, C, changes } = controlManifest(target)
     assert.equal(line(lines, 'E48_G6_LEDGER_PRIOR '),ledgerBefore)
-    assert.deepEqual(JSON.parse(line(lines, 'E48_C48_COMPILED ')), {
+    assert.deepEqual(JSON.parse(line(lines, 'E48_'+target+'_COMPILED ')), {
       files:430, emitted:1704, changes:changes.map(c=>c.name).sort(), ledger:layers.ledger,
     })
-    for (const label of ['c48-input','c48-runtime']) {
+    for (const side of ['input','runtime']) {
+      const label = target.toLowerCase()+'-'+side
       const start = '{"label":"' + label + '",'
       assert.deepEqual(JSON.parse(start + line(lines,start)), { label, ...C, links:0, ok:true, problems:[] })
     }
   }
-  if (target === 'K11LR' || target === 'C48') {
+  if (target === 'K11LR' || isCandidate(target)) {
     const { prior, R } = rollbackIdentity()
     for (const [step, identity] of [['before', prior], ['after', R]]) {
       const label = 'account-scope-' + step
@@ -143,7 +151,7 @@ export function verify(r, target) {
     if (version === 'C') {
       assert.equal(on.loaded.files, files)
       assert.equal(on.loaded.bytes, bytes)
-    } else if ((target === 'K11LR' || target === 'C48') && version === 'R') {
+    } else if ((target === 'K11LR' || isCandidate(target)) && version === 'R') {
       const { R } = rollbackIdentity()
       assert.equal(on.loaded.files, R.files)
       assert.equal(on.loaded.bytes, R.bytes)
