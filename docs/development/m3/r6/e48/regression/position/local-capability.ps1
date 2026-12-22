@@ -144,6 +144,7 @@ try {
   foreach ($name in @($probe,(Join-Path $PSScriptRoot 'local-summary.mjs'),(Join-Path $PSScriptRoot 'native-chat.mjs'),
       (Join-Path $PSScriptRoot 'draft-format.mjs'),(Join-Path $PSScriptRoot 'draft-sample.mjs'),
       (Join-Path $PSScriptRoot 'draft-contract.mjs'),(Join-Path $PSScriptRoot 'draft-capacity.mjs'),
+      (Join-Path $PSScriptRoot 'reference-shape.mjs'),
       "$root\backend\dist\services\review\dailyReviewSynthesisService.js","$root\backend\dist\config\llmConfig.js","$root\backend\node_modules")){
     $nodeArgs+=' --allow-fs-read="'+$name+'"'
   }

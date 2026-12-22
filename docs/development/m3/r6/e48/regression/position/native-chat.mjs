@@ -1,5 +1,6 @@
 // Narrow native metadata adapter; never modify generated content.
 import {strictFormat} from './draft-contract.mjs'
+import {referenceFormat} from './reference-shape.mjs'
 import {expectedDraft} from './draft-sample.mjs'
 import {draftLimit, fullDraft, verifyRoom} from './draft-capacity.mjs'
 
@@ -104,7 +105,10 @@ export function nativeOptions(body, token, draft = false) {
     else if (key === 'stream') rebuilt.stream = false
     else if (key === 'temperature') rebuilt.temperature = 0
     else if (key === 'max_tokens') rebuilt.max_tokens = draftLimit(draft)
-    else if (key === 'response_format') rebuilt.response_format = draft ? strictFormat(draft === fullDraft ? fullDraft.expected : expectedDraft) : neutralFormat()
+    else if (key === 'response_format') {
+      rebuilt.response_format = draft === fullDraft ? referenceFormat(fullDraft.expected)
+        : draft ? strictFormat(expectedDraft) : neutralFormat()
+    }
   }
   const payload = Buffer.from(JSON.stringify(rebuilt), 'utf8')
   if (payload.length > BODY_LIMIT) fail('NATIVE_BODY_TOO_LARGE')
