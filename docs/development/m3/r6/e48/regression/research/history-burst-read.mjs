@@ -49,13 +49,57 @@ export function evaluateBurst(reports, expected) {
 
 export function auditBurst(work,bytes) {
   const {raw,peak,candidate,lines,reports} = historyRecords(bytes,'C69')
-  assert(!lines.some(s=>/^E48_(SCHEMA_CONTROL|HISTORY_PARTS) /.test(s)))
+  assert(!lines.some(s=>/^E48_(SCHEMA_CONTROL|HISTORY_PARTS|SCHEDULER_WINDOW) /.test(s)))
   return {raw,peak,candidate,...evaluateBurst(reports,projections(work))}
 }
 
+// Local request boundaries contain event-loop and ORM waits, not SQL time alone.
+export function schedulerTiming(rows) {
+  assert.equal(rows.length,176)
+  const solo=[], mixed=[]
+  for (const [i,row] of rows.entries()) {
+    const [n,slot,writers,entry,schema,after,pre,lease,finish] = row
+    assert.equal(row.length,9)
+    assert.equal(n,Math.floor(i/2))
+    const concurrent = i%2!==n%2
+    assert.equal(slot,concurrent?3-n%4:0)
+    assert.equal(writers,concurrent?4:1)
+    assert(row.slice(3).every(x=>Number.isSafeInteger(x) && x>0))
+    const admission = entry+schema+after
+    const total = admission+pre+lease+finish
+    assert(Number.isSafeInteger(total))
+    if (n>=8) (concurrent?mixed:solo).push({entry,schema,admission,lease,other:pre+finish,total})
+  }
+  const keys = Object.keys(solo[0])
+  function describe(group) {
+    const p = (key,q)=>rank(group.map(x=>x[key]),q)
+    const high = p('total',0.95)
+    const tail = group.filter(x=>x.total>=high)
+    const sum = key=>tail.reduce((s,x)=>s+x[key],0)
+    return {tail:tail.length,parts:Object.fromEntries(keys.map(key=>[key,{
+      p50:p(key,0.5)/1e6,p95:p(key,0.95)/1e6,share:sum(key)/sum('total'),
+    }]))}
+  }
+  const slower = Object.fromEntries(keys.map(k=>[k,mixed.filter((m,i)=>m[k]>solo[i][k]).length]))
+  return {pairs:solo.length,solo:describe(solo),mixed:describe(mixed),slower}
+}
+
+export function auditScheduler(work,bytes) {
+  const {raw,peak,candidate,lines,reports} = historyRecords(bytes,'C69')
+  assert.equal(reports.length,2)
+  const {original} = verifyFixture(reports[0],projections(work))
+  assert.deepEqual(reports[1],{completed:0,reads:0,original})
+  assert(!lines.some(s=>/^E48_(SCHEMA_CONTROL|HISTORY_PARTS) /.test(s)))
+  const tag = 'E48_SCHEDULER_WINDOW '
+  const events = lines.filter(x=>x.startsWith(tag))
+  assert.equal(events.length,1)
+  return {raw,peak,candidate,...schedulerTiming(JSON.parse(events[0].slice(tag.length)))}
+}
+
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
-  assert.equal(process.argv.length,4)
-  const result = auditBurst(process.argv[2],read(process.argv[3]))
+  assert(process.argv.length===4 || (process.argv.length===5 && process.argv[4]==='--scheduler'))
+  const check = process.argv[4] ? auditScheduler : auditBurst
+  const result = check(process.argv[2],read(process.argv[3]))
   console.log(JSON.stringify(result,null,2))
-  if (!result.withinTarget) process.exitCode = 2
+  if (result.withinTarget===false) process.exitCode = 2
 }

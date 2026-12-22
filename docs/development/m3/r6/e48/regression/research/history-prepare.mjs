@@ -51,6 +51,18 @@ function controls(work, data, trace, launcher, profile) {
     'export { pinDatabase, bindWriterFence }','',
   ].join('\n'))
   if (profile === 'identity60') return identityProbe(data)
+  if (profile === 'scheduler69') {
+    const core = data['history-http.mjs'].toString()
+    const stop = core.indexOf("for (const order of ['NC','CN'])")
+    assert(stop > 0)
+    data['history-http.mjs'] = Buffer.from(core.slice(0,stop) + [
+      "const { inspectScheduler } = await import('./history-scheduler.mjs')",
+      "await inspectScheduler({db,expected,hash,unchanged,vacant})",
+      "unchanged(); vacant(); report({original,completed:0,reads:0})", '',
+    ].join('\n'))
+    data['history-scheduler.mjs'] = local('history-scheduler.mjs')
+    return
+  }
   if (trace) {
     data['history-phases.mjs'] = local('history-phases.mjs')
     data['history-server.mjs'] = trace.traceLaunch(launcher.toString())
@@ -96,12 +108,13 @@ function concurrent(data) {
 }
 
 export async function prepare(work,profile='C60') {
-  assert(['C60','C65','C69','trace60','identity60','burst69'].includes(profile))
+  assert(['C60','C65','C69','trace60','identity60','burst69','scheduler69'].includes(profile))
   const trace = profile === 'trace60' ? await import('./history-trace.mjs') : undefined
   const burst = profile === 'burst69'
-  const id = burst ? 'C69' : trace || profile === 'identity60' ? 'C60' : profile
+  const use69 = burst || profile==='scheduler69'
+  const id = use69 ? 'C69' : trace || profile === 'identity60' ? 'C60' : profile
   const prior = await observedInputs(work,id)
-  if (burst) for (const [name,bytes] of Object.entries(prior))
+  if (use69) for (const [name,bytes] of Object.entries(prior))
     if (name !== 'entry.sh') read(root(work)+'scope-70/'+name,sha(bytes))
   if (id === 'C60') {
     for (const [name,bytes] of Object.entries(prior)) read(root(work)+'scope-62/'+name,sha(bytes))
@@ -131,7 +144,7 @@ export async function prepare(work,profile='C60') {
     place.push('[[ -f '+src+' && ! -L '+src+' && ! -e '+dst+' && ! -L '+dst+' ]]',
       'cp '+src+' '+dst, '[[ "$(sha256sum '+dst+' | cut -d" " -f1)" = '+sha(bytes)+' ]]')
   }
-  const reuse = id==='C60' ? 'scope-62' : burst ? 'scope-70' : null
+  const reuse = id==='C60' ? 'scope-62' : use69 ? 'scope-70' : null
   let script = once(prior['entry.sh'].toString(),'delta="$tools"',
     'history="$tools"\n[[ "$(realpath -e "$history")" = "$history" ]]\n' +
       (reuse ? 'delta="$(dirname "$tools")/'+reuse+'"' : 'delta="$tools"'))
@@ -145,7 +158,7 @@ export async function prepare(work,profile='C60') {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [,,work,space,batch,mode,id] = process.argv
-  assert(process.argv.length === 6 || (process.argv.length === 7 && ['C65','C69','trace60','identity60','burst69'].includes(id)))
+  assert(process.argv.length === 6 || (process.argv.length === 7 && ['C65','C69','trace60','identity60','burst69','scheduler69'].includes(id)))
   assert.match(batch,/^scope-\d{2}$/)
   const data = await prepare(work,id)
   await stageTools(work,space,batch,mode,()=>data,'history-http.mjs')

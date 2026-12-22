@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { read } from '../../integration/plan.mjs'
 import { audit } from './history-read.mjs'
-import { auditBurst, evaluateBurst } from './history-burst-read.mjs'
+import { auditBurst, evaluateBurst, auditScheduler, schedulerTiming } from './history-burst-read.mjs'
 
 const expected = ['classic','v3','v4'].map(id=>({id}))
 function sample() {
@@ -62,4 +62,32 @@ test('sealed 71 retains four failed cells and cannot be mixed with serial 70',{s
   ])
   assert.throws(()=>audit(E48_WORK,bytes,'C69'),assert.AssertionError)
   assert.throws(()=>auditBurst(E48_WORK,read(E48_HTTP_70)),assert.AssertionError)
+})
+
+test('reject unpaired observations, wrong writer counts and invalid durations',()=>{
+  const rows = Array.from({length:176},(_,i)=>{
+    const n = Math.floor(i/2), mixed = n%2!==i%2
+    return [n,mixed?3-n%4:0,mixed?4:1,1,2,3,4,5,6]
+  })
+  assert.equal(schedulerTiming(rows).slower.total,0)
+  for (const change of [r=>r.pop(),r=>r[0][0]++,r=>r[1][1]--,r=>r[1][2]=1,
+    r=>r[2][8]=0,r=>r[3][5]=Number.MAX_SAFE_INTEGER]) {
+    const changed = structuredClone(rows)
+    change(changed)
+    assert.throws(()=>schedulerTiming(changed),assert.AssertionError,String(change))
+  }
+})
+
+const {E48_SCHEDULER_72}=process.env
+test('sealed paired timing is not a release decision or another HTTP score',{skip:!E48_SCHEDULER_72},()=>{
+  const bytes = read(E48_SCHEDULER_72,'f33b1c1be7a3845226b8a1c16fda8be944f5c47bc1d8801ebb8adca0e1fa0f46')
+  const result = auditScheduler(E48_WORK,bytes)
+  assert.equal(result.pairs,80)
+  assert.equal(result.withinTarget,undefined)
+  assert.deepEqual(result.slower,{entry:78,schema:78,admission:80,lease:67,other:25,total:79})
+  assert.equal(result.solo.parts.admission.p95,1.476681)
+  assert.equal(result.mixed.parts.admission.p95,5.216096)
+  assert.equal(result.mixed.parts.schema.p95,3.505521)
+  assert.throws(()=>auditBurst(E48_WORK,bytes),assert.AssertionError)
+  assert.throws(()=>auditScheduler(E48_WORK,read(E48_BURST_71)),assert.AssertionError)
 })
