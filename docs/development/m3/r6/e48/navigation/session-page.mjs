@@ -21,6 +21,14 @@ const isFixed = error => Boolean(error) && error.fixed === true && typeof error.
 
 export async function exerciseSession(page, journey, assertClean, accountId) {
   if (arguments.length !== 4) throw fixedError('PAGE_ARGUMENT_INVALID')
+  return visit(page, journey, assertClean, accountId, false)
+}
+
+export function holdSession(page, journey, assertClean, accountId) {
+  return visit(page, journey, assertClean, accountId, true)
+}
+
+async function visit(page, journey, assertClean, accountId, hold) {
   if (typeof accountId !== 'string' || !ACCOUNTS.includes(accountId)) throw fixedError('PAGE_ACCOUNT_UNSUPPORTED')
   if (!page || typeof page.goto !== 'function' || typeof page.locator !== 'function') throw fixedError('PAGE_ARGUMENT_INVALID')
   if (!journey || typeof journey.phase !== 'function' || typeof journey.action !== 'function') throw fixedError('PAGE_ARGUMENT_INVALID')
@@ -109,6 +117,7 @@ export async function exerciseSession(page, journey, assertClean, accountId) {
   }
   if (!visibleRows.length) throw fixedError('PAGE_NO_VISIBLE_HOLDINGS')
   await run(() => assertClean(visibleRows), 'PAGE_ASSERT_FAILED')
+  if (hold) return {phase:'await-logout', rowCount:visibleRows.length, coldOpenRowCount, actionCount:2}
 
   await waitVisible(logout, 'PAGE_LOGOUT_BUTTON_MISSING')
   journey.action('logout')

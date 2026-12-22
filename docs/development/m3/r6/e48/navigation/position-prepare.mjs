@@ -66,8 +66,34 @@ function driver(read, chromium) {
   return boot + '\n' + replace(local('position-live.mjs'), 'const browserMode = false', 'const browserMode = ' + chromium)
 }
 
+function restartDriver(program) {
+  let live = replace(program, 'const loaded = mountDist(version)',
+    "const loaded = leg === 'C-resume' ? checkedMount() : mountDist(version)")
+  live = replace(live, 'const command = await restartOnce(cookie,version)',
+    "const command = leg === 'C-resume' ? await postCommand(cookie,'backend','restart',randomUUID()) : await restartOnce(cookie,version)")
+  live = replace(live, 'async function browserCheck(rows) {', 'async function browserCheck(rows, restart) {')
+  live = replace(live, 'for (const width of [1440, 390]) for (const expected of snapshots) {',
+    'for (const expected of snapshots) {\n' +
+    '      const width = 768\n' +
+    '      const held = await positionTab(browser, expected, scope, width, restart)\n' +
+    '      assert.equal(browser.contexts().length, 0)\n' +
+    '      results.push(held)\n' +
+    "      console.log('E48_POSITION_HELD ' + JSON.stringify(held))")
+  live = replace(live, 'const before = revision()', 'let before = revision()')
+  live = replace(live, 'if (browserMode) tabs = await browserCheck(rows)', [
+    'tabs = await browserCheck(rows, async () => {',
+    '        assert.equal(revision(), before)',
+    '        service = await restartReader(session, service, revision)',
+    '        before = revision()',
+    '      })',
+  ].join('\n'))
+  return replace(live, 'tabs, unchanged:true, stopped:true', 'tabs, readsUnchanged:true, stopped:true') +
+    '\n' + local('position-restart.mjs')
+}
+
 export function positionInputs(work, batch) {
-  const chromium = batch === 'browser-93'
+  const restart = batch === 'browser-94'
+  const chromium = restart || batch === 'browser-93'
   const root = work + '/e48/plan-a-integration'
   const read = pinned(root + '/scope-88/entry.sh', '245b7890177310647bef0a45ccca467c1c43c00fa6f1445e9fef25a6fc213be4')
   const control = pinned(root + '/scope-88/e48-control-k11.mjs', 'd148ab3e084f775c71e9417b790b8cc3ae53706a2f2703bc8fe066bb0ca109e6')
@@ -80,6 +106,7 @@ export function positionInputs(work, batch) {
     program = replace(program, "name === 'diagrams/fams-investment-workflow.html' || ", '')
     assert.equal(sha(Buffer.from(program)), '9ad04a51fc4e1cd7861b29515fce2ea55877f1f6696a8acc32f3d1a222794ab7')
   }
+  if (restart) program = restartDriver(program)
   put('position-driver.mjs', program)
   put('position-seed.mjs', fixture(session))
   const profile = chromium ? 'chromium' : 'preflight'
@@ -88,9 +115,16 @@ export function positionInputs(work, batch) {
     watch = replace(watch, "const profile = 'preflight'", "const profile = 'chromium'")
     watch = replace(watch, 'assert.equal(summary.peakBrowserCount, 0)',
       'assert(summary.peakBrowserCount > 0 && summary.peakBrowserRssBytes > 0)')
-    for (const name of ['position-checks', 'transition-contract', 'session-journey', 'session-page', 'session-wire', 'position-tab']) {
-      put(name + '.mjs', local(name + '.mjs'))
+    // 93 predates holdSession. Only verify its exact sealed pair.
+    const prior = {
+      'session-page': 'a45520c1d211b007d8e322578bfbd0602ddf409d2caad63bb412e5b8290c86c4',
+      'position-tab': 'b9336004721eb40bf174631821b6fea7d126eaaf67c085fa387cce1c1ec4718d',
     }
+    for (const name of ['position-checks', 'transition-contract', 'session-journey', 'session-page', 'session-wire', 'position-tab']) {
+      const file = name + '.mjs'
+      put(file, !restart && prior[name] ? pinned(root + '/browser-93/' + file, prior[name])() : local(file))
+    }
+    if (restart) put('expired-session.mjs', local('expired-session.mjs'))
     const rows = 'c59e6567386945f61072dbaa8b20c1a85b815142d664af2e247d78e8a7f15966'
     const guard = replace(local('guard.mjs'), "import { k11Identity, rollbackIdentity } from '../release/identity.mjs'", '')
     put('guard.mjs', replace(guard, guard.slice(guard.indexOf('export function navigationBuild'), guard.indexOf('export const origin')),
@@ -128,7 +162,7 @@ export function positionInputs(work, batch) {
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [work, space, batch, mode] = process.argv.slice(2)
-  assert.match(batch, /^browser-(91|92|93)$/)
-  if (batch === 'browser-91') assert.equal(mode, '--verify')
+  assert.match(batch, /^browser-(91|92|93|94)$/)
+  if (batch !== 'browser-94') assert.equal(mode, '--verify')
   await stageTools(work, space, batch, mode, w => positionInputs(w, batch), 'position-driver.mjs')
 }
