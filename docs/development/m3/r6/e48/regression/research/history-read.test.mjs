@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { read } from '../../integration/plan.mjs'
+import { decode, isCandidate } from '../../controller/verify.mjs'
 import { audit, evaluate } from './history-read.mjs'
 
 const expected = ['classic','v3','v4'].map(id=>({id}))
@@ -61,7 +62,26 @@ test('sealed C60 service reads: retain the actual failed timing verdict',{skip:!
   }
 })
 
-const { E48_HTTP_66 } = process.env
+const { E48_HTTP_66, E48_HTTP_70 } = process.env
+test('C69 has its own nine service results and cannot inherit or replace C60 or C65',{skip:!E48_HTTP_70},()=>{
+  const bytes = read(E48_HTTP_70,'92a1da781f43f8f99e8da55160502cab630b49f655849f5c44f5469fce5677f7')
+  assert.equal(isCandidate('C69'),false)
+  assert.throws(()=>decode(bytes,'C69'),/history comparison only/)
+  for (const id of ['C60','C65']) assert.throws(()=>audit(E48_WORK,bytes,id),assert.AssertionError)
+  const value = audit(E48_WORK,bytes,'C69')
+  assert.equal(value.candidate,'9a0775aa8850855af31a452025d6009cc316da22704d518cf267568836ff367f')
+  assert.equal(value.controls,27)
+  assert.equal(value.reads,3732)
+  assert.equal(value.withinTarget,true)
+  assert.deepEqual(value.summary.map(x=>x.ok),Array(9).fill(true))
+  assert.deepEqual(value.summary.slice(6).map(x=>x.c),[4.7166,5.037701,4.983259])
+  for (const marker of ['"label":"c69-input"','"completed":4','"identity":true','"unchanged":true']) {
+    const bad = bytes.toString().replace(marker,'"broken":false')
+    assert.notEqual(bad,bytes.toString())
+    assert.throws(()=>audit(E48_WORK,Buffer.from(bad),'C69'),assert.AssertionError)
+  }
+})
+
 test('C65 protection passed but NC and combined are still too slow',{skip:!E48_HTTP_66},()=>{
   const bytes = read(E48_HTTP_66,'2a8f9bf25b05b6fec658f8f98d6433fd62d78e582af8ad8d9ad11c61004bee71')
   const value = audit(E48_WORK,bytes,'C65')

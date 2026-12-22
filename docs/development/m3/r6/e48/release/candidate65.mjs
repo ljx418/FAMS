@@ -7,10 +7,9 @@ import { rebuild } from './candidate48.mjs'
 import { inspect60 } from './candidate60.mjs'
 
 // A separate diagnostic candidate: C60 stays available as the control.
-export async function derive65(work) {
+async function deriveHistory(work, batch, hash, addedBytes) {
   const { manifest, inputs, rows, next: prior } = await inspect60(work)
-  const build = readBuild(work + '/e48/plan-a-integration', 65,
-    'a8c89cfc6727db464f75f2714a9e1956e427729b435744611be5cf5898863515', 1686)
+  const build = readBuild(work + '/e48/plan-a-integration', batch, hash, 1686)
   assert.equal(build.roots, 405)
   const changes = build.changed.concat(build.added)
   const extra = item => item.name.startsWith(unit + '.')
@@ -28,7 +27,7 @@ export async function derive65(work) {
   }
   const next = await rebuild(inputs, rows)
   for (const role of ['N','R']) assert.deepEqual(next.layers[role], prior.layers[role])
-  assert.equal(next.layers.C.bytes - manifest.C.bytes, 283)
+  assert.equal(next.layers.C.bytes - manifest.C.bytes, addedBytes)
   assert.equal(next.layers.C.files, manifest.C.files)
   assert.notEqual(next.layers.C.digest, manifest.C.digest)
   assert.equal(next.summary.count, manifest.contract.count)
@@ -44,7 +43,15 @@ export async function derive65(work) {
   for (const slot of ['N','R','add','save']) assert.deepEqual(next.slots[slot], prior.slots[slot])
   assert.equal(next.slots.C.files, prior.slots.C.files)
   assert.deepEqual(next.budget, prior.budget)
-  return { ...manifest, scope:'K11L-R + C65', changes, C:next.layers.C, contract:next.summary, slots:next.slots }
+  return { ...manifest, scope:'K11L-R + C'+batch, changes, C:next.layers.C, contract:next.summary, slots:next.slots }
+}
+
+export function derive65(work) {
+  return deriveHistory(work, 65, 'a8c89cfc6727db464f75f2714a9e1956e427729b435744611be5cf5898863515', 283)
+}
+
+export function derive69(work) {
+  return deriveHistory(work, 69, 'c5bc1854258f0497d50b1e95fc10a91f30dab0d611c7d6b999f240dc246d947d', 1163)
 }
 
 export function contract65() {
@@ -55,5 +62,16 @@ export function contract65() {
 export async function review65(work) {
   const manifest = JSON.parse(contract65())
   assert.deepEqual(await derive65(work), manifest)
+  return manifest
+}
+
+export function contract69() {
+  return read(fileURLToPath(new URL('./candidate-69.json', import.meta.url)),
+    '9479ca7f22095ea7166ea02ac1bce6593080695d699b5c371db1cb7ab3e99dd8')
+}
+
+export async function review69(work) {
+  const manifest = JSON.parse(contract69())
+  assert.deepEqual(await derive69(work), manifest)
   return manifest
 }

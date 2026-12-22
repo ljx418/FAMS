@@ -1,4 +1,4 @@
-// C60 uses its sealed assembly. C65 reuses the identical timed reader,
+// C60 uses its sealed assembly. C65 and C69 reuse the identical timed reader,
 // then runs separate invalidation tests after the last timed server exits.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -85,7 +85,7 @@ function identityProbe(data) {
 }
 
 export async function prepare(work,profile='C60') {
-  assert(['C60','C65','trace60','identity60'].includes(profile))
+  assert(['C60','C65','C69','trace60','identity60'].includes(profile))
   const trace = profile === 'trace60' ? await import('./history-trace.mjs') : undefined
   const id = trace || profile === 'identity60' ? 'C60' : profile
   const prior = await observedInputs(work,id)
@@ -118,18 +118,18 @@ export async function prepare(work,profile='C60') {
   }
   let script = once(prior['entry.sh'].toString(),'delta="$tools"',
     'history="$tools"\n[[ "$(realpath -e "$history")" = "$history" ]]\n' +
-      (id === 'C65' ? 'delta="$tools"' : 'delta="$(dirname "$tools")/scope-62"'))
+      (id !== 'C60' ? 'delta="$tools"' : 'delta="$(dirname "$tools")/scope-62"'))
   script = once(script,'[[ $# = 5 && $1 = node && $2 = --import && $3 = tsx && $4 = /work/e48-tools/e48-control-k11.mjs && $5 = diagnose ]]',
     place.join('\n'))
   execFileSync('bash',['-n'],{input:script})
   execFileSync('bash',['-n'],{input:script.split("bash -eu -c '\n")[1].split("\n' e48 ")[0]})
   data['entry.sh'] = Buffer.from(script)
-  return id === 'C65' ? {...prior,...data} : data
+  return id !== 'C60' ? {...prior,...data} : data
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [,,work,space,batch,mode,id] = process.argv
-  assert(process.argv.length === 6 || (process.argv.length === 7 && ['C65','trace60','identity60'].includes(id)))
+  assert(process.argv.length === 6 || (process.argv.length === 7 && ['C65','C69','trace60','identity60'].includes(id)))
   assert.match(batch,/^scope-\d{2}$/)
   const data = await prepare(work,id)
   await stageTools(work,space,batch,mode,()=>data,'history-http.mjs')

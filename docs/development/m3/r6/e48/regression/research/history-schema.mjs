@@ -21,33 +21,63 @@ export function historicalReads(original) {
       " ||\n       req.routeOptions.url === '/api/v1/portfolio-backtest/alipay-comparison/runs/:operationId'")
 }
 
+export const localAfter = 'a3f66a515b68387c504b2ef378c4923d3b8d8ee3bae5f0c29da88c81d8577597'
+
+export function localHistory(source) {
+  const anchor = "import { stat } from 'node:fs/promises'"
+  const head = 'export async function databaseFence(path: string) {'
+  const ready = '  const sameDatabase = await databaseFence(path)'
+  const begin = "    const schema = (req.method === 'GET' || req.method === 'HEAD') &&"
+  const end = '    if (!ok) return reply.code(503)'
+  for (const token of [anchor,head,ready,begin,end]) {
+    if (source.split(token).length !== 2) throw Error('unexpected admission input')
+  }
+  const read = source.slice(source.indexOf(begin), source.indexOf(end))
+  return source.replace(anchor,anchor+"\nimport { statSync } from 'node:fs'")
+    .replace(head,head+'\n  const check = await fileIdentity(path)\n  return () => check(false)\n}\n\nasync function fileIdentity(path: string) {')
+    .replace('return async () => {\n    const now = await stat(path, { bigint: true })',
+      'return async (local: boolean) => {\n    const now = local ? statSync(path, { bigint: true }) : await stat(path, { bigint: true })')
+    .replace(ready,'  const checkFile = await fileIdentity(path)\n  const sameDatabase = () => checkFile(false)')
+    .replace(read, `    const read = req.method === 'GET' || req.method === 'HEAD'
+    const url = req.routeOptions.url
+    const detail = read && (url === '/api/v1/portfolio-backtest/runs/:operationId' ||
+      url === '/api/v1/portfolio-backtest/alipay-comparison/runs/:operationId')
+    const list = read && (url === '/api/v1/daily-reviews/' || url === '/api/v1/positions/')
+    const schema = detail || list ? listReadable : schemaReadable
+    // The local writer already checks the file inline. Repeat the full identity
+    // check for these two read-only routes without a second thread-pool hop.
+    const ok = canAdmit() && await checkFile(detail).catch(() => false) && await schema().catch(() => false)
+`)
+}
+
 // Extend C60's in-memory compiler overlay. Keep all original output checks;
 // declaration bodies and any unexpected output drift must still fail.
-export function withHistory(input) {
+export function withHistory(input,local=false) {
   const anchor = '  const allowed = new Set()'
   assert.equal(input.split(anchor).length,2)
+  const source = '('+historicalReads.toString()+')(read(historyFile).toString())'
   return input.replace(anchor,()=>[
     anchor,
     '  const historyFile = "C/backend/src/'+unit+'.ts"',
     '  assert.equal(sha(read(historyFile)), '+JSON.stringify(before)+')',
-    '  const historySource = ('+historicalReads.toString()+')(read(historyFile).toString())',
-    '  assert.equal(sha(Buffer.from(historySource)), '+JSON.stringify(after)+')',
+    '  const historySource = '+(local?'('+localHistory.toString()+')('+source+')':source),
+    '  assert.equal(sha(Buffer.from(historySource)), '+JSON.stringify(local?localAfter:after)+')',
     '  publication.set(path.resolve(historyFile), historySource)',
     "  for (const ext of ['.js','.js.map','.d.ts.map']) allowed.add('"+unit+"'+ext)",
   ].join('\n'))
 }
 
-export async function tools65() {
+export async function tools65(local=false) {
   const tools = await readbackTools({typed:true})
   const name = 'assignment-build.mjs'
-  tools[name] = Buffer.from(withHistory(tools[name].toString()))
+  tools[name] = Buffer.from(withHistory(tools[name].toString(),local))
   execFileSync(process.execPath,['--check','--input-type=module'],{input:tools[name]})
   return tools
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const [,,work,space,mode] = process.argv
-  assert.equal(process.argv.length,5)
-  const data = await tools65()
-  await stageTools(work,space,'source-65',mode,()=>data,'source-rebuild.sh')
+  const [,,work,space,mode,local] = process.argv
+  assert(process.argv.length===5 || (process.argv.length===6 && local==='--local'))
+  const data = await tools65(!!local)
+  await stageTools(work,space,local?'source-69':'source-65',mode,()=>data,'source-rebuild.sh')
 }

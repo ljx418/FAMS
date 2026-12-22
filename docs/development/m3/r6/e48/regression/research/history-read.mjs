@@ -64,7 +64,7 @@ export function verifyControls(lines, target) {
     assert.deepEqual(rows,[])
     return 0
   }
-  assert.equal(target,'C65')
+  assert(target==='C65' || target==='C69')
   const get = (index,probes=0) => [index,'GET',200,probes,1]
   const deny = (index,probes=0) => [index,'GET',503,probes,0]
   const checks = [
@@ -102,7 +102,7 @@ export function audit(work, bytes, target='C60') {
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const [,,work,pipe,target] = process.argv
-  assert(process.argv.length === 4 || (process.argv.length === 5 && target === 'C65'))
+  assert(process.argv.length === 4 || (process.argv.length === 5 && ['C65','C69'].includes(target)))
   const result = audit(work,read(pipe),target)
   console.log(JSON.stringify(result,null,2))
   if (!result.withinTarget) process.exitCode = 2
