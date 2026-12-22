@@ -25,6 +25,7 @@ import { withClock, clockStats } from './research/history-clock.mjs'
 import { withEngineClock, engineStats } from './research/history-engine.mjs'
 import { projectionProbe, projectionStats } from './research/history-projection.mjs'
 import * as detail from './research/history-detail.mjs'
+import * as unique from './research/history-unique.mjs'
 import { withDetailChecks } from './research/history-detail-checks.mjs'
 
 const baseline = '9f04c9f66f1121e45357742223f25f4deb62cff7d239b7401e93f280c72694ed'
@@ -51,6 +52,7 @@ const targets = {
   '374': ['074', 'research/r6researchSuite.ts', 9, '78d3076944496133fbe680dd02f03d68506d5bade8a073536fc9606733802c91', 'history-detail'],
   '474': ['074', 'research/r6researchSuite.ts', 8, '4d9a350738f0c25588aa7c901fa17723473e4420f284ed86f726e9de67685122'],
   '574': ['074', 'research/r6researchSuite.ts', 8, '46988b9663e82bcf4d9219edc84aeb0e66bb1dd0b5b94b35e2aa790aee72ca49'],
+  '674': ['074', 'research/r6researchSuite.ts', 10, '6ece86c4b09379c925176a99467d762c2646763361c335c4d0a9b59c01d0290a'],
   '259': ['059', 'volatile/r6normalVol.test.ts', 1, 'bdeb7bac51312ec55489db6f93f841998d133ff36c61369840a5f2bb89ca650d'],
   '159': ['059', 'volatile/r6normalVol.test.ts', 1, '4129e10d5e45a5a7c57e3c401b22c868fb099f0d1b43e51174923abab1d4c7b2'],
   '165': ['065', 'volatile/r6crossVol.test.ts', 2, 'd31ede1a0215eba00f32ffbbc9eb4d042efc40e9796aa9f2ddf8ca22d734a8ee'],
@@ -79,7 +81,7 @@ const publication = [
     'd92ddfcc546cdf4e4dd6a737ef7ee3994f4b9b11e2e187a025a3517252b5fc8f'],
 ]
 
-async function assembly(work, assignment, conflict, localSession, historyDetail, readback) {
+async function assembly(work, assignment, conflict, localSession, historyDetail, readback, num) {
   const inputs = await matrixTools(work)
   let sh = once(inputs['entry.sh'].toString(), 'timeout "$limit" unshare',
     'E48_FOCUS="$E48_FOCUS" E48_FOCUS_SHA="$E48_FOCUS_SHA" ')
@@ -134,6 +136,17 @@ echo "E48_${id.toUpperCase()}_SOURCE ${after}"
       overlaySource(id, 'history-detail.mjs', digest, target, before, detail.results[before], guard, 'research')
     }
   }
+  if (num === '674') {
+    const tool = 'history-unique.mjs'
+    const digest = '7aa8c80668273e8cb99045e79ef1d95bb332f465a8a9129f2d8411810d7731b4'
+    const dependency = 'b48fdab217bdf6589e862fd569924699d2b02f14cb0b49f35789ea001dba131e'
+    inputs['history-detail-checks.mjs'] = read(fileURLToPath(new URL('research/history-detail-checks.mjs', import.meta.url)), dependency)
+    const guard = '[[ "$mode" = candidate && "$decision" = 0 && "$5" = tests/r6researchCompatibility.test.ts && "$E48_FOCUS" = focus-674 ]] || exit 9\n' +
+      'check_script "$suite/history-detail-checks.mjs" ' + dependency
+    for (const [id, target, before] of [['historysvc', detail.service, detail.base], ['historyroute', detail.route, detail.handler]]) {
+      overlaySource(id, tool, digest, target, before, unique.after[before], guard, 'research')
+    }
+  }
   if (assignment) {
     overlaySource('assignment', 'assignment-build.mjs', assignmentBuild,
       'services/investment-workflow/twoStrategyApplicationService.ts',
@@ -165,14 +178,14 @@ async function main(work, space, action, num) {
   const assignment = conflict || targets[num]?.[4] === 'assignment'
   const historyDetail = targets[num]?.[4] === 'history-detail'
   const readback = num === '656'
-  const tools = await assembly(work, assignment, conflict, localSession, historyDetail, readback)
+  const tools = await assembly(work, assignment, conflict, localSession, historyDetail, readback, num)
   const setup = ['--check', '--stage'].includes(action)
-  const batch = readback ? 'replay-55' : historyDetail ? 'replay-53' : localSession ? 'replay-52' : conflict ? 'replay-46' : assignment ? 'replay-45' : 'replay-43'
+  const batch = num === '674' ? 'replay-80' : readback ? 'replay-55' : historyDetail ? 'replay-53' : localSession ? 'replay-52' : conflict ? 'replay-46' : assignment ? 'replay-45' : 'replay-43'
   await stageTools(work, space, batch, setup ? action : '--verify', () => tools, 'entry.sh')
   if (setup) return
   assert(Object.hasOwn(targets, num), 'unknown focused row')
   // Do not rerun or repack one-off diagnostics, rejected changes or the original session failure.
-  if (['160', '174', '274', '374', '474', '558', '574', '656', '657', '758', '857', '958'].includes(num)) assert.equal(action, '--read', num + ' is diagnostic evidence only')
+  if (['160', '174', '274', '374', '474', '558', '574', '656', '657', '674', '758', '857', '958'].includes(num)) assert.equal(action, '--read', num + ' is diagnostic evidence only')
   assert(['--plan', '--run', '--read', '--pack', '--pack-input'].includes(action))
   const [source, path, expected, digest] = targets[num]
   const fixture = path.split('/').at(-1)
@@ -227,7 +240,7 @@ async function main(work, space, action, num) {
       assert.equal(sha(data), digest)
       return data
     }
-    const generate = { '274': projectionProbe, '374': withDetailChecks, '474': withClock, '574': withEngineClock }[num]
+    const generate = { '274': projectionProbe, '374': withDetailChecks, '474': withClock, '574': withEngineClock, '674': unique.withChecks }[num]
     if (generate) {
       const data = Buffer.from(generate(local(path, targets['074'][3]).toString()))
       assert.equal(sha(data), digest)
@@ -289,8 +302,13 @@ async function main(work, space, action, num) {
     gunzipSync(read(pipe + '.gz'), { maxOutputLength: 4 * 2**20 })
   assert.equal(sha(bytes), receipt.raw)
   assertMounts(bytes, row)
+  const historyImages = num === '674' ? unique.after : historyDetail ? detail.results : null
   assert.deepEqual(bytes.toString().split(/\r?\n/).filter(l => /^E48_HISTORY\w+_SOURCE /.test(l)),
-    historyDetail ? ['E48_HISTORYSVC_SOURCE ' + detail.results[detail.base], 'E48_HISTORYROUTE_SOURCE ' + detail.results[detail.handler]] : [])
+    historyImages ? ['E48_HISTORYSVC_SOURCE ' + historyImages[detail.base], 'E48_HISTORYROUTE_SOURCE ' + historyImages[detail.handler]] : [])
+  if (num === '674') {
+    assert.equal(receipt.raw, '832749d77253b6447e1e0f0dabe7f9169069e3908b5855ceb30382fb3eda21c0')
+    assert.equal(sha(fixtureBytes()), digest)
+  }
   assert.deepEqual(bytes.toString().split(/\r?\n/).filter(l => l.startsWith('E48_ASSIGNMENT_SOURCE ')),
     assignment ? ['E48_ASSIGNMENT_SOURCE ' + assignmentAfter] : [])
   assert.deepEqual(bytes.toString().split(/\r?\n/).filter(l => l.startsWith('E48_ANALYSIS_SOURCE ')),
@@ -373,7 +391,7 @@ async function main(work, space, action, num) {
     })
   }
   // The original TAP receipt is functional evidence, not a latency verdict.
-  const performance = receipt.ok && (historyDetail || (action === '--read' && (num === '073' || num === '074')))
+  const performance = receipt.ok && (historyImages || (action === '--read' && (num === '073' || num === '074')))
     ? historyHot(bytes) : undefined
   let diagnosticOnly
   if (num === '574' && receipt.ok) {
