@@ -25,6 +25,14 @@ env -i PATH=/usr/bin:/bin LANG=C node --max-old-space-size=256 c48-sources.mjs -
 
 复核提交时，对每条路径使用 `git cat-file blob "7e041d55:$path"` 的原始字节算 SHA-256；先查 Git 树是否有该路径，读取失败不能计成不一致或空文件。这里 440 项须从候选取件，不代表 440 项功能故障。后续交付仍须单列源码、构建辅助输入和离线依赖，一起在独立目录复查。
 
+### 九件维护脚本：先核来源，再核实际启动
+
+12 月 22 日离线复核。**621 项清单记的是修订后的 C，不是第 88 批控制器的输入前像。** 两种取件方式不可叠加。
+
+1. 从原封存包（清单 `c6d10f55…`，`C.tar.xz` 为 `abb45c98…`）读取 `C/scripts/` 的八件。按 [LIFECYCLE](../../retirement/transaction/bundle/tools/d47f-contract.mjs) 将 `C/backend/tests/retire19/new.mjs` 作为 C 的 `fams-task-recovery-lifecycle.mjs`（`aa0ab1e17712`）；N、R 用 `old.mjs`（`12d3d22857c9`）。三段底账内只有这一项脚本随版本切换，不能据此遗漏另八件。
+2. 对 C 的九件先用 [verifySet](../controller/group-stop.mjs) 核原组 `7a25a087…`。仅对 `mainline-publication-safety.mjs` 在内存用一次 `patchGroupStop`（`6b317c92…` → `11a6b61d…`）。若取的是已复建的 C84，只比对后像，禁止重复应用。按文件基本名到 SHA-256 的映射 `JSON.stringify(Object.entries(digests).sort())` 求 SHA-256，结果为 `43a1547f6aeedfa144026f5da64fd8269a199a4ddd50a7755332d5ee71a97264`。九件的 11 处相对模块导入均指向组内，另 46 处为 Node 内置模块；不涵盖子进程入口和运行时外部依赖。
+3. 对 [88 原记录](../controller/observed-84.json)（原管道 `4e92abc8…`）使用 [decode / verify](../controller/verify.mjs) 的 `C84` 分支。`boot.scriptDigests`、`receipt.boot.maintenance` 与清单的九项逐件一致。四次启动 N→C→R→C，54 项检查通过，支付宝为拒绝用例，正式演练计数 0。此处证明的是隔离维护代码身份，不是生产部署或发布许可。
+
 <a id="installed84"></a>
 
 ## 第 86 批 · C84 装后定向验收

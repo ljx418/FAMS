@@ -51,6 +51,12 @@ D 虽然通常更快，v3 的第 86 位仍超过两条对照线。只知道这�
 
 即使把 ORM 外时间设为 0，两组各有 5 条仍超线；改页面、删返回字段或缩减来源检查均不是这组样本的解法。v3 仅等待超线的是 4 条，**不能**推断必须改 SQL。真实运行存在调度反馈；这只是保留原等待的算术界限。先核能否在同一请求中区分引擎执行、等待回调和客户端解析，再决定是否值得改实现；不能区分就沿用失败结论，不发下一轮同类取数。
 
+**12 月 22 日，复核已封存的计时能力：现有记录不能再拆出 SQL 独占耗时。** 沿 86 的 `detached-build.sh`（`a613a431`）、88 的底账输入（`a1a4d156`）和实际 C84 差分查到：
+
+- N / C 的 `db/taskRecoveryMode.js` 与上面的 Prisma 入口一样仅差映射注释。`db/databaseUrl.js`（`741420f6` / `6f8dbcb7`）按语法树核对，11 个内置导入绑定、10 个函数定义及 2 个其余顶层语句相同，差异是导入分组、顺序及函数声明顺序。净环境没有指定 `FAMS_SQLITE_CONNECTION_LIMIT`。不能拿配置上限当作实占连接数或据此调池。
+- 对照依赖卷 `deps-backend-0` 的 Prisma 5.22 客户端（运行库 `9ab29d2d`、声明 `21247c95`、生成入口 `639c09de`）。该运行库的请求路径等待引擎 Promise、解析响应后返回常数 `elapsed: 0`；生成入口未启用 tracing，原客户端也未打开查询日志。`QueryEvent` 的时间戳来自客户端收取事件时刻，不能追补原请求的引擎起止。不得把这个零当实测值，也不启用会携带查询和参数的日志。
+- 保留 86 失败。只有能以同一请求关联无业务载荷的执行、回调和解析时段，或发现独立可消除的真实开销，才重开优化。不得因取不到拆分就放宽 1.2 倍上限，或重复取样选好成绩。
+
 **离线复核。**从 `research/` 运行 `node --test --test-concurrency=1 history-scheduling.test.mjs history-clock.test.mjs history-profile.test.mjs history-profile-stats.test.mjs history-paired.test.mjs`，25/25。运行结果见[安装复核](../release/README.md#installed84)。
 
 **历史装后证据。** [第 61 批](../release/README.md)以 C60 从空槽复建。359 同花顺、658 支付宝冻结分析、458 一键拒绝、073 历史读取共 11/11，658 另核 9 项展示。经典历史热读相对超限，458 不是正例。[第 62 批](../controller/README.md)单次控制器交接 N → C60 → R → C60 通过，不是正式演练。下文第 51 批及之前的分项只追溯各自版本，不跨版累加。
@@ -387,6 +393,11 @@ S+E 起点 139,744 KiB，工具 88 KiB，回执预留 192 KiB，合计 140,024 K
 | 策略、研究、人工验收 | 无可证明匹配本次范围的 `manual_plan` 资格。S1 政策确认不能填充四类原件 | 按 `normalSources.ts:488–519` 核 implementation、research、human_acceptance、forward 或有依据的 forward_not_applicable，及同范围 binding、result、input、engine、独立 expected；只复用有效原件，不能从结论反造凭据 |
 | 仓位及风控 | 缺有效当日 `fams.sb-pp-stage-input.v1` 与决策风险绑定。未取得扣除出入金后的真实净值与高水位 | 按 `ppStageEvidence.ts:114–130,654–669` 核政策、阶段、快照、拟分配、估值来源、穿透、原计划、结算、可用份额、共同日历及资金引用。按 `currentAdvicePlanService.ts:42–60` 再核完整估值、四桶、净值及逐腿压力；不能用旧复盘补齐 |
 | 计划与复盘 | 458 是空规划拒绝，658 不是活动建议；51 的业务模型关闭 | 前三行齐备后经 `POST /api/v1/platform-workflow/v2/actions` 依次预览、保存并读回计划与决策，随后经 `/api/v1/daily-reviews/alipay-one-click/{preflight,run}`。仅在经批准的业务通道验证实际汇总、同键重入和历史读回。不把 Agent 额度当业务模型 |
+
+**到件后的两项独立核对（C84 源码，不代表已接入）。**
+
+- 启动与规划分开。`fams-platform-backend.mjs:37–52,121–149` 的 `profile.sourceRoot` 放固定启动配置和环境文件。`--verify-profile` 成功仍是 `applicationStarted:false`、`databaseOpened:false`。`normalRegistration.ts:64–88` 需要 attached 与数据库；会话授权不产生计划。再按 `normalSources.ts:45–82,380–399,770–815` 核每个 `pin.source.root`：声明、资格规则与来源凭据放在该资料包外，来源凭据不能与前两项共用同一路径。正式来源须有只读挂载，不能只看文件权限。分包、分条核 `planningBlockers` 和 `planningEntryBlockers`，并确认目标范围已登记。
+- 启动环境白名单只含平台模式、配置引用和授权项，不是业务模型配置。按 `llmConfig.ts:60–112` 与 `dailyReviewSynthesisService.ts:188–208,475–496` 核聊天启用、复盘未禁用和提供方；DeepSeek 配置下若另有 MiniMax 业务配置可能触发备用通道。预先核实际允许的通道，不能沿用开发环境的凭据、用开发订阅替代业务模型或向未批准的备用通道发送数据。配置有效仍须有实际汇总回执。
 
 以上是**从调用合同反查的缺件**，不是声称所有检查都已执行失败。第一处观测拒绝与后续未验条件分列如下。
 
