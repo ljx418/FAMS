@@ -19,6 +19,7 @@ import * as noAction from './position/stage-no-action.mjs'
 import { exposureBridge } from './position/r6exposureBridge.mjs'
 import { reattach } from './position/r6policyReattach.mjs'
 import { patchTest } from './position/analysis-conflict.mjs'
+import { transitionFixture } from './position/transition-probe.mjs'
 import { publishedAnalysis, readbackControls } from './position/published-analysis.mjs'
 import { historyHot } from './research/history-hot.mjs'
 import { profileStats } from './research/history-profile-stats.mjs'
@@ -34,6 +35,7 @@ import { withDetailChecks } from './research/history-detail-checks.mjs'
 const baseline = '9f04c9f66f1121e45357742223f25f4deb62cff7d239b7401e93f280c72694ed'
 const originalSuite = '4316901734d6bb6674dc931832694accd0d0c8cecdb72f7a8139722eb622cdc4'
 const targets = {
+  '856': ['058', 'position/r6localSession.test.ts', 1, '74ff67405683dc06ae289e4985dd04ecdddb25d967d0eb9e61802c9105fbe4de', 'local-session'],
   '857': ['058', 'position/r6localSession.test.ts', 1, '3e7bb9576f740070e3fe5945058537023763743638117cc97768e766c57e029c', 'local-session'],
   '958': ['058', 'position/r6boundPosition.test.ts', 1, '9b307fd86b8f90f72f1bac307da19dd25da9747abb56440c373c6dc4b9b12e41', 'assignment'],
   '558': ['058', 'position/r6boundPosition.test.ts', 1, 'd228b209ee4aa5d6554904e4c5692442398502e590c0e49c15ead9f33d589fb1', 'assignment'],
@@ -200,7 +202,7 @@ async function main(work, space, action, num) {
   if (setup) return
   assert(Object.hasOwn(targets, num), 'unknown focused row')
   // Do not rerun or repack one-off diagnostics, rejected changes or the original session failure.
-  if (['160', '174', '260', '274', '374', '474', '558', '574', '656', '657', '674', '758', '857', '958'].includes(num)) assert.equal(action, '--read', num + ' is diagnostic evidence only')
+  if (['160', '174', '260', '274', '374', '474', '558', '574', '656', '657', '674', '758', '856', '857', '958'].includes(num)) assert.equal(action, '--read', num + ' is diagnostic evidence only')
   assert(['--plan', '--run', '--read', '--pack', '--pack-input'].includes(action))
   const [source, path, expected, digest] = targets[num]
   const fixture = path.split('/').at(-1)
@@ -221,7 +223,7 @@ async function main(work, space, action, num) {
       assert.equal(sha(data), digest)
       return data
     }
-    if (num === '857') {
+    if (num === '857' || num === '856') {
       const base = local(path, targets['858'][3]).toString()
       const helpers = local('position/r6proxySession.ts', '26c4c2c56e9b302a035b6e444538d6774e83a0ec7354abcd6659c4854446c0ca')
       // Preserve 858's initial confirmations and assertions. Only the rebuilt
@@ -246,7 +248,10 @@ async function main(work, space, action, num) {
     } finally {
       try { db.close() } finally { await web.close() }`)
         .replace('  t.diagnostic(JSON.stringify(summary))', "  t.diagnostic(JSON.stringify({ ...summary, statuses, proxy: true, dataVersionUnchanged: true }))")
-      const data = Buffer.from(src + '\n' + helpers.toString())
+      const control = Buffer.from(src + '\n' + helpers.toString())
+      assert.equal(sha(control), targets['857'][3])
+      const data = num === '857' ? control : transitionFixture(control,
+        local('../navigation/transition-contract.mjs', 'c9bcce6e8c05760828e7e6e5e58d13bf4731e2d28634346af4a38ef3f57a153f'))
       assert.equal(sha(data), digest)
       return data
     }
@@ -361,6 +366,19 @@ async function main(work, space, action, num) {
     assert.equal(receipt.ok, true)
     assert.equal(sha(fixtureBytes()), digest)
     assert.match(bytes.toString(), /position-readback: stored evidence only/)
+  }
+  if (num === '856') {
+    assert.equal(receipt.raw, 'bc5033b60fd3de7ada1e27789384c55310c6aec201f8749c4cabfbeefa66ec70')
+    assert.deepEqual([receipt.ok,receipt.exit,receipt.pass,receipt.fail,receipt.skipped],[true,0,1,0,0])
+    assert.equal(sha(fixtureBytes()), digest)
+    const rows = bytes.toString().split(/\r?\n/).filter(s => s.startsWith('# {"accounts":'))
+    assert.equal(rows.length, 1)
+    assert.deepEqual(JSON.parse(rows[0].slice(2)), {
+      accounts:2, unauthenticated:true, connected:true, cookieAttributes:true, capabilities:true,
+      factsConfirmed:2, oldCookieRejected:true, rebuilt:true, snapshotsMatched:true, notCrossed:true,
+      logoutRevoked:true, statuses:[401,403,401,...Array(11).fill(200),401], transitionPairs:2,
+      proxy:true, dataVersionUnchanged:true,
+    })
   }
   if (num === '857') {
     assert.equal(receipt.raw, 'cd51e7571b71d918530c3aab962d0e29b4540532e5e991e7c6d06b7da721dd63')
