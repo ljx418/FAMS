@@ -7,6 +7,8 @@ import { patchTest } from '../regression/position/analysis-conflict.mjs'
 import { publishedAnalysis, readbackControls } from '../regression/position/published-analysis.mjs'
 import { patchSource } from '../regression/position/transition-readback.mjs'
 import { readbackTools, withReadback } from './readback-build.mjs'
+import { diagnosticTools } from './declaration-compare.mjs'
+import { typedReadback } from '../regression/position/transition-shape.mjs'
 import { orderedBuild, orderedTools, appendImport } from './readback-order.mjs'
 
 test('reconstruct the original conflict, failing publication and extended controls in order', () => {
@@ -43,4 +45,25 @@ test('only the new import moves, exactly once', () => {
   assert.equal(out, prior + added + body)
   assert.throws(() => appendImport(out))
   assert.throws(() => appendImport(added + 'const other = 0\n' + body))
+})
+
+test('declaration probes remain reproducible, typed build changes only its projection input', async () => {
+  for (const [shape, digest] of [
+    [false, 'a4fa0369d45611534ba9d3371ef0f7ee9444b44ee12cd9b9a675f132f13d4be3'],
+    [true, '1efcbecba8584c2c0b7e8ce76e5f94f5c79ee640ee4a827bb76454d9fa189892'],
+  ]) {
+    const tools = await diagnosticTools(shape)
+    assert.equal(sha(tools['assignment-build.mjs']), digest)
+  }
+  const prior = await readbackTools()
+  const tools = await readbackTools({ typed: true })
+  const changed = Object.keys(tools).filter(k => !tools[k].equals(prior[k])).sort()
+  assert.deepEqual(changed, ['assignment-build.mjs', 'transition-readback.mjs'])
+  assert.equal(sha(tools['assignment-build.mjs']), 'd6c78b9019e27bdd2396959f981bf43b0710fae2f6e61557364c6c923aac20c5')
+  const before = prior['transition-readback.mjs'].toString()
+  const after = tools['transition-readback.mjs'].toString()
+  assert.equal(typedReadback(before), after)
+  assert.throws(() => typedReadback(before + before))
+  assert.throws(() => typedReadback(after))
+  assert.equal(after.replace(/report as \{[^]*?\} : \{\}/, 'report as Record<string, any> : {}'), before)
 })

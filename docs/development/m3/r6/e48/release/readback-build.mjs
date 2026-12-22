@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { read, sha } from '../integration/plan.mjs'
 import { sourceTools } from './source-delta.mjs'
+import { typedReadback } from '../regression/position/transition-shape.mjs'
 import { stageTools } from './stage-tools.mjs'
 
 const toolDigest = 'cf602b699827478e8680f78d692349f10047827401896212de0e1a03c5c6099a'
@@ -58,11 +59,19 @@ export function withReadback(original) {
   return edit(text, '    unchanged,\n    changed,', '    unchanged,\n    changed, added,')
 }
 
-export async function readbackTools() {
+export async function readbackTools({ typed = false } = {}) {
   const tools = await sourceTools('source-48')
   const name = '../regression/position/transition-readback.mjs'
   tools['transition-readback.mjs'] = read(fileURLToPath(new URL(name, import.meta.url)), toolDigest)
   tools['assignment-build.mjs'] = Buffer.from(withReadback(tools['assignment-build.mjs']))
+  if (typed) {
+    const patch = Buffer.from(typedReadback(tools['transition-readback.mjs'].toString()))
+    assert.equal(sha(patch), '8cce63c1eea927994ee8c08fe102378eee61a492202b73339c090b52d84ba0bd')
+    tools['transition-readback.mjs'] = patch
+    const build = tools['assignment-build.mjs'].toString()
+    tools['assignment-build.mjs'] = Buffer.from(edit(build, revised.r4PositionProjection,
+      '046218fb433beb3f7416da7522b1ee32a1a15ffa0035bdc8523f3c9004969d64'))
+  }
   const copy = 'assignment-build.mjs,analysis-conflict.mjs}'
   tools['source-rebuild.sh'] = Buffer.from(edit(tools['source-rebuild.sh'].toString(), copy,
     'assignment-build.mjs,analysis-conflict.mjs,transition-readback.mjs}'))
@@ -75,6 +84,8 @@ export async function readbackTools() {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [,, work, space, mode] = process.argv
   assert.equal(process.argv.length, 5)
-  const tools = await readbackTools()
-  await stageTools(work, space, 'source-56', mode, () => tools, 'source-rebuild.sh')
+  const typed = mode.startsWith('--typed-')
+  const tools = await readbackTools({ typed })
+  await stageTools(work, space, typed ? 'source-60' : 'source-56',
+    typed ? mode.replace('--typed-', '--') : mode, () => tools, 'source-rebuild.sh')
 }
