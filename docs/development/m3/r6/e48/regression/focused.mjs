@@ -17,6 +17,7 @@ import { addConditionalProjection } from './position/r6conditionalProjection.mjs
 import { exposureBridge } from './position/r6exposureBridge.mjs'
 import { reattach } from './position/r6policyReattach.mjs'
 import { patchTest } from './position/analysis-conflict.mjs'
+import { publishedAnalysis, readbackControls } from './position/published-analysis.mjs'
 import { historyHot } from './research/history-hot.mjs'
 import { profileStats } from './research/history-profile-stats.mjs'
 import { withClock, clockStats } from './research/history-clock.mjs'
@@ -34,6 +35,8 @@ const targets = {
   '858': ['058', 'position/r6localSession.test.ts', 1, '17851a02d3c56532a8306a2e256d87bb7d36aafb3e560fbb9815a311be8e24e3', 'local-session'],
   '758': ['058', 'position/r6localSession.test.ts', 1, 'd172d463dae90c289eafc18564b56ba141ac3c05d95a0f1ef2f214167744ffcb', 'local-session'],
   '658': ['058', 'position/r6alipayAnalysis.test.ts', 1, 'cc6dee47bc9b86fcd6bfe6a0c064b281ec02f58aafc9d0f5a3f19d692e7954ac', 'conflict'],
+  '657': ['058', 'position/r6alipayAnalysis.test.ts', 1, '1aa4f088c8a21c5687794e3410b47f0a35602b3c8e4ab9f0b0988b208a39ca82', 'conflict'],
+  '656': ['058', 'position/r6alipayAnalysis.test.ts', 1, '7981aff7d9370b817c9d6c7f914cbcce83c0e392ebd89ca0d33155d5c30d0e5a', 'conflict'],
   '458': ['058', 'position/r6boundPosition.test.ts', 1, '584c87d120e88caae38e04c82522c26436c0f24cd7764b7fe22b734922a6a9e2', 'assignment'],
   '358': ['058', 'position/r6alipayAnalysis.test.ts', 1, '034d7c52d4e13a83b2bbb4ebd70d4e0dfc50c90c3a5ad6a492b38cab8195bdeb', 'assignment'],
   '258': ['058', 'position/r6boundPosition.test.ts', 1, 'c4f7a0169204e14d9d10644761ae416369e717e42549c54bfc19018831197d1d', 'assignment'],
@@ -62,7 +65,19 @@ const assignmentAfter = '4c6e611aa9e24ad5ad2adbb9cc776cc8c13376ca8ca183dad3c52b5
 const analysisBuild = '2de9134d6d64a94351c12f3e82e147bf3963e4c5ef220dc9c7e77cf5dce1617a'
 const analysisAfter = '68527786fed4fa37ba519090af8532ad7f8bf9013beaf3a4184a0cd1007b66fb'
 
-async function assembly(work, assignment, conflict, localSession, historyDetail) {
+const publication = [
+  ['publication0', 'r4PositionProjection',
+    'f0488c2d9a5267c268193515c2356eba71ebc2df5c7d52fe6c4b6ed178ca6888',
+    '6e203cb883254e6986add320ad613ebcdcea3385c91eb4a0682935de7519a71a'],
+  ['publication1', 'dailyReviewWorkflowService',
+    'e7d595a95586534809dba1a22badb0020a1bc0cd45846f91391522a64207583b',
+    'e048b3c70db8c4316b644ce0561ad4cb10a49045cb7edd5ba015319e436fbb3a'],
+  ['publication2', 'dailyReviewHtmlService',
+    '5849537714a403a35773b610f460948ed3a21700b73ab769be5030d439e89e0f',
+    'd92ddfcc546cdf4e4dd6a737ef7ee3994f4b9b11e2e187a025a3517252b5fc8f'],
+]
+
+async function assembly(work, assignment, conflict, localSession, historyDetail, readback) {
   const inputs = await matrixTools(work)
   let sh = once(inputs['entry.sh'].toString(), 'timeout "$limit" unshare',
     'E48_FOCUS="$E48_FOCUS" E48_FOCUS_SHA="$E48_FOCUS_SHA" ')
@@ -104,6 +119,12 @@ mount -o remount,bind,ro,nosuid,nodev,noexec "$r$rel"
 echo "E48_${id.toUpperCase()}_SOURCE ${after}"
 `)
   }
+  if (readback) {
+    const digest = 'cf602b699827478e8680f78d692349f10047827401896212de0e1a03c5c6099a'
+    const guard = '[[ "$mode" = candidate && "$decision" = 0 && "$5" = tests/r6alipayAnalysis.test.ts && "$E48_FOCUS" = focus-656 ]] || exit 9'
+    for (const [id, file, before, after] of publication)
+      overlaySource(id, 'transition-readback.mjs', digest, 'services/review/' + file + '.ts', before, after, guard)
+  }
   if (historyDetail) {
     const digest = '64a4fedd57b2fddd400fd239a8d1dcca4ec75f0ae64210c128db38fc4ad1b5bf'
     const guard = '[[ "$mode" = candidate && "$decision" = 0 && "$5" = tests/r6researchCompatibility.test.ts && "$E48_FOCUS" = focus-374 ]] || exit 9'
@@ -141,14 +162,15 @@ async function main(work, space, action, num) {
   const conflict = localSession || targets[num]?.[4] === 'conflict'
   const assignment = conflict || targets[num]?.[4] === 'assignment'
   const historyDetail = targets[num]?.[4] === 'history-detail'
-  const tools = await assembly(work, assignment, conflict, localSession, historyDetail)
+  const readback = num === '656'
+  const tools = await assembly(work, assignment, conflict, localSession, historyDetail, readback)
   const setup = ['--check', '--stage'].includes(action)
-  const batch = historyDetail ? 'replay-53' : localSession ? 'replay-52' : conflict ? 'replay-46' : assignment ? 'replay-45' : 'replay-43'
+  const batch = readback ? 'replay-55' : historyDetail ? 'replay-53' : localSession ? 'replay-52' : conflict ? 'replay-46' : assignment ? 'replay-45' : 'replay-43'
   await stageTools(work, space, batch, setup ? action : '--verify', () => tools, 'entry.sh')
   if (setup) return
   assert(Object.hasOwn(targets, num), 'unknown focused row')
   // Do not rerun or repack one-off diagnostics, rejected changes or the original session failure.
-  if (['174', '274', '374', '474', '558', '574', '758', '857', '958'].includes(num)) assert.equal(action, '--read', num + ' is diagnostic evidence only')
+  if (['174', '274', '374', '474', '558', '574', '656', '657', '758', '857', '958'].includes(num)) assert.equal(action, '--read', num + ' is diagnostic evidence only')
   assert(['--plan', '--run', '--read', '--pack', '--pack-input'].includes(action))
   const [source, path, expected, digest] = targets[num]
   const fixture = path.split('/').at(-1)
@@ -210,6 +232,14 @@ async function main(work, space, action, num) {
           read(work + '/d47/final/C/backend/tests/r4positionFixture.ts',
             '49d632439fb35b46b77328af41ad8bab7233991a7323ba0c3006a129baadf9b4').toString()))
       : conflict && !localSession ? Buffer.from(patchTest(local(path, targets['358'][3]).toString())) : local(path, digest)
+    if (num === '657' || readback) {
+      assert.equal(sha(data), targets['658'][3])
+      data = Buffer.from(publishedAnalysis(data.toString()))
+    }
+    if (readback) {
+      assert.equal(sha(data), targets['657'][3])
+      data = Buffer.from(readbackControls(data.toString()))
+    }
     if (num === '458') {
       assert.equal(sha(data), targets['258'][3])
       data = Buffer.from(addConditionalProjection(data.toString()))
@@ -261,6 +291,19 @@ async function main(work, space, action, num) {
   assert.deepEqual(bytes.toString().split(/\r?\n/).filter(l => l.startsWith('E48_FOCUSED ')),
     ['E48_FOCUSED ' + fixture + ' ' + digest])
   assert.deepEqual(m.inspect(row, bytes, unit, receipt.exit, receipt.peak), receipt)
+  assert.deepEqual(bytes.toString().split(/\r?\n/).filter(l => l.startsWith('E48_PUBLICATION')),
+    readback ? publication.map(([id, , , after]) => 'E48_' + id.toUpperCase() + '_SOURCE ' + after) : [])
+  if (num === '657') {
+    assert.equal(receipt.raw, '318769deeb82bdda131acc209009a53ad8711fc43a6a726429d46cec433b6612')
+    assert.equal(receipt.ok, false)
+    assert.equal(sha(fixtureBytes()), digest)
+  }
+  if (readback) {
+    assert.equal(receipt.raw, '60892c8b80cee9aaf1b5b2c687cadd7e4797fcc647cc6e5088ccfa731488040c')
+    assert.equal(receipt.ok, true)
+    assert.equal(sha(fixtureBytes()), digest)
+    assert.match(bytes.toString(), /position-readback: stored evidence only/)
+  }
   if (num === '857') {
     assert.equal(receipt.raw, 'cd51e7571b71d918530c3aab962d0e29b4540532e5e991e7c6d06b7da721dd63')
     assert.equal(sha(fixtureBytes()), digest)
