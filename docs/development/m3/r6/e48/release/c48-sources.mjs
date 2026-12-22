@@ -4,10 +4,11 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFileSync, realpathSync, statSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
-const c84 = process.argv[2] === '--c84'
+const bundle84 = process.argv[2] === '--bundle-c84'
+const c84 = bundle84 || process.argv[2] === '--c84'
 const current = c84 || process.argv[2] === '--c60'
 const targets = {
   "r4PositionProjection": "046218fb433beb3f7416da7522b1ee32a1a15ffa0035bdc8523f3c9004969d64",
@@ -79,12 +80,14 @@ async function review(root, show) {
   assert.equal(digest(archive), kit, 'base source tar')
 
   const changes = []
+  const replacements = {}
   let preview
   function compare(key, { TARGET, BEFORE, AFTER, patchSource }) {
     const before = execFileSync('/usr/bin/tar', ['-xOf', '-', '--', TARGET], { ...options, input: archive })
     assert.equal(digest(before), BEFORE, TARGET)
     const after = Buffer.from(patchSource(before.toString('utf8')))
     assert.equal(digest(after), AFTER, TARGET)
+    if (bundle84) replacements[TARGET] = after.toString('base64')
     changes.push({ file: TARGET, before: BEFORE, after: AFTER, bytes: after.length })
     if (show === key) preview = after
   }
@@ -110,6 +113,23 @@ async function review(root, show) {
     compare('core', { TARGET: prefix + 'planCoordination.ts', BEFORE: core.PINNED,
       AFTER: '2b4dfe6cc94417aca7a9d6990a72d75c1d2875f326a675c592696d1ffa38567b', patchSource: core.patchSource })
     scope = effectiveScope(archive, options, changes)
+    if (bundle84) {
+      const script = fileURLToPath(new URL('./c84_bundle.py', import.meta.url))
+      const summary = JSON.parse(execFileSync('/usr/bin/python3', ['-ISB', script], {
+        ...options, input: Buffer.concat([archive, Buffer.from(JSON.stringify(replacements))]),
+        maxBuffer: 131072,
+      }))
+      assert.equal(summary.schema, 'fams.c84.source-bundle.v1')
+      assert.equal(summary.sourceCount, scope.entries)
+      assert.equal(summary.supportCount, 22)
+      assert.equal(summary.sourceBytes, scope.bytes)
+      assert.equal(summary.replaced, changes.length)
+      assert.equal(summary.sourceSha256, scope.sha256)
+      assert.equal(summary.archiveBytes, 15626240)
+      assert.equal(summary.manifestSha256, '339749cb8e259b79a529e20622e6aa2ed477c2ee810837ce1ac62ef4fc24d4ff')
+      assert.equal(summary.archiveSha256, '05bfc9697920e511e127730e2024cefc354da54a5556aec6bd0647bb7eaca6d2')
+      return JSON.stringify(summary) + '\n'
+    }
   }
   return preview ?? JSON.stringify({ inputs: count, kit, changes, scope }) + '\n'
 }
@@ -118,5 +138,5 @@ const args = process.argv.slice(current ? 3 : 2)
 const [root, show] = args
 const choices = ['assignment', 'position', ...(current ? Object.keys(targets) : [])]
 assert(args.length === 1 || (!c84 && args.length === 2 && choices.includes(show)),
-  'usage: node c48-sources.mjs [--c60] ABSOLUTE_PRIVATE_ROOT [' + choices.join('|') + '] or --c84 ABSOLUTE_PRIVATE_ROOT')
+  'usage: node c48-sources.mjs [--c60] ABSOLUTE_PRIVATE_ROOT [' + choices.join('|') + '] or (--c84|--bundle-c84) ABSOLUTE_PRIVATE_ROOT')
 process.stdout.write(await review(root, show))
