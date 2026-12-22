@@ -26,6 +26,7 @@ import { withClock, clockStats } from './research/history-clock.mjs'
 import { withEngineClock, engineStats } from './research/history-engine.mjs'
 import { withPaired, readPaired } from './research/history-paired.mjs'
 import { projectionProbe, projectionStats } from './research/history-projection.mjs'
+import { boundProbe, boundStats } from './research/history-bound.mjs'
 import * as detail from './research/history-detail.mjs'
 import * as unique from './research/history-unique.mjs'
 import { withDetailChecks } from './research/history-detail-checks.mjs'
@@ -57,6 +58,7 @@ const targets = {
   '574': ['074', 'research/r6researchSuite.ts', 8, '46988b9663e82bcf4d9219edc84aeb0e66bb1dd0b5b94b35e2aa790aee72ca49'],
   '674': ['074', 'research/r6researchSuite.ts', 10, '6ece86c4b09379c925176a99467d762c2646763361c335c4d0a9b59c01d0290a'],
   '774': ['074', 'research/r6researchSuite.ts', 8, 'b35ff31bf345059825fb8ddf2c7a4e88135b0cce46fdd89a1d5adbca575d483b'],
+  '974': ['074', 'research/r6researchSuite.ts', 1, '21788d952d71565fc9a3a25d760f6e08dc90b3f553659dd5e14a87065def0592'],
   '259': ['059', 'volatile/r6normalVol.test.ts', 1, 'bdeb7bac51312ec55489db6f93f841998d133ff36c61369840a5f2bb89ca650d'],
   '159': ['059', 'volatile/r6normalVol.test.ts', 1, '4129e10d5e45a5a7c57e3c401b22c868fb099f0d1b43e51174923abab1d4c7b2'],
   '165': ['065', 'volatile/r6crossVol.test.ts', 2, 'd31ede1a0215eba00f32ffbbc9eb4d042efc40e9796aa9f2ddf8ca22d734a8ee'],
@@ -182,6 +184,7 @@ echo "E48_${id.toUpperCase()}_SOURCE ${after}"
 
 async function main(work, space, action, num) {
   if (num === '774') assert.equal(action, '--read', '774 is a sealed same-instance diagnostic only')
+  if (num === '974') assert.equal(action, '--read', '974 is a sealed synthetic read diagnostic only')
   const ctx = await recheck(work, space)
   assert.equal(ctx.id, baseline)
   const localSession = targets[num]?.[4] === 'local-session'
@@ -257,6 +260,7 @@ async function main(work, space, action, num) {
     const generate = {
       '274': projectionProbe, '374': withDetailChecks, '474': withClock,
       '574': withEngineClock, '674': unique.withChecks, '774': withPaired,
+      '974': boundProbe,
     }[num]
     if (generate) {
       const data = Buffer.from(generate(local(path, targets['074'][3]).toString()))
@@ -438,6 +442,12 @@ async function main(work, space, action, num) {
   }
   if (num === '174' && receipt.ok) {
     diagnosticOnly = { profile: '074-v1', samplesPerGroup: 90, columns: ['totalMs','ormMs','serviceOtherMs','httpOtherMs'], groups: profileStats(bytes) }
+  }
+  if (num === '974') {
+    assert.equal(receipt.raw, '5e068ce9b3ddf1596dd0da5191f2bf3bcd37ea08410a25320c0e995bff09d699')
+    assert.deepEqual([receipt.ok, receipt.exit, receipt.pass, receipt.fail], [true, 0, 1, 0])
+    assert.equal(sha(fixtureBytes()), digest)
+    diagnosticOnly = { profile: 'bound-text', rounds: 90, groups: boundStats(bytes) }
   }
   if (num === '274' && receipt.ok) {
     assert.equal(receipt.raw, '3557c60c559ce09996206cee12afa7e44f97845c393bb1fb00a3f4303a17dad3')
