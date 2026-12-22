@@ -6,7 +6,7 @@ import { read, sha } from '../integration/plan.mjs'
 import { sourceLedger } from '../release/image-source.mjs'
 import { candidateIdentity, reviewInputs } from '../release/candidate-review.mjs'
 import { replaceHtmlMaps, review60 } from '../release/candidate60.mjs'
-import { review65, review69 } from '../release/candidate65.mjs'
+import { review65, review69, review73 } from '../release/candidate65.mjs'
 import * as historySchema from '../regression/research/history-schema.mjs'
 import { deriveCandidate } from '../release/candidate48.mjs'
 import { rollbackIdentity } from '../release/identity.mjs'
@@ -35,7 +35,7 @@ function overlay(manifest, source, wire, id) {
     return 'bind_post ' + file + ' ' + target + ' ' + hash
   }
   const inputs = Object.entries(source).filter(([, [before, after]])=>before !== after)
-  assert.equal(inputs.length, { C48:5, C60:8, C65:9, C69:9 }[id])
+  assert.equal(inputs.length, { C48:5, C60:8, C65:9, C69:9, C73:9 }[id])
   const start = 'timeout 135 /usr/sbin/chroot "$r" bash -eu -c "cd /work/C/backend; exec node --max-old-space-size=2600 /work/e48-tools/control-overlay.mjs '
   return [
     '[[ $# = 5 && $1 = node && $2 = --import && $3 = tsx && $4 = /work/e48-tools/e48-control-k11.mjs && $5 = diagnose ]]',
@@ -74,14 +74,17 @@ function typedOverlay(original, id) {
       next = Buffer.from(view.patchSource(next.toString()))
     }
 ` + gate)
-  const withHistory = id === 'C65' || id === 'C69'
+  const withHistory = ['C65','C69','C73'].includes(id)
   if (withHistory) {
     const target = 'src/' + historySchema.unit + '.ts'
-    const source = id === 'C69' ? 'localHistory(historicalReads(next.toString()))' : 'historicalReads(next.toString())'
+    let source = 'historicalReads(next.toString())'
+    if (id !== 'C65') source = 'localHistory('+source+')'
+    if (id === 'C73') source = 'withScheduler('+source+')'
     text = once(text, gate, '    if (name === ' + JSON.stringify(target) +
       ') next = Buffer.from(' + source + ')\n' + gate)
     text += '\n' + historySchema.historicalReads.toString() + '\n'
-    if (id === 'C69') text += historySchema.localHistory.toString() + '\n'
+    if (id !== 'C65') text += historySchema.localHistory.toString() + '\n'
+    if (id === 'C73') text += historySchema.withScheduler.toString() + '\n'
   }
   text = once(text, 'assert.equal(changed, 5)', 'assert.equal(changed, ' + (withHistory ? 9 : 8) + ')')
   text = once(text, '  const post = Buffer.from(JSON.stringify(ledger))',
@@ -102,13 +105,13 @@ function bindStorage(data, prior, manifest) {
 }
 
 export async function observedInputs(work, id = 'C48') {
-  assert(['C48','C60','C65','C69'].includes(id))
+  assert(['C48','C60','C65','C69','C73'].includes(id))
   const typed = id !== 'C48'
   const old = await scopeInputs(work)
   for(const [file, data] of Object.entries(old))
     read(work+'/e48/plan-a-integration/scope-38/'+file, sha(data))
   const prior = rollbackIdentity()
-  const history = { C65:review65, C69:review69 }[id]
+  const history = { C65:review65, C69:review69, C73:review73 }[id]
   const manifest = history ? await history(work) : typed ? await review60(work) : candidateIdentity()
   if (!typed) {
     assert.deepEqual((await deriveCandidate(await reviewInputs(work))).manifest, manifest)
@@ -149,7 +152,7 @@ export async function observedInputs(work, id = 'C48') {
   if (history) {
     const pair = source['src/' + historySchema.unit + '.ts']
     assert.deepEqual(pair, [historySchema.before,historySchema.before])
-    pair[1] = id === 'C69' ? historySchema.localAfter : historySchema.after
+    pair[1] = id === 'C73' ? historySchema.schedulerAfter : id === 'C69' ? historySchema.localAfter : historySchema.after
   }
   const root = work+'/d47/final/C/backend/tests/retire19/'
   const observed = withClock(old[driver], read(root+'drain.fixture',drainPin))

@@ -50,34 +50,53 @@ export function localHistory(source) {
 `)
 }
 
+export const schedulerAfter = 'c6e9e51aa808a4b21b3a7dac22d31e9f35b2a8d433e221ae3bb56cb438fb6322'
+
+export function withScheduler(source) {
+  const line = '    const schema = detail || list ? listReadable : schemaReadable'
+  const check = 'await checkFile(detail).catch'
+  const note = 'check for these two read-only routes'
+  for (const token of [line,check,note])
+    if (source.split(token).length !== 2) throw Error('unexpected scheduler admission input')
+  return source.replace(line,
+    "    const scheduler = read && url === '/api/v1/operations/schedulers/factset-refresh'\n" +
+    "    const schema = detail || list || scheduler ? listReadable : schemaReadable")
+    .replace(note,'check for detail and scheduler reads')
+    .replace(check,'await checkFile(detail || scheduler).catch')
+}
+
 // Extend C60's in-memory compiler overlay. Keep all original output checks;
 // declaration bodies and any unexpected output drift must still fail.
-export function withHistory(input,local=false) {
+export function withHistory(input,local=false,scheduler=false) {
+  assert(!scheduler || local)
   const anchor = '  const allowed = new Set()'
   assert.equal(input.split(anchor).length,2)
-  const source = '('+historicalReads.toString()+')(read(historyFile).toString())'
+  let source = '('+historicalReads.toString()+')(read(historyFile).toString())'
+  if (local) source = '('+localHistory.toString()+')('+source+')'
+  if (scheduler) source = '('+withScheduler.toString()+')('+source+')'
   return input.replace(anchor,()=>[
     anchor,
     '  const historyFile = "C/backend/src/'+unit+'.ts"',
     '  assert.equal(sha(read(historyFile)), '+JSON.stringify(before)+')',
-    '  const historySource = '+(local?'('+localHistory.toString()+')('+source+')':source),
-    '  assert.equal(sha(Buffer.from(historySource)), '+JSON.stringify(local?localAfter:after)+')',
+    '  const historySource = '+source,
+    '  assert.equal(sha(Buffer.from(historySource)), '+JSON.stringify(scheduler?schedulerAfter:local?localAfter:after)+')',
     '  publication.set(path.resolve(historyFile), historySource)',
     "  for (const ext of ['.js','.js.map','.d.ts.map']) allowed.add('"+unit+"'+ext)",
   ].join('\n'))
 }
 
-export async function tools65(local=false) {
+export async function tools65(local=false,scheduler=false) {
   const tools = await readbackTools({typed:true})
   const name = 'assignment-build.mjs'
-  tools[name] = Buffer.from(withHistory(tools[name].toString(),local))
+  tools[name] = Buffer.from(withHistory(tools[name].toString(),local,scheduler))
   execFileSync(process.execPath,['--check','--input-type=module'],{input:tools[name]})
   return tools
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [,,work,space,mode,local] = process.argv
-  assert(process.argv.length===5 || (process.argv.length===6 && local==='--local'))
-  const data = await tools65(!!local)
-  await stageTools(work,space,local?'source-69':'source-65',mode,()=>data,'source-rebuild.sh')
+  assert(process.argv.length===5 || (process.argv.length===6 && ['--local','--scheduler'].includes(local)))
+  const scheduler = local === '--scheduler'
+  const data = await tools65(!!local,scheduler)
+  await stageTools(work,space,scheduler?'source-73':local?'source-69':'source-65',mode,()=>data,'source-rebuild.sh')
 }

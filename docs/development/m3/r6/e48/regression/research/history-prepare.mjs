@@ -1,5 +1,5 @@
-// Serial C65 and C69 runs add invalidation controls after the timed reader.
-// The separate concurrency probe reuses the sealed C69 assembly only.
+// The serial runs add invalidation controls after the timed reader.
+// Each concurrent probe reuses its own verified serial assembly inputs.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -70,6 +70,19 @@ function controls(work, data, trace, launcher, profile) {
     return
   }
   data['history-guards.mjs'] = local('history-guards.mjs')
+  if (profile === 'C73') {
+    data['history-lease-controls.mjs'] = local('history-lease-controls.mjs')
+    let guards = data['history-guards.mjs'].toString()
+    for (const [line,extra] of [
+      ['    await app.register(portfolioBacktestRoutes,{prefix})',
+        "    const { schedulerControls } = await import('./history-lease-controls.mjs')\n    const lease = await schedulerControls(app,prisma,db)"],
+      ['    accepting = false',"    await lease.deny('stopped')"],
+      ['    accepting = true','    await lease.exercise()'],
+      ['      await request(1,503,1)',"      await lease.deny('invalid',1)"],
+      ['    released = true',"    await lease.deny('unowned')\n    lease.done()"],
+    ]) guards = once(guards,'\n'+line+'\n','\n'+line+'\n'+extra+'\n')
+    data['history-guards.mjs'] = Buffer.from(guards)
+  }
   data['history-http.mjs'] = Buffer.concat([data['history-http.mjs'],Buffer.from(
     "\nconst { checkHistory } = await import('./history-guards.mjs')\nawait checkHistory({db,unchanged,expected,hash,vacant})\n")])
 }
@@ -108,14 +121,15 @@ function concurrent(data) {
 }
 
 export async function prepare(work,profile='C60') {
-  assert(['C60','C65','C69','trace60','identity60','burst69','scheduler69'].includes(profile))
+  assert(['C60','C65','C69','C73','trace60','identity60','burst69','scheduler69','burst73'].includes(profile))
   const trace = profile === 'trace60' ? await import('./history-trace.mjs') : undefined
-  const burst = profile === 'burst69'
-  const use69 = burst || profile==='scheduler69'
-  const id = use69 ? 'C69' : trace || profile === 'identity60' ? 'C60' : profile
+  const burst = profile === 'burst69' || profile === 'burst73'
+  const use69 = profile==='burst69' || profile==='scheduler69'
+  const id = use69 ? 'C69' : profile==='burst73' ? 'C73' : trace || profile === 'identity60' ? 'C60' : profile
   const prior = await observedInputs(work,id)
-  if (use69) for (const [name,bytes] of Object.entries(prior))
-    if (name !== 'entry.sh') read(root(work)+'scope-70/'+name,sha(bytes))
+  const reuse = id==='C60' ? 'scope-62' : use69 ? 'scope-70' : profile==='burst73' ? 'scope-74' : null
+  if (use69 || burst) for (const [name,bytes] of Object.entries(prior))
+    if (name !== 'entry.sh') read(root(work)+reuse+'/'+name,sha(bytes))
   if (id === 'C60') {
     for (const [name,bytes] of Object.entries(prior)) read(root(work)+'scope-62/'+name,sha(bytes))
     assert.equal(sha(prior['entry.sh']),entry)
@@ -144,7 +158,6 @@ export async function prepare(work,profile='C60') {
     place.push('[[ -f '+src+' && ! -L '+src+' && ! -e '+dst+' && ! -L '+dst+' ]]',
       'cp '+src+' '+dst, '[[ "$(sha256sum '+dst+' | cut -d" " -f1)" = '+sha(bytes)+' ]]')
   }
-  const reuse = id==='C60' ? 'scope-62' : use69 ? 'scope-70' : null
   let script = once(prior['entry.sh'].toString(),'delta="$tools"',
     'history="$tools"\n[[ "$(realpath -e "$history")" = "$history" ]]\n' +
       (reuse ? 'delta="$(dirname "$tools")/'+reuse+'"' : 'delta="$tools"'))
@@ -158,7 +171,7 @@ export async function prepare(work,profile='C60') {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [,,work,space,batch,mode,id] = process.argv
-  assert(process.argv.length === 6 || (process.argv.length === 7 && ['C65','C69','trace60','identity60','burst69','scheduler69'].includes(id)))
+  assert(process.argv.length === 6 || (process.argv.length === 7 && ['C65','C69','C73','trace60','identity60','burst69','scheduler69','burst73'].includes(id)))
   assert.match(batch,/^scope-\d{2}$/)
   const data = await prepare(work,id)
   await stageTools(work,space,batch,mode,()=>data,'history-http.mjs')

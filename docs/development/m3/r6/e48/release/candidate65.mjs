@@ -54,6 +54,21 @@ export function derive69(work) {
   return deriveHistory(work, 69, 'c5bc1854258f0497d50b1e95fc10a91f30dab0d611c7d6b999f240dc246d947d', 1163)
 }
 
+export function derive73(work) {
+  return deriveHistory(work, 73, '3a81e2535a0dc3ef7867c5345873018d7e52c0cbf5600dbe62bd47d9acef67f4', 1353)
+}
+
+export function contract73() {
+  return read(fileURLToPath(new URL('./candidate-73.json', import.meta.url)),
+    '01a2b799bb77c324a7fe9542019193f19d7f0bcfff4e1ea7edb244c56ca9d627')
+}
+
+export async function review73(work) {
+  const manifest = JSON.parse(contract73())
+  assert.deepEqual(await derive73(work), manifest)
+  return manifest
+}
+
 export function contract65() {
   return read(fileURLToPath(new URL('./candidate-65.json', import.meta.url)),
     '1b9fa50725b002bd36d8af648a7e8ef868ce33b925ab2df7e8d8119028491325')

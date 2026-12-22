@@ -82,6 +82,26 @@ test('C69 has its own nine service results and cannot inherit or replace C60 or 
   }
 })
 
+test('C73 post-timing controls include live leases and cannot authorize a switch',{skip:!process.env.E48_HTTP_74},()=>{
+  const bytes = read(process.env.E48_HTTP_74,'9ffe424cd33b431aaccd714d386460695e61df08aa55ba2e26551959f26ed4eb')
+  assert.equal(isCandidate('C73'),false)
+  assert.throws(()=>decode(bytes,'C73'),/history comparison only/)
+  for (const profile of ['C60','C65','C69']) assert.throws(()=>audit(E48_WORK,bytes,profile),assert.AssertionError)
+  const result = audit(E48_WORK,bytes,'C73')
+  assert.equal(result.candidate,'bfb40f70544fc55f3182910161d02cf3d28611876b8b0651331744306a595636')
+  assert.equal(result.reads,3732)
+  assert.equal(result.controls,38)
+  assert(result.starts.every(x=>x.ok))
+  assert.equal(result.withinTarget,false)
+  assert.deepEqual(result.summary.filter(x=>!x.ok).map(x=>[x.order,x.id,x.n,x.c]),[['CN','v4',3.361426,4.129926]])
+  for (const marker of ['E48_LEASE_CONTROL ','"active",200,1,1','"unchanged",200,0,1','"expired",200,1,1',
+    '"invalid",503,1,0','"unowned",503,0,0','"label":"c73-input"']) {
+    const altered = bytes.toString().replace(marker,'"dropped"')
+    assert.notEqual(altered,bytes.toString())
+    assert.throws(()=>audit(E48_WORK,Buffer.from(altered),'C73'),assert.AssertionError)
+  }
+})
+
 test('C65 protection passed but NC and combined are still too slow',{skip:!E48_HTTP_66},()=>{
   const bytes = read(E48_HTTP_66,'2a8f9bf25b05b6fec658f8f98d6433fd62d78e582af8ad8d9ad11c61004bee71')
   const value = audit(E48_WORK,bytes,'C65')

@@ -47,9 +47,10 @@ export function evaluateBurst(reports, expected) {
   return {...fixture,reads:2096,starts,summary,withinTarget:starts.every(x=>x.ok)&&summary.every(x=>x.ok)}
 }
 
-export function auditBurst(work,bytes) {
-  const {raw,peak,candidate,lines,reports} = historyRecords(bytes,'C69')
-  assert(!lines.some(s=>/^E48_(SCHEMA_CONTROL|HISTORY_PARTS|SCHEDULER_WINDOW) /.test(s)))
+export function auditBurst(work,bytes,target='C69') {
+  assert(['C69','C73'].includes(target))
+  const {raw,peak,candidate,lines,reports} = historyRecords(bytes,target)
+  assert(!lines.some(s=>/^E48_(SCHEMA_CONTROL|LEASE_CONTROL|HISTORY_PARTS|SCHEDULER_WINDOW) /.test(s)))
   return {raw,peak,candidate,...evaluateBurst(reports,projections(work))}
 }
 
@@ -97,9 +98,9 @@ export function auditScheduler(work,bytes) {
 }
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
-  assert(process.argv.length===4 || (process.argv.length===5 && process.argv[4]==='--scheduler'))
-  const check = process.argv[4] ? auditScheduler : auditBurst
-  const result = check(process.argv[2],read(process.argv[3]))
+  assert(process.argv.length===4 || (process.argv.length===5 && ['--scheduler','C73'].includes(process.argv[4])))
+  const [,,work,pipe,mode] = process.argv
+  const result = mode==='--scheduler' ? auditScheduler(work,read(pipe)) : auditBurst(work,read(pipe),mode)
   console.log(JSON.stringify(result,null,2))
   if (result.withinTarget===false) process.exitCode = 2
 }

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { read, sha } from '../../integration/plan.mjs'
 import { historicalReads, before, after, unit, tools65, localAfter, localHistory } from './history-schema.mjs'
+import { withScheduler, schedulerAfter } from './history-schema.mjs'
 
 const work = process.env.E48_WORK
 test('refuse unknown or ambiguous source anchors',()=>{
@@ -44,4 +45,22 @@ test('only the two detail reads opt into the inline file check',{skip:!work},asy
   const old = await tools65(), current = await tools65(true)
   assert.deepEqual(Object.keys(current).filter(k=>!old[k].equals(current[k])),['assignment-build.mjs'])
   for (const [name,bytes] of Object.entries(current)) read(root+'source-69/'+name,sha(bytes))
+})
+
+test('only the exact scheduler status read joins the validated admission paths',{skip:!work},async()=>{
+  const root = work+'/e48/plan-a-integration/'
+  const input = read(root+'k11-run-01/payload/root/C/backend/src/'+unit+'.ts',before)
+  const original = localHistory(historicalReads(input.toString()))
+  const next = withScheduler(original)
+  assert.equal(sha(next),schedulerAfter)
+  assert.equal(next.split('    const scheduler = ')[0],original.split('    const schema = detail')[0])
+  assert(next.includes("const scheduler = read && url === '/api/v1/operations/schedulers/factset-refresh'"))
+  assert(next.includes('const schema = detail || list || scheduler ? listReadable : schemaReadable'))
+  assert(next.includes('canAdmit() && await checkFile(detail || scheduler).catch(() => false) && await schema().catch(() => false)'))
+  assert.equal(next.split('if (!ok) return reply.code(503)')[1],original.split('if (!ok) return reply.code(503)')[1])
+  for (const bad of [input.toString(),next,original+original]) assert.throws(()=>withScheduler(bad),/unexpected scheduler/)
+  await assert.rejects(tools65(false,true))
+  const old = await tools65(true), current = await tools65(true,true)
+  assert.deepEqual(Object.keys(current).filter(k=>!old[k].equals(current[k])),['assignment-build.mjs'])
+  for (const [name,bytes] of Object.entries(current)) read(root+'source-73/'+name,sha(bytes))
 })

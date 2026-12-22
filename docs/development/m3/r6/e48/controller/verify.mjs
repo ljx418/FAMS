@@ -6,7 +6,7 @@ import { profile } from './profile.mjs'
 import { rollbackIdentity } from '../release/identity.mjs'
 import { candidateIdentity } from '../release/candidate-review.mjs'
 import { contract60 } from '../release/candidate60.mjs'
-import { contract65, contract69 } from '../release/candidate65.mjs'
+import { contract65, contract69, contract73 } from '../release/candidate65.mjs'
 import { amended, original, verifySet } from './group-stop.mjs'
 
 const sha = b => createHash('sha256').update(b).digest('hex')
@@ -14,19 +14,21 @@ const single = rows => { assert.equal(rows.length, 1); return rows[0] }
 const line = (lines, prefix) => single(lines.filter(x => x.startsWith(prefix))).slice(prefix.length)
 
 export const isCandidate = target => ['C48','C60','C65'].includes(target)
-// C69 has an HTTP comparison only. It is not a switch or navigation profile.
-const hasOverlay = target => target === 'C69' || isCandidate(target)
+// HTTP comparisons cannot be used as switch or navigation profiles.
+const historyOnly = target => ['C69','C73'].includes(target)
+const hasOverlay = target => historyOnly(target) || isCandidate(target)
 export function controlManifest(target) {
   if (target === 'K11LR') return rollbackIdentity()
   if (target === 'C65') return JSON.parse(contract65())
   if (target === 'C69') return JSON.parse(contract69())
+  if (target === 'C73') return JSON.parse(contract73())
   assert(isCandidate(target), 'unknown controller candidate')
   return target === 'C60' ? JSON.parse(contract60()) : candidateIdentity()
 }
 const updatedStop = target => ['K11L','K11LR'].includes(target) || isCandidate(target)
 // Keep application, lifecycle and rollback amendments as distinct profiles.
 function controlProfile(target, assemblyOnly = false) {
-  if (!assemblyOnly) assert.notEqual(target,'C69','history comparison only')
+  if (!assemblyOnly) assert(!historyOnly(target),'history comparison only')
   if (hasOverlay(target)) {
     const base = controlProfile('K11LR')
     const { C, R, N, contract } = controlManifest(target)
@@ -90,7 +92,7 @@ export function decodeAssembly(bytes, target) {
 }
 
 export function decode(bytes, target) {
-  assert.notEqual(target,'C69','history comparison only')
+  assert(!historyOnly(target),'history comparison only')
   const { lines, marker, peak, raw } = decodeAssembly(bytes, target)
   const receipt = JSON.parse(line(lines, marker))
   if (target === 'K11' || updatedStop(target)) {

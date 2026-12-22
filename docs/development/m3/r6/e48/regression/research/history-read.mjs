@@ -58,13 +58,20 @@ export function evaluate(reports, expected) {
 }
 
 export function verifyControls(lines, target) {
+  const leaseTag = 'E48_LEASE_CONTROL '
+  const leases = lines.filter(s=>s.startsWith(leaseTag)).map(s=>JSON.parse(s.slice(leaseTag.length)))
+  assert.deepEqual(leases,target==='C73' ? [[
+    ['stopped',503,0,0],['initial',200,0,1],['head',200,0,1],
+    ['neighbor',204,1,0],['post',204,1,0],['active',200,1,1],['unchanged',200,0,1],
+    ['expired',200,1,1],['removed',200,1,1],['invalid',503,1,0],['unowned',503,0,0],
+  ]] : [])
   const tag = 'E48_SCHEMA_CONTROL '
   const rows = lines.filter(line=>line.startsWith(tag)).map(line=>JSON.parse(line.slice(tag.length)))
   if (target === 'C60') {
     assert.deepEqual(rows,[])
     return 0
   }
-  assert(target==='C65' || target==='C69')
+  assert(['C65','C69','C73'].includes(target))
   const get = (index,probes=0) => [index,'GET',200,probes,1]
   const deny = (index,probes=0) => [index,'GET',503,probes,0]
   const checks = [
@@ -77,7 +84,7 @@ export function verifyControls(lines, target) {
     deny(0),deny(2),
   ]
   assert.deepEqual(rows,[{checks,identity:true,unchanged:true}])
-  return checks.length
+  return checks.length+(leases[0]?.length??0)
 }
 
 export function historyRecords(bytes, target) {
@@ -102,7 +109,7 @@ export function audit(work, bytes, target='C60') {
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const [,,work,pipe,target] = process.argv
-  assert(process.argv.length === 4 || (process.argv.length === 5 && ['C65','C69'].includes(target)))
+  assert(process.argv.length === 4 || (process.argv.length === 5 && ['C65','C69','C73'].includes(target)))
   const result = audit(work,read(pipe),target)
   console.log(JSON.stringify(result,null,2))
   if (!result.withinTarget) process.exitCode = 2

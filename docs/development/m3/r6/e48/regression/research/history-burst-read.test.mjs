@@ -64,6 +64,21 @@ test('sealed 71 retains four failed cells and cannot be mixed with serial 70',{s
   assert.throws(()=>auditBurst(E48_WORK,read(E48_HTTP_70)),assert.AssertionError)
 })
 
+test('C73 concurrent profiles retain all three CN failures independently of the lease result',{skip:!process.env.E48_BURST_75},()=>{
+  const bytes = read(process.env.E48_BURST_75,'0ffb56545725692c77decc9b1d00187652ac6b6815ce3b484932a86593b60137')
+  const result = auditBurst(E48_WORK,bytes,'C73')
+  assert.equal(result.candidate,'bfb40f70544fc55f3182910161d02cf3d28611876b8b0651331744306a595636')
+  assert.equal(result.reads,2096)
+  assert(result.starts.every(x=>x.ok))
+  assert.equal(result.withinTarget,false)
+  assert.deepEqual(result.summary.filter(x=>!x.ok).map(x=>[x.order,x.id,x.c]),[
+    ['CN','classic',7.567216],['CN','v3',8.096193],['CN','v4',8.207972],
+  ])
+  assert.throws(()=>auditBurst(E48_WORK,bytes),assert.AssertionError)
+  assert.throws(()=>audit(E48_WORK,bytes,'C73'),assert.AssertionError)
+  assert.throws(()=>auditBurst(E48_WORK,read(process.env.E48_HTTP_74),'C73'),assert.AssertionError)
+})
+
 test('reject unpaired observations, wrong writer counts and invalid durations',()=>{
   const rows = Array.from({length:176},(_,i)=>{
     const n = Math.floor(i/2), mixed = n%2!==i%2
