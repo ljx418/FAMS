@@ -15,6 +15,7 @@ import { k11LimitKiB } from '../release/matrix.mjs'
 import { fuseBoundPositionTest } from './position/r6boundPosition.mjs'
 import { addConditionalProjection } from './position/r6conditionalProjection.mjs'
 import { stageBoundaryTest } from './position/stage-boundary.mjs'
+import * as noAction from './position/stage-no-action.mjs'
 import { exposureBridge } from './position/r6exposureBridge.mjs'
 import { reattach } from './position/r6policyReattach.mjs'
 import { patchTest } from './position/analysis-conflict.mjs'
@@ -44,6 +45,7 @@ const targets = {
   '258': ['058', 'position/r6boundPosition.test.ts', 1, 'c4f7a0169204e14d9d10644761ae416369e717e42549c54bfc19018831197d1d', 'assignment'],
   '158': ['058', 'position/r6normalPosition.test.ts', 1, '3e6036798d010b4f2d97b9faedaf661c6b168642c25b4b5bd72bda39a1ec5fc2'],
   '160': ['058', 'position/r6normalPosition.test.ts', 6, 'f9e88686f243feedddc5b48690c8d6d2ee1bca3b8a22f9530ac3bccf4fbc8531'],
+  '260': ['058', 'position/r6normalPosition.test.ts', 12, '2ed92f68d2723561cb8a9c8a01cd74ef6eab5c5537c1303b2fb5f5b69cd9b771'],
   '359': ['059', 'volatile/r6joinedVol.test.ts', 1, 'b13b8f8cd975e9a0fb29df7fea9b2c792c450be3fd90cd55967334c99e8dfb89'],
   '073': ['073', 'research/r6researchSuite.ts', 8, 'f9ab7b335b7d0bf99731a7c0caa66a017cb66c4c2166df8a02de9b30b1520b92'],
   '074': ['074', 'research/r6researchSuite.ts', 8, 'f9ab7b335b7d0bf99731a7c0caa66a017cb66c4c2166df8a02de9b30b1520b92'],
@@ -136,6 +138,12 @@ echo "E48_${id.toUpperCase()}_SOURCE ${after}"
       overlaySource(id, 'history-detail.mjs', digest, target, before, detail.results[before], guard, 'research')
     }
   }
+  if (num === '260') {
+    const guard = '[[ "$mode" = candidate && "$decision" = 0 && "$5" = tests/r6normalPosition.test.ts && "$E48_FOCUS" = focus-260 ]] || exit 9\n' +
+      'check_script "$r/work/C/backend/src/services/allocation/portfolioDecisionKernel.ts" 6fade11f9edb2ccdc280a4e363cb39bc2fa4d5fe6e4143d817f945d1e0f97638'
+    overlaySource('ppstage', 'stage-no-action.mjs', 'e6a4f344bcb28bf6a34661e8212fd62505804e81a6fe4992bc0401b660c67369',
+      'platform/account-context/ppStageEvidence.ts', noAction.sourceBefore, noAction.sourceAfter, guard)
+  }
   if (num === '674') {
     const tool = 'history-unique.mjs'
     const digest = '7aa8c80668273e8cb99045e79ef1d95bb332f465a8a9129f2d8411810d7731b4'
@@ -180,12 +188,13 @@ async function main(work, space, action, num) {
   const readback = num === '656'
   const tools = await assembly(work, assignment, conflict, localSession, historyDetail, readback, num)
   const setup = ['--check', '--stage'].includes(action)
-  const batch = num === '674' ? 'replay-80' : readback ? 'replay-55' : historyDetail ? 'replay-53' : localSession ? 'replay-52' : conflict ? 'replay-46' : assignment ? 'replay-45' : 'replay-43'
+  const batch = num === '260' ? 'replay-81' : num === '674' ? 'replay-80' : readback ? 'replay-55' :
+    historyDetail ? 'replay-53' : localSession ? 'replay-52' : conflict ? 'replay-46' : assignment ? 'replay-45' : 'replay-43'
   await stageTools(work, space, batch, setup ? action : '--verify', () => tools, 'entry.sh')
   if (setup) return
   assert(Object.hasOwn(targets, num), 'unknown focused row')
   // Do not rerun or repack one-off diagnostics, rejected changes or the original session failure.
-  if (['160', '174', '274', '374', '474', '558', '574', '656', '657', '674', '758', '857', '958'].includes(num)) assert.equal(action, '--read', num + ' is diagnostic evidence only')
+  if (['160', '174', '260', '274', '374', '474', '558', '574', '656', '657', '674', '758', '857', '958'].includes(num)) assert.equal(action, '--read', num + ' is diagnostic evidence only')
   assert(['--plan', '--run', '--read', '--pack', '--pack-input'].includes(action))
   const [source, path, expected, digest] = targets[num]
   const fixture = path.split('/').at(-1)
@@ -199,8 +208,10 @@ async function main(work, space, action, num) {
   const file = spec.root + '/' + input + '/' + fixture
   function fixtureBytes() {
     const local = (name, hash) => read(fileURLToPath(new URL(name, import.meta.url)), hash)
-    if (num === '160') {
-      const data = Buffer.from(stageBoundaryTest(read(work + '/d47/final/C/backend/tests/r4positionFixture.ts').toString()))
+    if (num === '160' || num === '260') {
+      const original = stageBoundaryTest(read(work + '/d47/final/C/backend/tests/r4positionFixture.ts').toString())
+      assert.equal(sha(original), targets['160'][3])
+      const data = Buffer.from(num === '260' ? noAction.withChecks(original) : original)
       assert.equal(sha(data), digest)
       return data
     }
@@ -302,6 +313,13 @@ async function main(work, space, action, num) {
     gunzipSync(read(pipe + '.gz'), { maxOutputLength: 4 * 2**20 })
   assert.equal(sha(bytes), receipt.raw)
   assertMounts(bytes, row)
+  assert.deepEqual(bytes.toString().split(/\r?\n/).filter(l => l.startsWith('E48_PPSTAGE_SOURCE ')),
+    num === '260' ? ['E48_PPSTAGE_SOURCE ' + noAction.sourceAfter] : [])
+  if (num === '260') {
+    assert.equal(sha(fixtureBytes()), digest)
+    assert.equal(receipt.raw, 'b1baa3f7c6da4aa11ee2de25024dba7178c3d56d711a372402a75a457c90cdfe')
+    assert.deepEqual([receipt.ok, receipt.exit, receipt.pass, receipt.fail], [true, 0, 12, 0])
+  }
   const historyImages = num === '674' ? unique.after : historyDetail ? detail.results : null
   assert.deepEqual(bytes.toString().split(/\r?\n/).filter(l => /^E48_HISTORY\w+_SOURCE /.test(l)),
     historyImages ? ['E48_HISTORYSVC_SOURCE ' + historyImages[detail.base], 'E48_HISTORYROUTE_SOURCE ' + historyImages[detail.handler]] : [])
