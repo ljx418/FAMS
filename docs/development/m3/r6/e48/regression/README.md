@@ -1,5 +1,13 @@
 # 同版回归与定向验收
 
+<a id="p42"></a>
+
+### P42 · 六个关注项的容量边界
+
+原 C84 汇总入口最多送六个关注项，要求上游 4,000 tokens，P39 两行已使用 256 个输出 token，不能推断六行也能放入 512。G1 `msg_4aa27d06f2b5` 交[容量样本和判据](position/draft-capacity.mjs)，总控绑定六项固定消息 `01f60169` 和原汇总、独立算摘要、核双向 token 约束。原中性及双行仍限 512；仅新增 CheckSix / Six 的六行合成输入使用 1,024 输出上限，总上下文仍 4,096，输入还须能容纳完整输出预算。第一次新增用例把回调传成对象，修正测试后 Windows 47/47，Linux 46 通过、跳过 Windows 专项 1 项。沿用 [P37](#p37) 预算与清退规则，不下载、不外传、不改候选配置。先核 400 零请求再单次本机调用，不触及真实材料。
+
+**22:04 首次六项未通过。** CheckSix 400、零推理。第一次启动在第 172 行测得 10,127 MiB，未启动模型；余量恢复后单次 Six，健康 200、原回复经 stop 和 JSON 检查后报 `DRAFT_ROW_REF_VALUE`，退出 1。快速物理低点 8,641 MiB、提交余量 13,780 MiB、显存余量 3,791 MiB，自有作用域已释放。没有原文留存，不推断哪行或是否截断。核对 C84 `dailyReviewSynthesisService.ts`（`d86ace32`）341–350、409–413、459–468：输入和复制骨架均带同一原引用；生成约束允许不同的 1–64 位后缀，验收逐字核对。同参不再试，不靠预填 ID、替换引用或删行通过。
+
 <a id="p39"></a>
 
 ### P39 · 只校正叙述形状和错误归因
@@ -43,6 +51,8 @@ G1 `msg_87aed57c20d7` 交[合同](position/draft-contract.mjs)及反例。P37 �
 <a id="p28"></a>
 
 ### P28 · 规划组装与候选负例
+
+**规划齐件也不自动等于业务就绪。** 对照封存 C84 而非当前工作树：`currentAdvicePlanService.ts`（`8b470208`，39–77）在无净值时允许构造缺失状态；`portfolioDecisionSnapshotService.ts`（`b127eb7f`，168–210）核出入金调整、净值、高水位、回撤、映射和逐腿压力，缺件仍为 `research_manual_only`。编译件 `currentAdviceReadKernel.js`（`9f9a6830`，740–751）要求留存及当前两侧可用且无阻塞；`alipayOneClickReviewService.ts`（`e521eff7`，329）拒绝 `CURRENT_ADVICE_REFERENCE_ONLY`。这是后续可能遇到的独立条件，不是第 458 批首先返回的错误。保留 658 的历史零操作冻结，不能靠截图、转入估数或模拟净值提升为正例。
 
 **可复用边界。** [资格复核 §2](../../../../../audits/platform-productization-2026-11-21/SB_QUALIFICATION_CLOSURE_20261127.md)证明曾有软件、规则和历史只读依据；[规划合同](../../../../../audits/platform-productization-2026-11-21/SB_NORMAL_SOURCE_ASSEMBLY_CONTRACT_20261127.md)要求包外原谓词、同域实施、研究、人工接受与前向（或原规则认可的不适用）收据。这不是让操作者再确认一次持仓。[12 月纠偏 F9](../../../../../audits/platform-productization-2026-11-21/SB_CURRENT_ADVICE_SOURCE_FINDINGS_20261203.md)允许按已批准政策做当期计算，但不能改旧回测腿冒充本次。当前 [读取器](../../../../../../backend/src/platform/account-context/normalSources.ts) 要求 `manual_plan`，正常入口使用 `authorized_original`，合同说明、合成控制与当期有效原件不互换。取回原件后优先核用途及适用期，不再搜集重复截图。
 

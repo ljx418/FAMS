@@ -2,6 +2,25 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { nativeOptions, nativeCompletion } from './native-chat.mjs'
+import { fullDraft } from './draft-capacity.mjs'
+
+test('only the pinned six-row mode expands the response budget, never the context', () => {
+  const request = mode => JSON.parse(nativeOptions(makeBody(), TOKEN, mode).payload.toString('utf8'))
+  const response = (prompt_tokens, completion_tokens) => makeResponse(reply => {
+    reply.usage = {prompt_tokens, completion_tokens, total_tokens:prompt_tokens + completion_tokens}
+  })
+  for (const mode of [false, true]) {
+    assert.equal(request(mode).max_tokens, 512)
+    assert.throws(() => nativeCompletion(response(900, 513), mode), {code:'NATIVE_RESPONSE_COMPLETION_TOKENS_INVALID'})
+  }
+  assert.throws(() => request({...fullDraft}), {code:'DRAFT_MODE_INVALID'})
+  const full = request(fullDraft)
+  assert.equal(full.max_tokens, 1024)
+  assert.equal(full.response_format.json_schema.schema.properties.attentionSummaries.minItems, 6)
+  assert.doesNotThrow(() => nativeCompletion(response(3072, 1024), fullDraft))
+  assert.throws(() => nativeCompletion(response(3073, 800), fullDraft), {code:'DRAFT_ROOM_INVALID'})
+  assert.throws(() => nativeCompletion(response(500, 1025), fullDraft), {code:'NATIVE_RESPONSE_COMPLETION_TOKENS_INVALID'})
+})
 
 const TOKEN = 'abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789'
 const SYSTEM = 'system text'

@@ -5,6 +5,7 @@ import crypto from 'node:crypto'
 import {nativeOptions, nativeCompletion} from './native-chat.mjs'
 import {auditCode} from './draft-contract.mjs'
 import {draftHash, expectedDraft} from './draft-sample.mjs'
+import {fullDraft} from './draft-capacity.mjs'
 import {isDeepStrictEqual} from 'node:util'
 
 const LOOPBACK = '127.0.0.1'
@@ -148,10 +149,10 @@ export async function checkLocalPayload(invoke) {
   return runBridge(neutralPins, invoke, true)
 }
 
-export async function checkDraftPayload(invoke, checkOnly = true) {
-  if (typeof checkOnly !== 'boolean') return {ok:false, code:'INVALID_ARGUMENT'}
-  const pins = {systemHash:neutralPins.systemHash, userHash:draftHash}
-  return runBridge(pins, invoke, checkOnly, process.env.FAMS_PROBE_LOCAL_TOKEN, true)
+export async function checkDraftPayload(invoke, checkOnly = true, mode = true) {
+  if ((mode !== true && mode !== fullDraft) || typeof checkOnly !== 'boolean') return {ok:false, code:'INVALID_ARGUMENT'}
+  const pins = {systemHash:neutralPins.systemHash, userHash:mode === fullDraft ? fullDraft.userHash : draftHash}
+  return runBridge(pins, invoke, checkOnly, process.env.FAMS_PROBE_LOCAL_TOKEN, mode)
 }
 
 async function runBridge(hashes, invoke, checkOnly, providerToken, draft = false) {
@@ -159,7 +160,7 @@ async function runBridge(hashes, invoke, checkOnly, providerToken, draft = false
   if (process.platform !== 'win32') return { ok: false, code: 'PLATFORM_NOT_SUPPORTED' }
 
   const pins = Object.freeze({systemHash: hashes.systemHash, userHash: hashes.userHash})
-  if (pins.systemHash !== neutralPins.systemHash || pins.userHash !== (draft ? draftHash : neutralPins.userHash)) {
+  if (pins.systemHash !== neutralPins.systemHash || pins.userHash !== (draft === fullDraft ? fullDraft.userHash : draft ? draftHash : neutralPins.userHash)) {
     return { ok: false, code: 'UNREVIEWED_INPUT' }
   }
   const token = crypto.randomBytes(32).toString('hex')
@@ -213,15 +214,15 @@ async function runBridge(hashes, invoke, checkOnly, providerToken, draft = false
         try { parsed = JSON.parse(Buffer.concat(parts).toString('utf8')) }
         catch { record('PROVIDER_RESPONSE_INVALID'); res.destroy(); return }
         let mapped
-        try { mapped = nativeCompletion(parsed) }
+        try { mapped = nativeCompletion(parsed, draft) }
         catch (error) {
-          record(/^NATIVE_RESPONSE_[A-Z_]+$/.test(error.code) ? error.code : 'PROVIDER_RESPONSE_INVALID')
+          record(/^(?:NATIVE_RESPONSE_[A-Z_]+|DRAFT_ROOM_INVALID)$/.test(error.code) ? error.code : 'PROVIDER_RESPONSE_INVALID')
           res.destroy()
           return
         }
         if (draft) {
           const content = mapped.choices[0].message.content
-          const problem = auditCode(expectedDraft, content)
+          const problem = auditCode(draft === fullDraft ? fullDraft.expected : expectedDraft, content)
           if (problem !== null) {
             record(problem)
             res.destroy()

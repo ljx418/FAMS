@@ -1,7 +1,8 @@
 # Entry for a single, separate Windows capability check. Caller holds FAMS .serial.
 [CmdletBinding()]
-param([ValidateSet('Check','Load','Neutral','CheckDraft','Draft')][string]$Mode='Check')
-$draft=$Mode -in @('CheckDraft','Draft')
+param([ValidateSet('Check','Load','Neutral','CheckDraft','Draft','CheckSix','Six')][string]$Mode='Check')
+$six=$Mode -in @('CheckSix','Six')
+$draft=$six -or ($Mode -in @('CheckDraft','Draft'))
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 $root = (Get-Location).ProviderPath
@@ -142,13 +143,13 @@ try {
   $nodeArgs='--max-old-space-size=128 --permission'
   foreach ($name in @($probe,(Join-Path $PSScriptRoot 'local-summary.mjs'),(Join-Path $PSScriptRoot 'native-chat.mjs'),
       (Join-Path $PSScriptRoot 'draft-format.mjs'),(Join-Path $PSScriptRoot 'draft-sample.mjs'),
-      (Join-Path $PSScriptRoot 'draft-contract.mjs'),
+      (Join-Path $PSScriptRoot 'draft-contract.mjs'),(Join-Path $PSScriptRoot 'draft-capacity.mjs'),
       "$root\backend\dist\services\review\dailyReviewSynthesisService.js","$root\backend\dist\config\llmConfig.js","$root\backend\node_modules")){
     $nodeArgs+=' --allow-fs-read="'+$name+'"'
   }
   $nodeArgs+=' "'+$probe+'"'
   $label='CONTROL'
-  $controlArg=if ($draft) {' --check-draft'} else {' --check'}
+  $controlArg=if ($six) {' --check-six'} elseif ($draft) {' --check-draft'} else {' --check'}
   $child=Start-Private $node ($nodeArgs+$controlArg) @{}
   Check ($child.WaitForExit(12000) -and $child.ExitCode -eq 0)
   $control=$child.StandardOutput.ReadToEnd() | ConvertFrom-Json
@@ -157,7 +158,7 @@ try {
   $child=$null
   $label='CONTROL_COMPLETE'
   $report=$control
-  if($Mode -notin @('Check','CheckDraft')){
+  if($Mode -notin @('Check','CheckDraft','CheckSix')){
     $label='OWNED_LOADING'
     $random=[byte[]]::new(32)
     $rng=[Security.Cryptography.RandomNumberGenerator]::Create()
@@ -170,6 +171,7 @@ try {
     Check-Physical
     Check ($diagnostic.lowRam -ge 10240)
     $options='--offline --host 127.0.0.1 --port 11593 --alias gemma4:26b --no-ui --no-slots --no-mmproj --no-cache-prompt --cache-ram 0 --no-warmup --no-context-shift --reasoning off --log-verbosity 2 --threads-http 2 -t 2 -tb 2 -c 4096 -np 1 -b 256 -ub 128 -n 512 --load-mode none --device CUDA0 -ngl all --fit off'
+    if ($six) { $options=$options.Replace(' -n 512 ', ' -n 1024 ') }
     Check (@(Listeners $port).Count -eq 0 -and $baseline -ceq (Dumps))
     $provider=Start-Private $exe ($options+' -m "'+$weight.FullName+'"') $vars
     $owned=$true
@@ -205,7 +207,7 @@ try {
       $report=[ordered]@{mode='load-only';providerCalls=0;loadMs=$loadMs}
     } else {
     $label='INFERENCE'
-    $inferArg=if ($draft) {' --draft-once'} else {' --native-once'}
+    $inferArg=if ($six) {' --six-once'} elseif ($draft) {' --draft-once'} else {' --native-once'}
     $child=Start-Private $node ($nodeArgs+$inferArg) @{FAMS_PROBE_LOCAL_TOKEN=$token}
     $clock.Restart()
     while (!(Wait-Protected $child)) {
@@ -220,7 +222,7 @@ try {
     Check ($result.providerCalls -eq 1 -and $result.requestCount -eq 1 -and $result.actualWorkflow -eq $false)
     Check ($result.contentHash -cmatch '^[a-f0-9]{64}$' -and $result.elapsedMs -gt 0)
     Check-Running
-    $expected=if ($draft) {'synthetic-draft'} else {'neutral-only'}
+    $expected=if ($six) {'synthetic-six'} elseif ($draft) {'synthetic-draft'} else {'neutral-only'}
     Check ($result.mode -ceq $expected)
     $label='INFERENCE_COMPLETE'
     $report=[ordered]@{mode=$expected;providerCalls=1;loadMs=$loadMs;inferenceMs=$result.elapsedMs;digest=$result.contentHash;workflow=$false}

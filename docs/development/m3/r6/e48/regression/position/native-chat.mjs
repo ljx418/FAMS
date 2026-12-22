@@ -1,13 +1,13 @@
 // Narrow native metadata adapter; never modify generated content.
 import {strictFormat} from './draft-contract.mjs'
 import {expectedDraft} from './draft-sample.mjs'
+import {draftLimit, fullDraft, verifyRoom} from './draft-capacity.mjs'
 
 const MODEL = 'gemma4:26b'
 const HOST = '127.0.0.1'
 const PORT = 11593
 const PATH = '/v1/chat/completions'
 const IN_TOKENS = 4000
-const OUT_TOKENS = 512
 const BODY_LIMIT = 32768
 const TOTAL_LIMIT = 4096
 const BODY_KEYS = ['model', 'messages', 'stream', 'temperature', 'max_tokens', 'response_format']
@@ -103,8 +103,8 @@ export function nativeOptions(body, token, draft = false) {
     else if (key === 'messages') rebuilt.messages = [pair(firstKeys, 'system', systemText), pair(secondKeys, 'user', userText)]
     else if (key === 'stream') rebuilt.stream = false
     else if (key === 'temperature') rebuilt.temperature = 0
-    else if (key === 'max_tokens') rebuilt.max_tokens = OUT_TOKENS
-    else if (key === 'response_format') rebuilt.response_format = draft ? strictFormat(expectedDraft) : neutralFormat()
+    else if (key === 'max_tokens') rebuilt.max_tokens = draftLimit(draft)
+    else if (key === 'response_format') rebuilt.response_format = draft ? strictFormat(draft === fullDraft ? fullDraft.expected : expectedDraft) : neutralFormat()
   }
   const payload = Buffer.from(JSON.stringify(rebuilt), 'utf8')
   if (payload.length > BODY_LIMIT) fail('NATIVE_BODY_TOO_LARGE')
@@ -124,7 +124,7 @@ export function nativeOptions(body, token, draft = false) {
 }
 
 // 只接受单条已完成回复；返回只含模型、object 与该条 choices，文本逐字相等。
-export function nativeCompletion(value) {
+export function nativeCompletion(value, draft = false) {
   let data = value
   if (typeof value === 'string') {
     try {
@@ -173,9 +173,10 @@ export function nativeCompletion(value) {
         extra[key] < 0 || extra[key] > cap) fail('NATIVE_RESPONSE_USAGE_INVALID')
   }
   if (!isCount(usage.prompt_tokens) || !isCount(usage.completion_tokens) || !isCount(usage.total_tokens)) fail('NATIVE_RESPONSE_USAGE_INVALID')
-  if (usage.completion_tokens > OUT_TOKENS) fail('NATIVE_RESPONSE_COMPLETION_TOKENS_INVALID')
+  if (usage.completion_tokens > draftLimit(draft)) fail('NATIVE_RESPONSE_COMPLETION_TOKENS_INVALID')
   if (usage.prompt_tokens + usage.completion_tokens !== usage.total_tokens) fail('NATIVE_RESPONSE_TOTAL_INVALID')
   if (usage.total_tokens > TOTAL_LIMIT) fail('NATIVE_RESPONSE_TOTAL_INVALID')
+  if (draft === fullDraft) verifyRoom(draft, usage)
   return {
     model: MODEL,
     object: 'chat.completion',

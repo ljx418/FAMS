@@ -6,6 +6,7 @@ import {registerHooks} from 'node:module'
 import {pathToFileURL} from 'node:url'
 import {neutralPins, withLocalSummary, checkLocalPayload, checkDraftPayload} from './local-summary.mjs'
 import {draftScenario, expectedDraft} from './draft-sample.mjs'
+import {fullDraft, fullScenario} from './draft-capacity.mjs'
 
 const backend = path.resolve('backend')
 const service = 'dist/services/review/dailyReviewSynthesisService.js'
@@ -33,9 +34,10 @@ const scenario = {
 async function main() {
   const mode = process.argv[2]
   if (process.argv.length !== 3 ||
-      !['--check','--native-once','--check-draft','--draft-once'].includes(mode)) return invalid('ARGUMENT')
-  const draft = mode==='--check-draft' || mode==='--draft-once'
-  const checkOnly = mode==='--check' || mode==='--check-draft'
+      !['--check','--native-once','--check-draft','--draft-once','--check-six','--six-once'].includes(mode)) return invalid('ARGUMENT')
+  const six = mode==='--check-six' || mode==='--six-once'
+  const draft = six ? fullDraft : mode==='--check-draft' || mode==='--draft-once'
+  const checkOnly = mode==='--check' || mode==='--check-draft' || mode==='--check-six'
   if (process.platform !== 'win32' || process.version !== 'v24.15.0' ||
       !process.permission || process.permission.has('fs.write', backend) ||
       process.permission.has('child') || process.permission.has('worker') ||
@@ -80,27 +82,27 @@ async function main() {
       const ready = original.getDailyReviewLlmReadiness()
       if (!ready.enabled || !ready.configured || ready.model!==model || ready.provider!==vars.FAMS_LLM_PROVIDER ||
           ready.failoverAvailable || ready.maximumAttempts!==1) throw new Error('UNAVAILABLE')
-      const result = await original.dailyReviewSynthesisService.synthesize(draft ? draftScenario() : scenario)
+      const result = await original.dailyReviewSynthesisService.synthesize(six ? fullScenario() : draft ? draftScenario() : scenario)
       refused = result.status!=='available' && result.attemptCount===1 &&
         result.providerAttempts?.[0]?.httpStatus===400 && result.providerAttempts[0].outcome==='failed'
       accepted = result.schemaVersion==='fams.daily-review-llm-synthesis.v1' &&
         [result.headline,result.overview].every(v => typeof v==='string' && v.trim() && !/待填写|[0-9]/.test(v)) &&
         Array.isArray(result.orderExplanations) && result.orderExplanations.length===0 &&
         Array.isArray(result.attentionSummaries) &&
-        result.attentionSummaries.length===(draft ? expectedDraft.length : 0)
+        result.attentionSummaries.length===(six ? fullDraft.expected.length : draft ? expectedDraft.length : 0)
       return result
     } finally { for (const key of Object.keys(vars)) delete process.env[key] }
   }
   if (checkOnly) {
-    const result = draft ? await checkDraftPayload(invoke) : await checkLocalPayload(invoke)
+    const result = draft ? await checkDraftPayload(invoke, true, draft) : await checkLocalPayload(invoke)
     if (result.code!==(draft ? 'DRAFT_PAYLOAD_HELD' : 'NEUTRAL_PAYLOAD_HELD')) return result
     if (!refused || accepted) return invalid('REJECTION_NOT_VERIFIED')
     return {ok:true,mode:'contract-only',httpStatus:400,providerCalls:0}
   }
-  const result = draft ? await checkDraftPayload(invoke, false) : await withLocalSummary(neutralPins,invoke)
+  const result = draft ? await checkDraftPayload(invoke, false, draft) : await withLocalSummary(neutralPins,invoke)
   if (!result.ok) return result
   if (!accepted) return invalid('INCOMPLETE_SUMMARY')
-  return {...result,mode:draft ? 'synthetic-draft' : 'neutral-only',actualWorkflow:false}
+  return {...result,mode:six ? 'synthetic-six' : draft ? 'synthetic-draft' : 'neutral-only',actualWorkflow:false}
 }
 
 const report = await main().catch(error => invalid(
