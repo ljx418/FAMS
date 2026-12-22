@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { readBuild } from './candidate-review.mjs'
 import { rebuild } from './candidate48.mjs'
-import { inspect60 } from './candidate60.mjs'
+import { contract84, inspect60 } from './candidate60.mjs'
 import { review82 } from './candidate65.mjs'
 
 export const BATCH = 84
@@ -137,5 +137,6 @@ export async function accepted84(work) {
   assert.equal(result.contract.count, 3127)
   assert.deepEqual(result.contract.legs.map(leg => leg.actions), [1972, 1929, 1929])
   assert.deepEqual(result.budget, { kib: 62032, consolidated: 578, retained: 43, moves: [578, 655, 621] })
+  assert.deepEqual(result, JSON.parse(contract84()))
   return result
 }

@@ -1,5 +1,15 @@
 # E48 · K11 隔离装配与同版验收
 
+<a id="install84"></a>
+
+## C84 · 安装前清单复核（P23）
+
+12 月 22 日，M4 原窗交付 `msg_6648d57b0418`。原件 4/4，集成从[独立封存的清单](candidate-84.json)取变更项，拒绝调用者自证，重新比较 84 原编译记录。安装器生成的构建、装配、驱动分别为 `1e245de2`、`75ac26b5`、`ce9e8272`，与交件逐字节相同。未把内存装配算作安装、业务通过或切换。
+
+- 在原底账上内存执行已核摘要的装配差分段，核对全部 3,127 行和三个方向的规划结果；重复变更拒绝。1,114,787 B → 1,114,804 B，`c59e6567`。21 项仅变 C；两对 JS、声明映射（复盘 HTML、计划协调）均由相等改为双向替换，动作 1,972 / 1,929 / 1,929。N、R 逐行一致，R 只用于回退。
+- 复核（本目录，已有隔离区，只读保留物）：`node source-delta.mjs "$WORK" "$SPACE" --verify source-49`、`node readback-install.mjs "$WORK" "$SPACE" --verify`、`node core-tools.mjs "$WORK" "$SPACE" --receipt`。三批分别 7、8、9 个工具字节一致。运行 `FAMS_R6_WORK="$WORK" node --test --test-concurrency=1 install48.test.mjs readback-install.test.mjs install84.test.mjs detached-receipt.check.mjs core-build.test.mjs`，23/23。
+- 隔离区预算：G1 原 P17–22 的 18 个重复输入按原路径打包，在串行锁内逐件核对原始摘要、归档解压读回后释放重复本，净减 280 KiB。原任务、校验表、输出及失败证据保留。私有工程区 `review/inputs-80/p17-to-p22.inputs.tar.gz` 为 89,611 B，SHA-256 `2981e15a5e9a9631855b3144ba788e62b333b57bca4f11371e0c701c0208ea55`。在该工作区 review 目录用 `tar -xOzf inputs-80/p17-to-p22.inputs.tar.gz -- inputs-83/planCoordination.ts.in` 可按成员只读恢复，核各目录原 SHA256SUMS；整包仅可在复核预算后还原至私有空目录，禁止覆盖。S+E 140,208 KiB 加历史工程包 652 KiB、P23/24 预留 192 KiB，合计至多 141,052 KiB，低于 141,384 KiB，不借用另留的 6,072 KiB。
+
 <a id="detached-deps"></a>
 
 ## C60 · 脱离旧展开目录还原依赖

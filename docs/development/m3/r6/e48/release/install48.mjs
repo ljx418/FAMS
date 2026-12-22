@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { changes as CHANGES } from './candidate48.mjs'
-import { contract60, digest, replaceHtmlMaps } from './candidate60.mjs'
+import { contract60, contract84, digest, digest84, replaceHtmlMaps } from './candidate60.mjs'
 
 const sha = text => createHash('sha256').update(Buffer.from(text, 'utf8')).digest('hex')
 const meta = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
@@ -57,7 +57,7 @@ const WRAP = '\nexport function install(outputs, changed) {\n'
 const BUILD_IMPORT = "import { install } from './source-assemble.mjs'\n"
 const BUILD_CALL = '    diskUntouched: true,\n  }))\n  install(outputs, changed)\n}'
 
-const ledgerBlock = (pinned, typed) => [
+const ledgerBlock = (pinned, typed, flips = []) => [
   "const slots=JSON.parse(read('/work/scope-contract.json','" + pinned.contractFile + "'))",
   "assert.equal(slots.scope,'" + pinned.scope + "')",
   "assert.equal(slots.ledgerBefore,'" + pinned.oldLedger + "')",
@@ -88,6 +88,7 @@ const ledgerBlock = (pinned, typed) => [
   '}',
   ...(typed ? ["assert.equal(rewritten,pinned.size,'候选差分行数')", replaceHtmlMaps.toString(), 'replaceHtmlMaps(rows)']
     : ["assert.equal(rewritten,pinned.size,'恰改五行')"]),
+  ...flips.flatMap(fn => [fn.toString(), fn.name + '(rows)']),
   'const nextLedger=Buffer.from(JSON.stringify(rows))',
   "assert.equal(sha(nextLedger),'" + pinned.newLedger + "')",
   'assert.equal(nextLedger.length,' + pinned.ledgerBytes + ')',
@@ -185,7 +186,45 @@ export function installation60(input) {
   }, true)
 }
 
-function install(input, pinned, typed) {
+// C84 追加的一对映射翻转：与 C60 的 replaceHtmlMaps 同形，只处理 planCoordination 的 .js.map 与 .d.ts.map。
+function replacePlanCoordinationMaps(rows) {
+  for (const ext of ['.js.map', '.d.ts.map']) {
+    const name = 'backend/dist/platform/account-context/planCoordination' + ext
+    const hits = rows.filter(row => row.path === name)
+    assert.equal(hits.length, 1)
+    const [row] = hits
+    assert.deepEqual([row.forward, row.rollback], ['equal', 'equal'])
+    assert.deepEqual(row.N, row.R)
+    assert(row.C && row.N && row.C.sha256 !== row.N.sha256)
+    row.forward = row.rollback = 'replace'
+  }
+}
+
+export function installation84(input) {
+  const next = JSON.parse(contract84())
+  assert.equal(next.changes.length, 21)
+  return install(input, {
+    ...pinned,
+    scope: next.scope,
+    newLedger: next.contract.rows.sha256,
+    beforeBytes: pinned.ledgerBytes,
+    ledgerBytes: next.contract.rows.bytes,
+    contractFile: digest84,
+    changes: next.changes,
+    inputs: {
+      build: '7f11a73ceb252cf7f3f9c64a003d25e905afd84f496cc3b5a9a35d86ffb720a8',
+      assemble: pinned.inputs.assemble,
+      shell: '144ed3ed98fb0b46153eda4976913348cd8d5f59d548d7c01284c07d2ca83d1d',
+    },
+  }, true, {
+    copyAnchor: anchors.shellCopy.replace('analysis-conflict.mjs}',
+      'analysis-conflict.mjs,transition-readback.mjs,stage-no-action.mjs,core-scope.mjs}'),
+    flips: [replacePlanCoordinationMaps],
+  })
+}
+
+function install(input, pinned, typed, options = {}) {
+  const { copyAnchor, flips = [] } = options
   assert(meta(input), '输入必须是对象')
   const { build, assemble, shell, contract } = input
   for (const [name, value] of [['build', build], ['assemble', assemble], ['shell', shell]]) {
@@ -196,7 +235,7 @@ function install(input, pinned, typed) {
   assert(!/^\s*export\s/m.test(assemble), '装配脚本已含导出')
   assert(!assemble.includes('E48_CANDIDATE_INSTALLED'), '装配脚本已含候选安装记录')
   let nextAssemble = swap(assemble, anchors.assembleImport, anchors.assembleImport + WRAP, '装配导入')
-  nextAssemble = swap(nextAssemble, anchors.assembleSlotsRows, ledgerBlock(pinned, typed), '合同与底账读取')
+  nextAssemble = swap(nextAssemble, anchors.assembleSlotsRows, ledgerBlock(pinned, typed, flips), '合同与底账读取')
   nextAssemble = swap(nextAssemble, anchors.assembleBranch, BRANCH_NEXT, 'C 逐件安装分支')
   nextAssemble += tail(pinned)
 
@@ -209,7 +248,7 @@ function install(input, pinned, typed) {
 
   const nextShell = swap(shell, anchors.shellAssemble, '', '独立装配命令')
   once(nextShell, anchors.shellBuild, '构建命令')
-  const copy = typed ? anchors.shellCopy.replace('analysis-conflict.mjs}', 'analysis-conflict.mjs,transition-readback.mjs}') : anchors.shellCopy
+  const copy = copyAnchor ?? (typed ? anchors.shellCopy.replace('analysis-conflict.mjs}', 'analysis-conflict.mjs,transition-readback.mjs}') : anchors.shellCopy)
   once(nextShell, copy, '脚本拷贝')
 
   for (const [name, text] of [['build', build], ['assemble', assemble], ['shell', shell]]) {

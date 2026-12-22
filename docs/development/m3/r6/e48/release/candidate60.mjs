@@ -10,6 +10,12 @@ export function contract60() {
   return read(fileURLToPath(new URL('./candidate-60.json', import.meta.url)), digest)
 }
 
+export const digest84 = 'e3f8f49ddb1ea9d9a05a4005384df305e5c502e69de3cfe5985111c07e164042'
+
+export function contract84() {
+  return read(fileURLToPath(new URL('./candidate-84.json', import.meta.url)), digest84)
+}
+
 // These are the only formerly identical paths that the readback changed.
 // This same check runs inside the installer before the first slot write.
 export function replaceHtmlMaps(rows) {
@@ -76,6 +82,11 @@ export async function inspect60(work) {
 
 // Empty-root assembly and installed business probes have separate verdicts.
 export function checkAssembly(lines, manifest) {
+  // A receipt must match one complete reviewed generation, not caller-selected totals.
+  const is84 = manifest.scope === 'K11L-R + C84'
+  assert.deepEqual(manifest, JSON.parse(is84 ? contract84() : contract60()))
+  const writes = is84 ? 21 : 15
+  assert.equal(manifest.changes.length, writes)
   const list = key => lines.filter(line => line.startsWith(key + ' ')).map(line => JSON.parse(line.slice(key.length + 1)))
   const one = key => {
     const hits = list(key)
@@ -84,19 +95,19 @@ export function checkAssembly(lines, manifest) {
   }
   const slots = ['N','C','R'].map(role => ({ role, ...manifest.slots[role] }))
   const build = one('E48_ASSIGNMENT_BUILD')
-  assert.deepEqual([build.strictErrors, build.emitted, build.unchanged], [0, 1704, 1689])
+  assert.deepEqual([build.strictErrors, build.emitted, build.unchanged], [0, 1704, 1704 - writes])
   assert.deepEqual(build.changed.concat(build.added), manifest.changes)
   assert.deepEqual(list('E48_SOURCE_SLOT').map(({ free, ...row }) => row), slots)
   assert.deepEqual(one('E48_CANDIDATE_INSTALLED'), {
     scope: manifest.scope, ledger: manifest.contract.rows.sha256,
-    files: manifest.changes.map(c => 'backend/dist/' + c.name).sort(), writes: 15,
+    files: manifest.changes.map(c => 'backend/dist/' + c.name).sort(), writes,
   })
-  return { list, one, slots }
+  return { list, one, slots, contractHash: is84 ? digest84 : digest }
 }
 
 // Verify the retained installed run without invoking application or DB code.
-function checkInstalled(lines, manifest) {
-  const { list, one, slots } = checkAssembly(lines, manifest)
+export function checkInstalled(lines, manifest) {
+  const { list, one, slots, contractHash } = checkAssembly(lines, manifest)
   const cases = ['359','658','458','073']
   assert.deepEqual(lines.filter(l => /^E48_PROBE_(BEGIN|END) /.test(l)),
     cases.flatMap(n => ['E48_PROBE_BEGIN ' + n, 'E48_PROBE_END ' + n]))
@@ -113,7 +124,7 @@ function checkInstalled(lines, manifest) {
   assert.deepEqual([alipay.gate.state, alipay.gate.multiplier, alipay.reused], ['frozen',0,true])
   const guard = reports.find(r => r.stage === 'S1_CONSERVATIVE_REBUILD' && r.review)
   assert.deepEqual(guard.review, ['CURRENT_ADVICE_ACTIVE_PLAN_REQUIRED','strict_llm_unavailable'])
-  assert.deepEqual(one('E48_PROBE_VERIFY'), { contract: digest, slots })
+  assert.deepEqual(one('E48_PROBE_VERIFY'), { contract: contractHash, slots })
   assert.equal(lines.at(-8), 'E48_PROBE_VERIFY_END')
   assert.equal(lines.at(-6), 'Finished with result: success')
   assert.equal(lines.at(-5), 'Main processes terminated with: code=exited/status=0')
