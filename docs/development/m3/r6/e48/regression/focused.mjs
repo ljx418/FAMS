@@ -24,6 +24,7 @@ import { historyHot } from './research/history-hot.mjs'
 import { profileStats } from './research/history-profile-stats.mjs'
 import { withClock, clockStats } from './research/history-clock.mjs'
 import { withEngineClock, engineStats } from './research/history-engine.mjs'
+import { withPaired, readPaired } from './research/history-paired.mjs'
 import { projectionProbe, projectionStats } from './research/history-projection.mjs'
 import * as detail from './research/history-detail.mjs'
 import * as unique from './research/history-unique.mjs'
@@ -55,6 +56,7 @@ const targets = {
   '474': ['074', 'research/r6researchSuite.ts', 8, '4d9a350738f0c25588aa7c901fa17723473e4420f284ed86f726e9de67685122'],
   '574': ['074', 'research/r6researchSuite.ts', 8, '46988b9663e82bcf4d9219edc84aeb0e66bb1dd0b5b94b35e2aa790aee72ca49'],
   '674': ['074', 'research/r6researchSuite.ts', 10, '6ece86c4b09379c925176a99467d762c2646763361c335c4d0a9b59c01d0290a'],
+  '774': ['074', 'research/r6researchSuite.ts', 8, 'b35ff31bf345059825fb8ddf2c7a4e88135b0cce46fdd89a1d5adbca575d483b'],
   '259': ['059', 'volatile/r6normalVol.test.ts', 1, 'bdeb7bac51312ec55489db6f93f841998d133ff36c61369840a5f2bb89ca650d'],
   '159': ['059', 'volatile/r6normalVol.test.ts', 1, '4129e10d5e45a5a7c57e3c401b22c868fb099f0d1b43e51174923abab1d4c7b2'],
   '165': ['065', 'volatile/r6crossVol.test.ts', 2, 'd31ede1a0215eba00f32ffbbc9eb4d042efc40e9796aa9f2ddf8ca22d734a8ee'],
@@ -179,6 +181,7 @@ echo "E48_${id.toUpperCase()}_SOURCE ${after}"
 }
 
 async function main(work, space, action, num) {
+  if (num === '774') assert.equal(action, '--read', '774 is a sealed same-instance diagnostic only')
   const ctx = await recheck(work, space)
   assert.equal(ctx.id, baseline)
   const localSession = targets[num]?.[4] === 'local-session'
@@ -251,7 +254,10 @@ async function main(work, space, action, num) {
       assert.equal(sha(data), digest)
       return data
     }
-    const generate = { '274': projectionProbe, '374': withDetailChecks, '474': withClock, '574': withEngineClock, '674': unique.withChecks }[num]
+    const generate = {
+      '274': projectionProbe, '374': withDetailChecks, '474': withClock,
+      '574': withEngineClock, '674': unique.withChecks, '774': withPaired,
+    }[num]
     if (generate) {
       const data = Buffer.from(generate(local(path, targets['074'][3]).toString()))
       assert.equal(sha(data), digest)
@@ -412,6 +418,14 @@ async function main(work, space, action, num) {
   const performance = receipt.ok && (historyImages || (action === '--read' && (num === '073' || num === '074')))
     ? historyHot(bytes) : undefined
   let diagnosticOnly
+  if (num === '774') {
+    assert.equal(receipt.raw, 'e687bd96d719e0d8181b96d10cca2e8b722ff93c880abc5079f82de88d77617e')
+    assert.deepEqual([receipt.ok, receipt.exit, receipt.pass, receipt.fail], [true, 0, 8, 0])
+    assert.equal(sha(fixtureBytes()), digest)
+    const { profile, groups } = readPaired(bytes)
+    diagnosticOnly = { profile, groups: Object.fromEntries(Object.entries(groups)
+      .map(([name, { pairs, ...stats }]) => [name, stats])) }
+  }
   if (num === '574' && receipt.ok) {
     assert.equal(receipt.raw, 'c29154301ac910faa450fb51fea350bc849039045a55f4880a98da99b3e0fc4a')
     assert.equal(sha(fixtureBytes()), digest)
