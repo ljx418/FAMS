@@ -31,6 +31,8 @@ env -i PATH=/usr/bin:/bin LANG=C node --max-old-space-size=256 c48-sources.mjs -
 
 实测峰值 141,208，归档后 139,096 KiB，净减 2,060 KiB。`e4-selftest/run-7.tar.gz` 49,783 B，SHA-256 `35aeab660d88b211919989c5e1d8d00d0d0bb9da61bb041e211234446797212e`。留存前两次核归档、原树及文件身份；释放后再解码全部 518 项逐件核回，1、8 身份保持，7 的空目录不复用。
 
+<a id="bundle84"></a>
+
 ### C84 有效源码封装与回读（P36）
 
 在本目录执行 `env -i PATH=/usr/bin:/bin LANG=C node --max-old-space-size=256 c48-sources.mjs --bundle-c84 "$WORK"`。仅读取上面的封存输入，复算原卷、七项替换和 621 件有效源码；通过管道把原卷及替换字节交给 [内存封装器](c84_bundle.py)，不写第二份源码到磁盘。移除失效的旧 inventory.json，保留另 22 项辅助件；新清单覆盖所有 643 个完整路径，包内含清单共 644 项。按路径排序、固定元数据，回开后逐项对比文件和清单。命令只输出统计与摘要。
