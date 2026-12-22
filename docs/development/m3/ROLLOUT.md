@@ -14,7 +14,7 @@
 | M3-R5 | 14–22 | 候选注册、版本读器、模型双用途和退役演练均可撤回 |
 | M3-R6 | 6–10 | 三轮双场景计时、获准切换回执和完整业务周期复核 |
 | M4 | 5–9.75 | 本期五支各有可审裁决、贡献说明与用途限制；仅计首件及证据审查 |
-| M5 | 34–52 | 原 FIP 索引逐条判定，E1–E10 实走和人验；失败或未验不算通过 |
+| M5 | 34–52（原预算） | 原 FIP 索引逐条判定，E1–E10 实走和人验；失败或未验不算通过 |
 
 按 8 小时/人日，**立项时 R2–R6 合计 47–73，连同 M5 为 81–125，计入 M4 已估部分共 86–134.75 人日**。这不是当前剩余量；R2–R5 已隔离验收，[R6 余量与选项](R6.md#e48-replan)按未交结果重估。含工程实现、隔离回归、复核、演练、交件；不含审批及到件等待、生产窗口等待、未知修复、采购、迁库、经济试验或前向观察。并行不减总劳动量。
 
@@ -132,12 +132,16 @@ R4a 后先固化 WorkflowSpec（流程 ID、版、能力、输入输出、处理
 
 仅在前述双门满足后实施。下列为[PRD 第 5、9 节](../../FAMS_INVESTMENT_PLATFORM_PRD.md)的产品闭环，不把 M3 内部接口算成页面验收。三账户目标使用获准范围；未授权账户仅用隔离夹具，不能据此声称真实接通。
 
+**按差额交付，不按模块重建。** 七包是验收覆盖范围；人日为原整包预算，不是净剩余工时。按 FIP 条目对照同版实物和既有证据：已覆盖且依赖未变的直接复用，证据不足的只补受影响路径的验证，只有确认缺失或回归的行为才立开发项。分别计入集成、缺陷修复和验收，避免与 M3 接口、M4 研究重复计费。
+
+以 RRG 为例：复用 `F/pages/RelativeRotation.tsx`、`routes/relativeRotation.ts` 和 `services/relative-rotation/` 下的计算与行业 ETF 回测，以及[多市场自选验收记录](../../RRG_WATCHLIST_TRACEABILITY_MATRIX.md)。M3 保持合同、历史读取及兼容；M4 逐策略判断适用范围；M5.4 只查用户能否从结果回溯信号、数据时点和实际用途。未引用的模型显示“未参与”，不为展示而接入决策，不复做算法或重跑经济试验。
+
 | 包 / 主责 / 人日 | 目标组件与当前缺口 | 前置 → 文件与拆分顺序 | 用户结果、测试与交付 | 失败回滚 |
 |---|---|---|---|---|
 | M5.1 账户 / 账户负责人 / 4–6 | `asset:account` `asset:holdings` `asset:cash` `strategy:risk`｜双渠道未证明第三工作台、子户及汇率处理 | 双门 → `A/intake.ts`、`A/roleAllocation.ts`、`A/accountRisk.ts` → `routes/platformWorkflow.ts` → `F/pages/Assets.tsx`、`F/pages/Positions.tsx` | 逐户预览、确认和看预算。E1/E2 三渠道输入、币种未知、并发超额；交差异、角色合计与账户读回 | 退新输入和分份视图，保留已确认版本 |
 | M5.2 策略管理 / 策略工程负责人 / 4–6 | `strategy:catalog` `strategy:policy` `ux:web`｜研究队列、产品目录与生效版易混 | M5.1 → `services/strategy/assetStrategyCatalog.ts`、`services/strategy/managedStrategyConfigService.ts` → `F/pages/InvestmentPolicy.tsx`、`F/pages/StrategyWorkspace.tsx` | 看五支目录、版本与可用范围。E2/E3 测冲突激活、旧版不可变；交目录和历史版本差分 | 停新激活，保留活动版本和旧版读回，不自动换政策 |
 | M5.3 研究历史 / 研究接口负责人 / 5–7 | `research:archive` `research:backtest` `model:index`｜封存预览未证明原输入齐全或独立复算 | 双门，可与 M5.1 并行 → `platform/strategy-release/readiness.ts` → `F/pages/ResearchHistoryWorkspace.tsx`、`F/qqq-app-integration/UsIndexResearchPage.tsx` | 查封存、失败和截尾。E3/E6/E8 离线开历史，坏哈希拒绝；交逐支证据索引及零隐式取数记录 | 退到已验证只读索引，缺包显示不可用 |
-| M5.4 模型分析 / 分析负责人 / 4–6 | `model:fivd` `model:valuation` `model:rrg` `model:quality`｜卡片未证明模型对建议的实际贡献 | M5.2、M5.3 → `services/analysis/analysisService.ts`、`services/valuation/valueAssessmentService.ts` → `F/components/stock/ValuationCards.tsx` | 看模型贡献和缺源原因。E3/E8 注入错时点、缺源与不可信文本，比较解释前后数值；交结构化字段溯源 | 停解释层，保留原数值和拒绝码 |
+| M5.4 模型分析 / 分析负责人 / 4–6 | `model:fivd` `model:valuation` `model:rrg` `model:quality`｜已有图表；结果能否追溯信号来源及实际用途待核 | M5.2、M5.3 → `services/analysis/analysisService.ts`、`services/valuation/valueAssessmentService.ts` → `F/components/stock/ValuationCards.tsx` | 区分已参与、仅解释、未参与和缺源。E3/E8 注入错时点、缺源与不可信文本，比较解释前后数值；交结构化字段溯源 | 停解释层，保留原数值和拒绝码 |
 | M5.5 晋级 / 平台工程，五支研究负责人逐支复核 / 3–5 | `research:promotion` `strategy:engine` `ops:auth`｜逐支用途、撤销和激活边界待联验 | M5.4 → `services/formal-release/releaseGateService.ts`、`routes/formalRelease.ts` → `F/pages/StrategyPromotion.tsx` | 查每支可用、观察或不晋级原因。E3/E10 核错用途、过期、撤回及人工决定；交五份独立资格与回退结论 | 撤候选引用，失效资格继续阻断，不复活退休版本 |
 | M5.6 Agent 与人工事实 / 平台工程，账务负责人接续 / 7–11 | `ux:mcp` `ux:cli` `ux:skill` `flow:draft` `asset:fills`｜双路协议覆盖不能替代产品五支和外部对账 | M5.1、M5.2 后可测拒绝链；正向联验等 M5.5 → `A/platformUseCases.ts` → `mcp/portfolioStdio.ts`、`mcp/portfolioHttp.ts`、`mcp/publicPortfolioServer.ts` → `services/trade-ledger/tradeLedgerService.ts`、`F/pages/Transactions.tsx` | 本地发现、运行、决定、录入外部事实、对账。E4/E5/E7/E8 双传输真实客户端重连，合成分笔与撤单；交协议记录、确认摘要及账前后计数，不发订单 | 关新工具及写入口，保留历史读回、未决键和对账状态 |
 | M5.7 主干与绩效 / 前端负责人，L0 汇总 / 7–11 | `ux:web` `asset:performance` `flow:review` `ops:verify`｜四序列口径、旧链接与热导航缺同版证据 | M5.3、M5.4、M5.5、M5.6 收口 → `A/performanceSeries.ts`、`F/services/platformWorkflowService.ts` → `F/App.tsx`、`F/pages/ActualPerformance.tsx`、`F/pages/Operations.tsx` | 从总览到绩效及治理。E6/E9 逐点核对、390/768/1440 宽度、键盘焦点、对比度及 R6 性能预算实测；复用同版 E1–E8 回执补缺，E10 汇总。交脱敏截图、三端差分、逐项裁决 | 退新路由和投影，缺流水显示不足；未过项保留失败，不签整体完成 |
