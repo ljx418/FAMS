@@ -8,9 +8,7 @@ import { projections } from './history-prepare.mjs'
 const ns = n => Number.isSafeInteger(n) && n >= 0
 const digest = /^[a-f0-9]{64}$/
 
-export function evaluate(reports, expected) {
-  assert.equal(reports.length,6)
-  const [{installed,original,expected:seen,backup,bytes}] = reports
+export function verifyFixture({installed,original,expected:seen,backup,bytes},expected) {
   assert.match(original,digest)
   assert.match(backup,digest)
   assert(Number.isSafeInteger(bytes) && bytes > 0)
@@ -19,6 +17,12 @@ export function evaluate(reports, expected) {
   assert.deepEqual(installed.artifacts.map(x=>[x.tree,x.origin]),[['N','/N/backend/dist'],['C','/build.ready']])
   for (const a of installed.artifacts) for (const k of ['entrySha256','wrapperSha256','dailyReviewSha256'])
     assert.match(a[k],digest)
+  return {original,backup,bytes}
+}
+
+export function evaluate(reports, expected) {
+  assert.equal(reports.length,6)
+  const {original,backup,bytes} = verifyFixture(reports[0],expected)
   assert.deepEqual(reports.at(-1),{completed:4,reads:3732,original})
   const starts = [], groups = {NC:{},CN:{}}
   const layout = [['NC','N'],['NC','C'],['CN','C'],['CN','N']]
@@ -76,7 +80,7 @@ export function verifyControls(lines, target) {
   return checks.length
 }
 
-export function audit(work, bytes, target='C60') {
+export function historyRecords(bytes, target) {
   const {lines,peak,raw} = decodeAssembly(bytes,target)
   const prefix = 'D47E_LAYERS '
   const layers = lines.filter(x=>x.startsWith(prefix))
@@ -87,8 +91,13 @@ export function audit(work, bytes, target='C60') {
   assert.equal(n.digest,N.digest)
   const tag = 'E48_HISTORY_HTTP '
   const reports = lines.filter(x=>x.startsWith(tag)).map(x=>JSON.parse(x.slice(tag.length)))
+  return {raw,peak,candidate:C.digest,lines,reports}
+}
+
+export function audit(work, bytes, target='C60') {
+  const {raw,peak,candidate,lines,reports} = historyRecords(bytes,target)
   const controls = verifyControls(lines,target)
-  return {raw,peak,candidate:C.digest,controls,...evaluate(reports,projections(work))}
+  return {raw,peak,candidate,controls,...evaluate(reports,projections(work))}
 }
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {

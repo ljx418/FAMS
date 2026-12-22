@@ -39,7 +39,7 @@ function once(s, from, to) {
   assert.equal(s.split(from).length,2,from)
   return s.replace(from,()=>to)
 }
-function controls(work, data) {
+function controls(work, data, trace, launcher) {
   const code = read(work+'/d47/final/build.ready/index.js',
     'c8eb98412b126a2449074d8a05f27d3736f2009721002b7e5b45f8d39a272d67').toString()
   const start = code.indexOf('function pinDatabase(')
@@ -50,26 +50,34 @@ function controls(work, data) {
     code.slice(start,end),
     'export { pinDatabase, bindWriterFence }','',
   ].join('\n'))
+  if (trace) {
+    data['history-phases.mjs'] = local('history-phases.mjs')
+    data['history-server.mjs'] = trace.traceLaunch(launcher.toString())
+    data['history-http.mjs'] = trace.traceReader(data['history-http.mjs'].toString())
+    return
+  }
   data['history-guards.mjs'] = local('history-guards.mjs')
   data['history-http.mjs'] = Buffer.concat([data['history-http.mjs'],Buffer.from(
     "\nconst { checkHistory } = await import('./history-guards.mjs')\nawait checkHistory({db,unchanged,expected,hash,vacant})\n")])
 }
 
-export async function prepare(work,id='C60') {
-  assert(['C60','C65'].includes(id))
+export async function prepare(work,profile='C60') {
+  assert(['C60','C65','trace60'].includes(profile))
+  const trace = profile === 'trace60' ? await import('./history-trace.mjs') : undefined
+  const id = trace ? 'C60' : profile
   const prior = await observedInputs(work,id)
   if (id === 'C60') {
     for (const [name,bytes] of Object.entries(prior)) read(root(work)+'scope-62/'+name,sha(bytes))
     assert.equal(sha(prior['entry.sh']),entry)
   }
   const tests = work+'/d47/final/C/backend/tests/'
-  read(tests+'r6switchServer.ts',server)
+  const launcher = read(tests+'r6switchServer.ts',server)
   read(tests+'retire19/drain.fixture',drainPin)
   const data = {
     'history-http.mjs':local('history-http.mjs','e6546c84569735ea50bd94a7025f8384d00d3b25f4292b187b80286e74d4488e'),
     'history-input.mjs':inputs(work),
   }
-  if (id === 'C65') controls(work,data)
+  if (id === 'C65' || trace) controls(work,data,trace,launcher)
   const place = [
     '[[ $# = 4 && $1 = node && $2 = --import && $3 = tsx && $4 = tests/history-http.mjs ]]',
     'tests="$r/work/C/backend/tests"',
@@ -98,7 +106,7 @@ export async function prepare(work,id='C60') {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [,,work,space,batch,mode,id] = process.argv
-  assert(process.argv.length === 6 || (process.argv.length === 7 && id === 'C65'))
+  assert(process.argv.length === 6 || (process.argv.length === 7 && ['C65','trace60'].includes(id)))
   assert.match(batch,/^scope-\d{2}$/)
   const data = await prepare(work,id)
   await stageTools(work,space,batch,mode,()=>data,'history-http.mjs')
