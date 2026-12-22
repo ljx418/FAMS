@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url'
 import { profile } from './profile.mjs'
 import { rollbackIdentity } from '../release/identity.mjs'
 import { candidateIdentity } from '../release/candidate-review.mjs'
-import { contract60 } from '../release/candidate60.mjs'
+import { contract60, contract84 } from '../release/candidate60.mjs'
 import { contract65, contract69, contract73 } from '../release/candidate65.mjs'
 import { amended, original, verifySet } from './group-stop.mjs'
 
@@ -13,7 +13,7 @@ const sha = b => createHash('sha256').update(b).digest('hex')
 const single = rows => { assert.equal(rows.length, 1); return rows[0] }
 const line = (lines, prefix) => single(lines.filter(x => x.startsWith(prefix))).slice(prefix.length)
 
-export const isCandidate = target => ['C48','C60','C65'].includes(target)
+export const isCandidate = target => ['C48','C60','C65','C84'].includes(target)
 // HTTP comparisons cannot be used as switch or navigation profiles.
 const historyOnly = target => ['C69','C73'].includes(target)
 const hasOverlay = target => historyOnly(target) || isCandidate(target)
@@ -23,6 +23,19 @@ export function controlManifest(target) {
   if (target === 'C69') return JSON.parse(contract69())
   if (target === 'C73') return JSON.parse(contract73())
   assert(isCandidate(target), 'unknown controller candidate')
+  if (target === 'C84') {
+    const manifest = JSON.parse(contract84())
+    const prior = JSON.parse(contract60())
+    assert.equal(manifest.scope, 'K11L-R + C84')
+    assert.equal(manifest.changes.length, 21)
+    assert.equal(manifest.contract.rows.bytes, 1114804)
+    assert.equal(manifest.contract.count, 3127)
+    assert.deepEqual(manifest.N, prior.N)
+    assert.deepEqual(manifest.R, prior.R)
+    assert.notEqual(manifest.contract.rows.sha256, prior.contract.rows.sha256)
+    assert.notEqual(manifest.C.digest, prior.C.digest)
+    return manifest
+  }
   return target === 'C60' ? JSON.parse(contract60()) : candidateIdentity()
 }
 const updatedStop = target => ['K11L','K11LR'].includes(target) || isCandidate(target)

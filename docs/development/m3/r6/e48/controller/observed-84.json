@@ -1,0 +1,145 @@
+{
+  "profile": "C84",
+  "R": "b647a21e22c966d0822bbb0e7101c7393e9479ba881c380b680a20930b3dfdaa",
+  "manual": {
+    "inflight": {
+      "raw": "4e92abc894a391cadb9fe4b68ef66222abd27a638f40c74cc5b5000bd578ad72",
+      "maintenance": "11a6b61da958f50fce83e82bccd081899246b5fd0026d1b65fe2c262628c5356",
+      "ledger": "c59e6567386945f61072dbaa8b20c1a85b815142d664af2e247d78e8a7f15966",
+      "peak": 2376228864,
+      "checks": 54,
+      "confirmation": "restricted-confirmation",
+      "admission": [
+        409,
+        202
+      ],
+      "conflict": "request_id_conflict",
+      "historyBytes": 12592840,
+      "queuedAtClose": 2438656,
+      "wireBytes": 12593271,
+      "writerHeld": true,
+      "denied": 403,
+      "extraEffects": false,
+      "sampleKiB": 83484,
+      "volume": "private tmpfs",
+      "browser": false,
+      "unknownWriter": false,
+      "fullSwitchDrills": 0
+    },
+    "consumed": false,
+    "manualKeyOnly": true,
+    "commits": 1,
+    "legs": [
+      {
+        "version": "R",
+        "read": 200,
+        "same": 200,
+        "changed": 409,
+        "legacy": [
+          200,
+          200
+        ]
+      },
+      {
+        "version": "C",
+        "read": 200,
+        "same": 200,
+        "changed": 409,
+        "legacy": [
+          200,
+          200,
+          200,
+          200,
+          403,
+          404,
+          403
+        ]
+      }
+    ]
+  },
+  "counts": [
+    [
+      0,
+      0,
+      0
+    ],
+    [
+      1,
+      3,
+      1
+    ],
+    [
+      2,
+      6,
+      2
+    ]
+  ],
+  "receipts": [
+    "blocked",
+    "blocked"
+  ],
+  "observed": {
+    "samples": 38,
+    "legs": [
+      {
+        "leg": "N-before-C",
+        "requestToVacantMs": 320.92905,
+        "requestToMountMs": 343.70939,
+        "requestToWriterCheckMs": 2419.819249
+      },
+      {
+        "leg": "C-before-R",
+        "requestToVacantMs": 359.450653,
+        "requestToMountMs": 411.388894,
+        "requestToWriterCheckMs": 3180.609488
+      },
+      {
+        "leg": "R-before-C",
+        "requestToVacantMs": 325.543574,
+        "requestToMountMs": 338.920921,
+        "requestToWriterCheckMs": 2392.010592
+      }
+    ]
+  },
+  "checks": [
+    {
+      "reader": "R",
+      "writer": "C",
+      "read": 200,
+      "same": 200,
+      "otherChannel": 403,
+      "changed": 409,
+      "consumed": 409
+    },
+    {
+      "reader": "R",
+      "writer": "R",
+      "read": 200,
+      "same": 200,
+      "otherChannel": 403,
+      "changed": 409,
+      "consumed": 409
+    },
+    {
+      "reader": "C",
+      "writer": "C",
+      "read": 200,
+      "same": 200,
+      "otherChannel": 403,
+      "changed": 409,
+      "consumed": 409
+    },
+    {
+      "reader": "C",
+      "writer": "R",
+      "read": 200,
+      "same": 200,
+      "otherChannel": 403,
+      "changed": 409,
+      "consumed": 409
+    }
+  ],
+  "syntheticOnly": true,
+  "positiveWorkflowAcceptance": false,
+  "production": false
+}

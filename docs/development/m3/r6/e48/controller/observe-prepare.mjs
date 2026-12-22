@@ -6,6 +6,7 @@ import { read, sha } from '../integration/plan.mjs'
 import { sourceLedger } from '../release/image-source.mjs'
 import { candidateIdentity, reviewInputs } from '../release/candidate-review.mjs'
 import { replaceHtmlMaps, review60 } from '../release/candidate60.mjs'
+import { accepted84 } from '../release/core-review.mjs'
 import { review65, review69, review73 } from '../release/candidate65.mjs'
 import * as historySchema from '../regression/research/history-schema.mjs'
 import { deriveCandidate } from '../release/candidate48.mjs'
@@ -17,6 +18,8 @@ import { scopeInputs } from './scope-prepare.mjs'
 import { drainPin, withClock } from './observe.mjs'
 
 const driver = 'e48-control-k11.mjs'
+// C84 的 planCoordination 后像：core-scope 的 patchSource 只钉前像，后像由控制器钉死。
+const C84_SCOPE_AFTER = '2b4dfe6cc94417aca7a9d6990a72d75c1d2875f326a675c592696d1ffa38567b'
 const local = (file, hash) => read(fileURLToPath(new URL(file, import.meta.url)), hash)
 function once(text, from, to) {
   const pieces = text.split(from)
@@ -35,7 +38,7 @@ function overlay(manifest, source, wire, id) {
     return 'bind_post ' + file + ' ' + target + ' ' + hash
   }
   const inputs = Object.entries(source).filter(([, [before, after]])=>before !== after)
-  assert.equal(inputs.length, { C48:5, C60:8, C65:9, C69:9, C73:9 }[id])
+  assert.equal(inputs.length, { C48:5, C60:8, C65:9, C69:9, C73:9, C84:10 }[id])
   const start = 'timeout 135 /usr/sbin/chroot "$r" bash -eu -c "cd /work/C/backend; exec node --max-old-space-size=2600 /work/e48-tools/control-overlay.mjs '
   return [
     '[[ $# = 5 && $1 = node && $2 = --import && $3 = tsx && $4 = /work/e48-tools/e48-control-k11.mjs && $5 = diagnose ]]',
@@ -86,10 +89,45 @@ function typedOverlay(original, id) {
     if (id !== 'C65') text += historySchema.localHistory.toString() + '\n'
     if (id === 'C73') text += historySchema.withScheduler.toString() + '\n'
   }
-  text = once(text, 'assert.equal(changed, 5)', 'assert.equal(changed, ' + (withHistory ? 9 : 8) + ')')
-  text = once(text, '  const post = Buffer.from(JSON.stringify(ledger))',
-    '  replaceHtmlMaps(ledger)\n  const post = Buffer.from(JSON.stringify(ledger))')
-  return Buffer.from(once(text, 'E48_C48_COMPILED ', 'E48_' + id + '_COMPILED ') + '\n' + replaceHtmlMaps.toString() + '\n')
+  const withCore = id === 'C84'
+  if (withCore) {
+    text = once(text, "import * as view from './transition-readback.mjs'\nimport * as conflict",
+      "import * as stage from './stage-no-action.mjs'\nimport * as scope from './core-scope.mjs'\nimport * as view from './transition-readback.mjs'\nimport * as conflict")
+    text = once(text, gate, [
+      "    if (name === 'src/platform/account-context/ppStageEvidence.ts') {",
+      "      assert.equal(typeof stage.patchSource, 'function', 'stage-no-action API')",
+      "      assert.equal(sha(next), stage.sourceBefore, name)",
+      "      next = Buffer.from(stage.patchSource(next.toString()))",
+      "      assert.equal(sha(next), stage.sourceAfter, name)",
+      "    }",
+      "    if (name === 'src/platform/account-context/planCoordination.ts') {",
+      "      assert.equal(typeof scope.patchSource, 'function', 'core-scope API')",
+      "      assert.equal(sha(next), scope.PINNED, name)",
+      "      next = Buffer.from(scope.patchSource(next.toString()))",
+      "      assert.equal(sha(next), '" + C84_SCOPE_AFTER + "', name)",
+      "    }",
+    ].join('\n') + '\n' + gate)
+  }
+  text = once(text, 'assert.equal(changed, 5)', 'assert.equal(changed, ' + (withCore ? 10 : withHistory ? 9 : 8) + ')')
+  const post = '  const post = Buffer.from(JSON.stringify(ledger))'
+  text = once(text, post, '  replaceHtmlMaps(ledger)\n' + (withCore ? '  replacePlanCoordinationMaps(ledger)\n' : '') + post)
+  let tail = once(text, 'E48_C48_COMPILED ', 'E48_' + id + '_COMPILED ') + '\n' + replaceHtmlMaps.toString() + '\n'
+  if (withCore) tail += replacePlanCoordinationMaps.toString() + '\n'
+  return Buffer.from(tail)
+}
+
+// C84 追加的一对映射翻转：与 C60 的 replaceHtmlMaps 同形，只处理 planCoordination 的两张映射。
+function replacePlanCoordinationMaps(rows) {
+  for (const ext of ['.js.map', '.d.ts.map']) {
+    const name = 'backend/dist/platform/account-context/planCoordination' + ext
+    const hits = rows.filter(row => row.path === name)
+    assert.equal(hits.length, 1)
+    const [row] = hits
+    assert.deepEqual([row.forward, row.rollback], ['equal', 'equal'])
+    assert.deepEqual(row.N, row.R)
+    assert(row.C && row.N && row.C.sha256 !== row.N.sha256)
+    row.forward = row.rollback = 'replace'
+  }
 }
 
 function bindStorage(data, prior, manifest) {
@@ -105,14 +143,14 @@ function bindStorage(data, prior, manifest) {
 }
 
 export async function observedInputs(work, id = 'C48') {
-  assert(['C48','C60','C65','C69','C73'].includes(id))
+  assert(['C48','C60','C65','C69','C73','C84'].includes(id))
   const typed = id !== 'C48'
   const old = await scopeInputs(work)
   for(const [file, data] of Object.entries(old))
     read(work+'/e48/plan-a-integration/scope-38/'+file, sha(data))
   const prior = rollbackIdentity()
   const history = { C65:review65, C69:review69, C73:review73 }[id]
-  const manifest = history ? await history(work) : typed ? await review60(work) : candidateIdentity()
+  const manifest = id === 'C84' ? await accepted84(work) : history ? await history(work) : typed ? await review60(work) : candidateIdentity()
   if (!typed) {
     assert.deepEqual((await deriveCandidate(await reviewInputs(work))).manifest, manifest)
     assert.deepEqual(prior.budget, manifest.budget)
@@ -120,7 +158,7 @@ export async function observedInputs(work, id = 'C48') {
   for (const key of ['N','R']) assert.deepEqual(prior[key],manifest[key])
   assert.equal(prior.contract.rows.sha256,manifest.ledgerBefore)
   assert.equal(prior.contract.rows.bytes, 1114787)
-  assert.equal(manifest.contract.rows.bytes, typed ? 1114796 : 1114787)
+  assert.equal(manifest.contract.rows.bytes, id === 'C84' ? 1114804 : typed ? 1114796 : 1114787)
   const { files, summary } = await sourceLedger(work)
   assert.equal(summary.sha256,'ac9dc5d445b1992171d41256b3a65df9e3ac707beffc8a45635fb9ec29d3e175')
   const source = {}
@@ -153,6 +191,28 @@ export async function observedInputs(work, id = 'C48') {
     const pair = source['src/' + historySchema.unit + '.ts']
     assert.deepEqual(pair, [historySchema.before,historySchema.before])
     pair[1] = id === 'C73' ? historySchema.schedulerAfter : id === 'C69' ? historySchema.localAfter : historySchema.after
+  }
+  if (id === 'C84') {
+    const stageFile = '../regression/position/stage-no-action.mjs'
+    const scopeFile = '../regression/volatile/core-scope.mjs'
+    extra['stage-no-action.mjs'] = local(stageFile, 'e6a4f344bcb28bf6a34661e8212fd62505804e81a6fe4992bc0401b660c67369')
+    extra['core-scope.mjs'] = local(scopeFile, 'e7b0011d2b1688e493fc75e8cd7634c47ad0892449d67e2d5e857cc5c2f36ae7')
+    const stage = await import(pathToFileURL(fileURLToPath(new URL(stageFile, import.meta.url))))
+    const scope = await import(pathToFileURL(fileURLToPath(new URL(scopeFile, import.meta.url))))
+    assert.equal(typeof stage.patchSource, 'function', 'stage-no-action API')
+    assert.equal(typeof scope.patchSource, 'function', 'core-scope API')
+    assert.match(stage.sourceBefore, /^51f94b33[a-f0-9]{56}$/)
+    assert.match(stage.sourceAfter, /^84c9f648[a-f0-9]{56}$/)
+    assert.match(scope.PINNED, /^e4c36ace[a-f0-9]{56}$/)
+    assert.match(C84_SCOPE_AFTER, /^2b4dfe6c[a-f0-9]{56}$/)
+    const stagePair = source['src/platform/account-context/ppStageEvidence.ts']
+    const scopePair = source['src/platform/account-context/planCoordination.ts']
+    assert(Array.isArray(stagePair), 'ppStageEvidence 源条目缺失')
+    assert(Array.isArray(scopePair), 'planCoordination 源条目缺失')
+    assert.equal(stagePair[0], stage.sourceBefore, 'ppStageEvidence 前像')
+    assert.equal(scopePair[0], scope.PINNED, 'planCoordination 前像')
+    stagePair[1] = stage.sourceAfter
+    scopePair[1] = C84_SCOPE_AFTER
   }
   const root = work+'/d47/final/C/backend/tests/retire19/'
   const observed = withClock(old[driver], read(root+'drain.fixture',drainPin))
@@ -205,7 +265,7 @@ export async function observedInputs(work, id = 'C48') {
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const [,,work,space,batch,mode,id] = process.argv
-  assert(process.argv.length === 6 || (process.argv.length === 7 && ['C60','C65'].includes(id)))
+  assert(process.argv.length === 6 || (process.argv.length === 7 && ['C60','C65','C84'].includes(id)))
   assert.match(batch,/^scope-\d{2}$/)
   const data = await observedInputs(work, id)
   await stageTools(work,space,batch,mode,()=>data,driver)
