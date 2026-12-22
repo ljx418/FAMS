@@ -7,7 +7,8 @@ import { isAbsolute, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
-const current = process.argv[2] === '--c60'
+const c84 = process.argv[2] === '--c84'
+const current = c84 || process.argv[2] === '--c60'
 const targets = {
   "r4PositionProjection": "046218fb433beb3f7416da7522b1ee32a1a15ffa0035bdc8523f3c9004969d64",
   "dailyReviewWorkflowService": "e048b3c70db8c4316b644ce0561ad4cb10a49045cb7edd5ba015319e436fbb3a",
@@ -34,6 +35,37 @@ function checkedInputs(root) {
   const options = { cwd: root, env: { PATH: '/usr/bin:/bin', LANG: 'C' }, timeout: 30000 }
   execFileSync('/usr/bin/sha256sum', ['--check', '--strict', '--quiet', '-'], { ...options, input: list })
   return { count: entries.length, options }
+}
+
+async function checkedPatch(relative, sha256) {
+  const url = new URL(relative, import.meta.url)
+  assert.equal(digest(readFileSync(url)), sha256, relative)
+  return import(url)
+}
+
+// The sealed tar already includes the lease fix. Only the seven compiler
+// substitutions change the effective C/ source tree relative to its inventory.
+function effectiveScope(archive, options, changes) {
+  const inventory = execFileSync('/usr/bin/tar', ['-xOf', '-', '--', 'inventory.json'],
+    { ...options, input: archive })
+  assert.equal(digest(inventory), '6fac3f4b537822673c5e462a781f2ac11c89354c494b04646a9a1a3261afc74b', 'source inventory')
+  const { pins } = JSON.parse(inventory)
+  const names = Object.keys(pins).filter(name => name.startsWith('C/')).sort()
+  assert.equal(names.length, 621)
+  assert.equal(changes.length, 7)
+  assert.equal(new Set(changes.map(row => row.file)).size, 7)
+  for (const { file, before, after, bytes } of changes) {
+    assert(file.startsWith('C/'))
+    assert.equal(pins[file]?.sha256, before, file)
+    pins[file] = { sha256: after, bytes }
+  }
+  const bytes = names.reduce((sum, name) => sum + pins[name].bytes, 0)
+  assert.equal(bytes, 13673122)
+  const manifest = Buffer.from(names.map(name => pins[name].sha256 + '  ' + name.slice(2) + '\n').join(''))
+  const sha256 = digest(manifest)
+  assert.equal(sha256, 'f22766e133ecf06166828b50b68b4382702db44b9124667f3b5485c92381ddf8', 'C84 source scope')
+  assert(readFileSync(new URL('c84-source-scope.sha256', import.meta.url)).equals(manifest), 'C84 published manifest')
+  return { entries: names.length, bytes, sha256 }
 }
 
 async function review(root, show) {
@@ -66,12 +98,25 @@ async function review(root, show) {
       compare(key, { TARGET: 'C/backend/src/services/review/' + key + '.ts', BEFORE: inputs[key], AFTER, patchSource })
     }
   }
-  return preview ?? JSON.stringify({ inputs: count, kit, changes }) + '\n'
+  let scope
+  if (c84) {
+    const zero = await checkedPatch('../regression/position/stage-no-action.mjs',
+      'e6a4f344bcb28bf6a34661e8212fd62505804e81a6fe4992bc0401b660c67369')
+    const core = await checkedPatch('../regression/volatile/core-scope.mjs',
+      'e7b0011d2b1688e493fc75e8cd7634c47ad0892449d67e2d5e857cc5c2f36ae7')
+    const prefix = 'C/backend/src/platform/account-context/'
+    compare('stage', { TARGET: prefix + 'ppStageEvidence.ts', BEFORE: zero.sourceBefore,
+      AFTER: zero.sourceAfter, patchSource: zero.patchSource })
+    compare('core', { TARGET: prefix + 'planCoordination.ts', BEFORE: core.PINNED,
+      AFTER: '2b4dfe6cc94417aca7a9d6990a72d75c1d2875f326a675c592696d1ffa38567b', patchSource: core.patchSource })
+    scope = effectiveScope(archive, options, changes)
+  }
+  return preview ?? JSON.stringify({ inputs: count, kit, changes, scope }) + '\n'
 }
 
 const args = process.argv.slice(current ? 3 : 2)
 const [root, show] = args
 const choices = ['assignment', 'position', ...(current ? Object.keys(targets) : [])]
-assert(args.length === 1 || (args.length === 2 && choices.includes(show)),
-  'usage: node c48-sources.mjs [--c60] ABSOLUTE_PRIVATE_ROOT [' + choices.join('|') + ']')
+assert(args.length === 1 || (!c84 && args.length === 2 && choices.includes(show)),
+  'usage: node c48-sources.mjs [--c60] ABSOLUTE_PRIVATE_ROOT [' + choices.join('|') + '] or --c84 ABSOLUTE_PRIVATE_ROOT')
 process.stdout.write(await review(root, show))
