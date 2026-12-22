@@ -14,6 +14,7 @@ import { usedKiB, withStageLock } from '../release/stage-k11.mjs'
 import { k11LimitKiB } from '../release/matrix.mjs'
 import { fuseBoundPositionTest } from './position/r6boundPosition.mjs'
 import { addConditionalProjection } from './position/r6conditionalProjection.mjs'
+import { stageBoundaryTest } from './position/stage-boundary.mjs'
 import { exposureBridge } from './position/r6exposureBridge.mjs'
 import { reattach } from './position/r6policyReattach.mjs'
 import { patchTest } from './position/analysis-conflict.mjs'
@@ -41,6 +42,7 @@ const targets = {
   '358': ['058', 'position/r6alipayAnalysis.test.ts', 1, '034d7c52d4e13a83b2bbb4ebd70d4e0dfc50c90c3a5ad6a492b38cab8195bdeb', 'assignment'],
   '258': ['058', 'position/r6boundPosition.test.ts', 1, 'c4f7a0169204e14d9d10644761ae416369e717e42549c54bfc19018831197d1d', 'assignment'],
   '158': ['058', 'position/r6normalPosition.test.ts', 1, '3e6036798d010b4f2d97b9faedaf661c6b168642c25b4b5bd72bda39a1ec5fc2'],
+  '160': ['058', 'position/r6normalPosition.test.ts', 6, 'f9e88686f243feedddc5b48690c8d6d2ee1bca3b8a22f9530ac3bccf4fbc8531'],
   '359': ['059', 'volatile/r6joinedVol.test.ts', 1, 'b13b8f8cd975e9a0fb29df7fea9b2c792c450be3fd90cd55967334c99e8dfb89'],
   '073': ['073', 'research/r6researchSuite.ts', 8, 'f9ab7b335b7d0bf99731a7c0caa66a017cb66c4c2166df8a02de9b30b1520b92'],
   '074': ['074', 'research/r6researchSuite.ts', 8, 'f9ab7b335b7d0bf99731a7c0caa66a017cb66c4c2166df8a02de9b30b1520b92'],
@@ -170,7 +172,7 @@ async function main(work, space, action, num) {
   if (setup) return
   assert(Object.hasOwn(targets, num), 'unknown focused row')
   // Do not rerun or repack one-off diagnostics, rejected changes or the original session failure.
-  if (['174', '274', '374', '474', '558', '574', '656', '657', '758', '857', '958'].includes(num)) assert.equal(action, '--read', num + ' is diagnostic evidence only')
+  if (['160', '174', '274', '374', '474', '558', '574', '656', '657', '758', '857', '958'].includes(num)) assert.equal(action, '--read', num + ' is diagnostic evidence only')
   assert(['--plan', '--run', '--read', '--pack', '--pack-input'].includes(action))
   const [source, path, expected, digest] = targets[num]
   const fixture = path.split('/').at(-1)
@@ -184,6 +186,11 @@ async function main(work, space, action, num) {
   const file = spec.root + '/' + input + '/' + fixture
   function fixtureBytes() {
     const local = (name, hash) => read(fileURLToPath(new URL(name, import.meta.url)), hash)
+    if (num === '160') {
+      const data = Buffer.from(stageBoundaryTest(read(work + '/d47/final/C/backend/tests/r4positionFixture.ts').toString()))
+      assert.equal(sha(data), digest)
+      return data
+    }
     if (num === '857') {
       const base = local(path, targets['858'][3]).toString()
       const helpers = local('position/r6proxySession.ts', '26c4c2c56e9b302a035b6e444538d6774e83a0ec7354abcd6659c4854446c0ca')
@@ -293,6 +300,11 @@ async function main(work, space, action, num) {
   assert.deepEqual(m.inspect(row, bytes, unit, receipt.exit, receipt.peak), receipt)
   assert.deepEqual(bytes.toString().split(/\r?\n/).filter(l => l.startsWith('E48_PUBLICATION')),
     readback ? publication.map(([id, , , after]) => 'E48_' + id.toUpperCase() + '_SOURCE ' + after) : [])
+  if (num === '160') {
+    assert.equal(receipt.raw, 'e981809f237d7e5466289638587039fe1d7029b14e3e8daf414325a4d79ea737')
+    assert.deepEqual([receipt.ok, receipt.exit, receipt.pass, receipt.fail], [false, 1, 3, 3])
+    assert.equal(sha(fixtureBytes()), digest)
+  }
   if (num === '657') {
     assert.equal(receipt.raw, '318769deeb82bdda131acc209009a53ad8711fc43a6a726429d46cec433b6612')
     assert.equal(receipt.ok, false)
