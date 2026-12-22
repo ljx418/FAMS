@@ -160,7 +160,7 @@ export async function positionTab(browser, expected, scope, width, restart = nul
     context = null
     if (expiry?.failure()) fail('TAB_EXPIRY_FAILED')
     if (first !== null) throw fixed(first)
-    return { width, accountId: expected.accountId, rowCount: out.rowCount, document: count.document, script: count.script, stylesheet: count.stylesheet, badge: count.badge, health: count.health, screenSha256, flow }
+    return { width, accountId: expected.accountId, rowCount: out.rowCount, document: count.document, script: count.script, stylesheet: count.stylesheet, badge: count.badge, health: count.health, screenSha256, flow, selection:out.selection, match:out.match }
   } catch (error) {
     keep(code(error))
     throw fixed(first)

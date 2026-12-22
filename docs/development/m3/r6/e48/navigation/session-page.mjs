@@ -1,4 +1,5 @@
 // P31: 真实页面闭环驱动；只操作页面，不路由、不伪造、不写设置、不记录正文。
+import { selectAccount, checkSelection } from './session-selection.mjs'
 const POSITIONS_URL = 'http://localhost:3000/positions'
 const CONNECT_LABEL = '连接本机已授权账户'
 const LOGOUT_LABEL = '退出账户工作区'
@@ -85,16 +86,11 @@ async function visit(page, journey, assertClean, accountId, hold) {
   await run(() => select.first().click(), 'PAGE_ACCOUNT_SELECT_CLICK_FAILED')
   const options = page.locator(OPTION)
   const chosen = options.filter({hasText:new RegExp('^'+accountId+'$')})
-  await waitVisible(chosen, 'PAGE_ACCOUNT_OPTION_MISSING')
-  if (await run(() => chosen.count(), 'PAGE_OPTION_LIST_INVALID') !== 1) throw fixedError('PAGE_ACCOUNT_AMBIGUOUS')
-  journey.action('select')
-  await run(() => chosen.click(), 'PAGE_ACCOUNT_OPTION_CLICK_FAILED')
-
+  const selection = await selectAccount(chosen, journey, run, waitVisible)
   await waitPhase('await-logout')
-  if (await attribute(workspace, 'data-account') !== accountId
-    || await attribute(workspace, 'data-context-account') !== accountId) {
-    throw fixedError('PAGE_WORKSPACE_ACCOUNT_MISMATCH')
-  }
+  const match = await checkSelection(async () => [
+    await attribute(workspace, 'data-account'), await attribute(workspace, 'data-context-account'),
+  ], accountId, run)
   const table = workspace.locator('.ant-table-wrapper').filter({
     has: page.getByRole('columnheader', {name:'持仓 / 数量',exact:true}),
   })
@@ -117,7 +113,7 @@ async function visit(page, journey, assertClean, accountId, hold) {
   }
   if (!visibleRows.length) throw fixedError('PAGE_NO_VISIBLE_HOLDINGS')
   await run(() => assertClean(visibleRows), 'PAGE_ASSERT_FAILED')
-  if (hold) return {phase:'await-logout', rowCount:visibleRows.length, coldOpenRowCount, actionCount:2}
+  if (hold) return {selection, match, phase:'await-logout', rowCount:visibleRows.length, coldOpenRowCount, actionCount:2}
 
   await waitVisible(logout, 'PAGE_LOGOUT_BUTTON_MISSING')
   journey.action('logout')
@@ -126,5 +122,5 @@ async function visit(page, journey, assertClean, accountId, hold) {
   if (await mounted() !== 0) throw fixedError('PAGE_WORKSPACE_NOT_UNMOUNTED')
   await waitPhase('done')
   await run(() => assertClean(null), 'PAGE_ASSERT_FAILED')
-  return { phase: 'done', rowCount: visibleRows.length, coldOpenRowCount, actionCount: 3 }
+  return { selection, match, phase: 'done', rowCount: visibleRows.length, coldOpenRowCount, actionCount: 3 }
 }

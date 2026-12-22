@@ -92,7 +92,7 @@ function restartDriver(program) {
 }
 
 export function positionInputs(work, batch) {
-  const restart = batch === 'browser-94'
+  const restart = batch === 'browser-94' || batch === 'browser-95'
   const chromium = restart || batch === 'browser-93'
   const root = work + '/e48/plan-a-integration'
   const read = pinned(root + '/scope-88/entry.sh', '245b7890177310647bef0a45ccca467c1c43c00fa6f1445e9fef25a6fc213be4')
@@ -115,16 +115,20 @@ export function positionInputs(work, batch) {
     watch = replace(watch, "const profile = 'preflight'", "const profile = 'chromium'")
     watch = replace(watch, 'assert.equal(summary.peakBrowserCount, 0)',
       'assert(summary.peakBrowserCount > 0 && summary.peakBrowserRssBytes > 0)')
-    // 93 predates holdSession. Only verify its exact sealed pair.
-    const prior = {
+    // 93 predates holdSession; 94 predates the strict select transition.
+    const prior = batch === 'browser-94' ? {
+      'session-page': 'c535af3702dae43df066ac989275de30e0f6752ca846304e699309d311ae3ba7',
+      'position-tab': '19e84a825e602391067ce3d65e477b8d4767b11de6400fa0f6c136d26954ae75',
+    } : batch === 'browser-93' ? {
       'session-page': 'a45520c1d211b007d8e322578bfbd0602ddf409d2caad63bb412e5b8290c86c4',
       'position-tab': 'b9336004721eb40bf174631821b6fea7d126eaaf67c085fa387cce1c1ec4718d',
-    }
+    } : {}
     for (const name of ['position-checks', 'transition-contract', 'session-journey', 'session-page', 'session-wire', 'position-tab']) {
       const file = name + '.mjs'
-      put(file, !restart && prior[name] ? pinned(root + '/browser-93/' + file, prior[name])() : local(file))
+      put(file, prior[name] ? pinned(root + '/' + batch + '/' + file, prior[name])() : local(file))
     }
     if (restart) put('expired-session.mjs', local('expired-session.mjs'))
+    if (batch === 'browser-95') put('session-selection.mjs', local('session-selection.mjs'))
     const rows = 'c59e6567386945f61072dbaa8b20c1a85b815142d664af2e247d78e8a7f15966'
     const guard = replace(local('guard.mjs'), "import { k11Identity, rollbackIdentity } from '../release/identity.mjs'", '')
     put('guard.mjs', replace(guard, guard.slice(guard.indexOf('export function navigationBuild'), guard.indexOf('export const origin')),
@@ -162,7 +166,7 @@ export function positionInputs(work, batch) {
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [work, space, batch, mode] = process.argv.slice(2)
-  assert.match(batch, /^browser-(91|92|93|94)$/)
-  if (batch !== 'browser-94') assert.equal(mode, '--verify')
+  assert.match(batch, /^browser-(91|92|93|94|95)$/)
+  if (batch !== 'browser-95') assert.equal(mode, '--verify')
   await stageTools(work, space, batch, mode, w => positionInputs(w, batch), 'position-driver.mjs')
 }
