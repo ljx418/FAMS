@@ -7,7 +7,9 @@ import { pathToFileURL } from 'node:url'
 
 const old = new URL('../../retirement/transaction/chain-results.json',import.meta.url)
 const receipt = 'a2080bdd3d0b10d96e655cd33276de233cb4f9e4721ec34499446e30170ce3a7'
-const capKiB = 256 * 1024
+// E48 Windows synthetic roots only. The amendment does not increase the
+// per-run peak, release existing roots or change the WSL accounting pool.
+const capKiB = 343 * 1024
 const peakKiB = 89 * 1024
 const retainedHeadroomKiB = 91848 - peakKiB
 const prefix = /^fams-r6-[0-9a-f]{8}$/

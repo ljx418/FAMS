@@ -20,8 +20,13 @@ test('large adjacent indices do not alias',()=>{
 test('same name and inode on another device cannot authorize old root',()=>{
   const rows = [current, ...[1,2,3,4].map(i=>({name:'fams-r6-0000000'+i,id:['72',String(i)]}))]
   const sample = assess(rows,rows,[88148,88104,81984,208,0].map(k=>k*2))
-  assert.deepEqual(sample,JSON.parse(readFileSync(new URL('./volume-evidence.json',import.meta.url))))
-  assert.equal(sample.shortageKiB,88148)
+  const previous = JSON.parse(readFileSync(new URL('./volume-evidence.json',import.meta.url)))
+  assert.equal(previous.capKiB,256*1024)
+  assert.equal(previous.shortageKiB,88148)
+  assert.deepEqual(sample,{...previous,capKiB:343*1024,freeKiB:92788,
+    shortageKiB:0,capacity:'FITS_ONLY'})
+  assert.deepEqual(sample,JSON.parse(readFileSync(new URL('./volume-evidence-343.json',import.meta.url))))
+  assert.equal(sample.freeKiB-sample.peakKiB-sample.retainedHeadroomKiB,940)
   assert.equal(sample.minimumWholeMiB,343)
   assert.equal(sample.matchesOriginalIdentity,false)
   assert.equal(sample.matchesOriginalIndex,true)
@@ -38,13 +43,18 @@ test('root swaps, aliases, unknowns, dropped or unsafe accounting fail closed',(
 })
 
 test('whole KiB reserve rounds up and capacity is never authority',()=>{
-  const ok = assess(root,root,[170296*2])
+  const ok = assess(root,root,[259384*2])
   assert.equal(ok.matchesOriginalIdentity,true)
+  assert.equal(ok.peakKiB,89*1024)
+  assert.equal(ok.retainedHeadroomKiB,712)
   assert.equal(ok.freeKiB-ok.peakKiB,712)
   assert.equal(ok.capacity,'FITS_ONLY')
   assert.equal(ok.retirement,'NOT_AUTHORIZED')
   assert.equal(ok.launch,'NOT_AUTHORIZED')
-  assert.equal(assess(root,root,[170296*2+1]).shortageKiB,1)
+  const over = assess(root,root,[259384*2+1])
+  assert.equal(over.shortageKiB,1)
+  assert.equal(over.capacity,'INSUFFICIENT')
+  assert.equal(over.minimumWholeMiB,344)
   const other = [{name:'fams-r6-bbbbbbbb',id:['4','1']}]
   assert.equal(assess(other,other,[1]).matchesOriginalIdentity,false)
   assert.equal(assess(other,other,[1]).observedDevice,null)
