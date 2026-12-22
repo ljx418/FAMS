@@ -17,12 +17,32 @@
 复核命令（本目录，使用从封存包还原的输入，不要覆盖项目工作树）：
 
 ```sh
-FAMS_P20_INPUT="$RESTORED/C/backend/src/platform/account-context/planCoordination.ts" node --test volatile/core-scope.check.mjs
+FAMS_P20_INPUT="$RESTORED/C/backend/src/platform/account-context/planCoordination.ts" node --test volatile/core-scope.check.mjs volatile/core-conflicts.check.mjs
 ```
 
 **Git 与复建的口径。** 对源码包 `101367e4` 中的原始输入（应用差分前）按去掉 `C/` 的原路径逐件对比 `d3ec0384`。后端 432 件中提交树同字节 117、不同 71、缺路径 244；前端 163 件分别为 58、21、84。保护中的原索引按相同口径分别为 222/80/130 与 134/4/25。这不是缺少的功能数，也未计改名、拼装及补丁。不能用整树暂存或最新 Git 哈希代替复建原件。
 
 **P21 执行前。** 预算按 S+E 140,012、G1 前七包 752、P21 输入 56 与输出至多 56、驱动至多 112、回执至多 192 KiB 计，合计 141,180 KiB，另留原 6,072 KiB 不动。沿用 82 的 D47f 资源边界、只读前像和退出回收要求。只做一次受影响的严格编译和三段差分核对，不串接业务实跑或整套回归。未经同版验证不得作为发布候选。
+
+<a id="p21"></a>
+
+### P21 · 84 合编和三段清单通过，未安装
+
+M4 同窗 `msg_856270835c27` 交[编译增量](../release/core-build.mjs)、[清单核对](../release/core-review.mjs)和测试，`msg_df8192afbfb7` 返修。首次 4/5，缺锚点被误判为摘要错；返修 4/5，本机 Node 22.22.1 在摘要错后追加差异，导致整条消息比对失败。总控保留原件，集成改核首行、错误码、操作符、预期和实测摘要；[工具测试](../release/core-build.test.mjs) 5/5，24 个异常输入均拒绝。P20 两组 8+10 项测试只覆盖补丁和冲突片段。
+
+| 核对项 | 隔离结果 |
+| --- | --- |
+| 原管道 | `5ba03bdad807009054aa12c4746b194c09252c1cbb8bce095c00d94d43a1811b`；单元及外层均退 0，159.660 秒为编译时间，并非正常切换计时。峰值 3,705,929,728 B，单元交换 0 B。 |
+| 输入输出 | 14 组 58,546 依赖，前端 169 输入、后端 405 根，0 严格错误，1,683 不变 + 21 差分。82 的 18 件逐项相同，新增 `planCoordination.js` +863 B、`.js.map` +669 B、`.d.ts.map` 等长换摘要，合计 +1,532 B；声明正文不变。无源码落盘覆盖。 |
+| 三段 | N → C → R → C 分别 1,972 / 1,929 / 1,929 项，只多两份映射；R 仅作回退。N、R、add、save 不变。清单 3,127 行 `c59e6567`，C 层 2,046 件 `ef8b2b5e`，含保留资源的 C 槽 2,148 件 `89098110`。非三次实际演练。 |
+| 空间 | 紧凑布局 62,000 → 62,032 KiB，少共用一件 32 KiB 的 JS 映射；声明映射原本就小于共用门槛。首次对比另发现三槽构建时剩余空间各少 4 KiB，与同卷多复制一份 `core-scope.mjs` 相符，不累计成 12 KiB。S+E 140,128，G1 前七包 752、本包 100，实占 140,980 KiB；另留 6,072 KiB，余 404 KiB。 |
+
+在 `e48/release` 复核（需原隔离证据，参数依次为工作根、该根下的工程目录）。[入口](../release/core-tools.mjs)不接受重新暂存、编译或安装命令：
+
+```sh
+node --test core-build.test.mjs
+node core-tools.mjs "$WORK" "$SPACE" --receipt
+```
 
 <a id="p17-p18"></a>
 
