@@ -3,7 +3,7 @@
 import http from 'node:http'
 import crypto from 'node:crypto'
 import {nativeOptions, nativeCompletion} from './native-chat.mjs'
-import {auditDraft} from './draft-format.mjs'
+import {auditCode} from './draft-contract.mjs'
 import {draftHash, expectedDraft} from './draft-sample.mjs'
 import {isDeepStrictEqual} from 'node:util'
 
@@ -221,14 +221,13 @@ async function runBridge(hashes, invoke, checkOnly, providerToken, draft = false
         }
         if (draft) {
           const content = mapped.choices[0].message.content
-          try {
-            if (auditDraft(expectedDraft, content) !== true) throw fixedError('DRAFT_AUDIT')
-            rawDraft = JSON.parse(content)
-          } catch {
-            record('DRAFT_CONTENT_MISMATCH')
+          const problem = auditCode(expectedDraft, content)
+          if (problem !== null) {
+            record(problem)
             res.destroy()
             return
           }
+          rawDraft = JSON.parse(content)
           tokens = {prompt:parsed.usage.prompt_tokens, completion:parsed.usage.completion_tokens}
         }
         contentHash = sha256(mapped.choices[0].message.content)

@@ -1,5 +1,13 @@
 # 同版回归与定向验收
 
+<a id="p39"></a>
+
+### P39 · 只校正叙述形状和错误归因
+
+G1 `msg_87aed57c20d7` 交[合同](position/draft-contract.mjs)及反例。P37 的失败保留。限制七处叙述为与核验器相同的 1–8 个汉字；独立检查仍拒占位、重复键、错配及漏项。对原审核异常仅传固定白名单码。保留原 C84 消息摘要、合成输入、顺序、512 上限和原始响应核对，不增加重试，不在 schema 下发标的或引用值。Linux 37 通过、1 项 Windows 专项跳过，Windows 38/38。沿用 [P37](#p37) 的资源线及清理、独占锁和单次预算，满足后先用 CheckDraft 确认不合规请求 400 且零推理，再运行 Draft；仅合成验证。
+
+**21:50 合成输入通过，非工作流。** 原脚本 CheckDraft 拒绝 400，零推理；随后离线 Draft 健康 200、加载 11,245 ms、推理 2,619 ms，输入 862、输出 256 tokens，模型调用 1，原汇总服务接受两行且引用、顺序和原始内容一致。摘要 `8ade4fa610d8f471882e8ef4d06d63b59aa5b98607042befbffdf7d975a1f981`。物理余量最低 8,620 MiB，提交余量 14,176 MiB，显存余量 4,582 MiB，退出 0，资源释放。没有引入模型下载、转发通道或原始提示日志。不倒推 P37 具体错误。真实业务的输入规模、正式资格、会话与首次读回未验证。
+
 <a id="p37"></a>
 
 ### P37 · 本机草案引用，非账户正例
@@ -35,6 +43,8 @@
 <a id="p28"></a>
 
 ### P28 · 规划组装与候选负例
+
+**可复用边界。** [资格复核 §2](../../../../../audits/platform-productization-2026-11-21/SB_QUALIFICATION_CLOSURE_20261127.md)证明曾有软件、规则和历史只读依据；[规划合同](../../../../../audits/platform-productization-2026-11-21/SB_NORMAL_SOURCE_ASSEMBLY_CONTRACT_20261127.md)要求包外原谓词、同域实施、研究、人工接受与前向（或原规则认可的不适用）收据。这不是让操作者再确认一次持仓。[12 月纠偏 F9](../../../../../audits/platform-productization-2026-11-21/SB_CURRENT_ADVICE_SOURCE_FINDINGS_20261203.md)允许按已批准政策做当期计算，但不能改旧回测腿冒充本次。当前 [读取器](../../../../../../backend/src/platform/account-context/normalSources.ts) 要求 `manual_plan`，正常入口使用 `authorized_original`，合同说明、合成控制与当期有效原件不互换。取回原件后优先核用途及适用期，不再搜集重复截图。
 
 **结论：组装能力已接入候选验证工具，未签发规划，也没有新的首次成功。** [组装器](position/planning-assembly.mjs) 接收独立传入的 `scope`、`source`、`manifest`、`predicate` 和 `provenance`。在候选的 `backend/scripts` 内调用 `assemblePlanning(request)`，由原版 `loadNormalSources` 读取合规只读挂载；检查完整身份、用途、版本、四类外部核验、原始 S1、资金和风控证据及时效。只在通过时返回供 `settings.planning` 使用的单项引用，失败只返回原因码。不生成业务事实、风险净值、核验人声明或当前时间替身。成功返回也不等于后续首次受理。
 

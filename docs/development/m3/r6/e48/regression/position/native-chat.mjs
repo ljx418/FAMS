@@ -1,5 +1,5 @@
 // Narrow native metadata adapter; never modify generated content.
-import {draftFormat} from './draft-format.mjs'
+import {strictFormat} from './draft-contract.mjs'
 import {expectedDraft} from './draft-sample.mjs'
 
 const MODEL = 'gemma4:26b'
@@ -104,7 +104,7 @@ export function nativeOptions(body, token, draft = false) {
     else if (key === 'stream') rebuilt.stream = false
     else if (key === 'temperature') rebuilt.temperature = 0
     else if (key === 'max_tokens') rebuilt.max_tokens = OUT_TOKENS
-    else if (key === 'response_format') rebuilt.response_format = draft ? draftFormat(expectedDraft) : neutralFormat()
+    else if (key === 'response_format') rebuilt.response_format = draft ? strictFormat(expectedDraft) : neutralFormat()
   }
   const payload = Buffer.from(JSON.stringify(rebuilt), 'utf8')
   if (payload.length > BODY_LIMIT) fail('NATIVE_BODY_TOO_LARGE')
