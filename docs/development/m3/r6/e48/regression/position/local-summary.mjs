@@ -2,9 +2,10 @@
 // 不持久化、不记录、不回显提示、正文、凭据、URL 或异常文本；不替身、不缓存、不重放。
 import http from 'node:http'
 import crypto from 'node:crypto'
+import {nativeOptions, nativeCompletion} from './native-chat.mjs'
 
 const LOOPBACK = '127.0.0.1'
-const OLLAMA_PORT = 11592
+// The shared service timed out. No executable path here sends to that port.
 const MODEL = 'gemma4:26b'
 const MAX_REQUEST_BYTES = 32 * 1024
 const MAX_RESPONSE_BYTES = 64 * 1024
@@ -136,7 +137,7 @@ export function checkSynthesisResult(result) {
 
 export async function withLocalSummary(hashes, invoke) {
   if (arguments.length !== 2) return { ok: false, code: 'INVALID_ARGUMENT' }
-  return runBridge(hashes, invoke, false)
+  return runBridge(hashes, invoke, false, process.env.FAMS_PROBE_LOCAL_TOKEN)
 }
 
 // Terminal negative control. No provider request is constructed in this path.
@@ -144,7 +145,7 @@ export async function checkLocalPayload(invoke) {
   return runBridge(neutralPins, invoke, true)
 }
 
-async function runBridge(hashes, invoke, checkOnly) {
+async function runBridge(hashes, invoke, checkOnly, providerToken) {
   if (checkHashes(hashes) !== null || typeof invoke !== 'function') return { ok: false, code: 'INVALID_ARGUMENT' }
   if (process.platform !== 'win32') return { ok: false, code: 'PLATFORM_NOT_SUPPORTED' }
 
@@ -166,18 +167,10 @@ async function runBridge(hashes, invoke, checkOnly) {
   server.on('connection', socket => { sockets.add(socket); socket.on('close', () => sockets.delete(socket)) })
   server.on('clientError', (error, socket) => { record('REQUEST_REJECTED'); socket.destroy() })
 
-  const forward = (ollamaBody, res) => {
+  const forward = ({options,payload}, res) => {
     if (failure !== null || res.destroyed) { res.destroy(); return }
-    const payload = Buffer.from(JSON.stringify(ollamaBody), 'utf8')
     providerCalls += 1
-    const request = http.request({
-      host: LOOPBACK,
-      port: OLLAMA_PORT,
-      path: '/api/chat',
-      method: 'POST',
-      agent: false,
-      headers: { 'Content-Type': 'application/json', 'Content-Length': String(payload.length) },
-    }, response => {
+    const request = http.request(options, response => {
       if (response.statusCode !== 200) {
         record('PROVIDER_STATUS_INVALID')
         response.destroy()
@@ -208,8 +201,12 @@ async function runBridge(hashes, invoke, checkOnly) {
         try { parsed = JSON.parse(Buffer.concat(parts).toString('utf8')) }
         catch { record('PROVIDER_RESPONSE_INVALID'); res.destroy(); return }
         let mapped
-        try { mapped = fromOllama(parsed) }
-        catch (error) { record(codeOf(error, 'PROVIDER_RESPONSE_INVALID')); res.destroy(); return }
+        try { mapped = nativeCompletion(parsed) }
+        catch (error) {
+          record(/^NATIVE_RESPONSE_[A-Z_]+$/.test(error.code) ? error.code : 'PROVIDER_RESPONSE_INVALID')
+          res.destroy()
+          return
+        }
         contentHash = sha256(mapped.choices[0].message.content)
         const out = Buffer.from(JSON.stringify(mapped), 'utf8')
         res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Length': String(out.length) })
@@ -265,11 +262,11 @@ async function runBridge(hashes, invoke, checkOnly) {
       let body
       try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')) }
       catch { reject('REQUEST_FORMAT_INVALID'); return }
-      let ollamaBody
-      try { ollamaBody = toOllama(body, pins) }
-      catch (error) { reject(codeOf(error, 'REQUEST_FORMAT_INVALID')); return }
+      const code = checkRequestBody(body,pins)
+      if (code) { reject(code); return }
       if (checkOnly) { reject('NEUTRAL_PAYLOAD_HELD'); return }
-      forward(ollamaBody, res)
+      try { forward(nativeOptions(body,providerToken), res) }
+      catch { reject('NATIVE_REQUEST_INVALID') }
     })
   })
 

@@ -31,12 +31,14 @@ const scenario = {
 
 async function main() {
   const mode = process.argv[2]
-  if (process.argv.length !== 3 || !['--check','--neutral-once'].includes(mode)) return invalid('ARGUMENT')
+  if (process.argv.length !== 3 || !['--check','--native-once'].includes(mode)) return invalid('ARGUMENT')
   if (process.platform !== 'win32' || process.version !== 'v24.15.0' ||
       !process.permission || process.permission.has('fs.write', backend) ||
       process.permission.has('child') || process.permission.has('worker') ||
       process.permission.has('fs.read', path.join(backend,'.env')) ||
-      Object.keys(process.env).some(k => !/^(systemroot|windir|path|os|systemdrive)$/i.test(k))) {
+      (mode === '--native-once' && !/^[a-f0-9]{64}$/.test(process.env.FAMS_PROBE_LOCAL_TOKEN || '')) ||
+      Object.keys(process.env).some(k => k !== 'FAMS_PROBE_LOCAL_TOKEN' &&
+        !/^(systemroot|windir|path|os|systemdrive)$/i.test(k))) {
     return invalid('PROCESS_SCOPE')
   }
   const modules = new Map()
