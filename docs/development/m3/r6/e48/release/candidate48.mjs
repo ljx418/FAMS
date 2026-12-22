@@ -80,7 +80,7 @@ export function validateChanges(observed) {
 const treesOf = list => Object.fromEntries(['N', 'C', 'R'].map(role =>
   [role, new Map(list.filter(row => row[role]).map(row => [row.path, row[role]]))]))
 
-const rebuild = async (deps, list) => {
+export const rebuild = async (deps, list) => {
   const trees = treesOf(list)
   const planned = await deps.plan(deps.tools, trees)
   assert.deepEqual(planned.rows, list, 'planner 重算结果与清单不一致')

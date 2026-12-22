@@ -9,6 +9,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { changes as CHANGES } from './candidate48.mjs'
+import { contract60, digest, replaceHtmlMaps } from './candidate60.mjs'
 
 const sha = text => createHash('sha256').update(Buffer.from(text, 'utf8')).digest('hex')
 const meta = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
@@ -56,13 +57,13 @@ const WRAP = '\nexport function install(outputs, changed) {\n'
 const BUILD_IMPORT = "import { install } from './source-assemble.mjs'\n"
 const BUILD_CALL = '    diskUntouched: true,\n  }))\n  install(outputs, changed)\n}'
 
-const LEDGER_BLOCK = [
+const ledgerBlock = (pinned, typed) => [
   "const slots=JSON.parse(read('/work/scope-contract.json','" + pinned.contractFile + "'))",
   "assert.equal(slots.scope,'" + pinned.scope + "')",
   "assert.equal(slots.ledgerBefore,'" + pinned.oldLedger + "')",
   "assert.equal(slots.contract.rows.sha256,'" + pinned.newLedger + "')",
-  'const pinned=new Map(' + JSON.stringify(CHANGES) + ".map(change=>['backend/dist/'+change.name,change]))",
-  'assert.equal(pinned.size,' + CHANGES.length + ')',
+  'const pinned=new Map(' + JSON.stringify(pinned.changes) + ".map(change=>['backend/dist/'+change.name,change]))",
+  'assert.equal(pinned.size,' + pinned.changes.length + ')',
   'assert(Array.isArray(changed)&&changed.length===pinned.size)',
   'const seen=new Set()',
   'for (const row of changed) {',
@@ -74,7 +75,7 @@ const LEDGER_BLOCK = [
   "  assert.deepEqual(row.after,change.after,'变更后像: '+row.name)",
   '}',
   "const ledgerBytes=read(root+'ledger.json','" + pinned.oldLedger + "')",
-  'assert.equal(ledgerBytes.length,' + pinned.ledgerBytes + ')',
+  'assert.equal(ledgerBytes.length,' + (pinned.beforeBytes ?? pinned.ledgerBytes) + ')',
   'const rows=JSON.parse(ledgerBytes)',
   'assert.equal(rows.length,' + pinned.ledgerRows + ')',
   'let rewritten=0',
@@ -85,7 +86,8 @@ const LEDGER_BLOCK = [
   "  row.C=Object.fromEntries(Object.keys(row.C).map(key=>[key,key==='sha256'?change.after.sha256:key==='bytes'?change.after.bytes:row.C[key]]))",
   '  rewritten+=1',
   '}',
-  "assert.equal(rewritten,pinned.size,'恰改五行')",
+  ...(typed ? ["assert.equal(rewritten,pinned.size,'候选差分行数')", replaceHtmlMaps.toString(), 'replaceHtmlMaps(rows)']
+    : ["assert.equal(rewritten,pinned.size,'恰改五行')"]),
   'const nextLedger=Buffer.from(JSON.stringify(rows))',
   "assert.equal(sha(nextLedger),'" + pinned.newLedger + "')",
   'assert.equal(nextLedger.length,' + pinned.ledgerBytes + ')',
@@ -112,7 +114,7 @@ const BRANCH_NEXT = [
   "        } else if (asset && N) copy(root+'N',dir,name,N)",
 ].join('\n')
 
-const TAIL = [
+const tail = pinned => [
   '',
   "assert.equal(writes,pinned.size,'候选写入数')",
   "console.log('E48_CANDIDATE_INSTALLED '+JSON.stringify({scope:'" + pinned.scope + "',ledger:'" + pinned.newLedger + "',files:[...pinned.keys()].sort(),writes}))",
@@ -120,7 +122,7 @@ const TAIL = [
   '',
 ].join('\n')
 
-function checkContract(contract) {
+function checkContract(contract, pinned) {
   assert(meta(contract), '坏合同')
   assert.equal(contract.scope, pinned.scope, '坏合同')
   assert.equal(contract.ledgerBefore, pinned.oldLedger, '坏合同')
@@ -149,7 +151,7 @@ function checkContract(contract) {
       assert(size(leg[key]), '坏合同: ' + key)
     }
   }
-  // 整个合同必须就是已批准的 candidate-48.json 原字节（2 空格缩进 + 结尾换行）。
+  // 整个合同必须匹配指定的封存清单原字节（2 空格缩进 + 结尾换行）。
   assert.equal(sha(JSON.stringify(contract, null, 2) + '\n'), pinned.contractFile, '坏合同')
 }
 
@@ -162,29 +164,53 @@ const swap = (text, anchor, replacement, label) => {
 const once = (text, anchor, label) => assert.equal(text.split(anchor).length, 2, '锚点: ' + label)
 
 export function installation(input) {
+  return install(input, pinned, false)
+}
+
+export function installation60(input) {
+  const next = JSON.parse(contract60())
+  return install(input, {
+    ...pinned,
+    scope: next.scope,
+    newLedger: next.contract.rows.sha256,
+    beforeBytes: pinned.ledgerBytes,
+    ledgerBytes: next.contract.rows.bytes,
+    contractFile: digest,
+    changes: next.changes,
+    inputs: {
+      build: 'd6c78b9019e27bdd2396959f981bf43b0710fae2f6e61557364c6c923aac20c5',
+      assemble: pinned.inputs.assemble,
+      shell: '97830e9bd2c8b8db571666c0aae751a1ea81dfa24e19046e856ec4f1db1dfc4e',
+    },
+  }, true)
+}
+
+function install(input, pinned, typed) {
   assert(meta(input), '输入必须是对象')
   const { build, assemble, shell, contract } = input
   for (const [name, value] of [['build', build], ['assemble', assemble], ['shell', shell]]) {
     assert.equal(typeof value, 'string', name + ' 必须是字符串')
   }
-  checkContract(contract)
+  checkContract(contract, pinned)
 
   assert(!/^\s*export\s/m.test(assemble), '装配脚本已含导出')
   assert(!assemble.includes('E48_CANDIDATE_INSTALLED'), '装配脚本已含候选安装记录')
   let nextAssemble = swap(assemble, anchors.assembleImport, anchors.assembleImport + WRAP, '装配导入')
-  nextAssemble = swap(nextAssemble, anchors.assembleSlotsRows, LEDGER_BLOCK, '合同与底账读取')
+  nextAssemble = swap(nextAssemble, anchors.assembleSlotsRows, ledgerBlock(pinned, typed), '合同与底账读取')
   nextAssemble = swap(nextAssemble, anchors.assembleBranch, BRANCH_NEXT, 'C 逐件安装分支')
-  nextAssemble += TAIL
+  nextAssemble += tail(pinned)
 
   let nextBuild = swap(build, anchors.buildImport, anchors.buildImport + BUILD_IMPORT, '构建导入')
-  nextBuild = swap(nextBuild, anchors.buildTail, BUILD_CALL, '构建收尾')
+  const call = typed ? BUILD_CALL.replace('outputs, changed)', 'outputs, changed.concat(added))') : BUILD_CALL
+  nextBuild = swap(nextBuild, anchors.buildTail, call, '构建收尾')
   once(nextBuild, 'const outputs = new Map()', 'outputs')
-  once(nextBuild, 'const changed = []', 'changed')
+  once(nextBuild, typed ? 'const changed = [], added = []' : 'const changed = []', 'changed')
   once(nextBuild, anchors.buildMain, '主程序身份')
 
   const nextShell = swap(shell, anchors.shellAssemble, '', '独立装配命令')
   once(nextShell, anchors.shellBuild, '构建命令')
-  once(nextShell, anchors.shellCopy, '脚本拷贝')
+  const copy = typed ? anchors.shellCopy.replace('analysis-conflict.mjs}', 'analysis-conflict.mjs,transition-readback.mjs}') : anchors.shellCopy
+  once(nextShell, copy, '脚本拷贝')
 
   for (const [name, text] of [['build', build], ['assemble', assemble], ['shell', shell]]) {
     assert.equal(sha(text), pinned.inputs[name], '输入前像: ' + name)

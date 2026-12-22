@@ -9,22 +9,39 @@ import { compact } from './compact.mjs'
 import { layout } from './slots.mjs'
 import { deriveCandidate } from './candidate48.mjs'
 
-export function readChanges(root) {
-  const dir = root + '/source-result-48'
+function receipt(root, batch, digest) {
+  const dir = root + '/source-result-' + batch
   assert.equal(fs.realpathSync(dir), dir)
-  const names = fs.readdirSync(dir).filter(n => /^fams-d47f-e48-source-48-\d{8}T\d{6}Z-\d+\.log\.pipe$/.test(n))
-  assert.equal(names.length, 1, 'expected one original source-48 receipt')
+  const pattern = new RegExp('^fams-d47f-e48-source-' + batch + String.raw`-\d{8}T\d{6}Z-\d+\.log\.pipe$`)
+  const names = fs.readdirSync(dir).filter(n => pattern.test(n))
+  assert.equal(names.length, 1, 'expected one original source-' + batch + ' receipt')
   const file = dir + '/' + names[0]
-  const raw = read(file, '557ae48536d33d4f402eb20e8aaaf3a885b0392eb675b37ed33430b43faa29d5')
+  const raw = read(file, digest)
   assert.equal(read(file.replace(/\.pipe$/, '.status')).toString().trim(),
     'Result=success\nExecMainCode=0\nExecMainStatus=0\nActiveState=inactive')
+  return raw.toString().trimEnd().split('\n')
+}
+
+export function installedReceipt(root) {
+  return receipt(root, 61, 'b3fe750ef0405fb21c8c03bbddb74dcc888fc2a7480e8db29185188bd9bf2f1b')
+}
+
+function readBuild(root, batch, digest, unchanged) {
   const prefix = 'E48_ASSIGNMENT_BUILD '
-  const lines = raw.toString().split('\n').filter(line => line.startsWith(prefix))
+  const lines = receipt(root, batch, digest).filter(line => line.startsWith(prefix))
   assert.equal(lines.length, 1)
   const build = JSON.parse(lines[0].slice(prefix.length))
   assert.deepEqual([build.strictErrors,build.emitted,build.unchanged,build.diskUntouched,build.route.diskUntouched],
-    [0,1704,1699,true,true])
-  return build.changed
+    [0,1704,unchanged,true,true])
+  return build
+}
+
+export function readChanges(root) {
+  return readBuild(root, 48, '557ae48536d33d4f402eb20e8aaaf3a885b0392eb675b37ed33430b43faa29d5', 1699).changed
+}
+
+export function readTypedBuild(root) {
+  return readBuild(root, 60, 'c355965a0b7d239a3afff585537fbe2fcdaaab2465296cd2bf8c889d8884fbea', 1689)
 }
 
 export async function reviewInputs(work) {
