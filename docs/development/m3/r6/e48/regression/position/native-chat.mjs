@@ -1,4 +1,7 @@
 // Narrow native metadata adapter; never modify generated content.
+import {draftFormat} from './draft-format.mjs'
+import {expectedDraft} from './draft-sample.mjs'
+
 const MODEL = 'gemma4:26b'
 const HOST = '127.0.0.1'
 const PORT = 11593
@@ -74,7 +77,7 @@ function neutralFormat() {
     schema:{type:'object', properties, required:Object.keys(properties), additionalProperties:false},
   }}
 }
-export function nativeOptions(body, token) {
+export function nativeOptions(body, token, draft = false) {
   if (!isPlain(body)) fail('NATIVE_BODY_INVALID')
   if (!keysMatch(body, BODY_KEYS)) fail('NATIVE_BODY_FIELD_UNEXPECTED')
   if (body.model !== MODEL) fail('NATIVE_BODY_MODEL_INVALID')
@@ -101,7 +104,7 @@ export function nativeOptions(body, token) {
     else if (key === 'stream') rebuilt.stream = false
     else if (key === 'temperature') rebuilt.temperature = 0
     else if (key === 'max_tokens') rebuilt.max_tokens = OUT_TOKENS
-    else if (key === 'response_format') rebuilt.response_format = neutralFormat()
+    else if (key === 'response_format') rebuilt.response_format = draft ? draftFormat(expectedDraft) : neutralFormat()
   }
   const payload = Buffer.from(JSON.stringify(rebuilt), 'utf8')
   if (payload.length > BODY_LIMIT) fail('NATIVE_BODY_TOO_LARGE')

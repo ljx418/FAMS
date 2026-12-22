@@ -3,6 +3,9 @@
 import http from 'node:http'
 import crypto from 'node:crypto'
 import {nativeOptions, nativeCompletion} from './native-chat.mjs'
+import {auditDraft} from './draft-format.mjs'
+import {draftHash, expectedDraft} from './draft-sample.mjs'
+import {isDeepStrictEqual} from 'node:util'
 
 const LOOPBACK = '127.0.0.1'
 // The shared service timed out. No executable path here sends to that port.
@@ -145,12 +148,18 @@ export async function checkLocalPayload(invoke) {
   return runBridge(neutralPins, invoke, true)
 }
 
-async function runBridge(hashes, invoke, checkOnly, providerToken) {
+export async function checkDraftPayload(invoke, checkOnly = true) {
+  if (typeof checkOnly !== 'boolean') return {ok:false, code:'INVALID_ARGUMENT'}
+  const pins = {systemHash:neutralPins.systemHash, userHash:draftHash}
+  return runBridge(pins, invoke, checkOnly, process.env.FAMS_PROBE_LOCAL_TOKEN, true)
+}
+
+async function runBridge(hashes, invoke, checkOnly, providerToken, draft = false) {
   if (checkHashes(hashes) !== null || typeof invoke !== 'function') return { ok: false, code: 'INVALID_ARGUMENT' }
   if (process.platform !== 'win32') return { ok: false, code: 'PLATFORM_NOT_SUPPORTED' }
 
   const pins = Object.freeze({systemHash: hashes.systemHash, userHash: hashes.userHash})
-  if (pins.systemHash !== neutralPins.systemHash || pins.userHash !== neutralPins.userHash) {
+  if (pins.systemHash !== neutralPins.systemHash || pins.userHash !== (draft ? draftHash : neutralPins.userHash)) {
     return { ok: false, code: 'UNREVIEWED_INPUT' }
   }
   const token = crypto.randomBytes(32).toString('hex')
@@ -159,6 +168,9 @@ async function runBridge(hashes, invoke, checkOnly, providerToken) {
   let requestCount = 0
   let providerCalls = 0
   let failure = null
+  let rawDraft = null
+  let tokens = null
+  const held = draft ? 'DRAFT_PAYLOAD_HELD' : 'NEUTRAL_PAYLOAD_HELD'
   let contentHash = null
   let port = 0
   const record = code => { if (failure === null) failure = code }
@@ -206,6 +218,18 @@ async function runBridge(hashes, invoke, checkOnly, providerToken) {
           record(/^NATIVE_RESPONSE_[A-Z_]+$/.test(error.code) ? error.code : 'PROVIDER_RESPONSE_INVALID')
           res.destroy()
           return
+        }
+        if (draft) {
+          const content = mapped.choices[0].message.content
+          try {
+            if (auditDraft(expectedDraft, content) !== true) throw fixedError('DRAFT_AUDIT')
+            rawDraft = JSON.parse(content)
+          } catch {
+            record('DRAFT_CONTENT_MISMATCH')
+            res.destroy()
+            return
+          }
+          tokens = {prompt:parsed.usage.prompt_tokens, completion:parsed.usage.completion_tokens}
         }
         contentHash = sha256(mapped.choices[0].message.content)
         const out = Buffer.from(JSON.stringify(mapped), 'utf8')
@@ -264,8 +288,8 @@ async function runBridge(hashes, invoke, checkOnly, providerToken) {
       catch { reject('REQUEST_FORMAT_INVALID'); return }
       const code = checkRequestBody(body,pins)
       if (code) { reject(code); return }
-      if (checkOnly) { reject('NEUTRAL_PAYLOAD_HELD'); return }
-      try { forward(nativeOptions(body,providerToken), res) }
+      if (checkOnly) { reject(held); return }
+      try { forward(nativeOptions(body,providerToken,draft), res) }
       catch { reject('NATIVE_REQUEST_INVALID') }
     })
   })
@@ -309,7 +333,7 @@ async function runBridge(hashes, invoke, checkOnly, providerToken) {
     })
   })
 
-  if (failure === 'NEUTRAL_PAYLOAD_HELD' && (requestCount !== 1 || providerCalls !== 0 || server.listening)) {
+  if (failure === held && (requestCount !== 1 || providerCalls !== 0 || server.listening)) {
     return { ok:false, code:'NEGATIVE_CONTROL_FAILED' }
   }
   if (failure !== null) return { ok: false, code: failure }
@@ -318,5 +342,11 @@ async function runBridge(hashes, invoke, checkOnly, providerToken) {
   if (contentHash === null) return { ok: false, code: 'NO_INFERENCE' }
   const resultCode = checkSynthesisResult(result)
   if (resultCode !== null) return { ok: false, code: resultCode }
-  return { ok: true, requestCount: 1, providerCalls: 1, contentHash, elapsedMs }
+  if (draft) {
+    const {headline, overview, attentionSummaries, orderExplanations} = result
+    if (!rawDraft || !isDeepStrictEqual(rawDraft, {headline, overview, attentionSummaries, orderExplanations})) {
+      return {ok:false, code:'DRAFT_SOURCE_MISMATCH'}
+    }
+  }
+  return { ok: true, requestCount: 1, providerCalls: 1, contentHash, elapsedMs, ...(draft ? {tokens} : {}) }
 }

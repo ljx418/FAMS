@@ -4,7 +4,8 @@ import {readFileSync} from 'node:fs'
 import path from 'node:path'
 import {registerHooks} from 'node:module'
 import {pathToFileURL} from 'node:url'
-import {neutralPins, withLocalSummary, checkLocalPayload} from './local-summary.mjs'
+import {neutralPins, withLocalSummary, checkLocalPayload, checkDraftPayload} from './local-summary.mjs'
+import {draftScenario, expectedDraft} from './draft-sample.mjs'
 
 const backend = path.resolve('backend')
 const service = 'dist/services/review/dailyReviewSynthesisService.js'
@@ -31,12 +32,15 @@ const scenario = {
 
 async function main() {
   const mode = process.argv[2]
-  if (process.argv.length !== 3 || !['--check','--native-once'].includes(mode)) return invalid('ARGUMENT')
+  if (process.argv.length !== 3 ||
+      !['--check','--native-once','--check-draft','--draft-once'].includes(mode)) return invalid('ARGUMENT')
+  const draft = mode==='--check-draft' || mode==='--draft-once'
+  const checkOnly = mode==='--check' || mode==='--check-draft'
   if (process.platform !== 'win32' || process.version !== 'v24.15.0' ||
       !process.permission || process.permission.has('fs.write', backend) ||
       process.permission.has('child') || process.permission.has('worker') ||
       process.permission.has('fs.read', path.join(backend,'.env')) ||
-      (mode === '--native-once' && !/^[a-f0-9]{64}$/.test(process.env.FAMS_PROBE_LOCAL_TOKEN || '')) ||
+      (!checkOnly && !/^[a-f0-9]{64}$/.test(process.env.FAMS_PROBE_LOCAL_TOKEN || '')) ||
       Object.keys(process.env).some(k => k !== 'FAMS_PROBE_LOCAL_TOKEN' &&
         !/^(systemroot|windir|path|os|systemdrive)$/i.test(k))) {
     return invalid('PROCESS_SCOPE')
@@ -76,25 +80,27 @@ async function main() {
       const ready = original.getDailyReviewLlmReadiness()
       if (!ready.enabled || !ready.configured || ready.model!==model || ready.provider!==vars.FAMS_LLM_PROVIDER ||
           ready.failoverAvailable || ready.maximumAttempts!==1) throw new Error('UNAVAILABLE')
-      const result = await original.dailyReviewSynthesisService.synthesize(scenario)
+      const result = await original.dailyReviewSynthesisService.synthesize(draft ? draftScenario() : scenario)
       refused = result.status!=='available' && result.attemptCount===1 &&
         result.providerAttempts?.[0]?.httpStatus===400 && result.providerAttempts[0].outcome==='failed'
       accepted = result.schemaVersion==='fams.daily-review-llm-synthesis.v1' &&
         [result.headline,result.overview].every(v => typeof v==='string' && v.trim() && !/待填写|[0-9]/.test(v)) &&
-        [result.attentionSummaries,result.orderExplanations].every(v => Array.isArray(v) && !v.length)
+        Array.isArray(result.orderExplanations) && result.orderExplanations.length===0 &&
+        Array.isArray(result.attentionSummaries) &&
+        result.attentionSummaries.length===(draft ? expectedDraft.length : 0)
       return result
     } finally { for (const key of Object.keys(vars)) delete process.env[key] }
   }
-  if (mode==='--check') {
-    const result = await checkLocalPayload(invoke)
-    if (result.code!=='NEUTRAL_PAYLOAD_HELD') return result
+  if (checkOnly) {
+    const result = draft ? await checkDraftPayload(invoke) : await checkLocalPayload(invoke)
+    if (result.code!==(draft ? 'DRAFT_PAYLOAD_HELD' : 'NEUTRAL_PAYLOAD_HELD')) return result
     if (!refused || accepted) return invalid('REJECTION_NOT_VERIFIED')
     return {ok:true,mode:'contract-only',httpStatus:400,providerCalls:0}
   }
-  const result = await withLocalSummary(neutralPins,invoke)
+  const result = draft ? await checkDraftPayload(invoke, false) : await withLocalSummary(neutralPins,invoke)
   if (!result.ok) return result
   if (!accepted) return invalid('INCOMPLETE_SUMMARY')
-  return {...result,mode:'neutral-only',actualWorkflow:false}
+  return {...result,mode:draft ? 'synthetic-draft' : 'neutral-only',actualWorkflow:false}
 }
 
 const report = await main().catch(error => invalid(
