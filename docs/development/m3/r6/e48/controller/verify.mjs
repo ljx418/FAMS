@@ -41,7 +41,8 @@ function controlProfile(target) {
   return { ...profile('K11'), phase: 'e48-k11l-control-ncrc', prefix: 'E48_K11L_CONTROL ' }
 }
 
-export function decode(bytes, target) {
+// Common assembly and unit receipts. This alone is not a controller verdict.
+export function decodeAssembly(bytes, target) {
   const { layers, prefix: marker } = controlProfile(target)
   const lines = bytes.toString().split(/\r?\n/)
   const probe = JSON.parse('{"phase":"e48-cgroup-probe",' + line(lines, '{"phase":"e48-cgroup-probe",'))
@@ -79,6 +80,11 @@ export function decode(bytes, target) {
     const prefix = '{"dir":"/tmp/root/work/' + tree + '/frontend/dist",'
     assert.equal(JSON.parse(prefix + line(lines, prefix)).digest, tree === 'C' ? layers.uiC : layers.uiN)
   }
+  return { lines, marker, peak, raw:sha(bytes) }
+}
+
+export function decode(bytes, target) {
+  const { lines, marker, peak, raw } = decodeAssembly(bytes, target)
   const receipt = JSON.parse(line(lines, marker))
   if (target === 'K11' || updatedStop(target)) {
     const event = phase => {
@@ -91,7 +97,7 @@ export function decode(bytes, target) {
     assert.deepEqual(event('controller-stop').controller, receipt.controller)
     assert.deepEqual(event('stop-trace'), { phase: 'stop-trace', result: 'returned', mode: receipt.controller.mode })
   }
-  return { receipt, peak, raw: sha(bytes) }
+  return { receipt, peak, raw }
 }
 
 // Check the existing stopConfirmation v2 result. A clean cgroup later
