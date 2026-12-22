@@ -39,7 +39,7 @@ function once(s, from, to) {
   assert.equal(s.split(from).length,2,from)
   return s.replace(from,()=>to)
 }
-function controls(work, data, trace, launcher) {
+function controls(work, data, trace, launcher, profile) {
   const code = read(work+'/d47/final/build.ready/index.js',
     'c8eb98412b126a2449074d8a05f27d3736f2009721002b7e5b45f8d39a272d67').toString()
   const start = code.indexOf('function pinDatabase(')
@@ -50,6 +50,7 @@ function controls(work, data, trace, launcher) {
     code.slice(start,end),
     'export { pinDatabase, bindWriterFence }','',
   ].join('\n'))
+  if (profile === 'identity60') return identityProbe(data)
   if (trace) {
     data['history-phases.mjs'] = local('history-phases.mjs')
     data['history-server.mjs'] = trace.traceLaunch(launcher.toString())
@@ -61,10 +62,32 @@ function controls(work, data, trace, launcher) {
     "\nconst { checkHistory } = await import('./history-guards.mjs')\nawait checkHistory({db,unchanged,expected,hash,vacant})\n")])
 }
 
+function identityProbe(data) {
+  const core = data['history-http.mjs'].toString()
+  const stop = core.indexOf("for (const order of ['NC','CN'])")
+  assert(stop > 0)
+  data['history-http.mjs'] = Buffer.from(core.slice(0,stop) + [
+    "const { inspectRoute } = await import('./history-phases.mjs')",
+    "await inspectRoute({db,expected,hash,unchanged,vacant})",
+    "const { probePairs } = await import('./history-identity.mjs')",
+    "await probePairs(db)",
+    "unchanged(); vacant(); report({original,completed:0,reads:0})", '',
+  ].join('\n'))
+  data['history-identity.mjs'] = local('history-identity.mjs')
+  let text = local('history-phases.mjs','9202c9e882a7dd348f670ed79b4924f2ca54af830e4f1172d64f757c5440c728').toString()
+  text = once(text,'const samples = []','const samples = [], files = fileWindow()')
+  text = once(text,"probes.push('schema')","files.end(); probes.push('schema')")
+  const start = "bindStartupWriter(writerPin,dbPin)\n      app.addHook('onRequest',async()=>{mark()})"
+  text = once(text,start,start.replace('mark()','mark(); files.begin()'))
+  text = once(text,',writer[0]])',',writer[0],files.take(seq[0],seq[1],writer[0])])')
+  text = once(text,'finally { reader.close() }','finally { reader.close(); files.close() }')
+  data['history-phases.mjs'] = Buffer.from("import {fileWindow} from './history-identity.mjs'\n"+text)
+}
+
 export async function prepare(work,profile='C60') {
-  assert(['C60','C65','trace60'].includes(profile))
+  assert(['C60','C65','trace60','identity60'].includes(profile))
   const trace = profile === 'trace60' ? await import('./history-trace.mjs') : undefined
-  const id = trace ? 'C60' : profile
+  const id = trace || profile === 'identity60' ? 'C60' : profile
   const prior = await observedInputs(work,id)
   if (id === 'C60') {
     for (const [name,bytes] of Object.entries(prior)) read(root(work)+'scope-62/'+name,sha(bytes))
@@ -77,7 +100,7 @@ export async function prepare(work,profile='C60') {
     'history-http.mjs':local('history-http.mjs','e6546c84569735ea50bd94a7025f8384d00d3b25f4292b187b80286e74d4488e'),
     'history-input.mjs':inputs(work),
   }
-  if (id === 'C65' || trace) controls(work,data,trace,launcher)
+  if (profile !== 'C60') controls(work,data,trace,launcher,profile)
   const place = [
     '[[ $# = 4 && $1 = node && $2 = --import && $3 = tsx && $4 = tests/history-http.mjs ]]',
     'tests="$r/work/C/backend/tests"',
@@ -106,7 +129,7 @@ export async function prepare(work,profile='C60') {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [,,work,space,batch,mode,id] = process.argv
-  assert(process.argv.length === 6 || (process.argv.length === 7 && ['C65','trace60'].includes(id)))
+  assert(process.argv.length === 6 || (process.argv.length === 7 && ['C65','trace60','identity60'].includes(id)))
   assert.match(batch,/^scope-\d{2}$/)
   const data = await prepare(work,id)
   await stageTools(work,space,batch,mode,()=>data,'history-http.mjs')

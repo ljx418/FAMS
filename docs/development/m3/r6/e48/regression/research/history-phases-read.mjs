@@ -73,7 +73,51 @@ export function auditTrace(work,bytes) {
   return {raw,peak,candidate,...analyze(reports,JSON.parse(parts[0].slice(tag.length)),projections(work))}
 }
 
+export function auditIdentity(work,bytes) {
+  const {lines,peak,candidate,reports,raw} = historyRecords(bytes,'C60')
+  assert.equal(reports.length,2)
+  const {original} = verifyFixture(reports[0],projections(work))
+  assert.deepEqual(reports[1],{original,completed:0,reads:0})
+  const event = name=>{
+    const events = lines.filter(x=>x.startsWith(name+' '))
+    assert.equal(events.length,1)
+    return JSON.parse(events[0].slice(name.length+1))
+  }
+  const parts = event('E48_HISTORY_PARTS')
+  assert.equal(parts.length,123)
+  const rows = parts.map((p,n)=>{
+    assert.equal(p.length,9)
+    const [index,before] = p
+    const [writer,file] = p.slice(7)
+    assert.equal(index,(Math.floor(n/3)+n%3)%3)
+    assert(p.slice(1).every(positive))
+    assert(before>=writer+file)
+    return {route:sum(p.slice(1,7)),wait:file,front:before-writer}
+  }).slice(33)
+  const edge = rank(rows.map(r=>r.route),0.95)
+  const tail = rows.filter(r=>r.route>=edge)
+  const share = (group,key) => sum(group.map(r=>r.wait))/sum(group.map(r=>r[key]))
+  const {controls,pairs} = event('E48_HISTORY_FENCE')
+  assert.deepEqual(controls,[true,'missing',false,true])
+  assert.equal(pairs.length,110)
+  pairs.forEach(([order,a,b,...more],n)=>{
+    assert.equal(n%2,order)
+    assert(positive(a) && positive(b) && !more.length)
+  })
+  const results = [0,1].map(first=>{
+    const set = pairs.slice(10).filter(p=>p[0]===first)
+    assert.equal(set.length,50)
+    return {first:first?'sync':'async',async:describe(set.map(p=>p[1])),sync:describe(set.map(p=>p[2])),
+      faster:set.filter(([,a,b])=>b<a).length}
+  })
+  return {raw,candidate,peak,valid:rows.length,file:describe(rows.map(r=>r.wait)),
+    frontShare:share(rows,'front'),tail:tail.length,tailFront:share(tail,'front'),
+    tailShare:share(tail,'route'),results}
+}
+
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
-  assert.equal(process.argv.length,4)
-  console.log(JSON.stringify(auditTrace(process.argv[2],read(process.argv[3])),null,2))
+  const [,,work,pipe,mode] = process.argv
+  assert(process.argv.length===4 || (process.argv.length===5 && mode==='--file'))
+  const check = mode ? auditIdentity : auditTrace
+  console.log(JSON.stringify(check(work,read(pipe)),null,2))
 }

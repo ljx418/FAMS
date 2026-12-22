@@ -2,9 +2,35 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { read } from '../../integration/plan.mjs'
 import { audit } from './history-read.mjs'
-import { auditTrace } from './history-phases-read.mjs'
+import { auditIdentity, auditTrace } from './history-phases-read.mjs'
 
-const { E48_WORK, E48_TRACE_67 } = process.env
+const { E48_WORK, E48_TRACE_67, E48_FILE_68 } = process.env
+test('isolate callback duration, require complete pairs and reject as HTTP evidence',{skip:!E48_FILE_68},()=>{
+  const bytes = read(E48_FILE_68,'8b0f06ecd2b9225e0992ab6a66a67f0ff3f3395f7727154c9b78340548ad84e0')
+  const report = auditIdentity(E48_WORK,bytes)
+  assert.deepEqual(report.file,[0.09525,0.229554])
+  assert.equal(report.valid,90)
+  assert.deepEqual(report.results.map(r=>r.faster),[50,50])
+  for (const check of [auditTrace,audit]) assert.throws(()=>check(E48_WORK,bytes),assert.AssertionError)
+  for (const change of [
+    r=>r.pairs.pop(), r=>r.pairs[0][0]++, r=>r.pairs[5][1]=0, r=>r.controls[2]=true,
+  ]) {
+    const altered=bytes.toString().replace(/^E48_HISTORY_FENCE (.*)$/m,(_,s)=>{
+      const row=JSON.parse(s)
+      change(row)
+      return 'E48_HISTORY_FENCE '+JSON.stringify(row)
+    })
+    assert.notEqual(altered,bytes.toString())
+    assert.throws(()=>auditIdentity(E48_WORK,Buffer.from(altered)),assert.AssertionError)
+  }
+  const outside=bytes.toString().replace(/^E48_HISTORY_PARTS (.*)$/m,(_,s)=>{
+    const rows=JSON.parse(s)
+    rows[0][8]=rows[0][1]
+    return 'E48_HISTORY_PARTS '+JSON.stringify(rows)
+  })
+  assert.throws(()=>auditIdentity(E48_WORK,Buffer.from(outside)),assert.AssertionError)
+})
+
 test('the C60 observation must not count as a scored service sample',{skip:!E48_TRACE_67},()=>{
   const bytes = read(E48_TRACE_67,'794b589836c93e0d220cd6eac2b00d059d44698e1e501a4018fdceea45ef413f')
   const report = auditTrace(E48_WORK,bytes)
