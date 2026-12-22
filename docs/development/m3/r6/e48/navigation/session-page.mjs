@@ -48,9 +48,9 @@ export async function exerciseSession(page, journey, assertClean, accountId) {
   }
   const waitVisible = (locator, code) => run(
     () => locator.first().waitFor({ state: 'visible', timeout: Math.max(1, remaining()) }), code)
-  const button = name => (typeof page.getByRole === 'function'
-    ? page.getByRole('button', { name, exact: true })
-    : page.locator('button:has-text("' + name + '")'))
+  // The LoginOutlined icon can contribute its own accessible name.
+  const button = name => page.locator('section[data-testid="sb-session-login"] button')
+    .filter({ hasText: new RegExp('^' + name + '$') })
   const attribute = (locator, name) => run(() => locator.first().getAttribute(name), 'PAGE_STATE_INVALID')
   const mounted = () => run(() => workspace.count(), 'PAGE_STATE_INVALID')
 
