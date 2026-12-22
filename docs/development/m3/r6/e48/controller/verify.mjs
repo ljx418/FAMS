@@ -6,15 +6,17 @@ import { profile } from './profile.mjs'
 import { rollbackIdentity } from '../release/identity.mjs'
 import { candidateIdentity } from '../release/candidate-review.mjs'
 import { contract60 } from '../release/candidate60.mjs'
+import { contract65 } from '../release/candidate65.mjs'
 import { amended, original, verifySet } from './group-stop.mjs'
 
 const sha = b => createHash('sha256').update(b).digest('hex')
 const single = rows => { assert.equal(rows.length, 1); return rows[0] }
 const line = (lines, prefix) => single(lines.filter(x => x.startsWith(prefix))).slice(prefix.length)
 
-export const isCandidate = target => target === 'C48' || target === 'C60'
+export const isCandidate = target => ['C48','C60','C65'].includes(target)
 export function controlManifest(target) {
   if (target === 'K11LR') return rollbackIdentity()
+  if (target === 'C65') return JSON.parse(contract65())
   assert(isCandidate(target), 'unknown controller candidate')
   return target === 'C60' ? JSON.parse(contract60()) : candidateIdentity()
 }

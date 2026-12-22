@@ -50,6 +50,7 @@ test('reject truncated, mismatched or corrupted history evidence',()=>{
 const { E48_WORK, E48_HTTP_64 } = process.env
 test('sealed C60 service reads: retain the actual failed timing verdict',{skip:!E48_HTTP_64},()=>{
   const bytes = read(E48_HTTP_64,'7d6a0c5e24c7f2c23532579719865fc2fc1cc090a60961e54eea352acc1e9451')
+  assert.throws(()=>audit(E48_WORK,bytes,'C65'),assert.AssertionError)
   const value = audit(E48_WORK,bytes)
   assert.equal(value.withinTarget,false)
   assert.deepEqual(value.summary.map(x=>x.ok),[true,false,false,false,false,false,false,false,false])
@@ -57,5 +58,27 @@ test('sealed C60 service reads: retain the actual failed timing verdict',{skip:!
   for (const old of ['"emitted":1704','"oom_kill":0','"label":"c60-input"','"rollback":0','"reads":3732']) {
     const changed = bytes.toString().replace(old, '"invalid":0')
     assert.throws(()=>audit(E48_WORK,Buffer.from(changed)),assert.AssertionError)
+  }
+})
+
+const { E48_HTTP_66 } = process.env
+test('C65 protection passed but NC and combined are still too slow',{skip:!E48_HTTP_66},()=>{
+  const bytes = read(E48_HTTP_66,'2a8f9bf25b05b6fec658f8f98d6433fd62d78e582af8ad8d9ad11c61004bee71')
+  const value = audit(E48_WORK,bytes,'C65')
+  assert.equal(value.controls,27)
+  assert.equal(value.withinTarget,false)
+  assert.deepEqual(value.summary.map(x=>x.ok),[false,false,false,true,true,true,false,false,false])
+  assert.deepEqual(value.summary.slice(6).map(x=>x.c),[5.66265,5.879372,5.603412])
+  assert.throws(()=>audit(E48_WORK,bytes,'C60'),assert.AssertionError)
+  const text = bytes.toString()
+  const marker = text.split('\n').find(line=>line.startsWith('E48_SCHEMA_CONTROL '))
+  for (const change of [
+    '', marker+'\n'+marker, marker.replace('"identity":true','"identity":false'),
+    marker.replace('"unchanged":true','"unchanged":false'),
+    marker.replace('[1,"GET",503,1,0]','[1,"GET",503,0,0]'),
+    marker.replace('[0,"GET",200,0,1]','[0,"GET",200,0,0]'),
+  ]) {
+    assert.notEqual(change,marker)
+    assert.throws(()=>audit(E48_WORK,Buffer.from(text.replace(marker,change)),'C65'),assert.AssertionError)
   }
 })

@@ -6,6 +6,8 @@ import { read, sha } from '../integration/plan.mjs'
 import { sourceLedger } from '../release/image-source.mjs'
 import { candidateIdentity, reviewInputs } from '../release/candidate-review.mjs'
 import { replaceHtmlMaps, review60 } from '../release/candidate60.mjs'
+import { review65 } from '../release/candidate65.mjs'
+import * as historySchema from '../regression/research/history-schema.mjs'
 import { deriveCandidate } from '../release/candidate48.mjs'
 import { rollbackIdentity } from '../release/identity.mjs'
 import { stageTools } from '../release/stage-tools.mjs'
@@ -33,7 +35,7 @@ function overlay(manifest, source, wire, id) {
     return 'bind_post ' + file + ' ' + target + ' ' + hash
   }
   const inputs = Object.entries(source).filter(([, [before, after]])=>before !== after)
-  assert.equal(inputs.length, id === 'C60' ? 8 : 5)
+  assert.equal(inputs.length, { C48:5, C60:8, C65:9 }[id])
   const start = 'timeout 135 /usr/sbin/chroot "$r" bash -eu -c "cd /work/C/backend; exec node --max-old-space-size=2600 /work/e48-tools/control-overlay.mjs '
   return [
     '[[ $# = 5 && $1 = node && $2 = --import && $3 = tsx && $4 = /work/e48-tools/e48-control-k11.mjs && $5 = diagnose ]]',
@@ -63,7 +65,7 @@ function overlay(manifest, source, wire, id) {
 }
 
 // The old slots and ledger still have to pass before the candidate is mounted.
-function typedOverlay(original) {
+function typedOverlay(original, id) {
   let text = once(original.toString(), "import * as conflict", "import * as view from './transition-readback.mjs'\nimport * as conflict")
   const gate = '    assert.equal(sha(next), pair[1], name)'
   text = once(text, gate, `    const target = Object.keys(view.inputs).find(key => name === 'src/services/review/' + key + '.ts')
@@ -72,10 +74,17 @@ function typedOverlay(original) {
       next = Buffer.from(view.patchSource(next.toString()))
     }
 ` + gate)
-  text = once(text, 'assert.equal(changed, 5)', 'assert.equal(changed, 8)')
+  const withHistory = id === 'C65'
+  if (withHistory) {
+    const target = 'src/' + historySchema.unit + '.ts'
+    text = once(text, gate, '    if (name === ' + JSON.stringify(target) +
+      ') next = Buffer.from(historicalReads(next.toString()))\n' + gate)
+    text += '\n' + historySchema.historicalReads.toString() + '\n'
+  }
+  text = once(text, 'assert.equal(changed, 5)', 'assert.equal(changed, ' + (withHistory ? 9 : 8) + ')')
   text = once(text, '  const post = Buffer.from(JSON.stringify(ledger))',
     '  replaceHtmlMaps(ledger)\n  const post = Buffer.from(JSON.stringify(ledger))')
-  return Buffer.from(once(text, 'E48_C48_COMPILED ', 'E48_C60_COMPILED ') + '\n' + replaceHtmlMaps.toString() + '\n')
+  return Buffer.from(once(text, 'E48_C48_COMPILED ', 'E48_' + id + '_COMPILED ') + '\n' + replaceHtmlMaps.toString() + '\n')
 }
 
 function bindStorage(data, prior, manifest) {
@@ -91,13 +100,13 @@ function bindStorage(data, prior, manifest) {
 }
 
 export async function observedInputs(work, id = 'C48') {
-  assert(['C48','C60'].includes(id))
-  const typed = id === 'C60'
+  assert(['C48','C60','C65'].includes(id))
+  const typed = id !== 'C48'
   const old = await scopeInputs(work)
   for(const [file, data] of Object.entries(old))
     read(work+'/e48/plan-a-integration/scope-38/'+file, sha(data))
   const prior = rollbackIdentity()
-  const manifest = typed ? await review60(work) : candidateIdentity()
+  const manifest = id === 'C65' ? await review65(work) : typed ? await review60(work) : candidateIdentity()
   if (!typed) {
     assert.deepEqual((await deriveCandidate(await reviewInputs(work))).manifest, manifest)
     assert.deepEqual(prior.budget, manifest.budget)
@@ -134,13 +143,18 @@ export async function observedInputs(work, id = 'C48') {
       pair[1] = hash
     }
   }
+  if (id === 'C65') {
+    const pair = source['src/' + historySchema.unit + '.ts']
+    assert.deepEqual(pair, [historySchema.before,historySchema.before])
+    pair[1] = historySchema.after
+  }
   const root = work+'/d47/final/C/backend/tests/retire19/'
   const observed = withClock(old[driver], read(root+'drain.fixture',drainPin))
   const { fixture } = observed
   const wire = { before:drainPin, next:fixture.toString() }
   const delta = {
     ...extra,
-    'control-overlay.mjs': typed ? typedOverlay(control) : control,
+    'control-overlay.mjs': typed ? typedOverlay(control,id) : control,
     'control-inputs.mjs':Buffer.from('export const { manifest, source, wire } = '+JSON.stringify({manifest,source,wire})+'\n'),
     'assignment-build.mjs':local('../regression/position/assignment-build.mjs','323a39b9a6087eec1e089c7a7b0d21ce6b9653884a88d5e23b39f64568616854'),
     'analysis-conflict.mjs':local('../regression/position/analysis-conflict.mjs','2de9134d6d64a94351c12f3e82e147bf3963e4c5ef220dc9c7e77cf5dce1617a'),
@@ -185,7 +199,7 @@ export async function observedInputs(work, id = 'C48') {
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const [,,work,space,batch,mode,id] = process.argv
-  assert(process.argv.length === 6 || (process.argv.length === 7 && id === 'C60'))
+  assert(process.argv.length === 6 || (process.argv.length === 7 && ['C60','C65'].includes(id)))
   assert.match(batch,/^scope-\d{2}$/)
   const data = await observedInputs(work, id)
   await stageTools(work,space,batch,mode,()=>data,driver)

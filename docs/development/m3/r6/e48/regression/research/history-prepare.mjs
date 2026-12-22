@@ -1,4 +1,5 @@
-// Derive only the history reader from the already reviewed C60 assembly.
+// C60 uses its sealed assembly. C65 reuses the identical timed reader,
+// then runs separate invalidation tests after the last timed server exits.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -38,14 +39,37 @@ function once(s, from, to) {
   assert.equal(s.split(from).length,2,from)
   return s.replace(from,()=>to)
 }
-export async function prepare(work) {
-  const prior = await observedInputs(work,'C60')
-  for (const [name,bytes] of Object.entries(prior)) read(root(work)+'scope-62/'+name,sha(bytes))
+function controls(work, data) {
+  const code = read(work+'/d47/final/build.ready/index.js',
+    'c8eb98412b126a2449074d8a05f27d3736f2009721002b7e5b45f8d39a272d67').toString()
+  const start = code.indexOf('function pinDatabase(')
+  const end = code.indexOf('async function start()')
+  assert(start > 0 && end > start)
+  data['history-fences.mjs'] = Buffer.from([
+    "import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from 'node:fs'",
+    code.slice(start,end),
+    'export { pinDatabase, bindWriterFence }','',
+  ].join('\n'))
+  data['history-guards.mjs'] = local('history-guards.mjs')
+  data['history-http.mjs'] = Buffer.concat([data['history-http.mjs'],Buffer.from(
+    "\nconst { checkHistory } = await import('./history-guards.mjs')\nawait checkHistory({db,unchanged,expected,hash,vacant})\n")])
+}
+
+export async function prepare(work,id='C60') {
+  assert(['C60','C65'].includes(id))
+  const prior = await observedInputs(work,id)
+  if (id === 'C60') {
+    for (const [name,bytes] of Object.entries(prior)) read(root(work)+'scope-62/'+name,sha(bytes))
+    assert.equal(sha(prior['entry.sh']),entry)
+  }
   const tests = work+'/d47/final/C/backend/tests/'
   read(tests+'r6switchServer.ts',server)
   read(tests+'retire19/drain.fixture',drainPin)
-  assert.equal(sha(prior['entry.sh']),entry)
-  const data = {'history-http.mjs':local('history-http.mjs'),'history-input.mjs':inputs(work)}
+  const data = {
+    'history-http.mjs':local('history-http.mjs','e6546c84569735ea50bd94a7025f8384d00d3b25f4292b187b80286e74d4488e'),
+    'history-input.mjs':inputs(work),
+  }
+  if (id === 'C65') controls(work,data)
   const place = [
     '[[ $# = 4 && $1 = node && $2 = --import && $3 = tsx && $4 = tests/history-http.mjs ]]',
     'tests="$r/work/C/backend/tests"',
@@ -62,19 +86,20 @@ export async function prepare(work) {
       'cp '+src+' '+dst, '[[ "$(sha256sum '+dst+' | cut -d" " -f1)" = '+sha(bytes)+' ]]')
   }
   let script = once(prior['entry.sh'].toString(),'delta="$tools"',
-    'history="$tools"\n[[ "$(realpath -e "$history")" = "$history" ]]\ndelta="$(dirname "$tools")/scope-62"')
+    'history="$tools"\n[[ "$(realpath -e "$history")" = "$history" ]]\n' +
+      (id === 'C65' ? 'delta="$tools"' : 'delta="$(dirname "$tools")/scope-62"'))
   script = once(script,'[[ $# = 5 && $1 = node && $2 = --import && $3 = tsx && $4 = /work/e48-tools/e48-control-k11.mjs && $5 = diagnose ]]',
     place.join('\n'))
   execFileSync('bash',['-n'],{input:script})
   execFileSync('bash',['-n'],{input:script.split("bash -eu -c '\n")[1].split("\n' e48 ")[0]})
   data['entry.sh'] = Buffer.from(script)
-  return data
+  return id === 'C65' ? {...prior,...data} : data
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [,,work,space,batch,mode] = process.argv
-  assert.equal(process.argv.length,6)
+  const [,,work,space,batch,mode,id] = process.argv
+  assert(process.argv.length === 6 || (process.argv.length === 7 && id === 'C65'))
   assert.match(batch,/^scope-\d{2}$/)
-  const data = await prepare(work)
+  const data = await prepare(work,id)
   await stageTools(work,space,batch,mode,()=>data,'history-http.mjs')
 }

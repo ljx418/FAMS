@@ -53,23 +53,48 @@ export function evaluate(reports, expected) {
   return {original,backup,bytes,reads:3732,starts,summary,withinTarget:starts.every(x=>x.ok)&&summary.every(x=>x.ok)}
 }
 
-export function audit(work, bytes) {
-  const {lines,peak,raw} = decodeAssembly(bytes,'C60')
+export function verifyControls(lines, target) {
+  const tag = 'E48_SCHEMA_CONTROL '
+  const rows = lines.filter(line=>line.startsWith(tag)).map(line=>JSON.parse(line.slice(tag.length)))
+  if (target === 'C60') {
+    assert.deepEqual(rows,[])
+    return 0
+  }
+  assert.equal(target,'C65')
+  const get = (index,probes=0) => [index,'GET',200,probes,1]
+  const deny = (index,probes=0) => [index,'GET',503,probes,0]
+  const checks = [
+    get(0,1),get(1),get(2),
+    ...[0,1,2].flatMap(i=>[[i,'HEAD',200,0,1],[i,'GET',403,0,0]]),
+    ...[0,1].flatMap(()=>[[-1,'GET',204,1,0],[0,'POST',204,1,0]]),
+    deny(0),deny(1),get(2),
+    get(1,1),get(0),get(2,1),get(0,1),get(1),
+    deny(0,1),deny(1,1),get(2,1),get(0),
+    deny(0),deny(2),
+  ]
+  assert.deepEqual(rows,[{checks,identity:true,unchanged:true}])
+  return checks.length
+}
+
+export function audit(work, bytes, target='C60') {
+  const {lines,peak,raw} = decodeAssembly(bytes,target)
   const prefix = 'D47E_LAYERS '
   const layers = lines.filter(x=>x.startsWith(prefix))
   assert.equal(layers.length,1)
   const {candidate,rollback,n} = JSON.parse(layers[0].slice(prefix.length))
   assert(candidate===1 && rollback===0 && n.ok)
-  const {N,C} = controlManifest('C60')
+  const {N,C} = controlManifest(target)
   assert.equal(n.digest,N.digest)
   const tag = 'E48_HISTORY_HTTP '
   const reports = lines.filter(x=>x.startsWith(tag)).map(x=>JSON.parse(x.slice(tag.length)))
-  return {raw,peak,candidate:C.digest,...evaluate(reports,projections(work))}
+  const controls = verifyControls(lines,target)
+  return {raw,peak,candidate:C.digest,controls,...evaluate(reports,projections(work))}
 }
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
-  const [,,work,pipe] = process.argv
-  const result = audit(work,read(pipe))
+  const [,,work,pipe,target] = process.argv
+  assert(process.argv.length === 4 || (process.argv.length === 5 && target === 'C65'))
+  const result = audit(work,read(pipe),target)
   console.log(JSON.stringify(result,null,2))
   if (!result.withinTarget) process.exitCode = 2
 }

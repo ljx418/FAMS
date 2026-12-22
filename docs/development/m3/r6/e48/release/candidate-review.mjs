@@ -26,7 +26,7 @@ export function installedReceipt(root) {
   return receipt(root, 61, 'b3fe750ef0405fb21c8c03bbddb74dcc888fc2a7480e8db29185188bd9bf2f1b')
 }
 
-function readBuild(root, batch, digest, unchanged) {
+export function readBuild(root, batch, digest, unchanged) {
   const prefix = 'E48_ASSIGNMENT_BUILD '
   const lines = receipt(root, batch, digest).filter(line => line.startsWith(prefix))
   assert.equal(lines.length, 1)

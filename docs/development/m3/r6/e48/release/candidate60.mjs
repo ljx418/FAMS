@@ -26,6 +26,10 @@ export function replaceHtmlMaps(rows) {
 }
 
 export async function review60(work) {
+  return (await inspect60(work)).manifest
+}
+
+export async function inspect60(work) {
   const inputs = await reviewInputs(work)
   const base = await deriveCandidate(inputs)
   assert.deepEqual(base.manifest, candidateIdentity())
@@ -67,7 +71,7 @@ export async function review60(work) {
     assert.deepEqual(leg.reuse, old.reuse)
     assert.deepEqual(leg.retain, old.retain)
   })
-  return manifest
+  return { manifest, inputs, rows, next }
 }
 
 // Verify the retained installed run without invoking application or DB code.
