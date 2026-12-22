@@ -42,6 +42,15 @@ D 虽然通常更快，v3 的第 86 位仍超过两条对照线。只知道这�
 
 **处理决定。** 873 的 v3 C 第 10、41 轮总 3.238 / 3.382 ms，等待引擎 Promise 2.890 / 2.933 ms。等待覆盖客户端到回调，不是 SQL 独占时间。未发现二次查询或更大的读取投影，不采用 [已拒绝的 374](#history-374)、674 或跳过鉴权的跨请求缓存。保留原失败，不再做同输入的单批性能重测；新优化须指明共同热路径、哪项开销能被消除及身份、更新、撤回和坏载荷反例，最终用同版原用例判定。
 
+**总控复核：只改业务层能否消除这组长尾？** 固定 873 每条请求实际观察到的 ORM 时间和原版 N，不把这组插桩数据拿去重评 86。用 [86 原回执](../release/installed84-receipt.mjs) 的 073 区间，按 [同钟解析](research/history-clock.mjs) 的路径、侧别、轮次对应 [引擎区间](research/history-engine.mjs)。各组 90 次，取升序第 86 位；与同组 N 的总耗时 P95 × 1.2 比，超过的样本最多允许 4 条。以下各列分别从原始行计数，不相减独立分位数。
+
+| 诊断组 | 对照线 ms | C 总耗时超线 | 仅 ORM 已超线的轮次 | 仅查询 Promise 等待已超线的轮次 |
+| --- | ---: | ---: | --- | --- |
+| v3 | 1.211106 | 7 | 10、22、38、41、61 | 10、38、41、61 |
+| v4 | 1.041908 | 6 | 17、45、60、75、90 | 17、45、60、75、90 |
+
+即使把 ORM 外时间设为 0，两组各有 5 条仍超线；改页面、删返回字段或缩减来源检查均不是这组样本的解法。v3 仅等待超线的是 4 条，**不能**推断必须改 SQL。真实运行存在调度反馈；这只是保留原等待的算术界限。先核能否在同一请求中区分引擎执行、等待回调和客户端解析，再决定是否值得改实现；不能区分就沿用失败结论，不发下一轮同类取数。
+
 **离线复核。**从 `research/` 运行 `node --test --test-concurrency=1 history-scheduling.test.mjs history-clock.test.mjs history-profile.test.mjs history-profile-stats.test.mjs history-paired.test.mjs`，25/25。运行结果见[安装复核](../release/README.md#installed84)。
 
 **历史装后证据。** [第 61 批](../release/README.md)以 C60 从空槽复建。359 同花顺、658 支付宝冻结分析、458 一键拒绝、073 历史读取共 11/11，658 另核 9 项展示。经典历史热读相对超限，458 不是正例。[第 62 批](../controller/README.md)单次控制器交接 N → C60 → R → C60 通过，不是正式演练。下文第 51 批及之前的分项只追溯各自版本，不跨版累加。
@@ -394,6 +403,8 @@ S+E 起点 139,744 KiB，工具 88 KiB，回执预留 192 KiB，合计 140,024 K
 **为什么不能沿用已验收的零操作复盘直接启动？** [正常来源合同](../../../../../audits/platform-productization-2026-11-21/SB_NORMAL_SOURCE_ASSEMBLY_CONTRACT_20261127.md)区分读历史、账户观察与精确计划。候选的 `taskRecoveryPositionPreflight.ts:241–247` 过滤既有来源，并不生成规划；`alipayExistingReview.ts:148–159` 只在原约束成立时认可当期冻结。正常流程的 `normalRegistration.ts:79–88` 接入活动建议读取器，`alipayOneClickReviewService.ts:559–563` 在新请求入账前拒绝携带受限来源标记的建议。旧复盘可保留原结论，但既不能作为新实例计划，也不能重开受限模式来替代验收。缺的是同范围原件和业务连接，不是重传持仓或重新开发 S1。
 
 **进一步核对生成入口。** 在本地 Git 跟踪的 backend/src、backend/scripts 的 TS 及 scripts、tools、docs/development 的 TS/MJS 中，按四个 v1 合同名查找（fixed-planning、planning-provenance、qualification-predicate、qualification-result），只命中 `backend/src/platform/account-context/normalSources.ts`。它是读入和验证端，不是签发端。该范围不含未跟踪工具、仅调用外部生产者的转发入口或生产私档，不能据此断言用户没有原件。
+
+**补查工作树。** 12 月 22 日再查 `backend/src`、`backend/scripts`、`scripts` 和 `docs/development` 的非忽略 TS、JS、Shell、PowerShell 与 Python 源文件（含未提交脚本，排除依赖、生成物和私有目录）。连同 `fixed-planning-expected`、`fixed-planning-input` 两种 v1 合同和 `authorized_original` 一起查，除读取端外，仅 [diagnose.mjs](../business/diagnose.mjs) 检查标记字符串。未找到可复用的签发命令；不由验收程序生成或推定授权原件。
 
 **接续方式。** 保留 458。使用另一条同候选正例，先核[接续输入](#advice-resume)，不复制 458 的空配置和固定日期。正式装配 `platformWorkflowComposition.ts:111` 传入 `settings.planning`，不启用合成标志；`normalSources.ts:399` 分别要求 `authorized_original` 或隔离标志下的 `synthetic_control`。两种来源不能改标签互换。缺原件先停在规划这一支；即便有有效计划，模型仍须通过已获准的业务入口返回真实汇总。不得开放原 D47f 隔离网络或把 Agent 的开发额度当业务连接。
 
