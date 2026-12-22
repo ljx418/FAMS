@@ -6,6 +6,15 @@ import { sha } from '../integration/plan.mjs'
 import { usedKiB, withStageLock } from './stage-k11.mjs'
 import { k11LimitKiB } from './matrix.mjs'
 
+// A new entry may promote the parent directory from one block to an index.
+// Account for its measured growth separately; never extend the child budget.
+export const parentReserveKiB = 8
+export function verifyAllocation({ before, after, size, child, parentGrowth }) {
+  assert(parentGrowth >= 0 && parentGrowth <= parentReserveKiB)
+  assert(child <= size)
+  assert.equal(after - before, child + parentGrowth)
+}
+
 export async function stageTools(work, space, batch, mode, prepare, driver) {
   assert.match(batch, /^(controltrace|webproxy|image|slots|compact|inflight|ack|replay|source|browser|continuation|scope)-\d{2}$/)
   assert(['--check', '--stage', '--verify'].includes(mode))
@@ -23,15 +32,19 @@ export async function stageTools(work, space, batch, mode, prepare, driver) {
       files: Object.fromEntries(files.map(name => [name, sha(inputs[name])])) }
     if (mode !== '--verify') {
       assert.equal(fs.lstatSync(dir, { throwIfNoEntry: false }), undefined)
-      assert(used + size + 192 < k11LimitKiB, 'insufficient reserve for controller and receipts')
+      assert(used + size + parentReserveKiB + 192 < k11LimitKiB, 'insufficient reserve for controller and receipts')
       if (mode === '--check') return console.log(JSON.stringify(info))
       const disk = fs.statfsSync(root)
       assert(disk.bavail * disk.bsize > 1024 ** 3)
       checkLock()
+      const blocks = name => fs.lstatSync(name).blocks / 2
+      const parent = blocks(root)
       fs.mkdirSync(dir, { mode: 0o700 })
       for (const name of files)
         fs.writeFileSync(dir + '/' + name, inputs[name], { flag: 'wx', mode: 0o400 })
-      assert(usedKiB(work, space) <= used + size)
+      verifyAllocation({ before: used, after: usedKiB(work, space), size,
+        child: files.reduce((sum, name) => sum + blocks(dir + '/' + name), blocks(dir)),
+        parentGrowth: blocks(root) - parent })
     }
     assert.equal(fs.realpathSync(dir), dir)
     assert.deepEqual(fs.readdirSync(dir).sort(), files.sort())

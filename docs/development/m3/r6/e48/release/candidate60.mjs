@@ -108,12 +108,19 @@ export function checkAssembly(lines, manifest) {
 // Verify the retained installed run without invoking application or DB code.
 export function checkInstalled(lines, manifest) {
   const { list, one, slots, contractHash } = checkAssembly(lines, manifest)
+  const diagnostic = contractHash === digest84
   const cases = ['359','658','458','073']
   assert.deepEqual(lines.filter(l => /^E48_PROBE_(BEGIN|END) /.test(l)),
     cases.flatMap(n => ['E48_PROBE_BEGIN ' + n, 'E48_PROBE_END ' + n]))
+  assert.deepEqual(list('E48_PROBE_READY').map(item => item.case), cases)
+  const historyCount = diagnostic ? 9 : 8
   for (const key of ['tests','pass','fail','skipped','cancelled','todo']) {
-    assert.deepEqual(list('# ' + key), ['tests','pass'].includes(key) ? [1,1,1,8] : [0,0,0,0])
+    assert.deepEqual(list('# ' + key), ['tests','pass'].includes(key) ? [1,1,1,historyCount] : [0,0,0,0])
   }
+  const casesPassed = lines.filter(s => /^ok \d+ - /.test(s))
+  assert.equal(casesPassed.length, 3 + historyCount)
+  assert.equal(casesPassed.filter(s => s === 'ok 4 - 873 installed thread and request diagnostic').length,
+    Number(diagnostic))
   const publication = Object.values(one('# position-publication'))
   assert.equal(publication.length, 9)
   assert(publication.every(v => v === true))
@@ -126,6 +133,8 @@ export function checkInstalled(lines, manifest) {
   assert.deepEqual(guard.review, ['CURRENT_ADVICE_ACTIVE_PLAN_REQUIRED','strict_llm_unavailable'])
   assert.deepEqual(one('E48_PROBE_VERIFY'), { contract: contractHash, slots })
   assert.equal(lines.at(-8), 'E48_PROBE_VERIFY_END')
+  assert.match(lines.at(-7), /^C_UNIT_MEMORY_PEAK_BYTES=[1-9]\d*$/)
+  assert(Number(lines.at(-7).split('=')[1]) < 4 * 1024 ** 3)
   assert.equal(lines.at(-6), 'Finished with result: success')
   assert.equal(lines.at(-5), 'Main processes terminated with: code=exited/status=0')
   assert.equal(lines.at(-1), 'Memory swap peak: 0B')
@@ -137,6 +146,7 @@ export function checkInstalled(lines, manifest) {
     assert.equal(t.relativeGate, t.cMs <= 1.2 * t.nMs ? 'WITHIN' : 'BLOCK')
   }
   return { tests: 11, publication: publication.length, oneClickRefused: guard.review,
+    ...(diagnostic ? { diagnostics: 1 } : {}),
     readings: timings.map(({ path, ratio, relativeGate }) => ({ path, ratio, relativeGate })),
     performanceBlocked: timings.some(t => t.relativeGate === 'BLOCK') }
 }
