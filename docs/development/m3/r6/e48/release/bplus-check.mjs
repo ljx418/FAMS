@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { read, sha } from '../integration/plan.mjs'
 import { parentReserveKiB, stageTools } from './stage-tools.mjs'
-import { SEALED_JSON, SEALED_JSON_SHA, SEALED_PATCH, SEALED_PATCH_SHA, SEALED_PATCH_BYTES, SEALED_STAGED_NAME, assertSealedDocument, parsePins, sealedOverlay } from './sealed-candidate.mjs'
+import { SEALED_JSON, SEALED_JSON_SHA, SEALED_PATCH, SEALED_PATCH_SHA, SEALED_PATCH_BYTES, SEALED_STAGED_NAME, assertSealedDocument, parsePins, sealScope, sealedOverlay } from './sealed-candidate.mjs'
 import { clientsCopyCommands, diagnosticLine } from './bplus-clients.mjs'
 import { usedKiB } from './stage-k11.mjs'
 import { k11LimitKiB } from './matrix.mjs'
@@ -57,9 +57,20 @@ function captureSealed(pkg, overrides = {}) {
   assert.equal(patch.length, SEALED_PATCH_BYTES, 'sealed patch bytes')
   const sealed = assertSealedDocument(document, { pins, additions })
   const source = document.source
+  // The display fix is a separate, build-only delta. Keep the full 99 preimage and its identity.
+  const display = sealedDisplay ? {
+    patch: read(local('bplus/current-review-display.patch'),
+      'b5de4506dcef5db647721885d4bd4688038418a898dce321f4574ce157e566e7').toString(),
+    inputs: {
+      'frontend/src/pages/DailyReviews.tsx': '791843084f12f854bcefec5eda038dd008cbd185b970c19de69a04399c264b0d',
+      'frontend/src/components/review/currentReview.ts': 'e6daa610d6058bbbc194923c17a74ac234c27e6ff5c2fd9c0e50c0c28fece017',
+    },
+  } : undefined
+  const inputs = { ...source.inputs, ...display?.inputs }
+  const { scope } = display ? sealScope({ pins, inputs, additions }) : sealed
   return {
     plan: {
-      baseline, scope: sealed.scope, overlay: sealedOverlay(source.inputs), probes: false, positionOnly: false,
+      baseline, scope, overlay: sealedOverlay(inputs), display, probes: false, positionOnly: false,
       bundle: true, sealedBundle: true,
       source: { scope: sealed.scope, files: source.files, patch: source.patch,
         patchBytes: source.patchBytes, inputs: source.inputs },
@@ -131,8 +142,8 @@ function prepare(work, space, pkg, mode) {
   const extra = { 'bplus-verify.mjs': checks, 'phase-read-manifest.json': inputs }
   if (probes) extra['bplus-release.mjs'] = read(local('bplus-release.mjs'))
   if (bundle || (sealedBundle && !sealedClients)) extra['bplus-bundle.mjs'] = read(local('bplus-bundle.mjs'))
-  // 容量裁决：--sealed-clients 不再落盘第二份补丁，改由 copy 从固定只读路径按原规范方式复制并核摘要。
-  if (sealed && !sealedClients) extra[SEALED_STAGED_NAME] = sealed.patch
+  const reusePatch = sealedClients || sealedDisplay
+  if (sealed && !reusePatch) extra[SEALED_STAGED_NAME] = sealed.patch
   if (sealedClients) extra['bplus-clients.mjs'] = read(local('bplus-clients.mjs'))
   const copy = Object.entries(extra).map(([name, bytes]) =>
     'cp "$tools/' + name + '" "$r/work/bp/' + name + '"\n' +
@@ -145,7 +156,7 @@ function prepare(work, space, pkg, mode) {
       'head -c ' + (bytes + 1) + ' ' + file + ' > "$r/work/bp/' + hash + '"',
       '[[ $(sha256sum "$r/work/bp/' + hash + '" | cut -c1-64) == ' + hash + ' ]]')
   }
-  if (sealedClients) {
+  if (reusePatch) {
     // 固定只读单链接规范路径，且与 captureSealed 核过的补丁原文一致；缺件或不一致即失败。
     const fixed = work + '/e48/plan-a-integration/source-100/candidate-99.patch'
     assert.equal(fs.realpathSync(fixed), fixed, 'fixed patch must be a canonical path')
@@ -159,7 +170,7 @@ function prepare(work, space, pkg, mode) {
       'head -c ' + (fixedBytes.length + 1) + ' ' + fixed + ' > "$r/work/bp/' + SEALED_STAGED_NAME + '"',
       '[[ $(sha256sum "$r/work/bp/' + SEALED_STAGED_NAME + '" | cut -c1-64) == ' + SEALED_PATCH_SHA + ' ]]')
     // 两件读器原件：只读挂载源，只写 $r/work/bp，逐个核摘要。
-    copy.push(...clientsCopyCommands())
+    if (sealedClients) copy.push(...clientsCopyCommands())
   }
   const [head, tail] = driver.split('\nside=frontend\n')
   assert(tail && head.endsWith('ln -s /work/interview_service interview_service'))
@@ -186,14 +197,15 @@ function prepare(work, space, pkg, mode) {
 
 const [, , work, space, pkg, id, mode, option] = process.argv
 const positionOnly = option === '--position'
-const sealedBundle = option === '--sealed-bundle'
+const sealedDisplay = option === '--sealed-display'
+const sealedBundle = option === '--sealed-bundle' || sealedDisplay
 const sealedClients = option === '--sealed-clients'
 const probes = positionOnly || option === '--probes' || sealedClients
 const bundle = option === '--bundle'
-assert([undefined, '--probes', '--position', '--bundle', '--sealed-bundle', '--sealed-clients'].includes(option),
+assert([undefined, '--probes', '--position', '--bundle', '--sealed-bundle', '--sealed-clients', '--sealed-display'].includes(option),
   'unknown option: ' + option)
 assert.equal(process.argv.length, probes || bundle || sealedBundle || sealedClients ? 8 : 7)
 // 三位批号只在封存模式放开（100–999，禁止前导零）；其它模式维持两位。
-assert(sealedClients ? /^[1-9]\d{2}$/.test(id) : sealedBundle ? /^(?:\d{2}|[1-9]\d{2})$/.test(id) : /^\d{2}$/.test(id),
+assert(sealedClients || sealedDisplay ? /^[1-9]\d{2}$/.test(id) : sealedBundle ? /^(?:\d{2}|[1-9]\d{2})$/.test(id) : /^\d{2}$/.test(id),
   'unexpected batch id: ' + id)
 await stageTools(work, space, 'source-' + id, mode, () => prepare(work, space, pkg, mode), 'bplus-check.sh')

@@ -2,6 +2,54 @@
 
 **2026-12-26，定向验证，不能安装。** [任务与边界](../../../../R6.md#r6-fast) · [验收定义](../../../../ROLLOUT.md#r6-bplus) · [基线](../README.md#inputs84)
 
+<a id="display102"></a>
+## 第 102 批：当期复盘记录不等于可用建议
+
+**12 月 26 日，C 显示修正已实构，未发布。** [两文件差分](current-review-display.patch) · [源级检查](current-review-display.mjs) · [相对 99 的产物增量](display-102.json)。这是在 MiniMax 原工程交件上由总控补的最小显示修正，以下是作者自检和产物复算，不是另一位评审签收。没有变更业务放行、解释路由、订单或账户事实。
+
+- 原因：当期卡片仅认新版标志与部分字段，没有消费完整业务阻断。校验过期或身份错配后，首屏又回退到报告级成功。现有当期标记但未通过核对时，仍保留只读卡片，不落回旧的可编辑分支；风险冻结与经核验的零操作分列。新版还要匹配实际草案数组和状态，解释失败不影响业务结论。旧严格门失败仍拒绝。
+- 首轮八例有五个误导提示。扩展至同一组 23 个定向样本，原 99 有 15 个不一致，修正后 0 个。覆盖正常、零操作、冻结与矛盾、业务阻断、错配、过期、未知版本、解释失败和旧版。直接执行候选解析器与首屏原表达式，不是用户错误率、浏览器渲染或 S1 真实首次受理。旧版复现模式退出 0 表示已复现错误，并非原版通过。
+- 工具测试 36/36。原文件正反向应用哈希还原，重复应用、混版、摘要不符和旧批号拒绝。实构用第 100 批的只读补丁，在隔离卷先核 99 全部 625 件，再施加显示差分；102 源摘要 `ebd43f29`。后端 407 根及 UI6 171 输入严格检查零诊断，后端 2,054 件摘要未变。前端 62 件净增 553 B，变更 45 路径（22 新增、22 移除、1 替换）。
+- 首次复算误将输出入口当成不变模板。按构建器定义，模板前后摘要各与 99 一致，输出 `index.html` 与新清单一致。按同一管道重新核算，不重跑。三段摘要 `22636541`，N、R 不变，三段均最后替换入口。重复、漏项、再应用均拒绝。77.208 秒是构建时间，单元内存峰值 3,501,060,096 B，单元交换 0，前台退出 0。
+- [旧标签和 R](#legacy-receipt) 仍待兼容；需在同版验证原键不重放、刷新和重启、焦点和窄屏；不拼用 101 的三端结果。未安装或发起交易。
+
+<details>
+<summary>定向复现与增量核对</summary>
+
+对已核的 99 / 102 前端根分别执行 `node --experimental-vm-modules current-review-display.mjs "$FRONTEND"`，使用原依赖（Zod 3.25.76）。本次用末参数 `-` 从原依赖卷以 JSON 流传入脚本列明的 14 个 JS 模块，按文件名字典序核内容摘要，不另装包。脚本仅支持这两套确切源码。
+
+复建按[第 100 批](#rebuild100)同一资源约束及检查、暂存、核回、前台 PTY 顺序，选空三位编号，每步用 `--sealed-display` 替代 `--sealed-bundle`。仅在原 100 只读补丁与 99 身份匹配时可用，不调用三端或业务探针。受控发行件不是从本机未提交源树构建。
+
+在下文第 99 批三段复算的 `CHECK` 结束标记前追加下段。102 增量原文 SHA-256 为 `a1b4c7e04a34b083fc7bcae0a98576f2c748bb8962804d5d5ccf7f59a8d059ee`。
+
+```js
+// Verify the UI-only delta on the already reconstructed 99 tree.
+const next = JSON.parse(read('bplus/display-102.json'))
+assert.equal(sha(read('bplus/candidate-99.json')), next.base.candidate99)
+assert.equal(sha(read('bplus/current-review-display.patch')), next.source.patch)
+assert.equal(summary.rows.sha256, next.base.rows)
+assert.equal(meta.source.scope, next.base.scope)
+assert.equal(next.changes.length, 45)
+assert(next.changes.every(op => op.path.startsWith('frontend/dist/')))
+const ui = applyChanges(result, next.changes)
+assert.deepEqual(applyChanges(ui, next.changes.map(({path,before,after}) =>
+  ({path,before:after,after:before}))), result)
+assert.deepEqual(next.build.sides.backend, meta.build.sides.backend)
+assert.equal(ui.get('frontend/dist/index.html').sha256, next.build.ui6.entry)
+for (const name of result.keys()) trees.C.delete(name)
+for (const [name, entry] of ui) trees.C.set(name, entry)
+for (const side of ['frontend', 'backend']) assert.deepEqual(
+  sideSummary(new Map([...ui].filter(([k]) => k.startsWith(side + '/dist/')))), next.build.sides[side])
+const checked = await calc()
+assert.deepEqual(checked.layers.N, meta.N)
+assert.deepEqual(checked.layers.R, meta.R)
+for (const k of ['N','C','R']) assert.deepEqual(checked.layers[k], next[k])
+assert.deepEqual([checked.summary,checked.slots,checked.budget], [next.contract,next.slots,next.budget])
+console.log(next.status, checked.summary.rows.sha256)
+```
+
+</details>
+
 <a id="clients101"></a>
 ## 第 101 批：封存结果的三端读取
 
@@ -49,6 +97,7 @@ flock -n "$WORK/.serial" timeout 15 unshare -Urn -- bash -o pipefail -c \
 
 **待验**：分别保留已打开的 N 标签、重新打开的 R 页与 C 页，在同版切换中核对原键、两项 ID、记录数、真实文案及焦点。先验证拒绝、超时和重启后不重放，再比较相同记录。R 仅作兼容回退；未通过前不切换，不把这个反例作为重跑全套的理由。
 
+<a id="rebuild100"></a>
 ## 第 100 批：从封存补丁复建第 99 批
 
 **通过的是隔离源码复建，不是异机安装或生产切换。** 入口不再从作者的 `inputs-108/work` 提取补丁。沿用私有 C84 输入、原隔离构建工具和资源根，只从 Git 取 [补丁](candidate.patch) 和 [基准清单](candidate-99.json)。仍需原私有依赖，公开仓不能单独构建。旧编号只能用当批工具验原回执，不能重写。

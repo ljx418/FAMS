@@ -244,10 +244,17 @@ async function verify() {
   if (plan.sealedBundle) {
     // 新模式：不读工作区源码，只用封存补丁在当前 restored 根重建 17 件，再核 625 件与 scope。
     const source = plan.source
-    // overlay 必须正好是这 17 件且摘要与封存 inputs 一致：typecheck 与 bplus-bundle 靠它做覆盖断言。
+    const display = plan.display
+    if (display) {
+      assert(plan.bundle && !plan.probes && plan.scope !== source.scope)
+      assert.equal(sha(display.patch), 'b5de4506dcef5db647721885d4bd4688038418a898dce321f4574ce157e566e7')
+      assert.deepEqual(Object.keys(display.inputs).sort(),
+        ['frontend/src/components/review/currentReview.ts', 'frontend/src/pages/DailyReviews.tsx'])
+    }
+    // The overlay describes final bytes; the source manifest still binds every preimage.
     assert.deepEqual(Object.keys(plan.overlay).sort(), Object.keys(source.inputs).sort(), 'sealed overlay keys')
     for (const name of Object.keys(source.inputs)) {
-      assert.equal(plan.overlay[name].hash, source.inputs[name], 'sealed overlay digest: ' + name)
+      assert.equal(plan.overlay[name].hash, display?.inputs[name] ?? source.inputs[name], 'sealed overlay digest: ' + name)
     }
     const patchFile = '/work/bp/candidate-99.patch'
     const patchBytes = fs.readFileSync(patchFile)
@@ -265,12 +272,12 @@ async function verify() {
       fs.chmodSync(file, 0o600)
     }
     // 不访问 git 库：--no-index 且隔绝系统与全局配置；只认退出码，不回显补丁或源码内容。
-    const git = (args) => spawnSync('/usr/bin/git', ['apply', '--no-index', '-p1', ...args, patchFile], {
+    const git = (args, input) => spawnSync('/usr/bin/git', ['apply', '--no-index', '-p1', ...args, input ? '-' : patchFile], {
       cwd: process.cwd(),
       env: { PATH: '/usr/bin:/bin', LANG: 'C', HOME: '/nonexistent', XDG_CONFIG_HOME: '/nonexistent',
         GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0',
         GIT_CEILING_DIRECTORIES: path.dirname(process.cwd()) },
-      timeout: 60000, maxBuffer: 64 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 60000, maxBuffer: 64 * 1024, input, stdio: [input ? 'pipe' : 'ignore', 'pipe', 'pipe'],
     })
     const checked = git(['--check'])
     assert(!checked.error && !checked.signal && checked.status === 0, 'sealed patch check failed')
@@ -286,6 +293,18 @@ async function verify() {
       names.add(file)
     }
     assert.equal(names.size, source.files, 'sealed files must be ' + source.files)
+    if (display) {
+      checkScope(source.scope)
+      for (const args of [['--check'], []]) {
+        const result = git(['--directory=C', '--whitespace=error', ...args], display.patch)
+        assert(!result.error && !result.signal && result.status === 0, 'display patch ' + (args[0] ?? 'apply') + ' failed')
+      }
+      for (const [name, digest] of Object.entries(display.inputs)) {
+        const file = 'C/' + name
+        assert.equal(fs.realpathSync(file), path.resolve(file))
+        assert.equal(sha(fs.readFileSync(file)), digest, name)
+      }
+    }
     checkScope(plan.scope)
   } else {
     for (const [name, { bytes, hash }] of Object.entries(plan.overlay)) {

@@ -1,0 +1,44 @@
+diff --git a/frontend/src/pages/DailyReviews.tsx b/frontend/src/pages/DailyReviews.tsx
+--- a/frontend/src/pages/DailyReviews.tsx
++++ b/frontend/src/pages/DailyReviews.tsx
+@@ -1214,5 +1214,10 @@
+           : detail.status === 'reanchor_resolved' ? '重锚已决定，等待续跑：草案保持阻断。'
+-            : current?.verified ? '已核当期建议，仅供人工复核，未交易。'
+-              : oneClickContract.released ? '本轮业务结果可人工核对，未交易。'
+-                : '本轮已记录，但未放行可核对草案。'
++            : current && !current.verified
++              ? oneClickContract.draftAvailability === 'blocked_by_risk_freeze'
++                ? '风险冻结：本轮已记录，不出可用草案，未交易。'
++                : '本轮已记录，当期建议未通过核对，未交易。'
++              : current?.verified
++                ? current.advice.status === 'no_action' ? '当期已核对，本次无操作，未交易。' : '已核当期建议，仅供人工复核，未交易。'
++                : oneClickContract.released ? '本轮业务结果可人工核对，未交易。'
++                  : '本轮已记录，但未放行可核对草案。'
+   const draftStateText = (value: unknown) => value === 'manual_confirmation_required' ? '待人工核对，未交易'
+@@ -1576,6 +1581,6 @@
+                 : oneClickContract.draftAvailability === 'blocked_by_risk_freeze' ? '风险冻结：不出可用草案'
+-                  : oneClickContract.draftAvailability === 'no_action' ? '依据核验后本次无操作'
++                  : oneClickContract.draftAvailability === 'no_action' ? '历史记录标为无操作，当期建议未通过核对'
+                     : '本轮已记录，但未放行可核对草案'}
+             description={<>
+-              {DRAFT_AVAILABILITY_TEXT[oneClickContract.draftAvailability ?? ''] ?? '草案状态未记录'}；解释：{EXPLANATION_STATE_TEXT[oneClickContract.explanation.state]}。
++              当前不提供可用草案；解释：{EXPLANATION_STATE_TEXT[oneClickContract.explanation.state]}。
+               <br />记录状态：{reviewStateText}；复盘编号：{detail.id}；生成于 {formatDateTime(detail.generatedAt)}。
+diff --git a/frontend/src/components/review/currentReview.ts b/frontend/src/components/review/currentReview.ts
+--- a/frontend/src/components/review/currentReview.ts
++++ b/frontend/src/components/review/currentReview.ts
+@@ -46,3 +46,4 @@
+     || (contract.kind === 'legacy' && gate.safeParse(review.report.llmGate).success)
+-  if (!parsed.success || contract.kind === 'invalid' || !gateOk ||
++  if (!parsed.success || !Number.isFinite(now) || !gateOk || !contract.released ||
++      contract.draftAvailability?.startsWith('blocked_') ||
+       review.status !== 'completed' || review.report.status !== 'completed' || review.operation?.status !== 'completed' ||
+@@ -52,2 +53,8 @@
+   const advice = parsed.data
++  // 新版封存必须同时满足当期身份、业务放行及草案数量；旧记录不补造新版字段。
++  if (contract.kind === 'v1') {
++    const noAction = advice.status === 'no_action'
++    if (!Array.isArray(flow.tradeDrafts) || noAction !== (flow.tradeDrafts.length === 0) ||
++        contract.draftAvailability !== (noAction ? 'no_action' : 'manual_confirmation_required')) return pending
++  }
+   const plan = flow.allocation?.plan
