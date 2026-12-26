@@ -1,0 +1,37 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import { serviceRuntime } from './fams-lifecycle-coordination.mjs';
+import { takeLogEvidence } from './fams-lifecycle-coordination.mjs';
+const base = fs.mkdtempSync(os.tmpdir() + '/early-'),
+  dir = base + '/logdir', file = base + '/log';
+fs.mkdirSync(dir); fs.writeFileSync(file, '');
+const fence = () => {}, other = () => {};
+const spec = (log) => ({ backend: { port: 42501, log,
+  executable: '/no-such-file', args: [], cwd: base },
+  frontend: { port: 42502, log, executable: '/no-such-file',
+    args: [], cwd: base } });
+const fire = async (log, side, f) => {
+  const obj = serviceRuntime(base, spec(log));
+  try { await obj.launch(side, { fence: f }); } catch (e) { return e; }
+  return null;
+};
+test('pre-spawn: dir, side, file, copy, fence, reuse', async (t) => {
+  t.after(() => { fs.unlinkSync(file); fs.rmdirSync(dir);
+    fs.rmdirSync(base); });
+  const e = await fire(dir, 'backend', fence);
+  assert.equal(e.code, 'EISDIR');
+  assert.equal(takeLogEvidence(Object.assign(new Error('copy'), e),
+    fence), null);
+  assert.equal(takeLogEvidence(e, other), null);
+  assert.deepEqual(takeLogEvidence(e, fence),
+    { stage: 'pre-spawn-log-open', code: 'EISDIR' });
+  assert.equal(takeLogEvidence(e, fence), null);
+  const front = await fire(dir, 'frontend', fence);
+  assert.equal(front.code, 'EISDIR');
+  assert.equal(takeLogEvidence(front, fence), null);
+  const ok = await fire(file, 'backend', fence);
+  assert.equal(ok.code, 'ENOENT');
+  assert.equal(takeLogEvidence(ok, fence), null);
+});

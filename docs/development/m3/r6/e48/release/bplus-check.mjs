@@ -228,7 +228,11 @@ async function prepare(work, space, pkg, mode) {
     assert.deepEqual(Object.fromEntries(Object.entries(files).map(([name, bytes]) => [name, sha(bytes)])), receipt.tools,
       'sealed 107 must reproduce its receipt byte for byte')
   }
-  if (sealedHandoff) await (await import('../controller/bplus-handoff.mjs')).joinHandoff(work,space,files,sealedReceipts)
+  if (sealedHandoff) {
+    const mod = await import('../controller/bplus-handoff.mjs')
+    await mod.joinHandoff(work, space, files, sealedReceipts,
+      sealedPrestart)
+  }
   if (pageMode) (await import('../navigation/bplus-pages.mjs')).withPages(work, files, pageMode, intents)
   if (positionSession) (await import('../navigation/bplus-position.mjs')).withPositionSession(work, files)
   const { bindDriverPath } = await import('./sealed-candidate.mjs')
@@ -257,8 +261,16 @@ const positionSession = option === '--sealed-position-session'
 const intents = option === '--sealed-intent-check' || option === '--sealed-intents'
 const pageMode = option === '--sealed-page-check' || option === '--sealed-intent-check' ? 'pre'
   : option === '--sealed-pages' || option === '--sealed-intents' || positionSession ? 'live' : undefined
-const sealedReceipts = option === '--sealed-receipts' || !!pageMode
+const sealedPrestart = option === '--sealed-prestart'
+const sealedReceipts = option === '--sealed-receipts' ||
+  sealedPrestart || !!pageMode
 const sealedHandoff = option === '--sealed-handoff' || sealedReceipts
+if (sealedPrestart) {
+  const n = Number(id)
+  assert.ok(Number.isInteger(n) && n >= 123 && n <= 999)
+  assert.equal(String(n), id)
+  assert.ok(!pageMode)
+}
 const sealedAssembly = option === '--sealed-assembly' || sealedHandoff
 // 换根只给新批次的纯 --sealed-assembly；旧 107、两位批号与其它模式保持原模式。
 const relocated = assemblyMode(id, option) === 'relocated'
@@ -268,7 +280,11 @@ const sealedBundle = option === '--sealed-bundle' || sealedDisplay
 const sealedClients = option === '--sealed-clients'
 const probes = positionOnly || option === '--probes' || sealedClients
 const bundle = option === '--bundle'
-assert(pageMode || [undefined, '--probes', '--position', '--bundle', '--sealed-bundle', '--sealed-clients', '--sealed-display', '--sealed-binding', '--sealed-assembly', '--sealed-handoff', '--sealed-receipts'].includes(option),
+assert(pageMode || [undefined, '--probes', '--position',
+  '--bundle', '--sealed-bundle', '--sealed-clients',
+  '--sealed-display', '--sealed-binding', '--sealed-assembly',
+  '--sealed-handoff', '--sealed-receipts', '--sealed-prestart']
+  .includes(option),
   'unknown option: ' + option)
 assert.equal(process.argv.length, probes || bundle || sealedBundle || sealedClients ? 8 : 7)
 // 三位批号只在封存模式放开（100–999，禁止前导零）；其它模式维持两位。

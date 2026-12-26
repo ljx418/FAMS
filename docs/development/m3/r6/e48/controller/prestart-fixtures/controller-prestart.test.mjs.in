@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import { createServiceController } from './fams-service-controller.mjs';
+import { serviceRuntime } from './fams-lifecycle-coordination.mjs';
+test('controller pre-start: backend restart exposes preStart', async (t) => {
+  const base = fs.mkdtempSync('/probe/prestart-');
+  const logDir = base + '/log';
+  fs.mkdirSync(logDir);
+  const specs = { backend: { port: 42501, log: logDir,
+    executable: '/no-such-file', args: [], cwd: base },
+    frontend: { port: 42502, log: logDir,
+    executable: '/no-such-file', args: [], cwd: base } };
+  const runtime = serviceRuntime(base, specs);
+  let launches = 0;
+  const lifecycle = { ...runtime, port: 42500, runtime: base,
+    fence(lock) { lock.verify(); }, async controller() {},
+    async bindDatabase() { return {} },
+    launch(side, o) { launches++; return runtime.launch(side, o); } };
+  const server = createServiceController(lifecycle, {});
+  await new Promise((r) => server.listen(42500, '127.0.0.1', r));
+  t.after(async () => {
+    await new Promise((r) => server.close(r));
+    const lock = base + '/fams-launcher.lock';
+    if (fs.existsSync(lock)) fs.unlinkSync(lock);
+    fs.rmdirSync(logDir);
+    fs.rmdirSync(base);
+  });
+  const origin = 'http://127.0.0.1:42500';
+  const session = await fetch(origin + '/session',
+    { headers: { Origin: origin } });
+  const cookie = session.headers.get('set-cookie').split(';')[0];
+  const send = (path, init) => fetch(origin + path, { ...init,
+    headers: { Origin: origin, Cookie: cookie,
+      'Content-Type': 'application/json' } });
+  const post = (body) => send('/commands',
+    { method: 'POST', body: JSON.stringify(body) });
+  const settle = async (id) => {
+    for (let i = 0; i < 40; i++) {
+      const j = await (await send('/commands/' + id)).json();
+      if (j.status === 'failed' || j.status === 'succeeded') return j;
+      await delay(20);
+    }
+    throw new Error('command did not settle');
+  };
+  const key = randomUUID();
+  const first = await post({ target: 'backend', action: 'restart',
+    requestId: key });
+  assert.equal(first.status, 202);
+  const commandId = (await first.json()).commandId;
+  const done = await settle(commandId);
+  assert.equal(done.status, 'failed');
+  assert.equal(done.error?.code ?? done.error, 'service_operation_failed');
+  assert.equal(done.retryable, false);
+  assert.deepEqual(Object.keys(done.preStart).sort(),
+    ['code', 'commandId', 'requestId', 'stage']);
+  assert.equal(done.preStart.commandId, commandId);
+  assert.equal(done.preStart.requestId, key);
+  assert.deepEqual([done.preStart.stage, done.preStart.code, launches],
+    ['pre-spawn-log-open', 'EISDIR', 1]);
+  assert.equal(JSON.stringify(done).includes(base), false);
+  const before = launches;
+  const again = await post({ target: 'backend', action: 'restart',
+    requestId: key });
+  assert.equal((await again.json()).commandId, commandId);
+  await settle(commandId);
+  assert.equal(launches, before);
+  const clash = await post({ target: 'frontend', action: 'restart',
+    requestId: key });
+  assert.equal(clash.status, 409);
+  const key2 = randomUUID();
+  const front = await post({ target: 'frontend', action: 'restart',
+    requestId: key2 });
+  const frontDone = await settle((await front.json()).commandId);
+  assert.equal(frontDone.status, 'failed');
+  assert.equal(frontDone.preStart, undefined);
+});

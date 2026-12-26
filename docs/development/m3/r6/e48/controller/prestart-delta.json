@@ -1,0 +1,74 @@
+[
+  {
+    "name": "fams-lifecycle-coordination.mjs",
+    "before": "bd09f46ddef4bc661e59a76193cde145138335589f9ce8e06838cda22feabbcb",
+    "after": "24f2fe7ca0916c3c72f97dbbf8d79a3d47ff1b5d4bf443fad377024e8398d32d",
+    "edits": [
+      [
+        607,
+        1,
+        "      let fd;",
+        "      try {",
+        "        fd = fs.openSync(log, fs.constants.O_CREAT",
+        "          | fs.constants.O_APPEND | fs.constants.O_WRONLY",
+        "          | fs.constants.O_NOFOLLOW, 0o600);",
+        "      } catch (error) {",
+        "        const pre = side === 'backend' && log === service.log",
+        "          && error?.code === 'EISDIR';",
+        "        if (pre) PRE_SPAWN_LOGS.set(error, fence);",
+        "        throw error;",
+        "      }"
+      ],
+      [
+        15,
+        0,
+        "const PRE_SPAWN_LOGS = new WeakMap();",
+        "export function takeLogEvidence(error, fence) {",
+        "  if (!error || error.code !== 'EISDIR') return null;",
+        "  const owner = PRE_SPAWN_LOGS.get(error);",
+        "  if (!owner || owner !== fence) return null;",
+        "  PRE_SPAWN_LOGS.delete(error);",
+        "  return { stage: 'pre-spawn-log-open', code: 'EISDIR' };",
+        "}"
+      ]
+    ]
+  },
+  {
+    "name": "fams-service-controller.mjs",
+    "before": "78052917e5d09495cec6fa71d7cfe5e8451eb417863bb2007566968036a3eddc",
+    "after": "b53a465161449fc954306cc71430a5efb32629c1a392cbb94ba554c77d8d4d0d",
+    "edits": [
+      [
+        148,
+        3,
+        "      command.error = safeReason(error);",
+        "      command.retryable = wait && !effect",
+        "      if (error.secondary?.length) command.cleanupPending = true",
+        "      const clean = !command.cleanupPending",
+        "        && !Object.keys(command.effects ?? {}).length;",
+        "      const ok = quietStart === true && command.action === 'restart'",
+        "        && command.target === 'backend' && command.retryable === false",
+        "        && clean;",
+        "      const evidence = ok ? takeLogEvidence(error, fence) : null;",
+        "      if (evidence) command.preStart = { stage: evidence.stage,",
+        "        code: evidence.code, commandId: command.commandId ?? null,",
+        "        requestId: command.requestId ?? null };"
+      ],
+      [
+        126,
+        0,
+        "          quietStart = !effect"
+      ],
+      [
+        87,
+        0,
+        "    let quietStart = false"
+      ],
+      [
+        5,
+        0,
+        "import { takeLogEvidence } from './fams-lifecycle-coordination.mjs'"
+      ]
+    ]
+  }
+]
