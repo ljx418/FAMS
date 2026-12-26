@@ -7,7 +7,8 @@ import { isAbsolute, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
-const bundle84 = process.argv[2] === '--bundle-c84'
+const bundle107 = process.argv[2] === '--bundle-b107'
+const bundle84 = bundle107 || process.argv[2] === '--bundle-c84'
 const c84 = bundle84 || process.argv[2] === '--c84'
 const current = c84 || process.argv[2] === '--c60'
 const targets = {
@@ -114,11 +115,28 @@ async function review(root, show) {
       AFTER: '2b4dfe6cc94417aca7a9d6990a72d75c1d2875f326a675c592696d1ffa38567b', patchSource: core.patchSource })
     scope = effectiveScope(archive, options, changes)
     if (bundle84) {
-      const script = fileURLToPath(new URL('./c84_bundle.py', import.meta.url))
+      const py = bundle107 ? 'bplus_sources.py' : 'c84_bundle.py'
+      const script = fileURLToPath(new URL('./' + py, import.meta.url))
       const summary = JSON.parse(execFileSync('/usr/bin/python3', ['-ISB', script], {
         ...options, input: Buffer.concat([archive, Buffer.from(JSON.stringify(replacements))]),
         maxBuffer: 131072,
       }))
+      if (bundle107) {
+        const sha = 'ed196c93043c011d553efd311ee68526'
+          + '7f5dc7ce9f81a032cd9888484b2584b9'
+        const okInt = (v) => Number.isSafeInteger(v) && v > 0
+        const hex64 = (v) => typeof v === 'string' && v.length === 64
+          && !/[^0-9a-f]/.test(v)
+        assert.equal(summary.schema, 'fams.b107.sources.v1')
+        assert.equal(summary.sourceCount, 625)
+        assert.equal(summary.supportCount, 22)
+        assert.ok(okInt(summary.sourceBytes))
+        assert.ok(okInt(summary.archiveBytes))
+        assert.equal(summary.sourceSha256, sha)
+        assert.ok(hex64(summary.manifestSha256))
+        assert.ok(hex64(summary.archiveSha256))
+        return JSON.stringify(summary) + '\n'
+      }
       assert.equal(summary.schema, 'fams.c84.source-bundle.v1')
       assert.equal(summary.sourceCount, scope.entries)
       assert.equal(summary.supportCount, 22)
@@ -138,5 +156,7 @@ const args = process.argv.slice(current ? 3 : 2)
 const [root, show] = args
 const choices = ['assignment', 'position', ...(current ? Object.keys(targets) : [])]
 assert(args.length === 1 || (!c84 && args.length === 2 && choices.includes(show)),
-  'usage: node c48-sources.mjs [--c60] ABSOLUTE_PRIVATE_ROOT [' + choices.join('|') + '] or (--c84|--bundle-c84) ABSOLUTE_PRIVATE_ROOT')
+      'usage: node c48-sources.mjs [--c60] ABSOLUTE_PRIVATE_ROOT ['
+        + choices.join('|') + '] or (--c84|--bundle-c84|--bundle-b107)'
+        + ' ABSOLUTE_PRIVATE_ROOT')
 process.stdout.write(await review(root, show))

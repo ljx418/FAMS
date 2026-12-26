@@ -109,7 +109,7 @@ def _write(entries):
     return buf.getvalue()
 
 
-def _audit(out_tar, entries, manifest):
+def _audit(out_tar, entries, manifest, manifest_name=MAN):
     try:
         tar = tarfile.open(fileobj=io.BytesIO(out_tar), mode='r:')
     except Exception:
@@ -122,13 +122,15 @@ def _audit(out_tar, entries, manifest):
             if info.mtime != 0 or info.mode != 0o400 or info.uid or info.gid or info.linkname:
                 raise Refused
             seen[info.name] = tar.extractfile(info).read()
-    if MAN in entries or list(seen) != sorted([*entries, MAN]):
+    if manifest_name in entries or list(seen) != sorted(
+            [*entries, manifest_name]):
         raise Refused
     for name, data in entries.items():
         if seen[name] != data:
             raise Refused
-    expected = ''.join(_line(_sha(seen[n]), n) for n in seen if n != MAN).encode('utf-8')
-    if seen[MAN] != manifest or manifest != expected:
+    expected = ''.join(_line(_sha(seen[n]), n)
+        for n in seen if n != manifest_name).encode('utf-8')
+    if seen[manifest_name] != manifest or manifest != expected:
         raise Refused
 
 
