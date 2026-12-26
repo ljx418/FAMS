@@ -1,0 +1,224 @@
+{
+  "scope": "E48 B107 synthetic controller handoff only",
+  "production": false,
+  "browser": false,
+  "windows": false,
+  "profile": "e25b899f4a1669c6a4bb8dfb1412398123b2ba1879fca68f9e898af9da6bd3b3",
+  "assembly": "e771eac7d39425666207635348fc9898f99f8c7829aa6f982329de5559af6418",
+  "tools": {
+    "reused109": {
+      "bplus-verify.mjs": "e2d491e9670f707860ad34d2979ed68570ce99ae0be1567cde915eee40b5aff7",
+      "phase-read-manifest.json": "aa6acfaa3717ffddfb19d5ade72546533753cbfbbfa6af1a613432173c787e3d",
+      "bplus-assemble.mjs": "a45079bb112fcc6ef324a3e02220e98b6a540a35bf7768c64bfa35c6819c08e1",
+      "d47f-linkaudit.mjs": "53889607cae7b2950e43ec5ffc375112638ea8f8d138db24f3df539e6c7e6c70",
+      "e48-control-k11.mjs": "4a2558fe358f0b6e6d418a2b88d5473e011c848f651cb81fbbbc896a2f0c894e",
+      "runtime-k11.mjs": "2aa13a84874e9fe62cfeaab93c36f2db4c7b5043411862260fbb320272641aeb",
+      "slots.mjs": "e2832269cb4397ce19758b0d1807ed84b0e42aa70c783aea0cb61b6012182dc2",
+      "compact-live.mjs": "6a030c5111d6fc305fda6105a521069bdd93025e98e19991b9fe82273bc0d538"
+    },
+    "current111": {
+      "bplus-check.sh": "5104b7178e846266a2868132ee912752aa7c259d582bcddce94bb9707bd399a4",
+      "handoff.sh": "3c6945a766deb6605bb9186f3252fe0a04ac307b47ed202b8c8afa3a80174a0c",
+      "e48-h2.mjs": "722c0bc8af6ac871a307c15de60331eb8d06fe9835f24a5cf125f4ff6a9ee8f2"
+    }
+  },
+  "capacityKiB": {
+    "boundExclusive": 141384,
+    "preflight": 141328,
+    "actualComponents": [
+      15760,
+      121636,
+      3384,
+      52,
+      416
+    ],
+    "accounted": 141248
+  },
+  "attempts": [
+    {
+      "id": 108,
+      "pipe": "eda7af9a514c6d62fb03448afb92b6db5df785b1e036802318a1a0b7e0c1caf9",
+      "bytes": 28552,
+      "status": "code=exited/status=32",
+      "runtime": "1min 10.214s",
+      "memory": 3482849280,
+      "swap": "0B",
+      "disposition": "mount-refused"
+    },
+    {
+      "id": 109,
+      "pipe": "0ce574bb401e0b567b20654aa7f9b3b297ac7a7dd05a614429d0fcc77de7b7c5",
+      "bytes": 31806,
+      "status": "code=exited/status=9",
+      "runtime": "1min 10.405s",
+      "memory": 3509997568,
+      "swap": "0B",
+      "disposition": "ledger-refused"
+    },
+    {
+      "id": 110,
+      "pipe": "0217fa04177ddd0f897bd72fcd6cebde7094749d25f9a40a5e81adc1abf2e4c2",
+      "bytes": 113993,
+      "status": "code=exited/status=1",
+      "runtime": "1min 42.162s",
+      "memory": 3494817792,
+      "swap": "0B",
+      "disposition": "legacy-llm-assertion-failed"
+    },
+    {
+      "id": 111,
+      "pipe": "942d7c21b40361c1a3be81f55f0b5bcb5b3fb606de3e6bcc406237f608e6759b",
+      "bytes": 113665,
+      "status": "code=exited/status=0",
+      "runtime": "1min 43.970s",
+      "memory": 3512188928,
+      "swap": "0B",
+      "checks": 54,
+      "processes": {
+        "preview": 1,
+        "backend": 4
+      },
+      "commands": 8,
+      "replay": 200,
+      "conflict": 409,
+      "alipay": {
+        "refusal": 409,
+        "positiveVerified": false
+      },
+      "receiptChecks": [
+        {
+          "reader": "R",
+          "writer": "C",
+          "read": 200,
+          "same": 200,
+          "otherChannel": 403,
+          "changed": 409,
+          "consumed": 409
+        },
+        {
+          "reader": "R",
+          "writer": "R",
+          "read": 200,
+          "same": 200,
+          "otherChannel": 403,
+          "changed": 409,
+          "consumed": 409
+        },
+        {
+          "reader": "C",
+          "writer": "C",
+          "read": 200,
+          "same": 200,
+          "otherChannel": 403,
+          "changed": 409,
+          "consumed": 409
+        },
+        {
+          "reader": "C",
+          "writer": "R",
+          "read": 200,
+          "same": 200,
+          "otherChannel": 403,
+          "changed": 409,
+          "consumed": 409
+        }
+      ],
+      "observed": {
+        "samples": 38,
+        "legs": [
+          {
+            "leg": "N-before-C",
+            "requestToVacantMs": 307.558748,
+            "requestToMountMs": 331.923183,
+            "requestToWriterCheckMs": 2471.584475
+          },
+          {
+            "leg": "C-before-R",
+            "requestToVacantMs": 307.581215,
+            "requestToMountMs": 355.867192,
+            "requestToWriterCheckMs": 2560.48656
+          },
+          {
+            "leg": "R-before-C",
+            "requestToVacantMs": 313.312647,
+            "requestToMountMs": 335.242587,
+            "requestToWriterCheckMs": 2272.058014
+          }
+        ]
+      },
+      "resource": [
+        {
+          "role": "N",
+          "files": 54,
+          "bytes": 5061126,
+          "retained": 0,
+          "matchingBytes": 0,
+          "responses": [
+            200,
+            200
+          ],
+          "offlineStatus": 500
+        },
+        {
+          "role": "C",
+          "files": 101,
+          "bytes": 9398165,
+          "retained": 39,
+          "matchingBytes": 53,
+          "responses": [
+            200,
+            200,
+            200,
+            200,
+            403,
+            404,
+            403,
+            200
+          ],
+          "offlineStatus": 500
+        },
+        {
+          "role": "R",
+          "files": 97,
+          "bytes": 8438384,
+          "retained": 43,
+          "matchingBytes": 96,
+          "responses": [
+            200,
+            200,
+            200
+          ],
+          "offlineStatus": 500
+        },
+        {
+          "role": "C",
+          "files": 101,
+          "bytes": 9398165,
+          "retained": 39,
+          "matchingBytes": 96,
+          "responses": [
+            200,
+            200,
+            200,
+            200,
+            403,
+            404,
+            403,
+            200
+          ],
+          "offlineStatus": 500
+        }
+      ],
+      "interrupt": 74,
+      "commits": 1,
+      "admission": [
+        409,
+        202
+      ],
+      "extraEffects": false,
+      "controllerRetired": true,
+      "fullSwitchDrills": 0,
+      "disposition": "synthetic-handoff-verified"
+    }
+  ]
+}

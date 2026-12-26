@@ -2,17 +2,17 @@
 import assert from 'node:assert/strict'
 import { pathToFileURL } from 'node:url'
 import { read, sha } from '../integration/plan.mjs'
-import { decode, isCandidate, verify } from '../controller/verify.mjs'
+import { buildPhases, controlManifest, decode, isCandidate, verify } from '../controller/verify.mjs'
 import { amended } from '../controller/group-stop.mjs'
 
 const indexN = '95f53d55e753ef205ad6ecccdd39e43b9d92ea785394c33afdf59f1d78a21f1d'
 const indexC = 'e68f56e615510a9874cb37e8b526104f19d710a97387a7235a58fa668c5b12b5'
 const checkedC = [200, 200, 200, 200, 403, 404, 403, 200]
-const expected = [
+const expected = ({ indexC: entry = indexC, C = 9372225, R = 8412382 } = {}) => [
   ['N', 54, 5061126, indexN, 0, 0, [200, 200]],
-  ['C', 101, 9372225, indexC, 39, 53, checkedC],
-  ['R', 97, 8412382, indexN, 43, 96, [200, 200, 200]],
-  ['C', 101, 9372225, indexC, 39, 96, checkedC],
+  ['C', 101, C, entry, 39, 53, checkedC],
+  ['R', 97, R, indexN, 43, 96, [200, 200, 200]],
+  ['C', 101, C, entry, 39, 96, checkedC],
 ]
 
 export function audit(bytes, layout = 'copy', target = 'K11L') {
@@ -37,6 +37,7 @@ export function audit(bytes, layout = 'copy', target = 'K11L') {
     } else if (line.startsWith('{"phase":')) phases.push(JSON.parse(line).phase)
   }
   assert.deepEqual(phases, [
+    ...buildPhases(target),
     'boot', 'files', 'online', 'offline',
     'start-C', 'h2-ths', 'after-C-write', 'files', 'online', 'stop-C', 'offline',
     'start-R', 'readback-R', 'continuation-R', 'files', 'online', 'offline',
@@ -47,7 +48,8 @@ export function audit(bytes, layout = 'copy', target = 'K11L') {
   const pid = events[0].pid
   assert(Number.isSafeInteger(pid) && pid > 1 && pid !== receipt.controller.pid)
   assert(!receipt.lifecycle.some(l => l.pid === pid))
-  const spans = expected.map(([role, files, size, index, retained, reused, requests], seq) => {
+  const web = target === 'B107' ? controlManifest(target).web : undefined
+  const spans = expected(web).map(([role, files, size, index, retained, reused, requests], seq) => {
     const [served, online, offline] = events.slice(3 * seq, 3 * seq + 3)
     assert.deepEqual(served, { version: role, pid, proxy: true, files, bytes: size, index })
     const overlap = layout === 'copy' ? {reused} : {matchingBytes:reused}

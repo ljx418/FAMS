@@ -1,0 +1,233 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import { read, sha } from '../integration/plan.mjs'
+import fs from 'node:fs'
+import { matrixInputs } from '../release/matrix.mjs'
+import { profile } from './profile.mjs'
+import { buildPlan } from '../release/bplus/candidate-plan.mjs'
+import { observedInputs } from './observe-prepare.mjs'
+import { controlManifest } from './verify.mjs'
+
+// Reuse the sealed build and the real N/C/R/C controller. No stored installation,
+// no application in the host namespace and no writable bridge between the two.
+const drain = 'e96731c6fe8bf604cae738f915a28cb00bf5698fe594ab25fe9b278d70fbe322'
+const retention = 'acdfbacbcc943ad855ab776b16434de6b34d3b67f21479b1bd7957df66a09162'
+const original = controlManifest('C84')
+const target = controlManifest('B107')
+function sub(text, from, to, times = 1) {
+  const segments = text.split(from)
+  assert.equal(segments.length, times + 1, 'unexpected controller anchor: ' + from)
+  return segments.join(to)
+}
+
+function toolsForTarget(files) {
+  const before = original.contract.rows, after = target.contract.rows
+  const layer = v => "digest: '" + v.digest + "', files: " + v.files + ', bytes: ' + v.bytes
+  const title = row => row.sha256.slice(0,8) + ' / ' + row.bytes + ' B'
+  const total = ({ N, C, add }) => N.kib4 + C.kib4 + add.kib4
+  function adapt(name, entries) {
+    const body = entries.reduce((s, args) => sub(s, ...args), files[name].toString())
+    execFileSync(process.execPath, ['--input-type=module','--check'], { input: body })
+    return [name,Buffer.from(body)]
+  }
+  return Object.fromEntries([
+    adapt('e48-control-k11.mjs', [
+      [before.sha256, after.sha256], [title(before), title(after)],
+      ['const V4_ROWS_BYTES = ' + before.bytes,'const V4_ROWS_BYTES = ' + after.bytes],
+      [layer(original.C), layer(target.C)], [layer(original.R), layer(target.R)],
+      ['e48-c84-control-ncrc','e48-b107-control-ncrc'],
+      ['//   * 候选 C 必须等于 C84 钉死层 ef8b2b5e…（2046 / 24,993,161）；R 必须等于 b647a21e…（2706 / 28,046,807）。',
+        '//   * B107: see EXPECTED_C and DIST.R for the exact rebuilt layers.'],
+      ['C84','B107',8]
+    ]),
+    adapt('runtime-k11.mjs', [[before.sha256, after.sha256], [retention, target.retainHash]]),
+    adapt('slots.mjs', [
+      [before.sha256, after.sha256],
+      [JSON.stringify(Object.values(original.slots).map(s=>s.files)),
+        JSON.stringify(Object.values(target.slots).map(s=>s.files))],
+      ['assert.equal(kib,' + total(original.slots) + ')','assert.equal(kib,' + total(target.slots) + ')']
+    ]),
+    adapt('compact-live.mjs', [
+      [JSON.stringify(original.budget), JSON.stringify(target.budget)],
+      ['assert.equal(kib,' + original.budget.kib + ')','assert.equal(kib,' + target.budget.kib + ')']
+    ])
+  ])
+}
+
+// A less privileged mount namespace cannot bind a parent containing locked
+// submounts. Pass only the three plain directories, never proc or dependencies.
+const privateMount = `cd /tmp/built107
+mount -t tmpfs -o size=256m,nosuid,nodev tmpfs /tmp
+for item in work/kit work/bp tmp; do
+  dst="/tmp/built107/$item"
+  mkdir -p "$dst"
+  mount --no-canonicalize --bind "$item" "$dst"
+  mount -o remount,bind,ro,nosuid,nodev "$dst"
+  [[ ! -w "$dst" ]]
+done
+[[ ! -e /tmp/built107/proc && ! -e /tmp/built107/work/C ]]
+cd /tmp
+[[ -d /tmp/built107/work/kit && ! -w /tmp/built107/work/kit ]]
+[[ $(stat -f -c "%b" /tmp) = 65536 ]]`
+
+function overlay() {
+  const lines = [
+    'kit=/tmp/built107/work/kit',
+    'roots=(/tmp/built107/tmp/k11-kit-??????/restored)',
+    '[[ ${#roots[@]} = 1 && -d ${roots[0]} && ! -L ${roots[0]} ]]',
+    'rebuilt=${roots[0]}',
+    'bind_post drain.ts C/backend/tests/r6transactionDrain.ts ' + drain,
+    'bind_post rows.json C/backend/tests/retire19/rows.json ' + target.contract.rows.sha256,
+    'echo "E48_G6_LEDGER_INSTALLED $(sha256sum "$r/work/C/backend/tests/retire19/rows.json" | cut -d" " -f1)"',
+    'mount_ro "$rebuilt/C/backend/src" C/backend/src',
+    'mount_ro "$rebuilt/C/frontend/src" C/frontend/src'
+  ]
+  for (const [source, dirs, role] of [
+    ['$kit/C/backend/dist', ['C/backend/dist','inputs/C'], 'C'],
+    ['$kit/R/backend/dist', ['R/backend/dist','inputs/R'], 'R'],
+    ['$rebuilt/web/ui6/Cguard/dist', ['C/frontend/dist','inputs/new']]
+  ]) {
+    for (const dir of dirs) {
+      lines.push('umount "$r/work/' + dir + '"', 'mount_ro "' + source + '" ' + dir)
+      if (!role) continue
+      const label = 'b107-' + (role === 'R' ? 'rollback-' : '') + (dir.startsWith('inputs/') ? 'input' : 'runtime')
+      const { digest, bytes, files } = target[role]
+      lines.push('node "$tools/e48-layer-cli.mjs" "$r/work/' + dir + '" --label ' + label +
+        ' --expect ' + digest + ' --files ' + files + ' --bytes ' + bytes)
+    }
+  }
+  const { digest, bytes, files } = target.C
+  lines.push('export E48_G5_DIGEST=' + digest + ' E48_G5_BYTES=' + bytes + ' E48_G5_FILES=' + files)
+  return lines.join('\n')
+}
+
+// This fixture is missing the active advice, not a mandatory model.
+// Never substitute this negative control for the separate S1 positive case.
+export function absentAdvice(llm, blockers) {
+  return llm?.configured === false && llm.enabled === false && llm.required === false &&
+    llm.failureCode === 'llm_not_configured' && Array.isArray(blockers) &&
+    blockers.length === 1 && blockers[0] === 'CURRENT_ADVICE_CONSUMER_NOT_READY'
+}
+
+function h2Probe(source) {
+  let text = sub(source.toString(), '本隔离账本内严格 LLM 不可用，入口必须明确拒绝；不得伪造资格',
+    '当期建议未就绪，模型非必需；不得伪造资格')
+  text = sub(text, '严格 LLM 不可用（enabled=false）','解释未配置（enabled=false）')
+  text = sub(text, 'need("LLM 就绪失败码如实", context.llmFailureCode === "llm_not_configured_or_disabled")',
+    'need("模型非必需，仅当期建议受阻", absentAdvice(preflight.json?.llm, run.json?.blockers ?? run.json?.preflight?.blockers))')
+  const body = Buffer.from(text + '\n' + absentAdvice.toString() + '\n')
+  execFileSync(process.execPath,['--input-type=module','--check'],{ input:body })
+  return body
+}
+
+function entry(old, updates, h2) {
+  let body = old['entry.sh'].toString()
+  assert.equal(sha(old['entry.sh']), '245b7890177310647bef0a45ccca467c1c43c00fa6f1445e9fef25a6fc213be4')
+  body = sub(body,'E48_D47="$E48_D47"', 'E48_JOIN="$E48_JOIN" E48_PROBE="$E48_PROBE" E48_D47="$E48_D47"')
+  body = sub(body,'"$prev/e48-h2.mjs"', '"$E48_PROBE/e48-h2.mjs"',3)
+  body = sub(body,'371c7231fcd1ac527a407cf124b5c0dc8716e50d65db6abee1b482411ca3a534',sha(h2))
+  body = sub(body,'mount -t tmpfs -o size=256m tmpfs /tmp',privateMount)
+  for (const [name, bytes] of Object.entries(updates)) {
+    body = sub(body, '"$delta/' + name + '"', '"$E48_JOIN/' + name + '"', 3)
+    body = sub(body, sha(old[name]), sha(bytes))
+  }
+  body = sub(body, 'local src="$r/tmp/control-overlay/$1"', 'local src="/tmp/built107/work/bp/$1"')
+  const start = body.indexOf('timeout 135 /usr/sbin/chroot "$r"')
+  const end = body.indexOf('\nset +e\n',start)
+  assert(start > body.indexOf('bind_post(){') && end > start)
+  const script = body.slice(0,start) + overlay() + body.slice(end)
+  execFileSync('/bin/bash',['-n'],{ input:script })
+  return Buffer.from(script)
+}
+
+export async function controlRuntime(work, space) {
+  // scope-88 derives from K11, not from the original G6 regression runner.
+  const { scripts, report } = await matrixInputs(work, space, '--plan-k11')
+  const source = scripts['matrix.mjs']
+  assert.equal(sha(source), report.scripts['matrix.mjs'])
+  const planner = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'))
+  const { root, variables } = planner.plan(work, space)
+  const k11 = profile('K11')
+  assert.equal(variables.G5,root + '/k11-run-01')
+  assert.equal(variables.G6,variables.G5)
+  assert.equal(variables.G5_DIGEST,k11.layers.C)
+  assert.equal(variables.EXP_C,k11.layers.C)
+  assert.equal(variables.G5_FILES,k11.files)
+  assert.equal(variables.G5_BYTES,k11.bytes)
+  assert.equal(read(variables.G6 + '/rows.json', k11.layers.ledger).length,k11.ledgerBytes)
+  return { root, variables }
+}
+
+// The original attempt and all logs stay immutable. Reuse identical files only
+// when the whole set can be verified both here and immediately before use.
+function shareTools(files, dir) {
+  if (!fs.lstatSync(dir,{ throwIfNoEntry:false })) return
+  assert.equal(fs.realpathSync(dir),dir)
+  assert.match(dir,/^\/[A-Za-z0-9/_.-]+$/)
+  const pins = ['tools=' + dir]
+  for (const [name, bytes] of Object.entries(files)) {
+    if (['bplus-check.sh','handoff.sh','e48-h2.mjs'].includes(name)) continue
+    const src = dir + '/' + name
+    assert.equal(fs.realpathSync(src),src)
+    const st = fs.lstatSync(src)
+    assert(st.isFile() && st.nlink === 1 && !(st.mode & 0o222))
+    read(src,sha(bytes))
+    pins.push('[[ -f ' + src + ' && ! -L ' + src + ' && $(realpath -e ' + src + ') == ' + src +
+      ' && $(sha256sum ' + src + ' | cut -c1-64) == ' + sha(bytes) + ' ]]')
+    delete files[name]
+  }
+  const script = sub(files['bplus-check.sh'].toString(),'tools=$(dirname "$(realpath -e "$0")")',pins.join('\n'))
+  execFileSync('/bin/bash',['-n'],{ input:script })
+  files['bplus-check.sh'] = Buffer.from(script)
+}
+
+export async function joinHandoff(work, space, files) {
+  const receipt = JSON.parse(read(fileURLToPath(new URL('../release/bplus/assembly-107.json', import.meta.url)),
+    'e771eac7d39425666207635348fc9898f99f8c7829aa6f982329de5559af6418'))
+  assert.deepEqual(Object.fromEntries(Object.entries(files).map(([k,v])=>[k,sha(v)])),receipt.tools)
+  const { manifest, priorBytes } = await buildPlan(work)
+  const { ledgerBefore, retainHash, web, ...spec } = target
+  assert.deepEqual(JSON.parse(JSON.stringify(manifest)),spec)
+  assert.equal(sha(priorBytes),ledgerBefore)
+  const { root, variables } = await controlRuntime(work,space)
+  const old = await observedInputs(work,'C84')
+  const base = root + '/scope-88'
+  for (const [name, bytes] of Object.entries(old)) read(base + '/' + name, sha(bytes))
+  const serialized = old['control-inputs.mjs'].toString()
+  const { wire } = JSON.parse(serialized.slice(serialized.indexOf(' = ') + 3))
+  assert.equal(sha(wire.next),drain)
+  const updates = toolsForTarget(old)
+  const h2 = h2Probe(read(root + '/continuation-36/e48-h2.mjs',
+    '371c7231fcd1ac527a407cf124b5c0dc8716e50d65db6abee1b482411ca3a534'))
+  const controller = entry(old,updates,h2)
+  const assemble = files['bplus-assemble.mjs']
+  const exported = Buffer.from(assemble.toString() + `
+fs.writeFileSync('/work/bp/rows.json', JSON.stringify(rows), { mode:0o400, flag:'wx' })
+fs.writeFileSync('/work/bp/drain.ts', Buffer.from('${Buffer.from(wire.next).toString('base64')}','base64'), { mode:0o400, flag:'wx' })
+`)
+  execFileSync(process.execPath,['--input-type=module','--check'],{ input:exported })
+  const env = Object.entries({ ...variables, TOOLS:base }).map(([key,value])=>{
+    assert.match(key,/^[A-Z0-9_]+$/)
+    assert.match(String(value),/^[A-Za-z0-9/_.-]+$/)
+    return 'E48_' + key + '=' + value
+  })
+  let script = sub(files['bplus-check.sh'].toString(),sha(assemble),sha(exported))
+  // Share the existing 1792 MiB limit, including the controller's own 256 MiB.
+  script = sub(script,'size=1792m,','size=1536m,')
+  script = sub(script,'== 1879048192 ]]','== 1610612736 ]]')
+  script = sub(script,'r=/tmp/root','r=/tmp/built107')
+  script += [
+    '[[ $(df -k --output=avail /tmp | tail -1) -gt 65536 ]]',
+    'dispatch=$(dirname "$(realpath -e "$0")")',
+    '[[ -f "$dispatch/handoff.sh" && ! -L "$dispatch/handoff.sh" ]]',
+    '[[ $(sha256sum "$dispatch/handoff.sh" | cut -c1-64) == ' + sha(controller) + ' ]]',
+    'exec env -i PATH=/usr/bin:/bin E48_JOIN="$tools" E48_PROBE="$dispatch" ' + env.join(' ') +
+      ' /bin/bash "$dispatch/handoff.sh" node --import tsx /work/e48-tools/e48-control-k11.mjs diagnose',
+    ''
+  ].join('\n')
+  execFileSync('/bin/bash',['-n'],{ input:script })
+  Object.assign(files,updates,{ 'handoff.sh':controller, 'e48-h2.mjs':h2,
+    'bplus-assemble.mjs':exported, 'bplus-check.sh':Buffer.from(script) })
+  shareTools(files,root + '/source-109')
+}

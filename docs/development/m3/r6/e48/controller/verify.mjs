@@ -13,11 +13,16 @@ const sha = b => createHash('sha256').update(b).digest('hex')
 const single = rows => { assert.equal(rows.length, 1); return rows[0] }
 const line = (lines, prefix) => single(lines.filter(x => x.startsWith(prefix))).slice(prefix.length)
 
-export const isCandidate = target => ['C48','C60','C65','C84'].includes(target)
+export const isCandidate = target => ['C48','C60','C65','C84','B107'].includes(target)
 // HTTP comparisons cannot be used as switch or navigation profiles.
 const historyOnly = target => ['C69','C73'].includes(target)
 const hasOverlay = target => historyOnly(target) || isCandidate(target)
 export function controlManifest(target) {
+  if (target === 'B107') {
+    const bytes = fs.readFileSync(new URL('./bplus-profile.json', import.meta.url))
+    assert.equal(sha(bytes),'e25b899f4a1669c6a4bb8dfb1412398123b2ba1879fca68f9e898af9da6bd3b3')
+    return JSON.parse(bytes)
+  }
   if (target === 'K11LR') return rollbackIdentity()
   if (target === 'C65') return JSON.parse(contract65())
   if (target === 'C69') return JSON.parse(contract69())
@@ -46,9 +51,10 @@ function controlProfile(target, assemblyOnly = false) {
     const base = controlProfile('K11LR')
     const { C, R, N, contract } = controlManifest(target)
     assert.equal(base.layers.N, N.digest)
-    assert.equal(base.layers.R, R.digest)
+    if (target === 'B107') assert.notEqual(base.layers.R, R.digest)
+    else assert.equal(base.layers.R, R.digest)
     return { ...base, name:target, phase:'e48-'+target.toLowerCase()+'-control-ncrc', prefix:'E48_'+target+'_CONTROL ',
-      layers:{ ...base.layers, C:C.digest, ledger:contract.rows.sha256 },
+      layers:{ ...base.layers, C:C.digest, R:R.digest, ledger:contract.rows.sha256 },
       files:C.files, bytes:C.bytes, ledgerBytes:contract.rows.bytes }
   }
   if (target === 'K11LR') {
@@ -61,6 +67,9 @@ function controlProfile(target, assemblyOnly = false) {
   if (target !== 'K11L') return profile(target)
   return { ...profile('K11'), phase: 'e48-k11l-control-ncrc', prefix: 'E48_K11L_CONTROL ' }
 }
+
+// Only the joined B107 run includes the sealed dependency checks in this pipe.
+export const buildPhases = target => target === 'B107' ? ['stream-check','audit','audit'] : []
 
 // Common assembly and unit receipts. This alone is not a controller verdict.
 export function decodeAssembly(bytes, target) {
@@ -80,9 +89,42 @@ export function decodeAssembly(bytes, target) {
   if (hasOverlay(target)) {
     const { ledgerBefore, C, changes } = controlManifest(target)
     assert.equal(line(lines, 'E48_G6_LEDGER_PRIOR '),ledgerBefore)
-    assert.deepEqual(JSON.parse(line(lines, 'E48_'+target+'_COMPILED ')), {
-      files:430, emitted:1704, changes:changes.map(c=>c.name).sort(), ledger:layers.ledger,
-    })
+    if (target === 'B107') {
+      const spec = controlManifest(target)
+      const build = fs.readFileSync(new URL('../release/bplus/assembly-107.json', import.meta.url))
+      assert.equal(sha(build), 'e771eac7d39425666207635348fc9898f99f8c7829aa6f982329de5559af6418')
+      const evidence = JSON.parse(build)
+      const phaseLines = lines.filter(s=>s.startsWith('{"phase":'))
+      assert.equal(sha(phaseLines[0]),'b1f12dbff6c8fe6f359fdd5c188eb91717b1663aa1b2f98009fac568321ddd77')
+      for (const idx of [1,2]) {
+        assert.deepEqual(JSON.parse(phaseLines[idx]),{phase:'audit',ok:true,links:5,escaping:0})
+      }
+      const order = lines.flatMap(s=>{
+        if (s.startsWith('{"phase":')) return [JSON.parse(s).phase]
+        if (s.startsWith('E48_SOURCE_SLOT ')) return [JSON.parse(s.slice(16)).role]
+        if (s.startsWith('BPLUS_BUNDLE ')) return ['bundle']
+        if (s.startsWith('E48_BPLUS_ASSEMBLED ')) return ['assembled']
+        return []
+      })
+      assert.deepEqual(order.slice(0,9),[...buildPhases(target),'bundle','N','C','R','assembled','boot'])
+      assert.equal(sha(line(lines, 'BPLUS_BUNDLE ')), evidence.bundle)
+      assert.deepEqual(JSON.parse(line(lines, 'E48_BPLUS_ASSEMBLED ')), evidence.result)
+      const images = lines.filter(s=>s.startsWith('E48_SOURCE_SLOT ')).map(s=>JSON.parse(s.slice(16)))
+      assert.deepEqual(images.map(s=>s.role), ['N','C','R'])
+      for (const { role, free, ...slot } of images) {
+        assert(free > 16 * 1024 ** 2)
+        assert.deepEqual(slot,spec.slots[role])
+      }
+      for (const side of ['input','runtime']) {
+        const label = 'b107-rollback-'+side
+        const start = '{"label":"' + label + '",'
+        assert.deepEqual(JSON.parse(start + line(lines,start)), { label, ...spec.R, links:0, ok:true, problems:[] })
+      }
+    } else {
+      assert.deepEqual(JSON.parse(line(lines, 'E48_'+target+'_COMPILED ')), {
+        files:430, emitted:1704, changes:changes.map(c=>c.name).sort(), ledger:layers.ledger,
+      })
+    }
     for (const side of ['input','runtime']) {
       const label = target.toLowerCase()+'-'+side
       const start = '{"label":"' + label + '",'
@@ -180,7 +222,7 @@ export function verify(r, target) {
       assert.equal(on.loaded.files, files)
       assert.equal(on.loaded.bytes, bytes)
     } else if ((target === 'K11LR' || isCandidate(target)) && version === 'R') {
-      const { R } = rollbackIdentity()
+      const { R } = controlManifest(target)
       assert.equal(on.loaded.files, R.files)
       assert.equal(on.loaded.bytes, R.bytes)
     }
@@ -243,6 +285,20 @@ export function verify(r, target) {
   assert.equal(conflict.message, 'daily_review_idempotency_key_conflict')
   assert.equal(conflict.id, null)
   const risk = r.alipay.riskRefusal
+  if (target === 'B107') {
+    const { context, statusCodes } = r.alipay
+    const model = JSON.parse(context.llm)
+    assert.equal(model.required, false)
+    assert.equal(model.configured, false)
+    assert.equal(model.enabled, false)
+    assert.equal(model.failureCode, 'llm_not_configured')
+    assert.equal(context.llmFailureCode, model.failureCode)
+    assert.equal(context.currentAdviceStatus, 'blocked_external')
+    assert.equal(context.canRun, false)
+    assert.equal(context.runStarted, false)
+    assert.equal(statusCodes.run, 409)
+    assert.deepEqual(JSON.parse(risk.blockers), ['CURRENT_ADVICE_CONSUMER_NOT_READY'])
+  }
   assert(r.alipay.ok && risk.http.status === 409 && risk.businessId === null && risk.effectsDigestUnchanged)
   assert.equal(r.alipay.statusCodes.duplicate, 409)
   for (const result of [replay, conflict, risk]) {

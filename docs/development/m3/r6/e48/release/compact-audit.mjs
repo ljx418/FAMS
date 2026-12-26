@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { pathToFileURL } from 'node:url'
 import { read } from '../integration/plan.mjs'
 import { audit as proxy } from '../navigation/proxy-audit.mjs'
-import { controlManifest, decode, isCandidate } from '../controller/verify.mjs'
+import { buildPhases, controlManifest, decode, isCandidate } from '../controller/verify.mjs'
 import { k11Identity } from './identity.mjs'
 import { reconcile } from './slots-prepare.mjs'
 
@@ -21,6 +21,7 @@ export function verifyCompact(bytes,summary,target='K11L') {
     else if (line.startsWith('E48_PROXY ')) states.push(JSON.parse(line.slice(10)).state)
   }
   assert.deepEqual(states,[
+    ...buildPhases(target),
     'prepared','classifier','boot','attachedN','online','offline','resumed','attachedC',
     'start-C','h2-ths','after-C-write','online','stop-C','offline','interrupted',
     'resumed','attachedR','start-R','readback-R','continuation-R','online','offline',

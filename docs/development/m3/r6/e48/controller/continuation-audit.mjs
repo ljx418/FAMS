@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { read, sha } from '../integration/plan.mjs'
-import { controlManifest, decode, isCandidate } from './verify.mjs'
+import { buildPhases, controlManifest, decode, isCandidate } from './verify.mjs'
 import { observedLegs } from './observe.mjs'
 import { verifyAck } from './ack-audit.mjs'
 
@@ -23,7 +23,7 @@ export function inputs(work) {
   })
 }
 
-function timeline(bytes) {
+function timeline(bytes,profile) {
   const order=[], entries=[]
   let committed
   for(const line of bytes.toString().split(/\r?\n/)) {
@@ -38,6 +38,7 @@ function timeline(bytes) {
     } else if(line.startsWith('{"phase":')) order.push(JSON.parse(line).phase)
   }
   assert.deepEqual(order,[
+    ...buildPhases(profile),
     'boot','start-C','h2-ths','committed','after-C-write','appendC','stop-C',
     'start-R','continuedR','readback-R','continuation-R','checkedR','appendR','checkedR',
     'stop-R-start-C','continuedC','checkedC','checkedC','readback-C-same-id',
@@ -49,7 +50,7 @@ function timeline(bytes) {
 export function verifyContinuation(bytes, profile='K11LR') {
   const spec=controlManifest(profile)
   const manual=verifyAck(bytes,spec.slots,profile)
-  const {entries,committed}=timeline(bytes)
+  const {entries,committed}=timeline(bytes,profile)
   const [c,old,r,next,first,second]=entries
   const ids=[c.id,c.batch,r.id,r.batch,committed.id,committed.operationId]
   assert.equal(new Set(ids).size,6)

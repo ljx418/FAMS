@@ -1,0 +1,142 @@
+{
+  "status": "ISOLATED_PLAN_ONLY",
+  "displayHash": "e212eb7c20539608570efb4a2aa52ad78907d05dd706f862d503052b3da1b0b5",
+  "prior": {
+    "sha256": "a2bf1c34581a2e168c77c2d8703177fd4eff86b48559c4573c76ec478420e684",
+    "bytes": 1116554
+  },
+  "source": "ed196c93043c011d553efd311ee685267f5dc7ce9f81a032cd9888484b2584b9",
+  "rollback": [
+    {
+      "path": "backend/dist/services/review/alipayOneClickReviewService.js",
+      "before": {
+        "sha256": "84e349e8fe2f72f21dcc7fd2a6882814e06105bafa0fa3088eba706441ca7855",
+        "bytes": 52772
+      },
+      "after": {
+        "sha256": "ec41f8693501b7a799e5bb9a4d69a2ad9fb207c5de4bba6bfd8332fbf7ed9d51",
+        "bytes": 59490
+      }
+    },
+    {
+      "path": "backend/dist/routes/dailyReview.js",
+      "before": {
+        "sha256": "69ddd720641912b8124c1c7e19cd00af8093019caf133d8f44ec120846cf48b1",
+        "bytes": 13281
+      },
+      "after": {
+        "sha256": "6e6e6d744cd819dfa6813fa0a9d586568ab3fcfad432806f31ec1ad83b0fe81c",
+        "bytes": 14367
+      }
+    }
+  ],
+  "N": {
+    "files": 2704,
+    "bytes": 27999649,
+    "digest": "396f09e3cba5ff534854df47f5fa1bb8a1a49255b33e5d55bbccda864ed9413c"
+  },
+  "C": {
+    "files": 2054,
+    "bytes": 25107740,
+    "digest": "cccd35e74656090f589db49543dca15792c479d18c8994cfd5b123dbd0eb1a30"
+  },
+  "R": {
+    "files": 2706,
+    "bytes": 28054611,
+    "digest": "c9c73b4e1d306cd9ed011c0194a3ce85ac476d64184c4412c1363198f848a334"
+  },
+  "contract": {
+    "rows": {
+      "sha256": "be2eb13cec18b0a630376b90bc13d6256ef5dd9ffb3d8d5f582c7ddfcba82858",
+      "bytes": 1116554
+    },
+    "count": 3135,
+    "trees": {
+      "N": 2759,
+      "C": 2117,
+      "R": 2761
+    },
+    "legs": [
+      {
+        "from": "N",
+        "to": "C",
+        "digest": "4a033888f7b736fe441b96df82ecf5eb6efd64b91ec38c1aff1fabc2fa66d55f",
+        "actions": 1989,
+        "create": 375,
+        "replace": 636,
+        "remove": 978,
+        "reuse": 0,
+        "retain": 39,
+        "last": "frontend/dist/index.html"
+      },
+      {
+        "from": "C",
+        "to": "R",
+        "digest": "041ef1a47f3cf02f82c6afcfe52c36e7d18f34a6c71a2070c1d971956e0cedc8",
+        "actions": 1946,
+        "create": 979,
+        "replace": 636,
+        "remove": 331,
+        "reuse": 39,
+        "retain": 43,
+        "last": "frontend/dist/index.html"
+      },
+      {
+        "from": "R",
+        "to": "C",
+        "digest": "484602bd4e5984c30ae2f859a497b5862ca7c4aec46af2d6f2b54726b9101782",
+        "actions": 1946,
+        "create": 331,
+        "replace": 636,
+        "remove": 979,
+        "reuse": 43,
+        "retain": 39,
+        "last": "frontend/dist/index.html"
+      }
+    ]
+  },
+  "slots": {
+    "N": {
+      "files": 2759,
+      "hash": "916293da656a46cb94e36733da0cdb3eed6a8e8292ec8ae14ff04123a283b5d2",
+      "kib4": 38528
+    },
+    "C": {
+      "files": 2156,
+      "hash": "e58ae99f4f6d0426037e636a3aeae002aa8568d53c30d26856de4503220ab25c",
+      "kib4": 38604
+    },
+    "R": {
+      "files": 2804,
+      "hash": "a1b9df940d569bd3635ed31a4e4efbfed5f5ece8220e8cd1141c4387db8b9fde",
+      "kib4": 41980
+    },
+    "add": {
+      "files": 61,
+      "hash": "89d2bb35153c68ba26521880ae4c7180bcc940bc2731282ae2fb9d61795e20da",
+      "kib4": 3944
+    },
+    "save": {
+      "files": 16,
+      "hash": "176125295891ea7523361a85471ea5ce18bd0c4f1f512d08a7ca02c721dd0d9c",
+      "kib4": 492
+    }
+  },
+  "budget": {
+    "kib": 62264,
+    "consolidated": 575,
+    "retained": 43,
+    "moves": [
+      575,
+      652,
+      618
+    ]
+  },
+  "ledgerBefore": "fa5d3fee62e592750c0f06afe4b346a96f45854e6cf047334c6e8fac1c18480d",
+  "retainHash": "f89b8d376746c0cb84bb87aa3e6e3421d064fc12b5986a1a49c4f068d0fbb331",
+  "web": {
+    "indexC": "254caf0d96572a2b0c01c7dc968850e009e91a0ec791eeaafbf22dd1280c3c65",
+    "C": 9398165,
+    "R": 8438384
+  }
+}
