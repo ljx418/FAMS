@@ -2,6 +2,43 @@
 
 **2026-12-26，定向验证，不能安装。** [任务与边界](../../../../R6.md#r6-fast) · [验收定义](../../../../ROLLOUT.md#r6-bplus) · [基线](../README.md#inputs84)
 
+<a id="rollback106"></a>
+## 第 106 批：旧页可核对原记录，回退不重做复盘
+
+**仅隔离源级和清单验证。** [原反例](#legacy-receipt) · [兼容差分](rollback-review.mjs) · [重试对照](rollback-retry.mjs) · [同键与旧页对照](rollback-receipt.mjs) · [三段计划](candidate-plan.mjs) · [完整预算](../../regression/MATRIX.md)
+
+| 已验证的路径 | 本次结果 | 限度 |
+|---|---|---|
+| 同键查原复盘 | 两个支付宝 POST 已注册处理函数分别覆盖完成、失败、取消、矛盾、缺标记且质量损坏。已保存且未请求解释的记录只补响应进度。失败或不可判定返回 409、原复盘和操作 ID、原状态；不伪装成执行中。旧页原解码及保键函数均保留同一请求体。 | 未改 N。旧页仍会给出待核状态，进度说明不是操作许可；刷新后不能从丢失的键重构请求。 |
+| 重试与草案决定 | 重试 18 组：15 组风险样例拒绝；旧严格失败、旧完成、非本人保留原路径。完整服务载入后 25 次查原键、47 次重试或决定读取，含空身份、归属错配、取消、损坏及已决定。普通旧失败仅正确的降级样例触达停用配置探针 1 次；禁止调用 0。 | 原内核样例、合成读依赖、原 R 模块与 N 解码函数，非数据库、网络或真实模型。旧失败不改签；已绑草案仅查，不重新写动作。 |
+| 清单 | C84 → 99 → 104 按原件逐段重算，校验正反差分。N `396f09e3`、C `cccd35e7` 及 N → C 不变；R 只变下列两件，层摘要 `c9c73b4e`。三段 N → C、C → R、R → C 分别 1,989 / 1,946 / 1,946 项，均最后切换入口页。 | 只在内存由 `buildPlan` 返回 `rows`、`artifacts` 与 `manifest`；不覆盖旧封存、未落地装配、未安装。 |
+
+- `backend/dist/services/review/alipayOneClickReviewService.js`：84e349e8 → `ec41f8693501b7a799e5bb9a4d69a2ad9fb207c5de4bba6bfd8332fbf7ed9d51`（59490 B）。
+- `backend/dist/routes/dailyReview.js`：69ddd720 → `6e6e6d744cd819dfa6813fa0a9d586568ab3fcfad432806f31ec1ad83b0fe81c`（14367 B）。
+- 全表 SHA-256 `be2eb13cec18b0a630376b90bc13d6256ef5dd9ffb3d8d5f582c7ddfcba82858`。两件产物实测与计划逐字节摘要相符，输入变更、重复补丁或输出漂移拒绝。固定输出用于防止候选漂移，不代替实测。
+
+从仓根复核，`WORK` 是既有 D47f 隔离根，`C_REVIEW` 为核准的 inputs-108 里 `work/backend/src/services/review`。使用支持 VM 模块与 TS 类型擦除的原 Node。仅取原件，勿用生产目录替换。首次内存加载时源码末尾的映射注释吞掉导出；已另起一行并核返回函数类型，不改封存字节。
+
+```bash
+P=docs/development/m3/r6/e48/release/bplus
+D="$WORK/d47/final/check13/rollback/N/backend/dist"
+R="$D/services/review/alipayOneClickReviewService.js"
+READ=(--permission --allow-fs-read="$P" --allow-fs-read="$P/../../integration/plan.mjs")
+RUN=(flock -n "$WORK/.serial" timeout 15 unshare -Urn -- node --max-old-space-size=80)
+"${RUN[@]}" "${READ[@]}" --allow-fs-read="$C_REVIEW" "$P/rollback-retry.mjs" "$C_REVIEW" < "$R"
+"${RUN[@]}" --experimental-vm-modules "${READ[@]}" --allow-fs-read="$C_REVIEW/reviewKernel.ts" \
+  --allow-fs-read="$D/platform/account-context/contracts.js" --allow-fs-read="$R" \
+  --allow-fs-read="$D/services/allocation/portfolioPublicProjection.js" --allow-fs-read="$D/routes/dailyReview.js" \
+  --allow-fs-read="$WORK/d47/release-tools/increment/payload/assembled-R/normalServer.js" \
+  --allow-fs-read="$WORK/d47/final/ui6/Nbaseline/dist/assets/DailyReviews--XKmppcv.js" \
+  "$P/rollback-receipt.mjs" "$WORK" "$C_REVIEW"
+flock -n "$WORK/.serial" timeout 45 unshare -Urn -- node --max-old-space-size=128 "$P/candidate-plan.mjs" "$WORK"
+```
+
+**复核分工**：以上三条命令已按文档独立复取，结果与作者定向运行相同，仍属总控自检。非作者只读复核指出旧页释放原键、旧失败依据、动作重复写入和建议归属问题；修订后定向静态复核未发现原问题残留，未代跑。
+
+**尚未通过**：最终装配还须用同版文件核回两条路径、真实 HTTP 错误包装、原 N 标签与新开 R/C 页、重启续办、双 ID 与计数不变，以及旧严格失败的可用路径。另核 [S1 来源及完整验收条件](../../../../R6.md#r6-resume)，不以这份计划发版。
+
 <a id="binding104"></a>
 ## 第 104 批：复盘已保存，不代表草案已核
 
@@ -91,7 +128,7 @@ console.log(next.status, checked.summary.rows.sha256)
 <a id="legacy-receipt"></a>
 ## 旧标签与兼容回退页：完成的复盘显示待核
 
-**12 月 26 日，复现问题，未修复。** 第 99 批没有改变 N、R。对照原清单与封存包，N、R 的 54 个 HTML/JS/CSS 文件相同。支付宝旧页面将严格模型门通过当作业务完成的必要条件。已完成、允许人工复核但未请求解释的合成回执，因此仍显示待核。**不是业务失败，也不等于允许交易。**
+**12 月 26 日，原版复现，后续定向差分见 [106](#rollback106)。** 第 99 批没有改变 N、R。对照原清单与封存包，N、R 的 54 个 HTML/JS/CSS 文件相同。支付宝旧页面将严格模型门通过当作业务完成的必要条件。已完成、允许人工复核但未请求解释的合成回执，因此仍显示待核。**不是业务失败，也不等于允许交易。**
 
 在原隔离目录可读时，从本目录运行下列[原函数对照](legacy-receipt.mjs)。`WORK` 指原 D47f 根；不解包至磁盘。校验前端块和两个原文片段的 SHA-256 后才执行。
 
@@ -113,7 +150,7 @@ flock -n "$WORK/.serial" timeout 15 unshare -Urn -- bash -o pipefail -c \
 |---|---|---|
 | N 已开标签、R 原页面 | 上表六例外，另核原模块 `qe`：同一页保留原键，重载新模块后内存键消失。没有发请求，不能据此推断发生过重复写入。 | 有 ID 先查原详情；丢键且无可靠原 ID 时不得生成新键冒充查询。旧页的同键 POST 必须额外证明有原回执、归属相同、无第二次受理。 |
 | C 续办 | [原查找器与存储](refresh-key.mjs) 9 例：模拟响应丢失，换模块保留会话。唯一匹配仅跳一次；错场次、复盘、操作、主体、键、查询失败、缺失或多份结果均保锁，不额外 POST。 | 使用 99 版页面未被 102/104 更改的存储片段与封存共享校验；HTTP、会话环境为合成，不证明浏览器或服务重启。 |
-| R 显式重试 | [重试入口对照](rollback-retry.mjs) 14 组。原 R 对带新版标记、损坏标记或只有一处标记的失败样例仍检查模型配置；C 在此前拒绝。 | 原 R 不是通过项。内存提议对 11 组风险样例先拒绝，保留旧严格失败、旧完成和他人记录的原行为。 |
+| 原 R 显式重试（历史） | [重试入口对照](rollback-retry.mjs) 原 14 组，现见 [106](#rollback106)。原 R 对带新版标记、损坏标记或只有一处标记的失败样例仍检查模型配置；C 在此前拒绝。 | 原 R 不是通过项。内存提议对 11 组风险样例先拒绝，保留旧严格失败、旧完成和他人记录的原行为。 |
 
 **影响和限度。** `dailyReview.js:139` 的显式重试调用 R `alipayOneClickReviewService.js:565`。旧服务要满足业务身份、快照、可用模型、失败状态、无关联建议及事务条件后才可能把复盘和操作改回运行中（609、613）。离线对照用 C 原函数生成失败样例，执行两版方法；只提供模拟读取与禁用的配置探针。未触发真实重试、模型、写入或交易。仅无标志不能证明是旧记录。另核操作归属和类型、C 的 `currentAdviceEvidenceHash`（含空字段）、报告及质量中的旧严格失败证据。提议未进入 `only.patch`，不代表所有旧数据形状均已验证。回退前还须核来源不明时如何只读拒绝、原标签续办及同 ID 的 C → R → C。不得放宽旧门、修改 N 或另起一套 R。
 

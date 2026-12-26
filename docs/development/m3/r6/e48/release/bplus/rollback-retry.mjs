@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
 import { join } from 'node:path'
 import { runInNewContext } from 'node:vm'
+import { patchRollbackReview } from './rollback-review.mjs'
 
 function pinned(file, sha) {
   const bytes = readFileSync(file)
@@ -37,35 +38,43 @@ const errors = r.match(/export (class CurrentAdviceReviewError[^]+?\n})/)[1] + '
 const legacy = method(r)
 const current = stripTypeScriptTypes('class Service { ' + method(c) + ' }')
 
-// Proposed guard is in memory only. No second distributable rollback patch.
-const before = 'const operationInput = parseJson(review.operation?.inputJson, {});'
-assert.equal(legacy.split(before).length, 2)
+const patched = patchRollbackReview(Buffer.from(r))
+assert.throws(() => patchRollbackReview(patched), /unexpected R review service/)
+const changed = Buffer.from(r)
+changed[changed.length - 1] ^= 1
+assert.throws(() => patchRollbackReview(changed), /unexpected R review service/)
+const built = patched.toString()
+const guard = built.slice(built.indexOf('function requireLegacyReview('), built.indexOf('class AlipayOneClickReviewService'))
+const guarded = method(built)
 assert.match(c, /currentAdviceEvidenceHash: hash\(advice\)/)
 assert.doesNotMatch(r, /currentAdviceEvidenceHash/)
-// Missing markers are not themselves proof of an eligible old failure.
-const guarded = legacy.replace(before, `const operationInput = parseJson(review.operation?.inputJson, null);
-        const quality = parseJson(review.dataQualityJson, null);
-        const record = v => v !== null && typeof v === 'object' && !Array.isArray(v);
-        const oldFailure = v => v?.llmGate?.required === true && v.llmGate.passed === false;
-        if (!record(operationInput) || !record(quality) || review.operation.userId !== review.userId
-            || review.operation.type !== 'daily_portfolio_review'
-            || Object.hasOwn(report, 'reviewKernel') || Object.hasOwn(quality, 'reviewKernel')
-            || Object.hasOwn(operationInput, 'currentAdviceEvidenceHash')
-            || (report.oneClickWorkflow.currentAdvice && typeof operationInput.currentAdviceIdentity !== 'string')
-            || (review.status === 'failed' && typeof operationInput.currentAdviceIdentity === 'string'
-                && !(oldFailure(report) && oldFailure(quality))))
-            throw reviewError('CURRENT_ADVICE_REVIEW_READ_ONLY', 409);`)
+
+// Exercise both outcomes of the original writer with no drafts or database access.
+const writer = runInNewContext(r.slice(r.indexOf('async function makeReviewReport('),
+  r.indexOf('async function assertCurrentReview(')) + ';makeReviewReport')
+const currentAdvice = { status: 'no_action' }
+const context = { currentAdvice, allocation: { plan: { accountTotal: 1 } }, tradeDrafts: [] }
+const saved = async success => writer(null, 'owner', context, success
+  ? { status: 'available', source: 'llm' } : { status: 'error', source: null }, {}, new Date(0))
+const oldFailed = await saved(false), oldCompleted = await saved(true)
+const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+const oldInput = {
+  sessionType: 'manual', triggerSource: 'user', currentAdviceIdentity: 'a'.repeat(64),
+  currentAdviceRequestHash: hash(['owner', 'manual', 'user', false]), requireLlmSuccess: true,
+  oneClickContext: { currentAdvice },
+}
 
 async function check(source, { report, quality = {}, userId = 'owner', status = 'failed',
   input = {}, type = 'daily_portfolio_review', operationUser = 'owner' }, expected, calls) {
   let reads = 0
   let readiness = 0
-  const review = { id: 'r', userId: 'owner', status, reportJson: JSON.stringify(report),
-    dataQualityJson: JSON.stringify(quality), operation: { type, userId: operationUser,
-      inputJson: JSON.stringify({ currentAdviceIdentity: 'fixture', ...input }) } }
-  const instance = runInNewContext([parser, errors, source === current ? source : 'class Service { ' + source + ' }',
-    'new Service()'].join('\n'), {
-    readReviewKernelState: api.readReviewKernelState,
+  const review = { id: 'r', userId: 'owner', sessionType: 'manual', triggerSource: 'user',
+    status, reportJson: JSON.stringify(report), operationId: 'op',
+    dataQualityJson: JSON.stringify(quality), operation: { id: 'op', status, type, userId: operationUser,
+      inputJson: JSON.stringify({ ...oldInput, ...input }) } }
+  const instance = runInNewContext([parser, errors, source === guarded ? guard : '',
+    source === current ? source : 'class Service { ' + source + ' }', 'new Service()'].join('\n'), {
+    hash, readReviewKernelState: api.readReviewKernelState,
     assertTaskExecutionAllowed() {},
     prisma: { dailyReviewRun: { async findUnique({ where }) {
       assert.equal(where.id, 'r')
@@ -90,8 +99,8 @@ const refused = '409:CURRENT_ADVICE_REVIEW_READ_ONLY'
 const prior = '422:CURRENT_ADVICE_LLM_UNAVAILABLE'
 const invalid = '409:CURRENT_ADVICE_REVIEW_KERNEL_INVALID'
 const noRetry = '422:EXPLANATION_RETRY_NOT_ENABLED'
-const old = { oneClickWorkflow: { currentAdvice: {} }, llmGate: { required: true, passed: false } }
-const oldClaim = { report: old, quality: { llmGate: old.llmGate } }
+const old = oldFailed.report
+const oldClaim = { report: old, quality: oldFailed.dataQuality }
 const unsupported = '409:LEGACY_REVIEW_RETRY_NOT_SUPPORTED'
 for (const [name, sample, cResult, rResult, gResult] of [
   ['failed-v1', { report: failed.report, quality: failed.dataQuality }, noRetry, prior, refused],
@@ -105,13 +114,17 @@ for (const [name, sample, cResult, rResult, gResult] of [
   ['quality-unreadable', { report: old, quality: null }, unsupported, prior, refused],
   ['operation-owner', { ...oldClaim, operationUser: 'other' }, unsupported, prior, refused],
   ['operation-type', { ...oldClaim, type: 'other' }, unsupported, prior, refused],
+  ['request-hash', { ...oldClaim, input: { currentAdviceRequestHash: hash(['owner', 'open', 'user', false]) } }, unsupported, prior, refused],
+  ['empty-identity', { ...oldClaim, input: { currentAdviceIdentity: '' } }, unsupported, prior, refused],
+  ['bad-quality-status', { ...oldClaim, quality: { ...oldClaim.quality, status: 'completed' } }, unsupported, prior, refused],
+  ['gate-conflict', { ...oldClaim, quality: { ...oldClaim.quality, llmGate: { ...old.llmGate, failureCode: 'different' } } }, unsupported, prior, refused],
   ['old-failure', oldClaim, unsupported, prior, prior],
-  ['old-complete', { report: old, status: 'completed' }, 'read-only', 'read-only', 'read-only'],
+  ['old-complete', { report: oldCompleted.report, quality: oldCompleted.dataQuality, status: 'completed' }, 'read-only', 'read-only', 'read-only'],
   ['different-owner', { report: failed.report, userId: 'other' },
     '404:review_not_found', 'One-click review not found', 'One-click review not found'],
 ]) {
   await check(current, sample, cResult, 0)
   await check(legacy, sample, rResult, Number(rResult === prior))
   await check(guarded, sample, gResult, Number(gResult === prior))
-  console.log('SOURCE_ONLY', name, 'C', cResult, 'R', rResult, 'proposal', gResult)
+  console.log('SOURCE_ONLY', name, 'C', cResult, 'original-R', rResult, 'patched-R', gResult)
 }
