@@ -2,14 +2,91 @@
 
 **2026-12-26，定向验证，不能安装。** [任务与边界](../../../../R6.md#r6-fast) · [验收定义](../../../../ROLLOUT.md#r6-bplus) · [基线](../README.md#inputs84)
 
-## BP3：同一份复盘，解释可停用
+## 第 99 批：B+ 候选实构已通过
+
+**只完成隔离构建和清单核验，未签同版回归，不可切换。** [差分](candidate.patch) · [构建清单](candidate-99.json) · [业务缺件](../../regression/README.md#alipay-required-inputs) · [覆盖矩阵](../coverage.md)
+
+| 范围 | 结果 |
+| --- | --- |
+| 有效源码 | 以 C84 的 621 项为基线，13 改、4 增。当前 625 项摘要 `c1bdb288d8017f0cfc8aedb9d7d616eddcd9e4075f1191806ad0f03e9b2f089c`。补丁 266,476 B，SHA-256 `4047bb460c844cda78118dec8b846c20a9962e061b13875ae13d0ec2f561ee12`。模板和工具另计，不混入源码摘要 |
+| 用户体验 | `msg_9c345f9b4066`。相对第 97 批仅改页面及其用例：原券商核对按钮仅在禁用时尝试获焦。现在两路进入未决时，可查则选核对按钮，不可查则选说明；不自动聚焦重试或结束。相同身份不抢焦点。作者 7 项与独立补丁重放 7 项是同一组，含焦点判定和静态约束，未验证浏览器焦点 |
+| 模板 | `msg_eab754eefd24`。[工具测试](../bplus-bundle.test.mjs) 13/13。对封存原件独验 383 → 321 B，仅候选副本去掉失效图标行，旧件未改。实构核对投影前后、实际入口输入、每个本地引用和产物摘要；旧模板保持原状 |
+| 实构 | `source-99` 退出 0。后端 TS 407 根、11 个变更输入，前端 UI6 171 个输入，零诊断。后端 2,054 件，前端 62 件。Vite 提示输出目录在项目外（本次独占空目录）、浏览器数据较旧、3 个图表空分块；这些分块与 C84 同名、同摘要。未更新依赖、未启动浏览器 |
+| 差异 | 驱动相对封存底账 111 项；**清单以有效 C84 为准共 96 项**。后端 8 增、41 改，6 个间接模块仅变声明或映射；前端 23 增、23 删、1 改。往返核回一致，分开保留未改的生命周期脚本。工具及原始输出管道摘要见清单 |
+| 资源 | 复放前后均 139,704 KiB，临时副本峰 864 KiB。实构预估 139,992 KiB，单元峰 3,496,431,616 B，交换峰 0；82.769 秒是构建用时，不是切换时间。原始日志与私有输入不进入 Git |
+
+### 三段重算
+
+使用原 `reviewInputs` 恢复含回退修订的底账，核回 `fa5d3fee…`；重算 C84 为 `c59e6567…`，再应用上述 96 项得到 **`647b15a62e586df96b8d62874c6823071c9ccb0e4d311007c87b3c9e22a6e960`**。原版 N、仅回退版 R 不改。三段计划均最后替换 `frontend/dist/index.html`。
+
+| 计划 | 新增 / 替换 / 移除 | 复用 / 保留 | 目标槽文件数（含保留） |
+| --- | --- | --- | ---: |
+| N → C | 375 / 636 / 978 | 0 / 39 | 2,156 |
+| C → R | 979 / 636 / 331 | 39 / 43 | 2,804 |
+| R → C | 331 / 636 / 979 | 43 / 39 | 2,156 |
+
+这是计划复算，不是现场安装、旧标签连续性或回退演练。紧凑方案估算 62,252 KiB，不是完整验收峰值。原始 N 不接续 C 新写。
+
+<details>
+<summary>从已核私有输入重算三段（不编译、不启服务）</summary>
+
+从本目录的上一级 `release/` 运行，`WORK` 指原 D47f 私有根。清单 SHA-256 为 `622502365af09b42ee67b51b1b74f65c6b52f4c6853edb6fd34b671439bd75c0`。以下代码已实际核回同一总摘要；另测错前像、重复路径、遗漏一项均拒绝。缺输入不算通过。
+
+```bash
+flock -n "$WORK/.serial" timeout 35 node --max-old-space-size=128 --input-type=module - "$WORK" <<'CHECK'
+import assert from 'node:assert/strict'
+import { readFileSync as read } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { reviewInputs } from './candidate-review.mjs'
+import { rebuild } from './candidate48.mjs'
+import { applyChanges, inScope, sideSummary } from './bplus-bundle.mjs'
+
+const sha = b => createHash('sha256').update(b).digest('hex')
+const meta = JSON.parse(read('bplus/candidate-99.json'))
+const baseline = read('candidate-84.json')
+assert.equal(sha(baseline), meta.base.candidate84)
+assert.equal(sha(read('bplus/candidate.patch')), meta.source.patch)
+const deps = await reviewInputs(process.argv[2])
+assert.equal(sha(deps.priorBytes), meta.base.ledger)
+const rows = JSON.parse(deps.priorBytes)
+const trees = Object.fromEntries(['N','C','R'].map(k =>
+  [k, new Map(rows.filter(r => r[k]).map(r => [r.path, r[k]]))]))
+const calc = async () => rebuild(deps, (await deps.plan(deps.tools, trees)).rows)
+for (const op of JSON.parse(baseline).changes) {
+  const name = 'backend/dist/' + op.name
+  assert.deepEqual(trees.C.get(name), op.before)
+  trees.C.set(name, op.after)
+}
+assert.equal((await calc()).summary.rows.sha256, meta.base.rows)
+const dist = new Map([...trees.C].filter(([name]) => inScope(name)))
+const result = applyChanges(dist, meta.changes)
+const reverse = meta.changes.map(({path,before,after}) => ({path,before:after,after:before}))
+assert.deepEqual(applyChanges(result, reverse), dist)
+for (const side of ['frontend', 'backend']) {
+  const list = new Map([...result].filter(([k]) => k.startsWith(side + '/dist/')))
+  assert.deepEqual(sideSummary(list), meta.build.sides[side])
+}
+for (const name of dist.keys()) trees.C.delete(name)
+for (const [key,value] of result) trees.C.set(key,value)
+const {layers,summary,slots,budget} = await calc()
+for (const k of ['N','C','R']) assert.deepEqual(layers[k], meta[k])
+assert.deepEqual([summary,slots,budget], [meta.contract,meta.slots,meta.budget])
+console.log(meta.status, summary.rows.sha256)
+CHECK
+```
+
+从源码重建时，按下节把当前补丁应用于已核 C84 私有副本。仅向原 `inputs-108/work` 结构提供清单 `source.inputs` 中的 17 个覆盖件；独立还原须用新的隔离目录，不覆盖交件。使用同一套 [驱动](../bplus-check.mjs)、空编号和 `--bundle`；在原资源边界执行，不能把 `--verify` 暂存检查当成构建成功。比较实物两侧总摘要及输出差分，再复算三段。
+
+</details>
+
+## 第 97 批：同一份复盘，解释可停用
 
 **定向通过，尚未到发布裁决。** 首先读业务结论，再按需解释。系统内采用已选提供方；Agent 和 Skill 读同一份结果，自行解释。用户不必为了生成复盘配置模型。缺件、冻结、无操作、失败分别保留原语义，不把无模型改成模型已通过。
 
 [候选差分](candidate.patch)只用于 C84 的**有效源码**。后端把业务判定、保存和解释状态分开，Web 和 MCP 按原结果读回。未知、过期、未完成、风险或重锚未解除的报告不能被改写成可用草案。不能据此认定当期输入齐备。
 
 - 基线：七处编译替换后的 [621 件](../c84-source-scope.sha256)，摘要 `f22766e133ecf06166828b50b68b4382702db44b9124667f3b5485c92381ddf8`。不在日常主工作树、N、R 或安装目录套补丁。
-- 当前 `source-97`：13 改、4 增，补丁 263,474 B，`ec57690b486b483aad774a5623002055b7da2fa38ef041bb178c98f33d99d920`。625 件有效源码摘要 `d3d9da612f529d894abcb4e03b902a45f913029ab6ce0daea90ca63bba08f6b3`。这一段清单对应 C84 有效源码和补丁，不是前端构建产物摘要。
+- 历史 `source-97`（Git `9060dbab`，当时的补丁及自测）：13 改、4 增，补丁 263,474 B，`ec57690b486b483aad774a5623002055b7da2fa38ef041bb178c98f33d99d920`。625 件有效源码摘要 `d3d9da612f529d894abcb4e03b902a45f913029ab6ce0daea90ca63bba08f6b3`。这一段清单对应 C84 有效源码和补丁，不是前端构建产物摘要。
 - 复现：在新私有空目录下放 `tests/` 和 `work/`，后者为已按上述清单核过的 C84 内容（不含 C/ 前缀）。将 `PATCH` 设为本次补丁的绝对路径，进入 work，用 `git apply --no-index -p2 --check "$PATCH"`、`git apply --no-index -p2 "$PATCH"`。逐项重算清单后才测试。结束在副本里加 `--reverse` 先检查再撤回，重新核基线。此步骤只证明源码往返，不代表服务回退。
 - 最小重放：只取变更前像和未变的 `backend/src/services/allocation/portfolioPublicProjection.ts` 即可跑七组作者测试。离线 Node 22.22.1，在 work 上一层逐个执行 `timeout 20 unshare -Urn -- node --permission --allow-fs-read="$PWD" --max-old-space-size=128 --experimental-strip-types tests/文件名.test.mjs`。历史投影用 [两个替身](tests/support/hooks.mjs)，不算数据库或模型集成。兼容只读的单文件调用，不需额外安装。
 
@@ -33,6 +110,19 @@
 ```
 
 **仍缺**：[当期同账户、实例、快照的正式规划及风险材料](../../regression/README.md#alipay-required-inputs)，完整 Web、CLI、MCP 与真实浏览器对照、旧端续办、跨版恢复和最终同版验收。只查新增正式来源，不用历史样例代替。
+
+### 入口、费用与兼容
+
+以下只说明第 97 批的[离线判据](../bplus-release.mjs)，不代表接通过云端。复盘解释默认关闭，只有显式启用并请求、且仍绑定本人同一份有效复盘时才可进入提供方分支。持有密钥不是外发授权。
+
+| 调用 | 选用 DeepSeek | 选用 MiniMax | 不可用时 |
+| --- | --- | --- | --- |
+| 系统内按需解释、原每日汇总 | 选路到 DeepSeek | 选路到 MiniMax | 保留原业务状态，不静默改投 |
+| 聊天窗意图及结果摘要 | 已有适配 | 本候选未支持 | 返回不可用，不能改投另一家 |
+| Agent / Skill 取复盘、刷新及历史查看 | 不请求系统解释 | 不请求系统解释 | 调用方解释已返回的业务事实，不能更改风险或资格 |
+
+- 不依赖解释决定业务成功。先核业务 ID、状态、版本、证据与风险，再呈现草案、零操作、冻结或失败。仅解释失败时，重试不能重发业务。旧严格报告按原语义读，不追认历史失败。
+- 回退时先停止显式解释。只读核对同一 ID、原件、草案与未决键；禁止以新请求替换未知结果。原版 N 不承接 C 新写；兼容 R 也必须实证旧标签、重复请求和 C → R → C 续办。未过则不切换，不能用静态对照替代演练。
 
 ## 第 98 批：实际构建首次失败
 

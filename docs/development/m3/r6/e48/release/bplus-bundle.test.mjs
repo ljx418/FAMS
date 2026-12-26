@@ -293,3 +293,63 @@ test('路径规范：非规范相对文件在旧行、实物、差异与摘要�
   ])
   assert.deepEqual([...tree.keys()], ['frontend/dist/a.js'])
 })
+
+// 封存 ui6 模板 index.html 的字符串重建（与仓库 frontend/index.html 逐字节一致），仅供离线自测。
+const SEALED_TEMPLATE = [
+  '<!DOCTYPE html>',
+  '<html lang="zh-CN">',
+  '  <head>',
+  '    <meta charset="UTF-8" />',
+  '    <link rel="icon" type="image/svg+xml" href="/vite.svg" />',
+  '    <meta name="viewport" content="width=device-width, initial-scale=1.0" />',
+  '    <title>金融资产管理系统 - FAMS</title>',
+  '  </head>',
+  '  <body>',
+  '    <div id="root"></div>',
+  '    <script type="module" src="/src/main.tsx"></script>',
+  '  </body>',
+  '</html>',
+  '',
+].join('\n')
+const ICON_LINE = '    <link rel="icon" type="image/svg+xml" href="/vite.svg" />\n'
+
+test('模板投影：只删整行 vite.svg 图标引用，前后摘要固定，其余逐项不变', () => {
+  assert.equal(bundle.TEMPLATE_INDEX_KEY, 'index.html')
+  assert.equal(bundle.TEMPLATE_INDEX_DROP_LINE, ICON_LINE)
+  assert.equal(bundle.TEMPLATE_INDEX_SHA, '65426770bee507295b5ac7c1fdd6525b73978c7cfaf58809a9fc97695e71deac')
+  assert.equal(bundle.TEMPLATE_INDEX_PROJECTED_SHA, 'a6fd057c4a48ca4a09cdb5d0fd0a3134651dd1d769eddd99b276c4b169d99051')
+  const before = Buffer.from(SEALED_TEMPLATE, 'utf8')
+  assert.equal(sha(before), bundle.TEMPLATE_INDEX_SHA)
+  const projected = bundle.projectIndexTemplate(before)
+  assert.equal(Buffer.isBuffer(projected), true)
+  assert.equal(sha(projected), bundle.TEMPLATE_INDEX_PROJECTED_SHA)
+  assert.equal(projected.length, before.length - ICON_LINE.length)
+  assert.equal(projected.includes('vite.svg'), false)
+  // 除被删整行外，其余行逐项不变。
+  assert.deepEqual(projected.toString('utf8').split('\n'),
+    SEALED_TEMPLATE.split('\n').filter(line => line !== ICON_LINE.slice(0, -1)))
+  assert.equal(projected.toString('utf8').includes('<script type="module" src="/src/main.tsx"></script>'), true)
+  // 纯函数与封装一致；投影件不可二次投影。
+  assert.equal(bundle.dropIconLine(SEALED_TEMPLATE), projected.toString('utf8'))
+  assert.throws(() => bundle.dropIconLine(projected.toString('utf8')), /icon line missing/)
+})
+
+test('模板投影错像：非封存原件、缺行、重复行、行内前缀、CRLF 与空白改动一律拒绝', () => {
+  const projected = bundle.projectIndexTemplate(SEALED_TEMPLATE).toString('utf8')
+  assert.throws(() => bundle.projectIndexTemplate(SEALED_TEMPLATE.replace('zh-CN', 'en')), /not the reviewed original/)
+  assert.throws(() => bundle.projectIndexTemplate(projected), /not the reviewed original/)
+  assert.throws(() => bundle.projectIndexTemplate(SEALED_TEMPLATE + '\n'), /not the reviewed original/)
+  assert.throws(() => bundle.projectIndexTemplate(''), /not the reviewed original/)
+  assert.throws(() => bundle.dropIconLine(Buffer.from(SEALED_TEMPLATE)), /must be a string/)
+  assert.throws(() => bundle.dropIconLine(SEALED_TEMPLATE.replace(ICON_LINE, '')), /icon line missing/)
+  assert.throws(() => bundle.dropIconLine(SEALED_TEMPLATE.replace('/vite.svg', '/favicon.ico')), /icon line missing/)
+  assert.throws(() => bundle.dropIconLine(SEALED_TEMPLATE.replace('    <link rel="icon"', '  <link rel="icon"')),
+    /icon line missing/)
+  assert.throws(() => bundle.dropIconLine(SEALED_TEMPLATE.replace('href="/vite.svg" />', 'href="/vite.svg" /> ')),
+    /icon line missing/)
+  assert.throws(() => bundle.dropIconLine(SEALED_TEMPLATE + ICON_LINE), /exactly once/)
+  // 行内前缀：图标行前面不再是行首（前一行的 LF 被换成空格），必须拒绝。
+  assert.throws(() => bundle.dropIconLine(SEALED_TEMPLATE.replace('\n' + ICON_LINE, ' ' + ICON_LINE)),
+    /line boundary/)
+  assert.throws(() => bundle.dropIconLine(SEALED_TEMPLATE.replace(/\n/g, '\r\n')), /LF line endings/)
+})

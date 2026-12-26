@@ -2,7 +2,7 @@
 // 包内未附 brokerRunConfirmation，这里只为其提供最小替身（核对与恢复分支不在本自测覆盖内，真实全流程由完整依赖验收）。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { registerHooks } from 'node:module'
 
@@ -167,4 +167,74 @@ test('未启动与迟到分支不受影响：首发明确未启动才解锁', as
   assert.equal(result.ok, false)
   assert.equal(result.kind, 'not_started')
   assert.equal(notStarted.flow.getLock(), null)
+})
+
+// 未决锁焦点判定的纯函数用例：DailyReviews.tsx 含 JSX 无法直接 import，这里按签名行抽出 pendingFocusPlan 的函数体求值。
+// 只验证判定表与源码结构，不启动浏览器、不渲染组件。
+test('未决锁焦点：只有进入新身份才移动一次；可核对到本路核对按钮，不可核对到本路提示文字', () => {
+  const source = readFileSync(new URL('../work/frontend/src/pages/DailyReviews.tsx', import.meta.url), 'utf8')
+  const start = source.indexOf('export function pendingFocusPlan(')
+  assert(start >= 0, 'pendingFocusPlan not found in DailyReviews.tsx')
+  const signatureEnd = source.indexOf('\n', start)
+  const bodyEnd = source.indexOf('\n}', signatureEnd)
+  assert(signatureEnd > start && bodyEnd > signatureEnd, 'pendingFocusPlan body not found')
+  const pendingFocusPlan = new Function('current', 'last', source.slice(signatureEnd + 1, bodyEnd))
+
+  const entry = (id, verifiable) => ({ id, verifiable })
+  const none = { alipay: null, broker: null }
+  const fresh = { alipay: null, broker: null }
+  const ALIPAY_OK = entry('alipay:k1:unknown:true', true)
+  const ALIPAY_NO = entry('alipay:k1:unknown:false', false)
+  const BROKER_OK = entry('broker:b1:unknown:true', true)
+  const BROKER_NO = entry('broker:b1:unknown:false', false)
+
+  // 首次进入：可核对到本路「查询核对」，不可核对到本路提示文字。
+  let plan = pendingFocusPlan({ alipay: ALIPAY_OK, broker: null }, fresh)
+  assert.equal(plan.target, 'alipay-verify')
+  assert.deepEqual(plan.last, { alipay: ALIPAY_OK.id, broker: null })
+  assert.equal(pendingFocusPlan({ alipay: ALIPAY_NO, broker: null }, fresh).target, 'alipay-hint')
+  assert.equal(pendingFocusPlan({ alipay: null, broker: BROKER_OK }, fresh).target, 'broker-verify')
+  assert.equal(pendingFocusPlan({ alipay: null, broker: BROKER_NO }, fresh).target, 'broker-hint')
+
+  // 相同身份刷新（同一把锁反复同步、loading 期间重渲染）：不得再抢焦点。
+  const after = pendingFocusPlan({ alipay: ALIPAY_OK, broker: null }, fresh).last
+  const again = pendingFocusPlan({ alipay: ALIPAY_OK, broker: null }, after)
+  assert.equal(again.target, null)
+  assert.deepEqual(again.last, after)
+
+  // 一路已在、另一路新进入：只聚焦新进入的一路。
+  assert.equal(pendingFocusPlan({ alipay: ALIPAY_OK, broker: BROKER_NO }, after).target, 'broker-hint')
+
+  // 两路同时进入（首开恢复）：按页面顺序取支付宝一路，券商一路仍可 Tab 到达。
+  plan = pendingFocusPlan({ alipay: ALIPAY_NO, broker: BROKER_OK }, fresh)
+  assert.equal(plan.target, 'alipay-hint')
+  assert.deepEqual(plan.last, { alipay: ALIPAY_NO.id, broker: BROKER_OK.id })
+
+  // 身份变化（换键、换种类或可核对性变化）算新的进入；退出后同身份再进入也要重新聚焦。
+  assert.equal(pendingFocusPlan({ alipay: entry('alipay:k1:accepted_in_progress:true', true), broker: null }, after).target,
+    'alipay-verify')
+  assert.equal(pendingFocusPlan({ alipay: ALIPAY_NO, broker: null }, after).target, 'alipay-hint')
+  const cleared = pendingFocusPlan(none, after).last
+  assert.deepEqual(cleared, { alipay: null, broker: null })
+  assert.equal(pendingFocusPlan({ alipay: ALIPAY_OK, broker: null }, cleared).target, 'alipay-verify')
+
+  // 没有任何未决：不聚焦。
+  assert.equal(pendingFocusPlan(none, fresh).target, null)
+
+  // 目标只有本路核对或本路提示文字：从不落到重试或结束。
+  const allowed = new Set([null, 'alipay-verify', 'alipay-hint', 'broker-verify', 'broker-hint'])
+  for (const alipay of [null, ALIPAY_OK, ALIPAY_NO]) {
+    for (const broker of [null, BROKER_OK, BROKER_NO]) {
+      for (const last of [fresh, after, cleared]) {
+        assert.equal(allowed.has(pendingFocusPlan({ alipay, broker }, last).target), true)
+      }
+    }
+  }
+
+  // 源码结构（静态）：提示文字可聚焦、核对按钮禁用未解除、重试与结束没有可聚焦引用。
+  assert.equal(source.includes('ref={alipayHintRef} tabIndex={-1}'), true)
+  assert.equal(source.includes('ref={brokerHintRef} tabIndex={-1}'), true)
+  assert.equal(source.includes('disabled={!alipayLock.verifiable}'), true)
+  assert.equal(source.includes('disabled={!brokerPending.verifiable}'), true)
+  assert.equal(/retry\w*Ref|end\w*Ref/.test(source), false)
 })

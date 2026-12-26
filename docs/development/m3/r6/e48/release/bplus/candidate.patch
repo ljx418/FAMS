@@ -3162,7 +3162,7 @@ index a1e7c094416d11a15e4b2b3fef061b954dfc19ad..cdc06a6c3d7bd1ff0c7e67b2538c4f45
        }
        lock!.observations.push('verify_not_found')
 diff --git a/C/frontend/src/pages/DailyReviews.tsx b/C/frontend/src/pages/DailyReviews.tsx
-index 0ea273901695b769abadb5ec0d87e5d671adca15..f10cbd2a10be962e0e12a663f8c68b06e09b0489 100644
+index 0ea273901695b769abadb5ec0d87e5d671adca15..40cd8eb7c9b9b495559831cb5a9dc3a7cb1619d7 100644
 --- a/C/frontend/src/pages/DailyReviews.tsx
 +++ b/C/frontend/src/pages/DailyReviews.tsx
 @@ -37,6 +37,10 @@
@@ -3176,16 +3176,39 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..f10cbd2a10be962e0e12a663f8c68b06
  import { DailyReviewDecisionPanel } from '../components/review/DailyReviewDecisionPanel'
  import { BrokerReconciliationPanel } from '../components/review/BrokerReconciliationPanel'
  import { OpenInExternalBrainButton } from '../components/external-brain/OpenInExternalBrainButton'
-@@ -62,6 +66,8 @@
+@@ -62,6 +66,31 @@
  const NODE_REVIEW_STORAGE_PREFIX = 'fams.dailyReview.nodeReviews.v1'
  // 未决意图的恢复标记只写业务键与时间：主体、确认材料、快照内容一律不落持久存储。
  const BROKER_PENDING_STORAGE_KEY = 'fams.dailyReview.brokerPending.v1'
 +// 键盘焦点必须可见：历史、解释、核对与决定动作共用同一套 focus-visible 样式。
 +const FOCUS_RING = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600'
++// 提示文字由程序化聚焦进入：focus-visible 不一定命中，所以同一套蓝色描边再给 focus 变体；文字本身不变，窄屏照旧换行。
++const HINT_FOCUS_RING = FOCUS_RING + ' focus:outline focus:outline-2 focus:outline-offset-2 focus:outline-blue-600'
++
++// 两路未决锁的焦点判定（纯函数，无副作用）。
++type PendingFocusEntry = { id: string; verifiable: boolean }
++type PendingFocusState = { alipay: PendingFocusEntry | null; broker: PendingFocusEntry | null }
++type PendingFocusLast = { alipay: string | null; broker: string | null }
++type PendingFocusPlan = { target: 'alipay-verify' | 'alipay-hint' | 'broker-verify' | 'broker-hint' | null; last: PendingFocusLast }
++
++// 只有「进入新的未决身份」才移动一次焦点：相同身份刷新与普通重渲染一律不动；
++// 可核对落到本路「查询核对」，不可核对落到本路提示文字；两路同时进入按页面顺序取支付宝一路，券商一路仍可 Tab 到达；
++// 永不聚焦重试或结束，也不解除任何禁用。
++export function pendingFocusPlan(current: PendingFocusState, last: PendingFocusLast): PendingFocusPlan {
++  const alipay = current.alipay
++  const broker = current.broker
++  const next = { alipay: alipay ? alipay.id : null, broker: broker ? broker.id : null }
++  const alipayEntered = alipay !== null && alipay.id !== last.alipay
++  const brokerEntered = broker !== null && broker.id !== last.broker
++  const target = alipayEntered && alipay ? (alipay.verifiable ? 'alipay-verify' : 'alipay-hint')
++    : brokerEntered && broker ? (broker.verifiable ? 'broker-verify' : 'broker-hint')
++      : null
++  return { target, last: next }
++}
  const ALIPAY_PENDING_STORAGE_KEY = 'fams.dailyReview.alipayPending.v1'
 
  // 标记由控制器/流程独占读写，页面不再自行写标记；写失败必须抛出，由流程拒绝发出并明确告知不可恢复。
-@@ -395,6 +401,7 @@
+@@ -395,6 +424,7 @@
    const [auditFocus, setAuditFocus] = useState<{ symbol?: string; evidenceRefs?: string[] }>({})
    const [loading, setLoading] = useState(true)
    const [runLoading, setRunLoading] = useState(false)
@@ -3193,7 +3216,7 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..f10cbd2a10be962e0e12a663f8c68b06
    const [decisionLoadingId, setDecisionLoadingId] = useState<string>()
    const [reanchorDecisionLoadingId, setReanchorDecisionLoadingId] = useState<string>()
    const [error, setError] = useState<string>()
-@@ -416,6 +423,33 @@
+@@ -416,6 +446,38 @@
    const [experienceMode, setExperienceMode] = useState<ExperienceMode>(() => (
      window.localStorage.getItem('fams.dailyReview.experienceMode') === 'expert' ? 'expert' : 'plain'
    ))
@@ -3206,6 +3229,11 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..f10cbd2a10be962e0e12a663f8c68b06
 +  }, [])
 +  const verifyButtonRef = useRef<HTMLButtonElement | null>(null)
 +  const brokerVerifyButtonRef = useRef<HTMLButtonElement | null>(null)
++  // 不可核对分支没有可操作动作：焦点落到本路提示文字（tabIndex=-1），不碰重试或结束。
++  const alipayHintRef = useRef<HTMLDivElement | null>(null)
++  const brokerHintRef = useRef<HTMLDivElement | null>(null)
++  // 已聚焦过的未决身份：同一身份再同步多少次都不再抢焦点。
++  const pendingFocusLast = useRef<PendingFocusLast>({ alipay: null, broker: null })
 +  const historyButtonRef = useRef<HTMLButtonElement | null>(null)
 +  // 读取顺序保护：更新的读取已开始时，迟到的旧结果不得写状态。
 +  const loadSequence = useRef(0)
@@ -3227,7 +3255,7 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..f10cbd2a10be962e0e12a663f8c68b06
 
    const changeExperienceMode = (mode: ExperienceMode) => {
      setExperienceMode(mode)
-@@ -474,10 +508,14 @@
+@@ -474,10 +536,14 @@
    }, [historySession, historyStatus])
 
    const loadReview = useCallback(async (id: string) => {
@@ -3242,7 +3270,7 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..f10cbd2a10be962e0e12a663f8c68b06
      if (nextDetail.id !== id || nextWorkflow.reviewId !== id ||
          (nextDetail.report?.reviewId !== undefined && nextDetail.report.reviewId !== id))
        throw new Error('复盘和工作流身份不一致')
-@@ -486,6 +524,7 @@
+@@ -486,6 +552,7 @@
      setSelectedNodeId((current) => nextWorkflow.nodes.some((node) => node.id === current) ? current : 'trigger')
      const firstAssetId = nextDetail.report?.assets?.[0]?.assetId
      setSelectedAssetId((current) => nextDetail.report?.assets?.some((asset) => asset.assetId === current) ? current : firstAssetId)
@@ -3250,7 +3278,7 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..f10cbd2a10be962e0e12a663f8c68b06
    }, [])
 
    const refresh = useCallback(async () => {
-@@ -499,8 +538,8 @@
+@@ -499,8 +566,8 @@
          setWorkflow(undefined)
          return
        }
@@ -3261,7 +3289,7 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..f10cbd2a10be962e0e12a663f8c68b06
      } catch (nextError) {
        setError(nextError instanceof Error ? nextError.message : '读取每日复盘失败')
      } finally {
-@@ -509,6 +548,19 @@
+@@ -509,6 +576,36 @@
    }, [loadHistory, loadReview, navigate, reviewId])
 
    useEffect(() => { void refresh() }, [refresh])
@@ -3274,22 +3302,31 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..f10cbd2a10be962e0e12a663f8c68b06
 +    setExplanationView(null)
 +    setExplanationLoading(false)
 +  }, [detail?.id, detailVersion])
-+  // 券商未决未核实时不得原样重试：把焦点直接移到核对动作上。
++  // 两路未决锁共用一次焦点判定：进入新未决且可核对时落到本路「查询核对」，不可核对时落到本路提示文字；
++  // 相同身份刷新、普通重渲染、loading 与首开恢复都不会反复抢焦点；重试与结束永不被自动聚焦。
++  const alipayFocusEntry = alipayLock
++    ? { id: `alipay:${alipayLock.key}:${alipayLock.kind}:${alipayLock.verifiable}`, verifiable: alipayLock.verifiable }
++    : null
++  const brokerFocusEntry = brokerPending
++    ? { id: `broker:${brokerPending.idempotencyKey}:${brokerPending.kind}:${brokerPending.verifiable}`, verifiable: brokerPending.verifiable }
++    : null
++  const alipayFocusId = alipayFocusEntry ? alipayFocusEntry.id : null
++  const brokerFocusId = brokerFocusEntry ? brokerFocusEntry.id : null
 +  useEffect(() => {
-+    if (brokerPending && !brokerPending.verifiable) brokerVerifyButtonRef.current?.focus()
-+  }, [brokerPending])
++    const plan = pendingFocusPlan({ alipay: alipayFocusEntry, broker: brokerFocusEntry }, pendingFocusLast.current)
++    pendingFocusLast.current = plan.last
++    const node = plan.target === 'alipay-verify' ? verifyButtonRef.current
++      : plan.target === 'alipay-hint' ? alipayHintRef.current
++        : plan.target === 'broker-verify' ? brokerVerifyButtonRef.current
++          : plan.target === 'broker-hint' ? brokerHintRef.current
++            : null
++    node?.focus()
++    // eslint-disable-next-line react-hooks/exhaustive-deps
++  }, [alipayFocusId, brokerFocusId])
    useEffect(() => {
      setPreflight(undefined)
      setPreflightLoading(false)
-@@ -548,23 +600,19 @@
-   alipayRuntime.navigate = (id) => navigate('/daily-reviews/' + id)
-   alipayRuntime.refreshHistory = () => loadHistory().then(() => undefined)
-   const syncAlipay = () => setAlipayLock(alipayFlow.getLock())
-+  // 锁态可核对时把焦点送到「查询核对」；不能核对时不得重发，焦点也不去重试。
-+  useEffect(() => {
-+    if (alipayLock?.verifiable) verifyButtonRef.current?.focus()
-+  }, [alipayLock?.key, alipayLock?.verifiable])
-
+@@ -552,19 +649,11 @@
    const handleAlipayResult = (result: AlipayResult) => {
      syncAlipay()
      if (result.ok) return
@@ -3311,7 +3348,7 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..f10cbd2a10be962e0e12a663f8c68b06
    }
 
    const runReview = async () => {
-@@ -591,10 +639,8 @@
+@@ -591,10 +680,8 @@
        const result = await alipayFlow.verify()
        syncAlipay()
        if (result.ok) return
@@ -3323,7 +3360,7 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..f10cbd2a10be962e0e12a663f8c68b06
        else if (result.kind === 'not_locked') message.warning('当前没有未决的支付宝意图。')
        else if (result.kind === 'stale_response') message.info(result.message)
      } finally {
-@@ -864,22 +910,125 @@
+@@ -864,22 +951,125 @@
      onOk: runReview,
    })
 
@@ -3455,7 +3492,7 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..f10cbd2a10be962e0e12a663f8c68b06
      }
    }
 
-@@ -891,6 +1040,10 @@
+@@ -891,6 +1081,10 @@
          method: 'POST',
          body: JSON.stringify({ userId: USER_ID, decision, overrideAmount }),
        })
@@ -3466,7 +3503,7 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..f10cbd2a10be962e0e12a663f8c68b06
        setDetail(next)
        message.success(decision === 'rejected' ? '已拒绝该草案；未发生交易。' : decision === 'modified' ? '已保存修改金额；未发生交易。' : '已接受该草案；未发生交易。')
      } catch (nextError) {
-@@ -909,7 +1062,12 @@
+@@ -909,7 +1103,12 @@
          content: <div><p className="text-sm text-slate-600">只能在完整调整额 {formatMoney(draft.fullAmount)} 以内修改；这里只记录计划，不会下单或改持仓。</p><InputNumber className="w-full" min={0.01} max={Number(draft.fullAmount || 0)} precision={2} defaultValue={amount} addonBefore="¥" onChange={(value) => { amount = Number(value) }} /></div>,
          okText: '保存修改',
          cancelText: '取消',
@@ -3480,7 +3517,7 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..f10cbd2a10be962e0e12a663f8c68b06
        })
        return
      }
-@@ -941,6 +1099,10 @@
+@@ -941,6 +1140,10 @@
            reason: decision === 'confirm' ? '用户在复盘页确认固定网格新锚' : '用户拒绝本次重锚，续跑中该标的仅观察',
          }),
        })
@@ -3491,7 +3528,7 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..f10cbd2a10be962e0e12a663f8c68b06
        await Promise.all([loadReview(detail.id), loadHistory()])
        if (result.continuation?.reviewId) {
          message.success('全部重锚决定已记录；确认版本已激活，旧拟单继续阻断，续跑复盘已进入队列。')
-@@ -976,6 +1138,52 @@
+@@ -976,6 +1179,52 @@
    const attentionCandidates = workflow?.attentionCandidates || detail?.report?.attentionCandidates || []
    const errors = detail?.report?.errors || []
    const oneClick = detail?.report?.oneClickWorkflow
@@ -3544,7 +3581,7 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..f10cbd2a10be962e0e12a663f8c68b06
    const alipaySummary = oneClick?.allocation?.accountSummary
    const alipayBuckets = alipaySummary?.buckets || []
    const allocationDrafts = oneClick?.tradeDrafts || []
-@@ -985,11 +1193,18 @@
+@@ -985,11 +1234,18 @@
      const action = adviceActionById.get(draft.adviceActionId)
      const decision = action?.execution?.decision
      const blocked = draft.currentState !== 'manual_confirmation_required'
@@ -3566,7 +3603,7 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..f10cbd2a10be962e0e12a663f8c68b06
      </div>
    }
    const showScreenshotWorkflow = portfolioState === 'changed'
-@@ -1065,104 +1280,165 @@
+@@ -1065,104 +1321,165 @@
 
    return (
      <div className="mx-auto max-w-[1600px] space-y-5" data-testid="daily-review-workbench">
@@ -3630,12 +3667,12 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..f10cbd2a10be962e0e12a663f8c68b06
 +          description={<div className="space-y-2">
 +            <div>业务键 {alipayLock.key}（场次 {alipayLock.verifiable ? (sessionLabel[alipayLock.sessionType] || alipayLock.sessionType) + (alipayLock.recovered ? '（按业务键恢复）' : '') : '无法从业务键确定'}）；在用原键重试、查询核对或显式结束前不会另开新键；锁态下不能切换场次。</div>
 +            {alipayLock.recovered ? <div>这是刷新后按标记恢复的意图：没有原请求上下文，不能重发；{alipayLock.verifiable ? '请查询核对或显式结束本轮。' : '来源或场次无法从业务键确定，不能自动核对结清；请人工核对历史后显式结束本轮。'}</div> : null}
-+            {alipayLock.verifiable ? null : <div>本轮来源或场次无法从业务键确定：不得重发，也不能自动核对结清；请人工核对历史后显式结束本轮。</div>}
++            {alipayLock.verifiable ? null : <div ref={alipayHintRef} tabIndex={-1} className={HINT_FOCUS_RING}>本轮来源或场次无法从业务键确定：不得重发，也不能自动核对结清；请人工核对历史后显式结束本轮。</div>}
              <div className="flex flex-wrap gap-2">
 -              <Button loading={preflightLoading} onClick={() => void checkPreflight()}>检查运行条件</Button>
 -              <Button type="primary" size="large" icon={<PlayCircleOutlined />} loading={runLoading} disabled={!preflight?.canRun || Boolean(alipayLock) || runLoading} onClick={confirmRun}>一键生成复盘与金额草案</Button>
 +              <Button size="small" loading={runLoading} disabled={!alipayLock.retryable || !alipayLock.verifiable} onClick={() => void retryAlipayUnknown()}>用原业务键重试（不新建第二份）</Button>
-+              <Button size="small" ref={verifyButtonRef} loading={runLoading} disabled={!alipayLock.verifiable} onClick={() => void verifyAlipayUnknown()}>查询核对本轮是否已受理</Button>
++              <Button size="small" className={FOCUS_RING} ref={verifyButtonRef} loading={runLoading} disabled={!alipayLock.verifiable} onClick={() => void verifyAlipayUnknown()}>查询核对本轮是否已受理</Button>
 +              <Button size="small" danger disabled={runLoading} onClick={endAlipayPending}>显式结束本轮未决意图</Button>
              </div>
 -          </div>
@@ -3781,13 +3818,13 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..f10cbd2a10be962e0e12a663f8c68b06
 +        </details>
 +      </section>
 +
-+      {/* 券商未决警示在普通与专家两种模式下都必须始终可见；未核实时禁止原样重试，并把焦点移到核对动作。 */}
++      {/* 券商未决警示在普通与专家两种模式下都必须始终可见；未核实时禁止原样重试，焦点落到核对动作或本路提示文字。 */}
 +      {brokerPending ? <Alert className="mt-4" type="warning" showIcon data-testid="broker-pending-banner"
 +        message={brokerPending.kind === 'unknown' ? '上一轮提交结果未知：原键原体已锁定' : '上一轮已受理但尚未取得复盘身份：原键原体已锁定'}
 +        description={<div className="space-y-2">
 +          <div>业务键 {brokerPending.idempotencyKey}（场次 {brokerPending.verifiable ? brokerPending.sessionType : '无法从业务键确定'}）；在核对或显式结束前不会新开意图，也不会改确认时间重发。</div>
 +          {brokerPending.retryExpired ? <div>原样重试已超出确认时效；请查询核对本轮是否已受理，或显式结束本轮后重新对账。</div> : null}
-+          {brokerPending.verifiable ? null : <div>来源或场次无法从业务键确定：不能自动核对结清，请人工核对历史后显式结束本轮；未核实前不得原样重试。</div>}
++          {brokerPending.verifiable ? null : <div ref={brokerHintRef} tabIndex={-1} className={HINT_FOCUS_RING}>来源或场次无法从业务键确定：不能自动核对结清，请人工核对历史后显式结束本轮；未核实前不得原样重试。</div>}
 +          <div className="flex flex-wrap gap-2">
 +            <Button size="small" className={FOCUS_RING} loading={brokerLoading} disabled={brokerPending.retryExpired || !brokerPending.verifiable} onClick={() => void retryUnknownBrokerRun()}>用原样请求重试（不新建第二份）</Button>
 +            <Button size="small" className={FOCUS_RING} ref={brokerVerifyButtonRef} loading={brokerLoading} disabled={!brokerPending.verifiable} onClick={() => void verifyUnknownBrokerRun()}>查询核对本轮是否已受理</Button>
@@ -3805,7 +3842,7 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..f10cbd2a10be962e0e12a663f8c68b06
              <Select aria-label="新成交确认" className="min-w-[190px]" value={brokerZeroChoices.newTrades} placeholder="新成交：未选择" onChange={(next: ZeroChoice) => setBrokerChoice('newTrades', next)} options={[{ label: '已上传近期成交', value: 'has_items' }, { label: '确认今天无新成交', value: 'confirmed_zero' }]} />
              <Select aria-label="普通委托确认" className="min-w-[190px]" value={brokerZeroChoices.ordinaryOrders} placeholder="普通委托：未选择" onChange={(next: ZeroChoice) => setBrokerChoice('ordinaryOrders', next)} options={[{ label: '已上传普通委托', value: 'has_items' }, { label: '确认本轮无普通委托', value: 'confirmed_zero' }]} />
              <Select aria-label="条件单确认" className="min-w-[190px]" value={brokerZeroChoices.conditionalOrders} placeholder="条件单：未选择" onChange={(next: ZeroChoice) => setBrokerChoice('conditionalOrders', next)} options={[{ label: '已上传条件单', value: 'has_items' }, { label: '确认本轮无条件单', value: 'confirmed_zero' }]} />
-@@ -1170,18 +1446,6 @@
+@@ -1170,18 +1487,6 @@
            </div>
            <div className="flex flex-wrap gap-2"><Button loading={brokerLoading} onClick={() => void reconcileBroker()}>先只读对账</Button><Button type="primary" icon={<PlayCircleOutlined />} loading={brokerLoading} onClick={() => void confirmBrokerRun()}>生成券商复盘</Button></div>
          </div>
@@ -3824,7 +3861,7 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..f10cbd2a10be962e0e12a663f8c68b06
          <ScreenshotCapturePanel userId={USER_ID} defaultAccountSource="tonghuashun" lockAccountSource tradePositionEffectPolicy="included_in_latest_snapshot" onConfirmed={() => void reconcileBroker()} />
        </Card>
 
-@@ -1218,9 +1482,9 @@
+@@ -1218,9 +1523,9 @@
            {brokerPending ? <div className="space-y-2 rounded-lg bg-amber-50 px-3 py-2 text-amber-900">
              <div>本轮结果仍未决，原键原体已锁定；请原样重试、查询核对，或显式结束本轮后再开新一轮。</div>
              <div className="flex flex-wrap gap-2">
@@ -3837,7 +3874,7 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..f10cbd2a10be962e0e12a663f8c68b06
              </div>
            </div> : null}
          </div> : <Skeleton active />}
-@@ -1263,11 +1527,21 @@
+@@ -1263,11 +1568,21 @@
              <Alert showIcon type="info" message="已核当期建议，仅供人工复核"
                description={<>计划版本 {current.advice.planVersion} · {current.advice.status === 'no_action' ? '当期无调整建议' : '待人工复核'}
                  <br />经济时点 {formatDateTime(current.advice.asOf)} · 估值时点 {formatDateTime(current.advice.valuationAsOf)}
@@ -3863,7 +3900,7 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..f10cbd2a10be962e0e12a663f8c68b06
          </section>
        ) : (
          <>
-@@ -1281,21 +1555,21 @@
+@@ -1281,21 +1596,21 @@
            </section>
 
            <Alert
@@ -3892,7 +3929,7 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..f10cbd2a10be962e0e12a663f8c68b06
                />
                <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                  {alipayBuckets.map((bucket: any) => (
-@@ -1324,7 +1598,7 @@
+@@ -1324,7 +1639,7 @@
                            <div className="mt-1 text-2xl font-semibold text-slate-950">{formatMoney(draft.firstTrancheAmount)}</div>
                          </div>
                          <Tag color={draft.currentState === 'manual_confirmation_required' ? 'blue' : 'warning'}>
@@ -3901,7 +3938,7 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..f10cbd2a10be962e0e12a663f8c68b06
                          </Tag>
                        </div>
                        <div className="mt-3 grid grid-cols-2 gap-3 border-t border-slate-100 pt-3 text-sm">
-@@ -1350,7 +1624,7 @@
+@@ -1350,7 +1665,7 @@
                        { title: '标的', dataIndex: 'symbol', width: 110 },
                        { title: '第一批金额', dataIndex: 'firstTrancheAmount', width: 150, align: 'right', render: formatMoney },
                        { title: '完整调整额', dataIndex: 'fullAmount', width: 150, align: 'right', render: formatMoney },
@@ -3910,7 +3947,7 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..f10cbd2a10be962e0e12a663f8c68b06
                        { title: '后续批次轮动门禁', dataIndex: 'laterTrancheState', width: 250, render: (value: string, record: any) => <span>{record.rrgCurrent?.quadrant || '无坐标'} · {value === 'rrg_condition_met_wait_new_weekly_point' ? '条件通过，仍等新周点' : value === 'blocked_by_current_rrg' ? '当前阻断' : '结构性退出待确认'}</span> },
                        { title: '人工计划决定', key: 'humanDecision', width: 260, render: (_value: unknown, record: any) => renderDraftDecision(record) },
                      ]}
-@@ -1376,6 +1650,7 @@
+@@ -1376,6 +1691,7 @@
              llmSynthesis={detail.report.llmSynthesis}
              attentionCandidates={attentionCandidates}
              reanchorGate={detail.report.reanchorGate}
@@ -3918,7 +3955,7 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..f10cbd2a10be962e0e12a663f8c68b06
              reanchorDecisionLoadingId={reanchorDecisionLoadingId}
              onReanchorDecision={requestReanchorDecision}
              onOpenAttentionAudit={(symbol, evidenceRefs) => openNodeAudit('attention', { symbol, evidenceRefs })}
-@@ -1450,12 +1725,12 @@
+@@ -1450,12 +1766,12 @@
          </>
        )}
 

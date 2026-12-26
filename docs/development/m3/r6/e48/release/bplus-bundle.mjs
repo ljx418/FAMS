@@ -20,9 +20,40 @@ export const SIDES = ['backend', 'frontend']
 const DEPENDENCY_ANCHORS = ['typescript', 'vite', '@vitejs/plugin-react', 'react', 'react-dom', 'antd', 'echarts',
   'echarts-for-react', 'postcss', 'tailwindcss', 'autoprefixer', 'esbuild', 'rollup']
 const TEMPLATE_KEYS = ['index.html', 'postcss.config.js', 'tailwind.config.js']
+// 本次候选模板投影：封存 ui6 模板 index.html 只删整行 vite.svg 图标引用（含尾 LF），其余字节逐项不变。
+// 旧清单 C 与仓库都没有 vite.svg，故不放宽引用校验、不引入外部图标，只做这一处精确投影。
+export const TEMPLATE_INDEX_KEY = 'index.html'
+export const TEMPLATE_INDEX_SHA = '65426770bee507295b5ac7c1fdd6525b73978c7cfaf58809a9fc97695e71deac'
+export const TEMPLATE_INDEX_PROJECTED_SHA = 'a6fd057c4a48ca4a09cdb5d0fd0a3134651dd1d769eddd99b276c4b169d99051'
+export const TEMPLATE_INDEX_DROP_LINE = '    <link rel="icon" type="image/svg+xml" href="/vite.svg" />\n'
 
 export const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 const read = file => fs.readFileSync(file)
+
+// 只删那一整行：必须恰好出现一次、位于行首、LF 换行；
+// 缺行、重复行、行内前缀、CRLF 或空白被改动的错像一律拒绝，绝不删别的东西。
+export function dropIconLine(text) {
+  assert(typeof text === 'string', 'template text must be a string')
+  assert(!text.includes('\r'), 'template must use LF line endings')
+  const at = text.indexOf(TEMPLATE_INDEX_DROP_LINE)
+  assert(at >= 0, 'vite.svg icon line missing from the template')
+  assert.equal(text.indexOf(TEMPLATE_INDEX_DROP_LINE, at + 1), -1, 'vite.svg icon line must appear exactly once')
+  assert(at === 0 || text[at - 1] === '\n', 'icon line must start at a line boundary')
+  return text.slice(0, at) + text.slice(at + TEMPLATE_INDEX_DROP_LINE.length)
+}
+
+// 封存原件 -> 投影件：先核原件摘要，再核投影摘要与字节差，缺一不可。
+export function projectIndexTemplate(input) {
+  const before = Buffer.isBuffer(input) ? input : Buffer.from(String(input), 'utf8')
+  assert.equal(sha(before), TEMPLATE_INDEX_SHA, 'sealed ui6 template index.html is not the reviewed original')
+  const text = before.toString('utf8')
+  assert.equal(Buffer.from(text, 'utf8').equals(before), true, 'template must round-trip as UTF-8')
+  const after = Buffer.from(dropIconLine(text), 'utf8')
+  assert.equal(after.length, before.length - TEMPLATE_INDEX_DROP_LINE.length,
+    'projection must remove exactly one whole line')
+  assert.equal(sha(after), TEMPLATE_INDEX_PROJECTED_SHA, 'projected template digest mismatch')
+  return after
+}
 
 // 规范相对文件：非空、无首尾斜杠、无空段、无 . 或 .. 段、无反斜杠与控制字符，
 // 段内只允许 ASCII 字母数字与 _ @ . + ~ -（与实际旧清单一致）。
@@ -299,9 +330,31 @@ async function buildFrontend() {
     assert(fs.realpathSync(resolved).startsWith(approved + pkg + '/'), pkg)
   }
   fs.mkdirSync(tmp + '/ui6')
-  for (const name of ['run.mjs', 'manualChunks.mjs', 'templates']) {
+  for (const name of ['run.mjs', 'manualChunks.mjs']) {
     fs.cpSync('ui6/' + name, tmp + '/ui6/' + name, { recursive: true, errorOnExist: true, force: false })
   }
+  // 模板原件只读且可能不可写：index.html 不参与复制，避免写穿硬链接或改动原件；
+  // 投影件在本次临时树里独占新建（wx），原 run.mjs 读到的就是这份投影。
+  const templateSrcIndex = path.resolve('ui6/templates', TEMPLATE_INDEX_KEY)
+  fs.cpSync('ui6/templates', tmp + '/ui6/templates', {
+    recursive: true, errorOnExist: true, force: false,
+    filter: src => path.resolve(src) !== templateSrcIndex,
+  })
+  const templateDestIndex = tmp + '/ui6/templates/' + TEMPLATE_INDEX_KEY
+  assert(!fs.existsSync(templateDestIndex), 'projected template slot must be fresh')
+  const templateBefore = sha(read(templateSrcIndex))
+  assert.equal(templateBefore, TEMPLATE_INDEX_SHA, 'sealed ui6 template index.html is not the reviewed original')
+  const projected = projectIndexTemplate(read(templateSrcIndex))
+  fs.writeFileSync(templateDestIndex, projected, { flag: 'wx', mode: 0o400 })
+  const templateAfter = sha(read(templateDestIndex))
+  assert.equal(templateAfter, TEMPLATE_INDEX_PROJECTED_SHA, 'projected template digest mismatch')
+  // 原件必须未被改动，且投影件是独占新文件：非符号链接、非硬链接、不同 inode。
+  assert.equal(sha(read(templateSrcIndex)), templateBefore, 'sealed template must stay unchanged')
+  const srcStat = fs.lstatSync(templateSrcIndex)
+  const destStat = fs.lstatSync(templateDestIndex)
+  assert(destStat.isFile() && !destStat.isSymbolicLink(), 'projected template must be a regular file')
+  assert.equal(destStat.nlink, 1, 'projected template must not be a hardlink')
+  assert.notEqual(destStat.ino, srcStat.ino, 'projected template must not share the original inode')
   fs.writeFileSync(tmp + '/' + file, text, { flag: 'wx', mode: 0o400 })
   execFileSync(process.execPath, ['--max-old-space-size=2500', 'ui6/run.mjs', 'build', 'Cguard'],
     { cwd: tmp, timeout: 110000, stdio: ['ignore', 'pipe', 'inherit'] })
@@ -313,11 +366,21 @@ async function buildFrontend() {
   // 逐项核新输入与实际文件匹配（C/frontend/src、package/tsconfig 与 templates）；不伪造旧摘要。
   const inputKeys = Object.keys(receipt.input)
   assert(inputKeys.length > 0, 'receipt has no inputs')
+  for (const key of TEMPLATE_KEYS) {
+    assert(Object.prototype.hasOwnProperty.call(receipt.input, key), 'template input missing: ' + key)
+  }
   for (const key of inputKeys) {
     assert(!key.includes('..') && !path.isAbsolute(key), 'input key: ' + key)
-    const from = TEMPLATE_KEYS.includes(key) ? 'ui6/templates' : 'C/frontend'
+    // index.html 必须核真实投影件；其余模板件与覆盖源码仍逐项比对原件。
+    const from = key === TEMPLATE_INDEX_KEY ? tmp + '/ui6/templates'
+      : TEMPLATE_KEYS.includes(key) ? 'ui6/templates' : 'C/frontend'
     assert.equal(sha(read(path.join(from, key))), receipt.input[key], 'input digest mismatch: ' + key)
   }
+  // receipt.input.index.html 必须是本次投影；投影可复现，原件在构建前后都未被改动。
+  assert.equal(receipt.input[TEMPLATE_INDEX_KEY], templateAfter, 'receipt.input.index.html must be the projected template')
+  assert.equal(receipt.input[TEMPLATE_INDEX_KEY], TEMPLATE_INDEX_PROJECTED_SHA, 'receipt.input.index.html digest mismatch')
+  assert.equal(sha(read(templateSrcIndex)), TEMPLATE_INDEX_SHA, 'sealed template changed during build')
+  assert(read(templateDestIndex).equals(projectIndexTemplate(read(templateSrcIndex))), 'projection is not reproducible')
   // 本次覆盖源码必须全部在实际输入里。
   for (const name of Object.keys(plan.overlay).filter(item => item.startsWith('frontend/'))) {
     assert(Object.prototype.hasOwnProperty.call(receipt.input, name.slice('frontend/'.length)),
@@ -340,6 +403,13 @@ async function buildFrontend() {
     const key = decodeURIComponent(ref.split('?')[0].split('#')[0]).replace(/^\//, '')
     assert(tree.has('frontend/dist/' + key), 'index.html references a missing file: ' + ref)
   }
+  // 同类判据：成品里不得再出现 vite.svg，也不得凭空多出该件；产物与账本事后一律不改。
+  assert(!tree.has('frontend/dist/vite.svg'), 'vite.svg must not appear in the built bundle')
+  for (const [name] of tree) {
+    if (!name.endsWith('.html')) continue
+    const html = read(path.join(dist, name.slice('frontend/dist/'.length))).toString()
+    assert(!html.includes('vite.svg'), 'built html still references vite.svg: ' + name)
+  }
   // 成品里必须仍能引用到复盘页面：入口名或内容至少命中一处。
   let referenced = false
   for (const [name] of tree) {
@@ -358,6 +428,8 @@ async function buildFrontend() {
     dependencies: receipt.dependencies,
     diagnostics: receipt.strictErrors,
     resources: { outputBytes: receipt.size, treeBytes: total, capBytes: UI6_CAP_BYTES },
+    templateBefore,
+    templateAfter,
   }))
 }
 
