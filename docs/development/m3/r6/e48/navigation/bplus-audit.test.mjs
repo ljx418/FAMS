@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { checkPages } from './bplus-audit.mjs'
 import { checkIntentDetails } from './intent-audit.mjs'
+import { checkPositions } from './bplus-position-audit.mjs'
 
 function edit(bytes,tag,change) {
   const lines = bytes.toString().split('\n')
@@ -12,6 +13,28 @@ function edit(bytes,tag,change) {
   lines[index] = change ? tag+' '+JSON.stringify(change(value)) : ''
   return Buffer.from(lines.join('\n'))
 }
+
+if (process.env.E48_B107_POSITION) test('B107 positions: real restart, expiry and re-entry are distinct', ()=>{
+  const bytes = readFileSync(process.env.E48_B107_POSITION)
+  const result = checkPositions(bytes)
+  assert.equal(result.accounts.length,2)
+  const reject = (event,change)=>assert.throws(()=>checkPositions(edit(bytes,'E48_POSITION_'+event,change)))
+  assert.equal(result.observations,26)
+  assert.throws(()=>checkPositions(edit(bytes,'E48_OBSERVATION')))
+  assert.throws(()=>checkPositions(edit(bytes,'E48_OBSERVATION',v=>({...v,seq:2}))))
+  reject('HTTP',v=>({...v,statuses:Array(15).fill(200)}))
+  reject('RESTART',v=>({...v,pid:v.pid+10}))
+  reject('RESTART',v=>({...v,newPid:v.pid}))
+  reject('RESTART',v=>({...v,code:'C84'}))
+  reject('RESTART',v=>({...v,sameEffects:false}))
+  reject('HELD',v=>({...v,accountId:'tonghuashun'}))
+  reject('HELD',v=>({...v,flow:{...v.flow,cleared:false}}))
+  reject('HELD',v=>({...v,flow:{...v.flow,denied:0,cancelled:2}}))
+  reject('TAB',v=>({...v,rowCount:v.rowCount+1}))
+  reject('TAB',v=>({...v,flow:{...v.flow,responseCount:7}}))
+  reject('EXIT')
+  assert.throws(()=>checkPages(bytes,'live'))
+})
 
 for (const kind of ['pre','live']) {
   const intent = process.env[kind === 'pre' ? 'E48_INTENT_PRE' : 'E48_INTENT_LIVE']

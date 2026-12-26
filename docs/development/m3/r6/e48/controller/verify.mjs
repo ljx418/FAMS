@@ -72,7 +72,8 @@ function controlProfile(target, assemblyOnly = false) {
 export const buildPhases = target => target === 'B107' ? ['stream-check','audit','audit'] : []
 
 // Common assembly and unit receipts. This alone is not a controller verdict.
-export function decodeAssembly(bytes, target) {
+export function decodeAssembly(bytes, target, entry = 'boot') {
+  assert(entry === 'boot' || (target === 'B107' && entry === 'positions'))
   const { layers, prefix: marker } = controlProfile(target,true)
   const lines = bytes.toString().split(/\r?\n/)
   const probe = JSON.parse('{"phase":"e48-cgroup-probe",' + line(lines, '{"phase":"e48-cgroup-probe",'))
@@ -104,9 +105,10 @@ export function decodeAssembly(bytes, target) {
         if (s.startsWith('E48_SOURCE_SLOT ')) return [JSON.parse(s.slice(16)).role]
         if (s.startsWith('BPLUS_BUNDLE ')) return ['bundle']
         if (s.startsWith('E48_BPLUS_ASSEMBLED ')) return ['assembled']
+        if (s === 'E48_POSITION_CONFIRMED 2') return ['positions']
         return []
       })
-      assert.deepEqual(order.slice(0,9),[...buildPhases(target),'bundle','N','C','R','assembled','boot'])
+      assert.deepEqual(order.slice(0,9),[...buildPhases(target),'bundle','N','C','R','assembled',entry])
       assert.equal(sha(line(lines, 'BPLUS_BUNDLE ')), evidence.bundle)
       assert.deepEqual(JSON.parse(line(lines, 'E48_BPLUS_ASSEMBLED ')), evidence.result)
       const images = lines.filter(s=>s.startsWith('E48_SOURCE_SLOT ')).map(s=>JSON.parse(s.slice(16)))

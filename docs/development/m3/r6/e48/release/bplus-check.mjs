@@ -202,6 +202,7 @@ async function prepare(work, space, pkg, mode) {
   const files = { ...extra, 'd47f-linkaudit.mjs': audit, 'bplus-check.sh': Buffer.from(script) }
   if (sealedHandoff) await (await import('../controller/bplus-handoff.mjs')).joinHandoff(work,space,files,sealedReceipts)
   if (pageMode) (await import('../navigation/bplus-pages.mjs')).withPages(work, files, pageMode, intents)
+  if (positionSession) (await import('../navigation/bplus-position.mjs')).withPositionSession(work, files)
   const root = path.dirname(pkg)
   const size = file => {
     assert.equal(fs.realpathSync(file), file)
@@ -221,9 +222,10 @@ async function prepare(work, space, pkg, mode) {
 
 const [, , work, space, pkg, id, mode, option] = process.argv
 const positionOnly = option === '--position'
+const positionSession = option === '--sealed-position-session'
 const intents = option === '--sealed-intent-check' || option === '--sealed-intents'
 const pageMode = option === '--sealed-page-check' || option === '--sealed-intent-check' ? 'pre'
-  : option === '--sealed-pages' || option === '--sealed-intents' ? 'live' : undefined
+  : option === '--sealed-pages' || option === '--sealed-intents' || positionSession ? 'live' : undefined
 const sealedReceipts = option === '--sealed-receipts' || !!pageMode
 const sealedHandoff = option === '--sealed-handoff' || sealedReceipts
 const sealedAssembly = option === '--sealed-assembly' || sealedHandoff
