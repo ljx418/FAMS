@@ -74,6 +74,8 @@ G1 `msg_87aed57c20d7` 交[合同](position/draft-contract.mjs)及反例。P37 �
 
 ### P28 · 规划组装与候选负例
 
+> **按当前 B+ 接续**：[111 实际隔离调用](../release/bplus/README.md#handoff108)在无模型时仅因当期建议未就绪拒绝，首次及重复均为 409，零业务增量。[114](../release/bplus/README.md#receipts113) 只核历史。下述“另需严格业务模型”属于旧 C84，不再触发模型任务。仅在[同范围正式材料](#alipay-required-inputs)有增量时核验，资格、风控和当期首次受理不可省略。
+
 **规划齐件也不自动等于业务就绪。** 对照封存 C84 而非当前工作树：`currentAdvicePlanService.ts`（`8b470208`，39–77）在无净值时允许构造缺失状态；`portfolioDecisionSnapshotService.ts`（`b127eb7f`，168–210）核出入金调整、净值、高水位、回撤、映射和逐腿压力，缺件仍为 `research_manual_only`。编译件 `currentAdviceReadKernel.js`（`9f9a6830`，740–751）要求留存及当前两侧可用且无阻塞；`alipayOneClickReviewService.ts`（`e521eff7`，329）拒绝 `CURRENT_ADVICE_REFERENCE_ONLY`。这是后续可能遇到的独立条件，不是第 458 批首先返回的错误。保留 658 的历史零操作冻结，不能靠截图、转入估数或模拟净值提升为正例。
 
 **可复用边界。** [资格复核 §2](../../../../../audits/platform-productization-2026-11-21/SB_QUALIFICATION_CLOSURE_20261127.md)证明曾有软件、规则和历史只读依据；[规划合同](../../../../../audits/platform-productization-2026-11-21/SB_NORMAL_SOURCE_ASSEMBLY_CONTRACT_20261127.md)要求包外原谓词、同域实施、研究、人工接受与前向（或原规则认可的不适用）收据。这不是让操作者再确认一次持仓。[12 月纠偏 F9](../../../../../audits/platform-productization-2026-11-21/SB_CURRENT_ADVICE_SOURCE_FINDINGS_20261203.md)允许按已批准政策做当期计算，但不能改旧回测腿冒充本次。当前 [读取器](../../../../../../backend/src/platform/account-context/normalSources.ts) 要求 `manual_plan`，正常入口使用 `authorized_original`，合同说明、合成控制与当期有效原件不互换。取回原件后优先核用途及适用期，不再搜集重复截图。
