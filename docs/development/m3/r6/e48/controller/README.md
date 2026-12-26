@@ -91,6 +91,31 @@ E48_WORK="$WORK" E48_CONTROL_PIPE="$PIPE" node --test --test-concurrency=1 obser
 
 ## 同类卷准入
 
+<a id="recovery106"></a>
+### 12 月 26 日：B+ 清单中断恢复与同卷复核
+
+**结论：限内存核验。** [106 三段计划](../release/bplus/README.md#rollback106) `be2eb13c` 进入原 [compact 判定器](../release/compact.mjs)，不写盘、不启动应用。按实际路径、字节数和内容摘要逐步推移；未读取任何实机 inode，不代替原安装器的身份核验。
+
+| 核对对象 | 88 / C84 原值 | 106 计划值 |
+|---|---|---|
+| 行表与 N/C/R 槽位摘要（前八位） | c59e6567；916293da / 89098110 / 69f4774b | be2eb13c；916293da / e58ae99f / a1b9df94 |
+| 全槽位数 N/C/R/增量/原件，4 KiB 分配 | 2759/2148/2804/61/16，80,864 KiB | 2759/2156/2804/61/16，81,076 KiB |
+| 紧凑代码、三段文件移动数 | 62,032 KiB；578 / 655 / 621 | 62,264 KiB；575 / 652 / 618 |
+
+[清单验收](../release/bplus/candidate-recovery.mjs)：含零步与末步，三段 576 / 653 / 619 个前缀的恢复位置全部一致；每段各拒缺件、双份、错序、未移动件摘要改变，12/12。核 N → C → R → C 每次投影、R 两件输出、16 件原件均一致。不同于动作清单中含保留、创建及移除的总数。原 `compact` 和容量回归 7/7。复查时在仓根沿用原隔离根：
+
+```bash
+E=docs/development/m3/r6/e48
+flock -n "$WORK/.serial" timeout 45 unshare -Urn -- node --max-old-space-size=128 "$E/release/bplus/candidate-recovery.mjs" "$WORK"
+flock -n "$WORK/.serial" timeout 25 unshare -Urn -- node --max-old-space-size=80 --test --test-concurrency=1 "$E/release/compact.test.mjs" "$E/controller/volume-admission.test.mjs"
+```
+
+**不能直接启动旧驱动。** [88 准备器](observe-prepare.mjs)只识别至 C84，假定 N、R 不变；[旧安装步骤](scope-install.mjs)只接台账路由。保留旧工具作为历史证据。正式同版驱动应消费 `buildPlan` 的行表、两件 R 字节和清单：先核台账后 R 前像，再交接两件，逐件核回，校验两份前端树与保留资源、全槽和紧凑预算。不得仅替换断言里的旧哈希。以实测 inode、排空和进程退出、原子交接、故障恢复、同 ID 不重放为准；仍为校准 0/2、切换 0/6。
+
+**[18:38 只读盘点](volume-evidence-343-20261226.json)**：`volume-admission.mjs --observe` 退出 0。5 个合成根共 258,444 KiB，设备号本次为 73，原文件编号与设备相符；不覆盖 12 月 22 日设备号 72 的历史观察，不据此删除、复用或接管。总额 351,232 减旧根、单个新根 91,136 和余量 712 后还余 940 KiB，仅 `FITS_ONLY`。如沿用 20 批附加 21,424 KiB，仅作情景估算：62,264 + 21,424 = 83,688 KiB，距单根上限 7,448 KiB。不是实际峰值，启动前仍须核原生身份、权限、无占用、清单及最新容量。WSL [另计](../regression/MATRIX.md#peak106)。
+
+### 历史容量证据
+
 **2026-12-26 · [当前只读观察](volume-evidence-20261226.json)**。执行 `node volume-admission.mjs --observe`。五根 258,444 KiB，单根 91,136 KiB，保留 712 KiB 后余 940 KiB。本次观察设备号为 73，目录身份字段与旧索引相符；与 12 月 22 日的设备 72 观测分开保留。不是文件逐件一致、无占用、可接管或可删除的证明。仍为 `FITS_ONLY`，未新建目录、未启动服务或切换。
 
 [第 99 批清单](../release/bplus/candidate-99.json)的紧凑代码估算 62,252 KiB。仅作情景估算：若附加成本与[第 20 批](../release/README.md)合成采样相同（83,396 − 61,972 = 21,424 KiB），则共 83,676 KiB，距 89 MiB 上界 7,460 KiB。不是同卷实测峰值，不抵扣两次校准，也不能将旧观测当成开跑许可。

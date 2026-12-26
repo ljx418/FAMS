@@ -1,0 +1,20 @@
+{
+  "scope": "metadata-only",
+  "historicalReceipt": "a2080bdd3d0b10d96e655cd33276de233cb4f9e4721ec34499446e30170ce3a7",
+  "roots": 5,
+  "originalDevice": "73",
+  "observedDevice": "73",
+  "matchesOriginalIndex": true,
+  "matchesOriginalIdentity": true,
+  "historicalKiB": 88148,
+  "capKiB": 351232,
+  "usedKiB": 258444,
+  "freeKiB": 92788,
+  "peakKiB": 91136,
+  "retainedHeadroomKiB": 712,
+  "shortageKiB": 0,
+  "minimumWholeMiB": 343,
+  "capacity": "FITS_ONLY",
+  "retirement": "NOT_AUTHORIZED",
+  "launch": "NOT_AUTHORIZED"
+}
