@@ -30,6 +30,14 @@ function pipe(root, id) {
 }
 
 export function browserReceipt(bytes,kind,failed) {
+  const result=browserMonitor(bytes,kind,failed)
+  if (failed) assert.throws(()=>audit(bytes))
+  else assert.equal(audit(bytes).checks,54)
+  return result
+}
+
+export function browserMonitor(bytes,kind,failed) {
+  assert(['pre','live'].includes(kind))
   const log=bytes.toString()
   const rows=tag=>log.split(/\r?\n/).filter(l=>l.startsWith(tag+' ')).map(l=>JSON.parse(l.slice(tag.length+1)))
   const one=tag=>{ const items=rows(tag);assert.equal(items.length,1);return items[0] }
@@ -55,8 +63,7 @@ export function browserReceipt(bytes,kind,failed) {
   if (failed) {
     assert(log.includes(failed))
     assert.match(log,/code=exited\/status=1/)
-    assert.throws(()=>audit(bytes))
-  } else assert.equal(audit(bytes).checks,54)
+  }
   return { rows, one, report:{ hash:sha(bytes), profile, code:end.code, samples:s.samples,
     minInstallFree:s.minInstallFree,minProfileFree:s.minProfileFree,peakBrowserRssBytes:s.peakBrowserRssBytes } }
 }
@@ -71,14 +78,17 @@ export function health(rows) {
   }
 }
 
-export function continuity({rows,one}) {
+export function continuity(evidence) {
+  return checkVisits(evidence,evidence.one('E48_K11L_CONTROL').projectionExpectation)
+}
+
+export function checkVisits({rows,one},receipt) {
   const hash=/^[a-f0-9]{64}$/
   const guide=one('E48_GUIDE')
   assert.equal(guide.client,'N')
   assert(guide.assets>1)
   assert.match(guide.doc,hash)
   assert.match(guide.trace,hash)
-  const {projectionExpectation:receipt}=one('E48_K11L_CONTROL')
   const tabs=rows('E48_TAB')
   const documents=new Set([guide.doc])
   const widths=[1440,390,768,1440]
@@ -116,11 +126,11 @@ export function continuity({rows,one}) {
   return {visits:i,held:tabs.filter(t=>t.held).length,documents:documents.size}
 }
 
-function profiles(rows) {
+export function profiles(rows, ledger=k11Identity().ledger) {
   assert.equal(rows.length,16)
   for (const [i,e] of rows.entries()) {
     const seq=Math.floor(i/4), page=pages[1+i%4]
-    assert.deepEqual(e,{seq,role:roles[seq],page,ledger:k11Identity().ledger,reads:i%4===2?4:3,
+    assert.deepEqual(e,{seq,role:roles[seq],page,ledger,reads:i%4===2?4:3,
       resourceType:i%4===2?'xhr':'fetch',match:i%4===1?'vol':i%4===3&&seq?'committed':'buy'})
   }
 }
