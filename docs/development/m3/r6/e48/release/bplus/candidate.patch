@@ -1,0 +1,2155 @@
+diff --git a/C/backend/src/services/mcp/portfolioWorkflowFacade.ts b/C/backend/src/services/mcp/portfolioWorkflowFacade.ts
+index cee81d2afc89a7ad1a00d7886321b690dd579cb3..1c5486fc6142096f86e876250fc59fa9c7e01021 100644
+--- a/C/backend/src/services/mcp/portfolioWorkflowFacade.ts
++++ b/C/backend/src/services/mcp/portfolioWorkflowFacade.ts
+@@ -9,6 +9,7 @@
+ import { alipayOneClickReviewService } from '../review/alipayOneClickReviewService.js'
+ import { alipayResearchWorkflowService } from '../review/alipayResearchWorkflowService.js'
+ import { dailyReviewService } from '../review/dailyReviewService.js'
++import { readReviewRelease } from '../review/reviewKernel.js'
+ import { screenshotCaptureService, type CaptureExtractionRow } from '../capture/screenshotCaptureService.js'
+ import { positionService } from '../position/positionService.js'
+
+@@ -381,7 +382,23 @@
+     const result = parseJson<{ reviewId?: string; childOperationId?: string; preflight?: unknown }>(operation.resultJson, {})
+     let review: Awaited<ReturnType<typeof dailyReviewService.getReview>> | null = null
+     if (result.reviewId) review = await dailyReviewService.getReview(result.reviewId, userId)
++    // 只读同一 ID：本入口按操作里记录的复盘编号取回，编号或主体不符一律拒绝，不换成最新一条。
++    if (review && (review.id !== result.reviewId || review.userId !== userId)) {
++      throw new Error('PORTFOLIO_REVIEW_IDENTITY_MISMATCH')
++    }
+     const report = review?.report as any
++    // 业务限制与解释责任随读回结果一并给出；本入口只读，不调用模型、不重跑，也不新增敏感字段。
++    // 放行口径与写入侧一致：复盘行未完成、仅参考记录、未知或错配标志、旧模型门未通过一律不算放行，也不改签旧失败。
++    const release = readReviewRelease({ reviewStatus: review?.status, report })
++    const reviewContract = {
++      kind: release.kind,
++      released: release.released,
++      draftAvailability: release.draftAvailability,
++      blockers: release.blockers,
++      explanation: release.explanation,
++      modelCalledByThisRead: false,
++      rerunByThisRead: false,
++    }
+     return {
+       schemaVersion: 'fams.mcp.portfolio-review.v1',
+       operation: {
+@@ -409,6 +426,7 @@
+         attentionCandidates: report?.attentionCandidates || [],
+         assets: report?.assets || [],
+         reportHref: `/daily-reviews/${encodeURIComponent(review.id)}`,
++        reviewContract,
+       } : null,
+       blockedResult: result.preflight || null,
+       nextAction: ['queued', 'running'].includes(operation.status)
+diff --git a/C/backend/src/services/review/alipayOneClickReviewService.ts b/C/backend/src/services/review/alipayOneClickReviewService.ts
+index 11fba000e1aa2b98953244900f8b01dc234e22ae..df9be00874ecbfaf14cbb421dab0b6758ef87f63 100644
+--- a/C/backend/src/services/review/alipayOneClickReviewService.ts
++++ b/C/backend/src/services/review/alipayOneClickReviewService.ts
+@@ -10,7 +10,8 @@
+ import type { SqlClient } from '../../platform/account-context/repository.js'
+ import { isAlipayPosition } from '../allocation/allocationPolicyService.js'
+ import { projectReviewStorageForPublic } from '../allocation/portfolioPublicProjection.js'
+-import { dailyReviewSynthesisService, getDailyReviewLlmReadiness } from './dailyReviewSynthesisService.js'
++import { getDailyReviewLlmReadiness } from './dailyReviewSynthesisService.js'
++import { buildAlipayReviewReport, buildExplanationRecord, buildNotRequestedLlmGate, buildReviewKernelMarker, decideAlipayReviewBusiness, gateDraftDecision, readReviewKernelState, readReviewRelease, readStageReviewFreeze } from './reviewKernel.js'
+ import { classifyOneClickOperation, dailyReviewService, failCurrentAdviceReviewAttempt, type DailyReviewSession } from './dailyReviewService.js'
+
+ const parseJson = <T>(value: string | null | undefined, fallback: T): T => {
+@@ -140,69 +141,50 @@
+   }
+ }
+
+-async function synthesizeCurrentReview(context: ReturnType<typeof makeReviewContext>, signal?: AbortSignal) {
+-  signal?.throwIfAborted()
+-  try {
+-    const pending = Promise.resolve(dailyReviewSynthesisService.synthesize({
+-      strategyAssessment: { status: context.currentAdvice.status },
+-      decisionSummary: { portfolioActionSummary: { account: 'alipay', ...context } },
+-      attentionCandidates: [], assets: [],
+-    }))
+-    const result = signal ? await new Promise<Awaited<typeof pending>>((resolve, reject) => {
+-      const abort = () => reject(signal.reason)
+-      signal.addEventListener('abort', abort, { once: true })
+-      pending.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort))
+-      if (signal.aborted) abort()
+-    }) : await pending
+-    signal?.throwIfAborted()
+-    return result
+-  } catch {
+-    signal?.throwIfAborted()
+-    return { status: 'error', source: null, attemptCount: null, failureCode: 'strict_llm_request_failed' }
+-  }
+-}
+-
++// BP1：业务运行不再调用模型，也不在事务内等待解释；解释由 BP3 另行取回。
+ function reportWhileRunning(context: ReturnType<typeof makeReviewContext>, preflight: unknown, startedAt: Date) {
+   return { status: 'running', preflight, currentAdviceAttemptId: randomUUID(), startedAt: startedAt.toISOString(),
++    reviewKernel: buildReviewKernelMarker(), explanation: buildExplanationRecord(), llmGate: buildNotRequestedLlmGate(),
+     oneClickWorkflow: { ...context, readyForHumanReview: false, draftAvailability: 'in_progress', tradeDrafts: [] } }
+ }
+
+ async function makeReviewReport(tx: Prisma.TransactionClient, userId: string, context: ReturnType<typeof makeReviewContext>,
+-  synthesis: Awaited<ReturnType<typeof synthesizeCurrentReview>>,
+-  preflight: unknown, completedAt: Date) {
+-  const passed = synthesis.status === 'available' && synthesis.source === 'llm'
+-  const status = passed ? 'completed' : 'failed'
+-  const llmGate = { required: true, passed, status: synthesis.status, source: synthesis.source,
+-    attemptCount: synthesis.attemptCount, failureCode: passed ? null : synthesis.failureCode || 'strict_llm_required' }
+-  const advice = passed && context.tradeDrafts.length ? await tx.advice.create({ data: {
++  sourceAdvice: RestrictedReview, preflight: unknown, completedAt: Date,
++  facts: { adviceBlockers?: readonly string[]; deterministicFailures?: readonly string[] } = {}) {
++  // 业务状态只由业务事实决定：草案、零操作、冻结、缺件、有效期与确定性部分失败。
++  // 冻结只按已核验的现存来源判定：existing_alipay_transition_v1 的 stageReview（frozenReview 对象或 null、drawdown 字段）。
++  // 普通当期建议没有该来源，不得凭空补造；精准披露是后置逻辑，此处不读计划门。
++  const stageReview: unknown = 'source' in sourceAdvice ? sourceAdvice.stageReview : null
++  const freeze = readStageReviewFreeze(stageReview)
++  const business = decideAlipayReviewBusiness({
++    adviceStatus: context.currentAdvice.status,
++    draftCount: context.tradeDrafts.length,
++    validUntil: context.currentAdvice.validUntil,
++    completedAt: completedAt.toISOString(),
++    frozen: freeze.frozen,
++    adviceBlockers: facts.adviceBlockers ?? [],
++    deterministicFailures: [...(facts.deterministicFailures ?? []), ...freeze.failures],
++  })
++  // 已读入的账户建议是 sourceAdvice；这里落库的是本次复盘自己的建议行，二者不得同名。
++  const adviceRow = business.released && context.tradeDrafts.length ? await tx.advice.create({ data: {
+     userId, schemaVersion: 'fams.alipay-current-advice-review.v1', status: 'proposed',
+     summaryText: '已核当期建议，仅供人工复核。', inputSnapshotJson: JSON.stringify(context.currentAdvice),
+   } }) : null
+-  const tradeDrafts = []
+-  if (advice) for (const draft of context.tradeDrafts) {
++  const tradeDrafts: Record<string, any>[] = []
++  if (adviceRow) for (const draft of context.tradeDrafts) {
+     const action = await tx.adviceAction.create({ data: {
+-      adviceId: advice.id, actionType: draft.action, suggestedAmount: draft.firstTrancheAmount, reason: draft.reason,
++      adviceId: adviceRow.id, actionType: draft.action, suggestedAmount: draft.firstTrancheAmount, reason: draft.reason,
+     }, select: { id: true } })
+     tradeDrafts.push({ ...draft, adviceActionId: action.id })
+   }
+-  const precision = passed ? await readPositionPrecision(tx, userId, context.currentAdvice, tradeDrafts, completedAt) : null
+-  const report = {
+-    completedAt: completedAt.toISOString(), status, preflight,
+-    strategy: { assessment: { status: context.currentAdvice.status } },
+-    portfolio: { marketValue: context.allocation.plan.accountTotal }, assets: [],
+-    llmSynthesis: passed ? synthesis : null, llmGate,
+-    oneClickWorkflow: {
+-      ...context, readyForHumanReview: passed,
+-      allocation: { ...context.allocation, plan: { ...context.allocation.plan, ...precision } },
+-      currentAdvice: { ...context.currentAdvice, manualReviewEligible: passed },
+-      draftAvailability: !passed ? 'blocked_by_strict_llm_gate' : context.tradeDrafts.length ? 'manual_confirmation_required' : 'no_action',
+-      tradeDrafts,
+-    },
+-  }
+-  if (advice) await tx.advice.update({ where: { id: advice.id }, data: {
+-    recommendationJson: JSON.stringify({ oneClickWorkflow: report.oneClickWorkflow }),
++  const precision = business.released ? await readPositionPrecision(tx, userId, context.currentAdvice, tradeDrafts, completedAt) : null
++  const built = buildAlipayReviewReport({ context, business, preflight, completedAt: completedAt.toISOString(),
++    precision, tradeDrafts, adviceId: adviceRow?.id ?? null })
++  if (adviceRow) await tx.advice.update({ where: { id: adviceRow.id }, data: {
++    recommendationJson: JSON.stringify({ oneClickWorkflow: built.report.oneClickWorkflow }),
+   } })
+-  return { report, status, dataQuality: { status, llmGate }, completedAt, adviceId: advice?.id }
++  return { report: built.report, status: built.status, dataQuality: built.dataQuality, completedAt,
++    adviceId: adviceRow?.id, failureCode: business.failureCode }
+ }
+
+ async function assertCurrentReview(userId: string, expected: CurrentAdviceReview, sourceSnapshot: ReturnType<typeof captureReconciliation>,
+@@ -328,8 +310,8 @@
+     blockers.push(...(captureInputs?.blockers ?? []))
+     if (advice?.status === 'reference_only') blockers.push('CURRENT_ADVICE_REFERENCE_ONLY', ...advice.blockers)
+     if (advice && !(Date.parse(advice.validUntil) > Date.now())) blockers.push('CURRENT_ADVICE_EXPIRED')
+-    const llm = getDailyReviewLlmReadiness()
+-    if (!llm.enabled) blockers.push('strict_llm_unavailable')
++    // 解释为可选：模型未配置不再拒绝业务，解释状态单独记录且不参与放行。
++    const llm = { ...getDailyReviewLlmReadiness(), required: false as const }
+     const canRun = blockers.length === 0 && advice !== null && sourceSnapshot !== null
+     return {
+       advice,
+@@ -337,6 +319,7 @@
+         schemaVersion: 'fams.alipay-one-click-preflight.v1',
+         status: canRun ? 'ready' : 'blocked',
+         canRun, blockers: [...new Set(blockers)], warnings, sourceSnapshot, llm,
++        reviewKernel: buildReviewKernelMarker(), explanation: buildExplanationRecord(), llmGate: buildNotRequestedLlmGate(),
+         portfolioChangedSinceLastCapture: input.portfolioChangedSinceLastCapture ?? null,
+         currentAdvice: advice ? {
+           status: advice.status, planHash: advice.planHash, decisionHash: advice.decisionHash,
+@@ -446,7 +429,6 @@
+           })
+           if (prior) return result(prior, true)
+           const context = makeReviewContext(candidate.advice, candidate.capture)
+-          const synthesis = await synthesizeCurrentReview(context, signal)
+           return await host.guarded(async (tx, currentGrant) => {
+             checkGrant(currentGrant)
+             if (hash(currentGrant) !== hash(grant)) throw reviewError('RESTRICTED_ALIPAY_RUN_GRANT_CHANGED', 409)
+@@ -459,7 +441,8 @@
+             checkGrant(grant)
+             if (!(Date.parse(current.advice.validUntil) > now.getTime())) throw reviewError('CURRENT_ADVICE_EXPIRED', 422)
+             signal?.throwIfAborted()
+-            const finished = await makeReviewReport(tx, grant.userId, context, synthesis, current.preflight, now)
++            const finished = await makeReviewReport(tx, grant.userId, context, current.advice, current.preflight, now,
++              { adviceBlockers: current.advice.blockers })
+             const operation = await tx.operation.create({ data: {
+               userId: grant.userId, type: restrictedAlipayRunType, idempotencyKey: key, createdBy: 'user',
+               status: finished.status, startedAt: now, completedAt: now, progressPct: 100,
+@@ -474,7 +457,7 @@
+             } })
+             await tx.operation.update({ where: { id: operation.id }, data: {
+               resultJson: JSON.stringify({ reviewId: review.id, status: finished.status }),
+-              errorSummary: finished.report.llmGate.failureCode,
++              errorSummary: finished.failureCode,
+             } })
+             signal?.throwIfAborted()
+             return result({ ...operation, dailyReviewRun: review }, false)
+@@ -498,7 +481,6 @@
+     const operationId = attempt.operationId
+     if (!operationId) throw reviewError('CURRENT_ADVICE_REVIEW_CHANGED', 409)
+     try {
+-      const synthesis = await synthesizeCurrentReview(context, signal)
+       await prisma.$transaction(async tx => {
+         assertTaskExecutionAllowed()
+         // Acquire the matching review row before any draft write. Recovery, retry
+@@ -508,12 +490,13 @@
+         if (claimed.count !== 1) return
+         await assertCurrentReview(attempt.userId, advice, context.sourceSnapshot, signal, tx)
+         signal?.throwIfAborted()
+-        const finished = await makeReviewReport(tx, attempt.userId, context, synthesis, preflight, new Date())
++        const finished = await makeReviewReport(tx, attempt.userId, context, advice, preflight, new Date(),
++          { adviceBlockers: advice.blockers })
+         const operation = await tx.operation.updateMany({ where: { id: operationId, userId: attempt.userId, status: 'running', cancelRequested: false }, data: {
+           status: finished.status, completedAt: finished.completedAt, progressPct: 100,
+-          progressMessage: finished.status === 'completed' ? '当期建议复盘已完成' : '要求的真实 LLM 汇总未通过',
+-          errorSummary: finished.report.llmGate.failureCode,
+-          errorJson: JSON.stringify(finished.report.llmGate.passed ? {} : { code: finished.report.llmGate.failureCode }),
++          progressMessage: finished.status === 'completed' ? '当期建议复盘已完成' : '当期建议复盘未通过业务校验',
++          errorSummary: finished.failureCode,
++          errorJson: JSON.stringify(finished.failureCode ? { code: finished.failureCode, blockers: finished.report.blockers } : {}),
+           resultJson: JSON.stringify({ reviewId: attempt.id, status: finished.status,
+             currentAdvice: finished.report.oneClickWorkflow.currentAdvice, llmGate: finished.report.llmGate }),
+         } })
+@@ -625,54 +608,16 @@
+     const report = parseJson<any>(review.reportJson, {})
+     if (!report.oneClickWorkflow) throw new Error('Review is not an Alipay one-click review')
+     const operationInput = parseJson<any>(review.operation?.inputJson, {})
++    const kernel = readReviewKernelState(report)
++    if (kernel.kind === 'invalid') throw reviewError('CURRENT_ADVICE_REVIEW_KERNEL_INVALID', 409)
++    if (kernel.kind === 'v1') {
++      // 解释重试属于 BP3：本包不调用模型，也不写第二份建议，业务状态保持不变。
++      throw reviewError('EXPLANATION_RETRY_NOT_ENABLED', 422)
++    }
+     if (typeof operationInput.currentAdviceIdentity === 'string') {
++      // 旧记录缺新标志：非失败仅只读返回；旧失败不得改签，也不得重跑。
+       if (review.status !== 'failed') return dailyReviewService.getReview(review.id, input.userId)
+-      if (!getDailyReviewLlmReadiness().enabled) throw reviewError('CURRENT_ADVICE_LLM_UNAVAILABLE', 422)
+-      let current: CurrentAdviceReview
+-      try { current = await readCurrentAdviceForReview(input.userId, signal) }
+-      catch (error) {
+-        signal?.throwIfAborted()
+-        throw reviewError(reviewSourceBlockers(error)[0] ?? 'CURRENT_ADVICE_CONSUMER_NOT_READY', 422)
+-      }
+-      if (current.status === 'reference_only' || currentAdviceReviewIdentity(current) !== operationInput.currentAdviceIdentity
+-        || (operationInput.currentAdviceEvidenceHash !== undefined && operationInput.currentAdviceEvidenceHash !== hash(current)))
+-        throw reviewError('CURRENT_ADVICE_CHANGED_DURING_REVIEW', 409)
+-      const original = report.oneClickWorkflow.currentAdvice ?? operationInput.oneClickContext?.currentAdvice
+-      if (original && ['asOf', 'valuationAsOf', 'exposureInputHash', 'exposureSnapshotId', 'validUntil'].some(key =>
+-        original[key] !== undefined && original[key] !== current[key as keyof CurrentAdviceReview]))
+-        throw reviewError('CURRENT_ADVICE_CHANGED_DURING_REVIEW', 409)
+-      if (!(Date.parse(current.validUntil) > Date.now())) throw reviewError('CURRENT_ADVICE_EXPIRED', 422)
+-      const sourceSnapshot = report.oneClickWorkflow.sourceSnapshot
+-      if (!sourceSnapshot || sourceSnapshot.captureId !== current.captureId || !review.operationId)
+-        throw reviewError('CURRENT_ADVICE_FACTS_CHANGED', 409)
+-      const operationId = review.operationId
+-      const context = makeReviewContext(current, sourceSnapshot)
+-      const running = reportWhileRunning(context, report.preflight, new Date())
+-      const previous = parseJson<{ currentAdvicePriorAttempts?: unknown[] }>(review.dataQualityJson, {})
+-      const data = { status: 'running', completedAt: null, reportJson: JSON.stringify(running), dataQualityJson: JSON.stringify({
+-        status: 'running', currentAdvicePriorAttempts: [...(previous.currentAdvicePriorAttempts ?? []),
+-          { id: report.currentAdviceAttemptId ?? null, startedAt: report.startedAt ?? review.operation?.startedAt?.toISOString() ?? null,
+-            completedAt: review.completedAt?.toISOString() ?? null, llmGate: report.llmGate ?? null }],
+-      }) }
+-      const claim = await prisma.$transaction(async tx => {
+-        assertTaskExecutionAllowed()
+-        signal?.throwIfAborted()
+-        const changed = await tx.dailyReviewRun.updateMany({ where: { id: review.id, operationId, userId: input.userId,
+-          status: 'failed', adviceId: null, reportJson: review.reportJson }, data })
+-        if (changed.count !== 1) return false
+-        const operation = await tx.operation.updateMany({ where: { id: operationId, userId: input.userId, status: 'failed' },
+-          data: { status: 'running', completedAt: null, cancelRequested: false, progressPct: 5,
+-            progressMessage: '正在重试当期建议复盘', errorSummary: null, errorJson: '{}', resultJson: '{}' } })
+-        if (operation.count !== 1) throw reviewError('CURRENT_ADVICE_REVIEW_CHANGED', 409)
+-        signal?.throwIfAborted()
+-        return true
+-      }).catch(async error => {
+-        const stored = await prisma.dailyReviewRun.findUnique({ where: { id: review.id }, select: { reportJson: true } })
+-        if (stored?.reportJson === data.reportJson) return true
+-        throw error
+-      })
+-      if (claim) await this.finishAttempt({ ...review, ...data }, current, context, report.preflight, signal)
+-      return dailyReviewService.getReview(review.id, input.userId)
++      throw reviewError('LEGACY_REVIEW_RETRY_NOT_SUPPORTED', 409)
+     }
+     const { checkConfirmation, rejectRetry, retryEvidence } = await import('./alipayRetryGuard.js')
+     const context = operationInput.oneClickContext
+@@ -683,15 +628,16 @@
+     const repair = review.status !== 'failed'
+     const drafts = repair ? report.oneClickWorkflow.tradeDrafts : context?.tradeDrafts
+     if (!Array.isArray(drafts) || (repair && !report.llmGate?.passed)) return rejectRetry()
++    // 旧重试只能补链既有草案：记录未放行时不得生成新业务，也不得把旧记录改签为放行。
++    if (repair && !readReviewRelease({ reviewStatus: review.status, report }).released) {
++      return rejectRetry('legacy_retry_not_supported')
++    }
+     if (repair && drafts.every(d => d.adviceActionId)) return dailyReviewService.getReview(review.id, input.userId)
+     const before = await db.$transaction(tx => retryEvidence(tx, input.userId, context, now(), this.retry))
+     signal?.throwIfAborted()
+     assertTaskExecutionAllowed()
+-    if (!repair && !(this.retry?.llmReady() ?? getDailyReviewLlmReadiness().enabled)) throw new Error('Strict LLM is unavailable')
+-    const synthesis = repair ? null : await (this.retry ?? dailyReviewSynthesisService).synthesize({
+-      strategyAssessment: report.strategy?.assessment, decisionSummary: report.decisionSummary,
+-      attentionCandidates: report.attentionCandidates, assets: report.assets,
+-    })
++    // 旧失败重试需要模型解释：本包不调用模型，也不改签旧失败；仅保留不涉及模型的草案补链修复。
++    if (!repair) return rejectRetry('legacy_llm_retry_not_supported')
+     signal?.throwIfAborted()
+     await db.$transaction(async tx => {
+       const latest = await tx.dailyReviewRun.findFirst({where:{id:review.id,userId:input.userId},include:{operation:true,advice:true}})
+@@ -704,12 +650,12 @@
+       checkConfirmation(context, now())
+       const completedAt = now()
+       checkConfirmation(context, completedAt)
+-      const passed = !synthesis || synthesis.status === 'available'
+-      const nextStatus = repair ? review.status : !passed ? 'failed' : report.errors?.length ? 'partial' : 'completed'
++      // 修复只补链既有草案：不重算业务状态，不改签旧失败，也不写任何模型结论。
++      const nextStatus = review.status
+       const linked = []
+       const existing = await tx.adviceAction.findMany({where:{adviceId:advice.id}})
+       if (existing.length) return rejectRetry()
+-      if (passed) for (const draft of drafts) {
++      for (const draft of drafts) {
+         const assets = await tx.asset.findMany({where:{symbol:String(draft.symbol)},select:{id:true},take:2})
+         if (assets.length !== 1 || draft.adviceActionId) return rejectRetry()
+         const proposed = draft.currentState === 'manual_confirmation_required'
+@@ -719,25 +665,15 @@
+           reason:String(draft.reason || draft.title || '')}})
+         linked.push({...draft,adviceActionId:action.id})
+       }
+-      const previous = parseJson<any>(review.dataQualityJson,{})
+       const recommendation = parseJson<any>(advice.recommendationJson,{})
+-      const workflow = {...report.oneClickWorkflow, readyForHumanReview:passed, tradeDrafts:linked,
+-        draftAvailability:passed?'manual_confirmation_required':'blocked_by_strict_llm_gate'}
+-      const gate = synthesis ? {required:true,passed,status:synthesis.status,source:synthesis.source,
+-        attemptCount:synthesis.attemptCount,failureCode:synthesis.failureCode} : report.llmGate
+-      const next = {...report,oneClickWorkflow:workflow,...(synthesis ? {llmGate:gate,llmSynthesis:synthesis,completedAt:completedAt.toISOString()} : {})}
++      // 放行标志与草案可用性一律沿用已落库值：补链不得把记录改成可核对，也不得改建议行状态。
++      const workflow = {...report.oneClickWorkflow, tradeDrafts:linked}
++      const next = {...report,oneClickWorkflow:workflow}
+       const updated = await tx.dailyReviewRun.updateMany({where:{id:review.id,userId:input.userId,status:review.status,
+-        reportJson:review.reportJson,operationId:operation.id,adviceId:advice.id},data:{status:nextStatus,reportJson:JSON.stringify(next),
+-        ...(synthesis ? {completedAt,dataQualityJson:JSON.stringify({...previous,status:nextStatus,llmGate:gate,
+-          llmRetryAt:completedAt.toISOString(),llmRetryHistory:[...(previous.llmRetryHistory ?? []),
+-            {retriedAt:completedAt.toISOString(),previousGate:report.llmGate,resultGate:gate}].slice(-10)})} : {})}})
++        reportJson:review.reportJson,operationId:operation.id,adviceId:advice.id},data:{status:nextStatus,reportJson:JSON.stringify(next)}})
+       if (updated.count !== 1) return rejectRetry('retry_conflict')
+-      await tx.advice.update({where:{id:advice.id},data:{status:passed?'proposed':'blocked',
++      await tx.advice.update({where:{id:advice.id},data:{
+         recommendationJson:JSON.stringify({...recommendation,oneClickWorkflow:workflow})}})
+-      if (synthesis) await tx.operation.update({where:{id:operation.id},data:{status:nextStatus,completedAt,progressPct:100,
+-        resultJson:JSON.stringify({...parseJson<any>(operation.resultJson,{}),llmGate:gate}),
+-        progressMessage:passed?'严格 LLM 重试通过，复盘可人工核对':'严格 LLM 重试未通过',
+-        errorSummary:passed?null:String(synthesis.failureCode || synthesis.status)}})
+       signal?.throwIfAborted()
+       assertTaskExecutionAllowed()
+       checkConfirmation(context, now())
+@@ -777,6 +713,12 @@
+       throw new Error('One-click draft not found')
+     }
+     if (currentAdvice && decision !== 'rejected') throw reviewError('CURRENT_ADVICE_USE_ACTIVE_PLAN_REVIEW', 409)
++    // 复盘层闸门：待重锚、失败、非完整对照与标志错配一律不得把被阻断的旧草案变为可接受；安全拒绝始终允许。
++    const gate = gateDraftDecision({ reviewStatus: review.status, report, draftState: draft.currentState, decision })
++    if (!gate.allowed) {
++      if (currentAdvice) throw reviewError(gate.code ?? 'CURRENT_ADVICE_DRAFT_NOT_ACCEPTABLE', 409)
++      throw new Error(gate.code ?? 'One-click draft cannot be accepted')
++    }
+     if (currentAdvice && (action.executedAt || action.status === 'executed' || action.execution?.executedAt || action.transactions.length)) {
+       throw reviewError('CURRENT_ADVICE_DRAFT_ALREADY_EXECUTED', 409)
+     }
+diff --git a/C/backend/src/services/review/dailyReviewService.ts b/C/backend/src/services/review/dailyReviewService.ts
+index 6060938da80b3f89e385dbce684cff69a1e5ab92..56c70ddad8dc33a7989f81f47aef490bf1240e80 100644
+--- a/C/backend/src/services/review/dailyReviewService.ts
++++ b/C/backend/src/services/review/dailyReviewService.ts
+@@ -15,7 +15,7 @@
+ import { downtrendReanchorService } from '../strategy/downtrendReanchorService.js'
+ import { automaticReanchorDecision, AUTOMATIC_REANCHOR_POLICY } from '../strategy/automaticReanchorPolicy.js'
+ import { valueAssessmentService, type ValueAssessmentFactSet } from '../valuation/valueAssessmentService.js'
+-import { dailyReviewSynthesisService } from './dailyReviewSynthesisService.js'
++import { buildBusinessFailureReport, buildExplanationRecord, buildNotRequestedLlmGate, buildReviewKernelMarker, dailyReviewActionState, dailyReviewPersistedStates, decideDailyReviewBusiness } from './reviewKernel.js'
+ import { brokerReviewReconciliationService, type BrokerReviewReconciliationInput } from './brokerReviewReconciliationService.js'
+ import { portfolioRelativeRotationService } from '../relative-rotation/portfolioRelativeRotationService.js'
+ import { compileVolatilityPortfolioBudget, finalizeVolatilityDraftSafety } from './volatilityDraftSafetyService.js'
+@@ -154,26 +154,25 @@
+   if (!operationId || !['queued', 'running'].includes(attempt.status)) return false
+   return prisma.$transaction(async tx => {
+     const completedAt = new Date()
+-    const report = parseJson<Record<string, any>>(attempt.reportJson, {})
+-    const llmGate = { required: true, passed: false, status: 'error', source: null, attemptCount: null, failureCode: code }
+-    const dataQuality = { ...parseJson(attempt.dataQualityJson, {}), status: 'failed', llmGate, blockers }
++    // 失败原因来自业务事实；只有已带 v1 标志的运行中记录才写新内核，旧记录形状与旧失败语义保持不变。
++    const failed = buildBusinessFailureReport({
++      runningReport: parseJson<Record<string, any>>(attempt.reportJson, {}),
++      code, blockers, completedAt: completedAt.toISOString(),
++      dataQuality: parseJson<Record<string, any>>(attempt.dataQualityJson, {}),
++    })
+     assertReviewOpen()
+     const changed = await tx.dailyReviewRun.updateMany({
+       where: { id: attempt.id, operationId, userId: attempt.userId, status: attempt.status,
+         operation: { is: { cancelRequested: false, leaseToken: null, leaseOwner: null, leaseExpiresAt: null } },
+         reportJson: attempt.reportJson, adviceId: null },
+-      data: { status: 'failed', completedAt, dataQualityJson: JSON.stringify(dataQuality), reportJson: JSON.stringify({
+-        ...report, status: 'failed', completedAt: completedAt.toISOString(), llmGate, blockers,
+-        oneClickWorkflow: { ...report.oneClickWorkflow, readyForHumanReview: false, draftAvailability: 'blocked_by_strict_llm_gate',
+-          currentAdvice: { ...report.oneClickWorkflow?.currentAdvice, manualReviewEligible: false }, tradeDrafts: [] },
+-      }) },
++      data: { status: 'failed', completedAt, dataQualityJson: JSON.stringify(failed.dataQuality), reportJson: JSON.stringify(failed.report) },
+     })
+     if (changed.count !== 1) return false
+     assertReviewOpen()
+     const operation = await tx.operation.updateMany({
+       where: { id: operationId, userId: attempt.userId, type: dailyReviewType, status: attempt.status, cancelRequested: false },
+       data: { status: 'failed', completedAt, progressPct: 100, progressMessage: '当期建议复盘未完成', errorSummary: code,
+-        errorJson: JSON.stringify({ code, blockers }), resultJson: JSON.stringify({ reviewId: attempt.id, status: 'failed', llmGate, blockers }) },
++        errorJson: JSON.stringify({ code, blockers }), resultJson: JSON.stringify({ reviewId: attempt.id, status: 'failed', llmGate: failed.llmGate, blockers }) },
+     })
+     if (operation.count !== 1) throw new Error('CURRENT_ADVICE_REVIEW_CHANGED')
+     return true
+@@ -1818,39 +1817,23 @@
+       })
+     }
+     assertReviewOpen()
+-    const llmSynthesis = await dailyReviewSynthesisService.synthesize({
+-      strategyAssessment,
+-      decisionSummary,
+-      attentionCandidates: candidates,
+-      assets: assetReviews,
+-      portfolioComparison: oneClickContext?.portfolioComparison || null,
+-    })
+-    const llmGate = {
+-      required: requireLlmSuccess,
+-      passed: llmSynthesis.status === 'available',
+-      status: llmSynthesis.status,
+-      source: llmSynthesis.source,
+-      attemptCount: llmSynthesis.attemptCount,
+-      failureCode: llmSynthesis.failureCode,
+-    }
+-    const llmRequiredFailure = requireLlmSuccess && !llmGate.passed
++    // BP1：核心运行时不调用模型，也不因无模型拒绝业务；解释状态另记，未调用不得写成模型成功。
++    // requireLlmSuccess 仍保留在请求身份与数据质量里，只是不再决定业务状态。
++    const llmSynthesis = null
++    const llmGate = buildNotRequestedLlmGate()
++    const reviewKernel = buildReviewKernelMarker()
++    const explanation = buildExplanationRecord()
+     const comparisonIncomplete = Boolean(oneClickContext && !standaloneVolatility
+       && oneClickContext.portfolioComparison?.status !== 'completed')
+-    const status = llmRequiredFailure
+-      ? 'failed'
+-      : portfolioReanchorBlocked && deterministicStatus !== 'failed'
+-        ? 'awaiting_reanchor_confirmation'
+-        : comparisonIncomplete && deterministicStatus === 'completed' ? 'partial' : deterministicStatus
++    const business = decideDailyReviewBusiness({ deterministicStatus, portfolioReanchorBlocked, comparisonIncomplete })
++    const status = business.status
++    // 报告、建议行与动作行共用同一放行口径：未放行不得写出可接受草案或 proposed 动作。
++    const persisted = dailyReviewPersistedStates(business)
+     const finalOneClickContext = oneClickContext ? {
+       ...oneClickContext,
+-      readyForHumanReview: !llmRequiredFailure,
+-      draftAvailability: llmRequiredFailure ? 'blocked_by_strict_llm_gate' : 'manual_confirmation_required',
+-      tradeDrafts: Array.isArray(oneClickContext.tradeDrafts)
+-        ? oneClickContext.tradeDrafts.map((draft: any) => ({
+-            ...draft,
+-            currentState: llmRequiredFailure ? 'blocked_by_strict_llm_gate' : draft.currentState,
+-          }))
+-        : [],
++      readyForHumanReview: persisted.readyForHumanReview,
++      draftAvailability: persisted.draftAvailability,
++      tradeDrafts: Array.isArray(oneClickContext.tradeDrafts) ? oneClickContext.tradeDrafts : [],
+     } : null
+     const completedAt = new Date()
+     const downgradedRiskItems: any[] = assetReviews.flatMap((asset: any) => (asset.grid?.orders || []).flatMap((order: any) => {
+@@ -1945,6 +1928,8 @@
+       },
+       llmSynthesis,
+       llmGate,
++      reviewKernel,
++      explanation,
+       oneClickWorkflow: finalOneClickContext,
+       reconciliation: reconciliationForReport,
+       relativeRotation,
+@@ -1982,7 +1967,7 @@
+         inputSnapshotJson: JSON.stringify({ reviewId: review.id, previousRunId: review.previousRunId }),
+         recommendationJson: JSON.stringify({ assets: assetReviews.map((item) => ({ assetId: item.assetId, recommendation: item.recommendation, grid: item.grid, buybackGrid: item.buybackGrid })), candidates, oneClickWorkflow: finalOneClickContext }),
+         rationaleText: '基于当前持仓、最近30个完整交易日收盘价、MA5/MA10/MA30、已有基本面与消息面证据及已激活策略版本生成。',
+-        status: llmRequiredFailure || portfolioReanchorBlocked ? 'blocked' : 'proposed',
++        status: persisted.adviceStatus,
+       },
+     })
+     const oneClickDrafts = Array.isArray(report.oneClickWorkflow?.tradeDrafts) ? report.oneClickWorkflow.tradeDrafts : []
+@@ -1995,9 +1980,9 @@
+           assetId: assetBySymbol.get(String(draft.symbol)) || null,
+           actionType: String(draft.action || 'hold'),
+           suggestedAmount: Number(draft.firstTrancheAmount) || null,
+-          confidence: draft.currentState === 'manual_confirmation_required' ? 0.85 : 0.7,
++          confidence: dailyReviewActionState(business, draft.currentState).confidence,
+           reason: String(draft.reason || draft.title || ''),
+-          status: draft.currentState === 'manual_confirmation_required' ? 'proposed' : 'blocked',
++          status: dailyReviewActionState(business, draft.currentState).status,
+         },
+       })))
+       report = {
+@@ -2025,8 +2010,8 @@
+         userId: review.userId,
+         type: 'daily_review',
+         title: `${review.sessionType === 'open' ? '开盘后' : review.sessionType === 'pre_close' ? '收盘前' : '手动'}持仓复盘已生成`,
+-        message: llmRequiredFailure
+-          ? `确定性复盘已保存，但要求的真实 LLM 汇总未通过：${llmSynthesis.failureCode || llmSynthesis.status}。`
++        message: status === 'failed'
++          ? '确定性复盘未完成：全部资产数据不足，结果不可用于人工核对。'
+           : portfolioReanchorBlocked
+             ? `检测到 ${reanchorCandidates.length} 个固定网格需要重锚决定；全部旧拟单保持阻断，确认或拒绝每个候选后续跑。`
+           : status === 'completed' ? `已完成 ${assetReviews.length} 个持仓资产复盘。` : `复盘状态为 ${status}，${errors.length} 个资产需要补充数据。`,
+@@ -2050,7 +2035,7 @@
+             ...[...resolvedDowntrendConfigs.values()].flatMap((item: any) => item.sourceStrategyVersionId ? [item.sourceStrategyVersionId] : []),
+           ]),
+           reportJson: JSON.stringify(archiveReport),
+-          dataQualityJson: JSON.stringify({ status, deterministicStatus, reviewedAssets: assetReviews.length, failedAssets: errors.length, errors, llmGate }),
++          dataQualityJson: JSON.stringify({ status, deterministicStatus, reviewedAssets: assetReviews.length, failedAssets: errors.length, errors, llmGate, reviewKernel, explanation, requestedRequireLlmSuccess: requireLlmSuccess }),
+         },
+       }),
+       ...(review.operationId ? [prisma.operation.update({
+@@ -2063,13 +2048,13 @@
+           progressTotal: positions.filter((item) => item.asset.type !== 'cash').length,
+           progressMessage: portfolioReanchorBlocked
+             ? `检测到 ${reanchorCandidates.length} 个固定网格需要用户逐项确认，整批拟单已暂停`
+-            : llmRequiredFailure
+-            ? '确定性复盘已保存，但要求的真实 LLM 汇总未通过'
++            : status === 'failed'
++            ? '确定性复盘未完成：全部资产数据不足'
+             : status === 'completed' ? '每日持仓复盘已完成' : `复盘完成，但有 ${errors.length} 个资产数据不足`,
+           resultJson: JSON.stringify({ reviewId: review.id, adviceId: advice.id, status, attentionCandidates: candidates, llmGate, reanchorGate: report.reanchorGate, portfolioComparison: finalOneClickContext?.portfolioComparison || null }),
+           errorJson: JSON.stringify({ assetErrors: errors, llmGate }),
+-          errorSummary: llmRequiredFailure
+-            ? `要求的真实 LLM 汇总未通过：${llmSynthesis.failureCode || llmSynthesis.status}`
++          errorSummary: status === 'failed'
++            ? '确定性复盘未完成：全部资产数据不足'
+             : errors.length > 0 ? errors.map((item) => `${item.symbol}: ${item.message}`).join('; ') : null,
+         },
+       })] : []),
+diff --git a/C/backend/src/services/review/dailyReviewWorkflowService.ts b/C/backend/src/services/review/dailyReviewWorkflowService.ts
+index 1ac7edeaeb05b0ac7b2f1a60f5308e5aa58f6caa..65691d3335b71e8618a4db4fa3525b9d6e43eaf9 100644
+--- a/C/backend/src/services/review/dailyReviewWorkflowService.ts
++++ b/C/backend/src/services/review/dailyReviewWorkflowService.ts
+@@ -1,4 +1,5 @@
+ import { transitionReadback } from './r4PositionProjection.js'
++import { readReviewKernelState } from './reviewKernel.js'
+ import { prisma } from '../../db/prisma.js'
+ import { projectVolatilityDrafts } from './r4VolReport.js'
+ import type { Prisma } from '@prisma/client'
+@@ -100,7 +101,7 @@
+   schemaVersion: z.literal('fams.daily-portfolio-review.v3'), reviewId: z.string(), completedAt: z.string(),
+   status: z.literal('completed').optional(),
+   oneClickWorkflow: brokerContext.extend({ readyForHumanReview: z.literal(true), draftAvailability: z.literal('manual_confirmation_required') }),
+-  llmGate: z.object({ required: z.boolean(), passed: z.boolean() }).refine(gate => !gate.required || gate.passed),
++  llmGate: z.object({ required: z.boolean(), passed: z.boolean() }),
+   strategy: z.object({ activeStrategyVersionIds: z.array(z.string()) }),
+   executionBoundary: z.object({
+     planDraftOnly: z.literal(true), formalTradingUnlocked: z.literal(false), autoTradeUnlocked: z.literal(false),
+@@ -154,9 +155,13 @@
+     if (projectVolatilityDrafts(raw).blockers.length) throw Error('DECISION_BLOCKED')
+   }
+   const report = reviewGate.safeParse(storedReport)
++  // 新记录按业务事实放行；旧记录缺新标志仍要求模型门通过；未知或错配标志一律阻断。
++  const kernel = readReviewKernelState(storedReport)
+   const versions = z.array(z.string()).safeParse(parseStrictJson(review.strategyVersionIdsJson))
+   if (!report.success || !result.success || report.data.reviewId !== review.id || !op.completedAt
+-    || (input.data.requireLlmSuccess && !report.data.llmGate.passed)
++    || kernel.kind === 'invalid'
++    || (kernel.kind === 'legacy' && ((report.data.llmGate.required && !report.data.llmGate.passed)
++      || (input.data.requireLlmSuccess && !report.data.llmGate.passed)))
+     || report.data.completedAt !== review.completedAt?.toISOString() || !report.data.strategy.activeStrategyVersionIds.includes(version.id)
+     || !versions.success || !versions.data.includes(version.id) || !version.isActive || !version.strategy.isActive
+     || review.status !== 'completed' || !review.completedAt || op.status !== 'completed' || op.cancelRequested
+diff --git a/C/backend/src/services/review/r4PositionProjection.ts b/C/backend/src/services/review/r4PositionProjection.ts
+index 27a521895aa67b8bc91e1fd4874823ccbf540bce..8ecb7dad7aa77d43942bcad497129d280720f982 100644
+--- a/C/backend/src/services/review/r4PositionProjection.ts
++++ b/C/backend/src/services/review/r4PositionProjection.ts
+@@ -3,6 +3,7 @@
+ import { hash } from '../../platform/account-context/contracts.js'
+ import type { VerifiedPpStage } from '../../platform/account-context/ppStageEvidence.js'
+ import type { CurrentAdviceReview } from '../../platform/account-context/currentAdviceConsumer.js'
++import { historyPrecisionRequiresModelSuccess, historyReleaseBlockers, readReviewKernelState, readStageReviewFreeze } from './reviewKernel.js'
+
+ // Called by a scoped current-advice reader after verification, never on client JSON.
+ export function bindPositionReview(advice: CurrentAdviceReview, pp: VerifiedPpStage,
+@@ -44,10 +45,14 @@
+   for (const codes of [view.blockers, view.preflight?.blockers, advice?.blockers]) {
+     if (Array.isArray(codes)) for (const code of codes) if (typeof code === 'string') blockers.add(code)
+   }
+-  if (gate?.state === 'frozen' || gate?.multiplier === 0 || advice?.stageReview?.frozenReview === true
++  // 冻结按已核验来源判定：计划回撤门，或 stageReview 的 frozenReview 对象 / drawdown 冻结；形状不符同样阻断。
++  const freeze = readStageReviewFreeze(advice?.stageReview ?? null)
++  for (const code of freeze.failures) blockers.add(code)
++  if (gate?.state === 'frozen' || gate?.multiplier === 0 || freeze.frozen
+     || view.schemaVersion === 'fams.alipay-transition-analysis.v1') blockers.add('RISK_FROZEN')
+-  if (flow?.readyForHumanReview !== true || advice?.status === 'reference_only'
+-    || view.llmGate?.passed === false) blockers.add('REVIEW_NOT_RELEASED')
++  // 新记录按业务事实放行；旧记录缺新标志仍按旧约束；未知或错配标志一律阻断。
++  const kernel = readReviewKernelState(view)
++  for (const code of historyReleaseBlockers(kernel, view)) blockers.add(code)
+   const stage = advice?.stageId ?? view.evidence?.stageId ?? plan?.decisionKernel?.activeStageId ?? null
+   const validUntil = advice?.validUntil ?? plan?.validUntil ?? null
+   const future = (at: unknown) => typeof at === 'string' && Date.parse(at) > now.getTime()
+@@ -67,7 +72,8 @@
+   const seal = plan?.positionPrecision
+   const precision = Boolean(!blockers.size && plan?.executionDecisionBindingValid === true && plan.decisionBindingValid === true
+     && seal && future(seal.expiresAt) && seal.approvalId && advice?.type === 'saved_current_advice'
+-    && advice.status === 'ready_for_review' && advice.executionEligible === false && view.llmGate?.passed === true
++    && advice.status === 'ready_for_review' && advice.executionEligible === false
++    && (!historyPrecisionRequiresModelSuccess(kernel) || view.llmGate?.passed === true)
+     && view.status === 'completed' && advice.manualReviewEligible === true && gate?.multiplier > 0
+     && seal.readinessStatus === 'transaction_grade_candidate' && seal.exposureInputHash === advice.exposureInputHash
+     && seal.planId === advice.planId && seal.planVersion === advice.planVersion && plan.planHash === advice.planHash
+diff --git a/C/backend/src/services/review/reviewKernel.ts b/C/backend/src/services/review/reviewKernel.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..d417945745dc2c494f243af9374082097227eeff
+--- /dev/null
++++ b/C/backend/src/services/review/reviewKernel.ts
+@@ -0,0 +1,488 @@
++// BP1 业务内核：复盘的业务状态只由确定性业务事实决定。
++// 业务运行、读取、恢复与导出都不调用模型；解释状态单独记录，未调用不得写成模型成功。
++// 本模块不依赖数据库、框架或任何模型提供方，服务层只调用这里的纯函数。
++
++export const REVIEW_KERNEL_SCHEMA_VERSION = 'fams.review-business-kernel.v1'
++export const REVIEW_EXPLANATION_SCHEMA_VERSION = 'fams.review-explanation.v1'
++
++export type ReviewKernelMarker = {
++  schemaVersion: typeof REVIEW_KERNEL_SCHEMA_VERSION
++  version: 1
++  modelInRuntime: false
++  statusSource: 'deterministic_business_facts'
++}
++
++export type ReviewExplanationStatus = 'not_requested' | 'pending' | 'available' | 'failed'
++
++export type ReviewExplanationRecord = {
++  schemaVersion: typeof REVIEW_EXPLANATION_SCHEMA_VERSION
++  status: ReviewExplanationStatus
++  attempted: boolean
++  attemptCount: number
++  provider: string | null
++  model: string | null
++  requestedAt: string | null
++  failureCode: string | null
++}
++
++export type ReviewLlmGate = {
++  required: boolean
++  passed: boolean
++  status: string
++  source: string | null
++  attemptCount: number
++  failureCode: string | null
++}
++
++// 服务端生成的最小版本化标志；客户端字段一律不参与放行。
++export function buildReviewKernelMarker(): ReviewKernelMarker {
++  return { schemaVersion: REVIEW_KERNEL_SCHEMA_VERSION, version: 1, modelInRuntime: false,
++    statusSource: 'deterministic_business_facts' }
++}
++
++// BP1 只写「未请求」。解释由 BP3 另行取回，迟到解释不得改写业务状态。
++export function buildExplanationRecord(): ReviewExplanationRecord {
++  return { schemaVersion: REVIEW_EXPLANATION_SCHEMA_VERSION, status: 'not_requested', attempted: false,
++    attemptCount: 0, provider: null, model: null, requestedAt: null, failureCode: null }
++}
++
++// 未调用模型时不得伪称 passed=true 或模型成功。
++export function buildNotRequestedLlmGate(): ReviewLlmGate {
++  return { required: false, passed: false, status: 'not_requested', source: null, attemptCount: 0, failureCode: null }
++}
++
++const isRecord = (value: unknown): value is Record<string, any> =>
++  typeof value === 'object' && value !== null && !Array.isArray(value)
++const nonEmptyString = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0
++const failureCodeLike = (value: unknown): value is string =>
++  typeof value === 'string' && /^[A-Z][A-Z0-9_]{2,63}$/.test(value)
++const EXPLANATION_STATUSES: readonly ReviewExplanationStatus[] = ['not_requested', 'pending', 'available', 'failed']
++
++function readExplanationRecord(value: unknown): ReviewExplanationRecord | null {
++  if (!isRecord(value) || value.schemaVersion !== REVIEW_EXPLANATION_SCHEMA_VERSION) return null
++  if (!EXPLANATION_STATUSES.includes(value.status)) return null
++  if (typeof value.attempted !== 'boolean' || !Number.isSafeInteger(value.attemptCount) || value.attemptCount < 0) return null
++  for (const key of ['provider', 'model', 'requestedAt', 'failureCode'] as const) {
++    if (value[key] !== null && !nonEmptyString(value[key])) return null
++  }
++  if (value.requestedAt !== null && !Number.isFinite(Date.parse(value.requestedAt))) return null
++  if (value.status === 'not_requested' && (value.attempted || value.attemptCount !== 0 || value.provider !== null
++    || value.model !== null || value.requestedAt !== null || value.failureCode !== null)) return null
++  if (value.status === 'pending' && (value.attempted || value.attemptCount !== 0 || value.failureCode !== null)) return null
++  if (value.status === 'available' && (!value.attempted || value.attemptCount < 1 || !nonEmptyString(value.provider)
++    || !nonEmptyString(value.model) || value.failureCode !== null)) return null
++  if (value.status === 'failed' && (!value.attempted || value.attemptCount < 1 || !nonEmptyString(value.failureCode))) return null
++  return value as ReviewExplanationRecord
++}
++
++const gateClaimsModelSuccess = (gate: unknown) => isRecord(gate)
++  && (gate.passed === true || gate.source === 'llm' || gate.status === 'available')
++
++export type ReviewKernelState =
++  | { kind: 'legacy' }
++  | { kind: 'v1'; marker: ReviewKernelMarker; explanation: ReviewExplanationRecord }
++  | { kind: 'invalid'; reason: string }
++
++// 只读服务端落库报告：缺标志=旧记录（沿用旧约束）；未知版本或自相矛盾=拒绝。
++export function readReviewKernelState(report: unknown): ReviewKernelState {
++  if (!isRecord(report) || !Object.hasOwn(report, 'reviewKernel')) return { kind: 'legacy' }
++  const marker = report.reviewKernel
++  if (!isRecord(marker) || marker.schemaVersion !== REVIEW_KERNEL_SCHEMA_VERSION || marker.version !== 1
++    || marker.modelInRuntime !== false || marker.statusSource !== 'deterministic_business_facts') {
++    return { kind: 'invalid', reason: 'review_kernel_marker_unknown' }
++  }
++  const explanation = readExplanationRecord(report.explanation)
++  if (!explanation) return { kind: 'invalid', reason: 'review_explanation_record_invalid' }
++  if (Object.hasOwn(report, 'llmGate')) {
++    if (!isRecord(report.llmGate)) return { kind: 'invalid', reason: 'review_llm_gate_invalid' }
++    if (gateClaimsModelSuccess(report.llmGate)
++      && !(explanation.status === 'available' && explanation.attempted === true && report.llmGate.source === 'llm')) {
++      return { kind: 'invalid', reason: 'review_kernel_llm_gate_mismatch' }
++    }
++  }
++  return { kind: 'v1', marker: marker as ReviewKernelMarker, explanation }
++}
++
++export const ALIPAY_REVIEW_ADVICE_STATUSES = ['ready_for_review', 'no_action', 'reference_only'] as const
++
++export type StageReviewFreeze = { frozen: boolean; failures: string[] }
++
++// 只读原件 alipayExistingReview.ts 的冻结复核口径：basis 只有这一个字面量，且买卖金额恒为 0。
++export const FROZEN_REVIEW_BASIS = 'missing_performance_zero_only'
++
++// 冻结只按已核验的现存来源判定：existing_alipay_transition_v1 的 stageReview。
++// frozenReview 是含 basis / buyCents / sellCents / reason 的对象或 null；drawdown 是 stageReview 内字段。
++// 与只读原定义（basis 字面量、零金额、回撤门冻结＝倍率 0 且未获执行资格）冲突时一律按确定性失败拒绝：
++// 既不得当作合法冻结，也不得当作未冻结的正常零操作放行。
++export function readStageReviewFreeze(stageReview: unknown): StageReviewFreeze {
++  if (stageReview === null || stageReview === undefined) return { frozen: false, failures: [] }
++  if (!isRecord(stageReview)) return { frozen: false, failures: ['STAGE_REVIEW_SHAPE_INVALID'] }
++  const failures: string[] = []
++  let drawdownFrozen = false
++  const drawdown = stageReview.drawdown
++  if (drawdown !== null && drawdown !== undefined) {
++    if (!isRecord(drawdown) || !nonEmptyString(drawdown.state) || !Number.isFinite(drawdown.multiplier)) {
++      failures.push('STAGE_REVIEW_DRAWDOWN_SHAPE_INVALID')
++    } else if (typeof drawdown.executionQualified !== 'boolean') {
++      // 执行资格未知时不得当作已核实：既不能据此认定冻结，也不能当作未冻结放行。
++      failures.push('STAGE_REVIEW_DRAWDOWN_EXECUTION_QUALIFIED_UNKNOWN')
++    } else {
++      const multiplier = Number(drawdown.multiplier)
++      // 原定义里冻结态必须倍率 0，倍率 0 也只随冻结态出现；任一矛盾都拒绝，不得当作正常零操作。
++      if ((drawdown.state === 'frozen') !== (multiplier === 0)) {
++        failures.push('STAGE_REVIEW_DRAWDOWN_STATE_MULTIPLIER_CONFLICT')
++      } else if (drawdown.state === 'frozen') {
++        if (drawdown.executionQualified === true) failures.push('STAGE_REVIEW_DRAWDOWN_EXECUTION_QUALIFIED_CONFLICT')
++        else drawdownFrozen = true
++      }
++    }
++  }
++  let frozenReviewFrozen = false
++  const frozenReview = stageReview.frozenReview
++  if (frozenReview !== null && frozenReview !== undefined) {
++    if (!isRecord(frozenReview) || frozenReview.basis !== FROZEN_REVIEW_BASIS
++      || !Number.isFinite(frozenReview.buyCents) || !Number.isFinite(frozenReview.sellCents)
++      || Number(frozenReview.buyCents) !== 0 || Number(frozenReview.sellCents) !== 0
++      || (frozenReview.reason !== undefined && !nonEmptyString(frozenReview.reason))) {
++      failures.push('STAGE_REVIEW_FROZEN_SHAPE_INVALID')
++    } else if (!drawdownFrozen) {
++      // 原定义只在回撤门冻结（倍率 0 且未获执行资格）时产生冻结复核；缺回撤门或回撤门未冻结即自相矛盾。
++      failures.push('STAGE_REVIEW_FROZEN_WITHOUT_DRAWDOWN_GATE')
++    } else {
++      frozenReviewFrozen = true
++    }
++  }
++  return { frozen: failures.length === 0 && (frozenReviewFrozen || drawdownFrozen), failures }
++}
++
++export type AlipayReviewBusinessFacts = {
++  adviceStatus: unknown
++  draftCount: unknown
++  validUntil: unknown
++  completedAt: string
++  // 冻结必须由调用方按真实业务来源判定（阶段复核冻结标记 / 回撤门冻结或倍率 0）；
++  // 内核不自建策略枚举，也不凭阻断码字面推断冻结。
++  frozen?: unknown
++  adviceBlockers?: readonly unknown[]
++  deterministicFailures?: readonly unknown[]
++}
++
++export type AlipayReviewDraftAvailability =
++  | 'manual_confirmation_required'
++  | 'no_action'
++  | 'blocked_by_risk_freeze'
++  | 'blocked_by_business_facts'
++
++export type AlipayReviewBusinessDecision = {
++  status: 'completed' | 'failed'
++  released: boolean
++  draftAvailability: AlipayReviewDraftAvailability
++  blockers: string[]
++  failures: string[]
++  failureCode: string | null
++}
++
++// 业务状态只由业务事实决定：有草案 / 零操作 / 冻结 / 缺件 / 未知错配 / 确定性部分失败。
++// 未知或矛盾一律拒绝，且不产生建议与动作写入；普通缺件与明确冻结必须区分。
++export function decideAlipayReviewBusiness(facts: AlipayReviewBusinessFacts): AlipayReviewBusinessDecision {
++  const failures: string[] = []
++  const status = nonEmptyString(facts.adviceStatus) ? facts.adviceStatus : null
++  const draftCount = Number.isSafeInteger(facts.draftCount) && Number(facts.draftCount) >= 0 ? Number(facts.draftCount) : null
++  if (status === null || !nonEmptyString(facts.validUntil)) failures.push('CURRENT_ADVICE_FACTS_INCOMPLETE')
++  else if (!(ALIPAY_REVIEW_ADVICE_STATUSES as readonly string[]).includes(status)) failures.push('CURRENT_ADVICE_STATUS_UNKNOWN')
++  else if (status === 'reference_only') failures.push('CURRENT_ADVICE_REFERENCE_ONLY')
++  if (draftCount === null) failures.push('REVIEW_DRAFT_COUNT_INVALID')
++  else if ((status === 'no_action' && draftCount > 0) || (status === 'ready_for_review' && draftCount === 0)) {
++    failures.push('CURRENT_ADVICE_DRAFT_STATE_MISMATCH')
++  }
++  if (nonEmptyString(facts.validUntil)) {
++    const validUntil = Date.parse(facts.validUntil)
++    const completedAt = Date.parse(facts.completedAt)
++    if (!Number.isFinite(validUntil) || !Number.isFinite(completedAt) || !(validUntil > completedAt)) failures.push('CURRENT_ADVICE_EXPIRED')
++  }
++  if (facts.frozen !== undefined && typeof facts.frozen !== 'boolean') failures.push('REVIEW_FREEZE_FACT_INVALID')
++  for (const code of facts.deterministicFailures ?? []) {
++    failures.push(failureCodeLike(code) ? code : 'DETERMINISTIC_FAILURE_CODE_INVALID')
++  }
++  const blockerCodes: string[] = []
++  for (const code of facts.adviceBlockers ?? []) {
++    if (!failureCodeLike(code)) failures.push('CURRENT_ADVICE_BLOCKER_CODE_INVALID')
++    else if (!blockerCodes.includes(code)) blockerCodes.push(code)
++  }
++  const frozen = facts.frozen === true
++  // 冻结来源声明本次不买不卖、不生成交易草案；仍带草案即矛盾，必须拒绝。
++  if (frozen && draftCount !== null && draftCount > 0) failures.push('FROZEN_REVIEW_WITH_DRAFTS')
++  // 缺件一律拒绝：冻结来源只说明本次不买不卖，不能替缺失的计划或证据放行。
++  for (const code of blockerCodes) if (!failures.includes(code)) failures.push(code)
++  const uniqueFailures = [...new Set(failures)]
++  const failed = uniqueFailures.length > 0
++  const blockers = [...new Set([...uniqueFailures, ...(frozen ? ['RISK_FROZEN'] : [])])]
++  return {
++    status: failed ? 'failed' : 'completed',
++    released: !failed && !frozen,
++    draftAvailability: failed ? 'blocked_by_business_facts'
++      : frozen ? 'blocked_by_risk_freeze'
++        : (draftCount ?? 0) > 0 ? 'manual_confirmation_required' : 'no_action',
++    blockers,
++    failures: uniqueFailures,
++    failureCode: uniqueFailures[0] ?? null,
++  }
++}
++
++export const DAILY_REVIEW_DETERMINISTIC_STATUSES = ['completed', 'partial', 'failed'] as const
++export type DailyReviewDeterministicStatus = typeof DAILY_REVIEW_DETERMINISTIC_STATUSES[number]
++
++// 按字面值严格收窄：数组、包装对象、缺失与非法状态一律不算合法状态。
++export function isDailyReviewDeterministicStatus(value: unknown): value is DailyReviewDeterministicStatus {
++  return typeof value === 'string' && (DAILY_REVIEW_DETERMINISTIC_STATUSES as readonly string[]).includes(value)
++}
++
++export type DailyReviewBusinessFacts = {
++  deterministicStatus: unknown
++  portfolioReanchorBlocked: boolean
++  comparisonIncomplete: boolean
++}
++
++export type DailyReviewBusinessDecision = {
++  status: 'completed' | 'partial' | 'failed' | 'awaiting_reanchor_confirmation'
++  // released 是唯一放行口径：只有它为真时，报告、建议行与动作行才可以写成可人工核对。
++  released: boolean
++  readyForHumanReview: boolean
++  draftAvailability: 'manual_confirmation_required' | 'blocked_by_business_facts'
++  blockers: string[]
++}
++
++// 每日复盘：只去掉「无模型即失败」；重锚 / 非完整对照 / 确定性部分失败 / 失败一律不放行。
++// 状态字面值保持原样（可观察记录不变），但未放行不得写出可接受草案。
++export function decideDailyReviewBusiness(facts: DailyReviewBusinessFacts): DailyReviewBusinessDecision {
++  const deterministic = facts.deterministicStatus
++  const blocked = (status: DailyReviewBusinessDecision['status'], blockers: string[]): DailyReviewBusinessDecision =>
++    ({ status, released: false, readyForHumanReview: false, draftAvailability: 'blocked_by_business_facts', blockers })
++  if (!isDailyReviewDeterministicStatus(deterministic)) return blocked('failed', ['DETERMINISTIC_STATUS_UNKNOWN'])
++  if (deterministic === 'failed') return blocked('failed', ['DETERMINISTIC_REVIEW_FAILED'])
++  if (facts.portfolioReanchorBlocked) return blocked('awaiting_reanchor_confirmation', ['PORTFOLIO_REANCHOR_CONFIRMATION_REQUIRED'])
++  if (facts.comparisonIncomplete) return blocked('partial', ['REVIEW_COMPARISON_INCOMPLETE'])
++  if (deterministic === 'partial') return blocked('partial', ['DETERMINISTIC_REVIEW_PARTIAL'])
++  return { status: 'completed', released: true, readyForHumanReview: true,
++    draftAvailability: 'manual_confirmation_required', blockers: [] }
++}
++
++// 落库三态的唯一来源：报告是否可核对、建议行状态、动作行状态。服务层只调用这里，不得各自判断。
++export function dailyReviewPersistedStates(business: DailyReviewBusinessDecision) {
++  return {
++    readyForHumanReview: business.released,
++    draftAvailability: business.released ? 'manual_confirmation_required' as const : 'blocked_by_business_facts' as const,
++    adviceStatus: business.released ? 'proposed' as const : 'blocked' as const,
++  }
++}
++
++// 动作行：未放行时一律 blocked；放行后也只看草案自身是否待人工核对。
++export function dailyReviewActionState(business: DailyReviewBusinessDecision, draftState: unknown) {
++  const acceptable = business.released && draftState === 'manual_confirmation_required'
++  return { status: acceptable ? 'proposed' as const : 'blocked' as const, confidence: acceptable ? 0.85 : 0.7 }
++}
++
++export type ReviewReleaseReadback = {
++  kind: 'v1' | 'legacy' | 'invalid'
++  // released 表示存在可人工核对的草案；只读判断，不写任何东西，也不改签旧失败。
++  released: boolean
++  draftAvailability: string | null
++  blockers: string[]
++  explanation: { status: string; attempted: boolean; attemptCount: number; callerMayExplain: boolean }
++}
++
++// 读模型：按复盘行状态与落库报告判断是否已放行，供入口与决定闸门共用同一口径。
++export function readReviewRelease(input: { reviewStatus: unknown; report: unknown }): ReviewReleaseReadback {
++  const report = isRecord(input.report) ? input.report : null
++  const flow = report && isRecord(report.oneClickWorkflow) ? report.oneClickWorkflow : null
++  const draftAvailability = flow && nonEmptyString(flow.draftAvailability) ? flow.draftAvailability : null
++  const blockers = report && Array.isArray(report.blockers) ? report.blockers.filter(nonEmptyString) : []
++  // 与决定闸门同一套不可操作判据：明确业务阻断、非空错误、未完对照、阻断重锚一律不得当作已放行。
++  // 判据只读真实生产者字段；缺字段（合法无对照、无重锚门）不算阻断，历史记录仍可读。
++  const errors = report && Array.isArray(report.errors) ? report.errors : []
++  const reanchor = report && isRecord(report.reanchorGate) ? report.reanchorGate : null
++  const comparison = flow && isRecord(flow.portfolioComparison) ? flow.portfolioComparison : null
++  const notOperable = blockers.length > 0
++    || errors.length > 0
++    || (reanchor !== null && (reanchor.state !== 'clear' || reanchor.ordersActionable !== true
++      || reanchor.requiresAdditionalConfirmation !== false))
++    || (comparison !== null && nonEmptyString(comparison.status) && comparison.status !== 'completed')
++  const adviceStatus = flow && isRecord(flow.currentAdvice) && nonEmptyString(flow.currentAdvice.status)
++    ? flow.currentAdvice.status : null
++  const state = readReviewKernelState(input.report)
++  const explanation = state.kind === 'v1'
++    ? { status: state.explanation.status, attempted: state.explanation.attempted,
++      attemptCount: state.explanation.attemptCount, callerMayExplain: state.explanation.status === 'not_requested' }
++    : { status: 'not_recorded', attempted: false, attemptCount: 0, callerMayExplain: false }
++  if (state.kind === 'invalid') return { kind: 'invalid', released: false, draftAvailability, blockers, explanation }
++  const reportStatus = report ? report.status : undefined
++  const legacyGateFailed = state.kind === 'legacy' && report !== null && isRecord(report.llmGate)
++    && (report.llmGate.passed === false || (report.llmGate.required === true && report.llmGate.passed !== true))
++  const released = input.reviewStatus === 'completed'
++    && (reportStatus === undefined || reportStatus === 'completed')
++    && flow?.readyForHumanReview === true
++    && draftAvailability === 'manual_confirmation_required'
++    && adviceStatus !== 'reference_only'
++    && !legacyGateFailed
++    && !notOperable
++  return { kind: state.kind, released, draftAvailability, blockers, explanation }
++}
++
++export type BusinessFailureReportInput = {
++  runningReport: Record<string, any>
++  code: string
++  blockers: readonly string[]
++  completedAt: string
++  dataQuality: Record<string, any>
++}
++
++// 失败路径：只有已带 v1 标志的运行中记录才写新内核；旧记录与未知标志一律沿用旧形状，不得改签。
++export function buildBusinessFailureReport(input: BusinessFailureReportInput) {
++  const state = readReviewKernelState(input.runningReport)
++  const report = { ...input.runningReport, status: 'failed', completedAt: input.completedAt, blockers: [...input.blockers] }
++  const oneClick = isRecord(input.runningReport.oneClickWorkflow) ? input.runningReport.oneClickWorkflow : {}
++  const currentAdvice = isRecord(oneClick.currentAdvice) ? oneClick.currentAdvice : {}
++  if (state.kind === 'invalid') {
++    // 未知或错配标志：不得改签为新内核，也不得改写既有模型门；只记录业务失败并清空草案。
++    return {
++      report: { ...report,
++        oneClickWorkflow: { ...oneClick, readyForHumanReview: false, draftAvailability: 'blocked_by_business_facts',
++          currentAdvice: { ...currentAdvice, manualReviewEligible: false }, tradeDrafts: [] } },
++      dataQuality: { ...input.dataQuality, status: 'failed',
++        blockers: [...new Set([...input.blockers, 'REVIEW_KERNEL_MARKER_INVALID'])] },
++      llmGate: isRecord(input.runningReport.llmGate) ? input.runningReport.llmGate : null,
++    }
++  }
++  if (state.kind !== 'v1') {
++    const llmGate = { required: true, passed: false, status: 'error', source: null, attemptCount: null, failureCode: input.code }
++    return {
++      report: { ...report, llmGate,
++        oneClickWorkflow: { ...oneClick, readyForHumanReview: false, draftAvailability: 'blocked_by_strict_llm_gate',
++          currentAdvice: { ...currentAdvice, manualReviewEligible: false }, tradeDrafts: [] } },
++      dataQuality: { ...input.dataQuality, status: 'failed', llmGate, blockers: [...input.blockers] },
++      llmGate,
++    }
++  }
++  const llmGate = buildNotRequestedLlmGate()
++  const marker = buildReviewKernelMarker()
++  const explanation = buildExplanationRecord()
++  return {
++    report: { ...report, llmGate, reviewKernel: marker, explanation,
++      oneClickWorkflow: { ...oneClick, readyForHumanReview: false, draftAvailability: 'blocked_by_business_facts',
++        currentAdvice: { ...currentAdvice, manualReviewEligible: false }, tradeDrafts: [] } },
++    dataQuality: { ...input.dataQuality, status: 'failed', llmGate, reviewKernel: marker, explanation,
++      blockers: [...input.blockers] },
++    llmGate,
++  }
++}
++
++// 历史投影：新记录不再要求模型成功；旧记录缺标志仍按旧约束；未知 / 错配一律阻断。
++export function historyReleaseBlockers(state: ReviewKernelState, view: Record<string, any>): string[] {
++  const codes: string[] = []
++  if (state.kind === 'invalid') codes.push('REVIEW_KERNEL_MARKER_INVALID')
++  const flow = isRecord(view.oneClickWorkflow) ? view.oneClickWorkflow : null
++  const advice = isRecord(flow?.currentAdvice) ? flow!.currentAdvice : null
++  if (flow?.readyForHumanReview !== true || advice?.status === 'reference_only'
++    || (state.kind === 'legacy' && isRecord(view.llmGate) && view.llmGate.passed === false)) codes.push('REVIEW_NOT_RELEASED')
++  return codes
++}
++
++// 精度封印仍需全部业务校验；仅把「模型成功」这一项换成按记录版本判断。
++export function historyPrecisionRequiresModelSuccess(state: ReviewKernelState): boolean {
++  return state.kind !== 'v1'
++}
++
++export type AlipayReviewReportInput = {
++  context: Record<string, any>
++  business: AlipayReviewBusinessDecision
++  preflight: unknown
++  completedAt: string
++  precision: Record<string, any> | null
++  tradeDrafts: readonly Record<string, any>[]
++  adviceId: string | null
++}
++
++// 报告形状的唯一来源：makeReviewReport 只负责事务内写入，状态与标志都在这里定。
++export function buildAlipayReviewReport(input: AlipayReviewReportInput) {
++  const { context, business } = input
++  const marker = buildReviewKernelMarker()
++  const explanation = buildExplanationRecord()
++  const llmGate = buildNotRequestedLlmGate()
++  const report = {
++    completedAt: input.completedAt, status: business.status, preflight: input.preflight,
++    strategy: { assessment: { status: context.currentAdvice?.status ?? null } },
++    portfolio: { marketValue: context.allocation?.plan?.accountTotal ?? null }, assets: [],
++    llmSynthesis: null, llmGate, reviewKernel: marker, explanation, blockers: [...business.blockers],
++    oneClickWorkflow: {
++      ...context, readyForHumanReview: business.released,
++      allocation: { ...context.allocation, plan: { ...context.allocation?.plan, ...(input.precision ?? {}) } },
++      currentAdvice: { ...context.currentAdvice, manualReviewEligible: business.released },
++      draftAvailability: business.draftAvailability,
++      tradeDrafts: [...input.tradeDrafts],
++    },
++  }
++  return {
++    report, status: business.status,
++    dataQuality: { status: business.status, llmGate, reviewKernel: marker, explanation, blockers: [...business.blockers] },
++  }
++}
++
++export type DraftDecisionKind = 'accepted' | 'rejected' | 'modified'
++
++export type DraftDecisionGateInput = {
++  reviewStatus: unknown
++  report: unknown
++  draftState: unknown
++  decision: unknown
++}
++
++export type DraftDecisionGate = { allowed: boolean; code: string | null }
++
++// 人工计划决定闸门：只读服务端落库报告与复盘行状态，客户端字段不参与。
++// 拒绝始终允许（原版允许的安全拒绝，只记录拒绝、不产生交易）；接受与修改只在
++// 复盘已放行、草案本身可人工核对时才允许。待重锚、失败、非完整对照、标志错配
++// 一律不得把被阻断的旧草案变为可接受。
++export function gateDraftDecision(input: DraftDecisionGateInput): DraftDecisionGate {
++  const decision = input.decision
++  if (decision !== 'accepted' && decision !== 'rejected' && decision !== 'modified') {
++    return { allowed: false, code: 'DECISION_KIND_INVALID' }
++  }
++  if (decision === 'rejected') return { allowed: true, code: null }
++  if (input.draftState !== 'manual_confirmation_required') return { allowed: false, code: 'DRAFT_BLOCKED_STATE' }
++  if (input.reviewStatus !== 'completed') return { allowed: false, code: 'REVIEW_STATUS_NOT_RELEASED' }
++  if (!isRecord(input.report)) return { allowed: false, code: 'REVIEW_REPORT_UNREADABLE' }
++  const flow = isRecord(input.report.oneClickWorkflow) ? input.report.oneClickWorkflow : null
++  if (!flow || flow.readyForHumanReview !== true) return { allowed: false, code: 'REVIEW_NOT_RELEASED' }
++  if (flow.draftAvailability !== 'manual_confirmation_required') {
++    return { allowed: false, code: 'REVIEW_DRAFT_AVAILABILITY_NOT_RELEASED' }
++  }
++  if (input.report.status !== undefined && input.report.status !== 'completed') {
++    return { allowed: false, code: 'REVIEW_REPORT_STATUS_NOT_RELEASED' }
++  }
++  const kernel = readReviewKernelState(input.report)
++  if (kernel.kind === 'invalid') return { allowed: false, code: 'REVIEW_KERNEL_MARKER_INVALID' }
++  // 旧记录仍受模型门约束：required 且未通过、或明确未通过，一律不得放行。
++  if (kernel.kind === 'legacy' && isRecord(input.report.llmGate)
++    && (input.report.llmGate.passed === false
++      || (input.report.llmGate.required === true && input.report.llmGate.passed !== true))) {
++    return { allowed: false, code: 'LEGACY_LLM_GATE_NOT_PASSED' }
++  }
++  // 显式记录的错误不得被忽略。
++  if (Array.isArray(input.report.errors) && input.report.errors.length > 0) {
++    return { allowed: false, code: 'REVIEW_ERRORS_PRESENT' }
++  }
++  const reanchor = isRecord(input.report.reanchorGate) ? input.report.reanchorGate : null
++  if (reanchor && (reanchor.state !== 'clear' || reanchor.ordersActionable !== true
++    || reanchor.requiresAdditionalConfirmation !== false)) {
++    return { allowed: false, code: 'PORTFOLIO_REANCHOR_CONFIRMATION_REQUIRED' }
++  }
++  const comparison = isRecord(flow.portfolioComparison) ? flow.portfolioComparison : null
++  if (comparison && nonEmptyString(comparison.status) && comparison.status !== 'completed') {
++    return { allowed: false, code: 'REVIEW_COMPARISON_INCOMPLETE' }
++  }
++  // 最后按读回口径复核一次：写入闸门与读模型必须给出同一结论。
++  if (!readReviewRelease({ reviewStatus: input.reviewStatus, report: input.report }).released) {
++    return { allowed: false, code: 'REVIEW_NOT_RELEASED' }
++  }
++  return { allowed: true, code: null }
++}
+diff --git a/C/frontend/src/components/review/DailyReviewDecisionPanel.tsx b/C/frontend/src/components/review/DailyReviewDecisionPanel.tsx
+index 1bc20f49b4e14ee347f1114e6acbe507c2596591..4cc6ba4821f51585ad7525ba8e35a47fdec8262d 100644
+--- a/C/frontend/src/components/review/DailyReviewDecisionPanel.tsx
++++ b/C/frontend/src/components/review/DailyReviewDecisionPanel.tsx
+@@ -83,9 +83,9 @@
+           <Descriptions size="small" column={1} items={[
+             { key: 'applicability', label: '适用口径', children: valuation.applicability === 'not_applicable' ? '非个股，不适用个股估值' : '个股相对估值' },
+             { key: 'status', label: '状态', children: valuation.status || '未记录' },
+-            { key: 'band', label: '估值区间', children: valuation.valuationBand || 'unknown' },
++            { key: 'band', label: '估值区间', children: valuation.valuationBand || '未记录' },
+             { key: 'score', label: '综合评分', children: formatNumber(valuation.compositeScore, 2) },
+-            { key: 'confidence', label: '置信度', children: valuation.confidence || 'insufficient' },
++            { key: 'confidence', label: '置信度', children: valuation.confidence || '未记录' },
+             { key: 'method', label: '方法', children: valuation.method || '未记录' },
+           ]} />
+           {(valuation.reasons || []).length ? <ul className="mb-0 mt-3 pl-5 text-sm leading-6 text-slate-600">{valuation.reasons.slice(0, 4).map((reason: string) => <li key={reason}>{reason}</li>)}</ul> : null}
+@@ -167,6 +167,7 @@
+   llmSynthesis,
+   attentionCandidates,
+   reanchorGate,
++  portfolioComparison,
+   reanchorDecisionLoadingId,
+   onReanchorDecision,
+   onOpenAttentionAudit,
+@@ -175,15 +176,21 @@
+   llmSynthesis?: any
+   attentionCandidates: any[]
+   reanchorGate?: any
++  portfolioComparison?: any
+   reanchorDecisionLoadingId?: string
+   onReanchorDecision: (candidate: any, decision: 'confirm' | 'reject') => void
+   onOpenAttentionAudit: (symbol: string, evidenceRefs: string[]) => void
+ }) {
+   if (!decisionSummary) return <Alert type="info" showIcon message="该历史复盘生成于结论摘要功能上线前" description="原始行情和网格仍可审查，但没有保存 v2 可复算推导链。" />
+   const assets = decisionSummary.assets || []
+-  const gateActive = reanchorGate?.state === 'awaiting_confirmation' || reanchorGate?.state === 'blocked'
++  // 重锚未清（状态非 clear、拟单不可执行或仍需额外确认）或对照未完成：旧拟单不可见、不可复制。
++  const reanchorBlocked = Boolean(reanchorGate) && (reanchorGate.state !== 'clear'
++    || reanchorGate.ordersActionable !== true || reanchorGate.requiresAdditionalConfirmation !== false)
++  const comparisonBlocked = Boolean(portfolioComparison && typeof portfolioComparison.status === 'string'
++    && portfolioComparison.status.trim().length > 0 && portfolioComparison.status !== 'completed')
++  const gateActive = reanchorBlocked || comparisonBlocked
+   const allOrderRows = assets.flatMap((asset: any) => (asset.orders || []).map((order: any) => ({ ...order, symbol: asset.symbol, name: asset.name, key: order.id || `${asset.symbol}:${order.side}:${order.level}` })))
+-  const orderRows = allOrderRows.filter((order: any) => order.actionability === 'actionable')
++  const orderRows = gateActive ? [] : allOrderRows.filter((order: any) => order.actionability === 'actionable')
+   const conditionalRows = gateActive ? [] : assets.flatMap((asset: any) => (asset.conditionalBuyback?.orders || [])
+     .filter((order: any) => !String(order.actionability || '').startsWith('blocked'))
+     .map((order: any) => {
+@@ -195,15 +202,24 @@
+     const text = orderRows.length
+       ? orderRows.map((row: any) => `${row.symbol} ${row.side === 'buy' ? '买入' : '卖出'} ${row.price} × ${row.quantity}，有效至 ${formatDateTime(row.validUntil)}`).join('\n')
+       : '本轮没有可人工设置的订单草案。'
+-    await navigator.clipboard.writeText(text)
+-    message.success('人工计划设置清单已复制')
++    try {
++      await navigator.clipboard.writeText(text)
++      message.success('人工计划设置清单已复制')
++    } catch (error) {
++      // 复制失败不得提示成功。
++      message.error('复制失败：' + (error instanceof Error ? error.message : '剪贴板不可用') + '；清单未复制，请手动选择文本。')
++    }
+   }
+   const copyConditionalOrders = async () => {
+     const text = conditionalRows.length
+       ? conditionalRows.map((row: any) => `${row.symbol}：仅在父卖单第 ${row.trigger.parentSellLevel ?? row.level} 档 ${row.trigger.parentSellPrice ?? '—'} 成交 ${row.trigger.requiredFilledQuantity ?? row.quantity} 后，再人工核对买回 ${row.price} × ${row.quantity}；有效至 ${formatDateTime(row.validUntil)}`).join('\n')
+       : '本轮没有卖出成交后条件买回草案。'
+-    await navigator.clipboard.writeText(text)
+-    message.success('条件买回清单已复制')
++    try {
++      await navigator.clipboard.writeText(text)
++      message.success('条件买回清单已复制')
++    } catch (error) {
++      message.error('复制失败：' + (error instanceof Error ? error.message : '剪贴板不可用') + '；清单未复制，请手动选择文本。')
++    }
+   }
+   const columns: ColumnsType<any> = [
+     { title: '标的', dataIndex: 'symbol', width: 130, render: (symbol, row) => <div><strong>{symbol}</strong><div className="text-xs text-slate-500">{row.name}</div></div> },
+@@ -213,7 +229,7 @@
+     { title: '数量', dataIndex: 'quantity', width: 100, align: 'right', render: (value) => formatNumber(value, 0) },
+     { title: '金额', dataIndex: 'amount', width: 120, align: 'right', render: formatMoney },
+     { title: '有效期', dataIndex: 'validUntil', width: 180, render: formatDateTime },
+-    { title: '冲突', dataIndex: 'conflictStatus', width: 130, render: (value) => <Tag color={value === 'none' ? 'success' : 'warning'}>{value || 'none'}</Tag> },
++    { title: '冲突', dataIndex: 'conflictStatus', width: 130, render: (value) => <Tag color={value === 'none' || !value ? 'success' : 'warning'}>{value === 'none' || !value ? '无冲突' : '有冲突'}</Tag> },
+   ]
+   const conditionalColumns: ColumnsType<any> = [
+     { title: '标的', dataIndex: 'symbol', width: 130, render: (symbol, row) => <div><strong>{symbol}</strong><div className="text-xs text-slate-500">{row.name}</div></div> },
+@@ -256,8 +272,8 @@
+                       <div className="mt-1 text-sm text-slate-600">锚龄 {formatNumber(evaluation.anchor?.ageCompletedSessions, 0)} 个完整交易日 · 偏移 {formatNumber(evaluation.drift?.percent, 2)}% · {evaluation.drift?.atrMultiple == null ? 'ATR 不可用，采用百分比回退门槛' : `${formatNumber(evaluation.drift.atrMultiple, 2)} ATR`}</div>
+                     </div>
+                     <div className="flex flex-wrap gap-2">
+-                      <Button type="primary" disabled={Boolean(decision) || reanchorGate.state === 'resolved'} loading={reanchorDecisionLoadingId === candidate.candidateStrategyVersionId} onClick={() => onReanchorDecision(candidate, 'confirm')}>确认新锚</Button>
+-                      <Button danger disabled={Boolean(decision) || reanchorGate.state === 'resolved'} loading={reanchorDecisionLoadingId === candidate.candidateStrategyVersionId} onClick={() => onReanchorDecision(candidate, 'reject')}>拒绝并仅观察</Button>
++                      <Button type="primary" disabled={Boolean(decision) || reanchorGate.state !== 'awaiting_confirmation'} loading={reanchorDecisionLoadingId === candidate.candidateStrategyVersionId} onClick={() => onReanchorDecision(candidate, 'confirm')}>确认新锚</Button>
++                      <Button danger disabled={Boolean(decision) || reanchorGate.state !== 'awaiting_confirmation'} loading={reanchorDecisionLoadingId === candidate.candidateStrategyVersionId} onClick={() => onReanchorDecision(candidate, 'reject')}>拒绝并仅观察</Button>
+                     </div>
+                   </div>
+                   <div className="mt-3 flex flex-wrap gap-1">{(evaluation.triggers || []).map((trigger: any) => <Tag key={trigger.code} color={trigger.state === 'true' ? 'red' : trigger.state === 'unknown' ? 'warning' : 'default'}>{trigger.label || trigger.code}：{trigger.state === 'true' ? '触发' : trigger.state === 'unknown' ? '证据不足' : '未触发'}</Tag>)}</div>
+@@ -281,13 +297,14 @@
+           <div className="max-w-4xl">
+             <div className="text-xs font-bold uppercase tracking-[0.18em] text-blue-200">本轮具体结论</div>
+             <h2 className="mb-0 mt-2 text-2xl font-semibold text-white">{llmSynthesis?.headline || decisionSummary.headline}</h2>
+-            <p className="mb-0 mt-3 text-sm leading-7 text-blue-100">{llmSynthesis?.overview || decisionSummary.headline}</p>
++            {llmSynthesis?.overview && llmSynthesis.overview !== decisionSummary.headline
++              ? <p className="mb-0 mt-3 text-sm leading-7 text-blue-100">{llmSynthesis.overview}</p> : null}
+             <div className="mt-4 flex flex-wrap gap-2">
+-              <Tag color={llmSynthesis?.source === 'llm' ? 'blue' : 'default'} icon={<RobotOutlined />}>{llmSynthesis?.source === 'llm' ? `LLM 已汇总 · ${llmSynthesis.model}` : `规则摘要 · ${llmSynthesis?.failureCode || 'legacy'}`}</Tag>
++              <Tag color={llmSynthesis?.source === 'llm' ? 'blue' : 'default'} icon={<RobotOutlined />}>{llmSynthesis?.source === 'llm' ? `模型已汇总 · ${llmSynthesis.model}` : '规则摘要（业务事实）'}</Tag>
+               <Tag color="warning" icon={<SafetyCertificateOutlined />}>仅人工计划草案</Tag>
+             </div>
+           </div>
+-          <div className="grid min-w-[340px] grid-cols-2 gap-3">
++          <div className="grid grid-cols-2 gap-3">
+             <Card size="small"><Statistic title="买入草案" value={decisionSummary.counts?.buyDrafts || 0} /></Card>
+             <Card size="small"><Statistic title="卖出草案" value={decisionSummary.counts?.sellDrafts || 0} /></Card>
+             <Card size="small"><Statistic title="成交后买回" value={decisionSummary.counts?.conditionalBuybackDrafts || 0} /></Card>
+@@ -297,11 +314,11 @@
+       </Card>
+
+       <Card className="fams-card" data-testid="focus-buyback-points">
+-        <div className="mb-4"><div className="text-[11px] font-bold uppercase tracking-[0.16em] text-blue-700">FOCUS BUYBACK POINTS</div><h2 className="mb-0 mt-1 text-xl font-semibold text-slate-950">四个重点标的：现在看什么价</h2><p className="mb-0 mt-1 text-sm leading-6 text-slate-500">只投影本轮已保存草案。若当日已收盘或证据门禁未通过，会直接说明原因，不把过期价伪装成可挂单。</p></div>
++        <div className="mb-4"><div className="text-[11px] font-bold tracking-[0.16em] text-blue-700">重点标的买点</div><h2 className="mb-0 mt-1 text-xl font-semibold text-slate-950">四个重点标的：现在看什么价</h2><p className="mb-0 mt-1 text-sm leading-6 text-slate-500">只投影本轮已保存草案。若当日已收盘或证据门禁未通过，会直接说明原因，不把过期价伪装成可挂单。</p></div>
+         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+           {focusAssets.map((focus) => {
+             const asset = assets.find((item: any) => item.symbol === focus.symbol)
+-            const immediate = (asset?.orders || []).filter((order: any) => order.actionability === 'actionable')
++            const immediate = gateActive ? [] : (asset?.orders || []).filter((order: any) => order.actionability === 'actionable')
+             const conditional = gateActive ? [] : (asset?.conditionalBuyback?.orders || []).filter((order: any) => !String(order.actionability || '').startsWith('blocked'))
+             const blockers = [...(asset?.blockers || []), ...(asset?.conditionalBuyback?.blockers || [])]
+             return (
+@@ -323,22 +340,22 @@
+
+       <Card className="fams-card" data-testid="manual-order-plan">
+         <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+-          <div><div className="text-[11px] font-bold uppercase tracking-[0.16em] text-blue-700">IMMEDIATE MANUAL PLAN</div><h2 className="mb-0 mt-1 text-xl font-semibold text-slate-950">现在可人工核对的买卖单</h2><p className="mb-0 mt-1 text-sm leading-6 text-slate-500">只包含本轮已保存的即时 GridOrderDraft；复制后仍需在券商端人工核对，不会自动提交。</p></div>
++          <div><div className="text-[11px] font-bold tracking-[0.16em] text-blue-700">即时人工计划</div><h2 className="mb-0 mt-1 text-xl font-semibold text-slate-950">现在可人工核对的买卖单 <Tag color="blue">待人工核对，未交易</Tag></h2><p className="mb-0 mt-1 text-sm leading-6 text-slate-500">只包含本轮已保存的即时 GridOrderDraft；复制后仍需在券商端人工核对，不会自动提交。</p></div>
+           <Button icon={<CopyOutlined />} disabled={!orderRows.length || gateActive} onClick={() => void copyOrders()}>复制设置清单</Button>
+         </div>
+-        {orderRows.length ? <Table columns={columns} dataSource={orderRows} pagination={false} size="small" scroll={{ x: 1050 }} /> : <Alert type="warning" showIcon icon={<ClockCircleOutlined />} message={gateActive ? '组合级重锚暂停：旧拟单不可复制' : '本轮没有当前有效的即时草案'} description={gateActive ? `当前保留 ${allOrderRows.length} 条旧草案用于审计；逐项处理重锚候选并等待续跑结果。` : blockerText(assets.flatMap((asset: any) => asset.blockers || []))} />}
++        {orderRows.length ? <Table columns={columns} dataSource={orderRows} pagination={false} size="small" scroll={{ x: 1050 }} /> : <Alert type="warning" showIcon icon={<ClockCircleOutlined />} message={reanchorBlocked ? '组合级重锚暂停：旧拟单不可见、不可复制' : comparisonBlocked ? '对照未完成：旧拟单不可见、不可复制' : '本轮没有当前有效的即时草案：无接受或复制动作'} description={gateActive ? `当前保留 ${allOrderRows.length} 条旧草案仅供审计导出；处理完重锚候选或补齐完整对照后，请只使用续跑复盘的新草案。` : blockerText(assets.flatMap((asset: any) => asset.blockers || []))} />}
+       </Card>
+
+       <Card className="fams-card border-amber-200 bg-amber-50/30" data-testid="conditional-buyback-plan">
+         <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+-          <div><div className="text-[11px] font-bold uppercase tracking-[0.16em] text-amber-700">AFTER SELL FILL</div><h2 className="mb-0 mt-1 text-xl font-semibold text-slate-950">卖出成交后再人工设置的买回单</h2><p className="mb-0 mt-1 text-sm leading-6 text-slate-600">这些草案当前未激活、当前不占现金。必须先核对对应父卖单已经成交，再重新确认行情和有效期。</p></div>
++          <div><div className="text-[11px] font-bold tracking-[0.16em] text-amber-700">卖出成交后</div><h2 className="mb-0 mt-1 text-xl font-semibold text-slate-950">卖出成交后再人工设置的买回单</h2><p className="mb-0 mt-1 text-sm leading-6 text-slate-600">这些草案当前未激活、当前不占现金。必须先核对对应父卖单已经成交，再重新确认行情和有效期。</p></div>
+           <Button icon={<CopyOutlined />} disabled={!conditionalRows.length} onClick={() => void copyConditionalOrders()}>复制条件买回清单</Button>
+         </div>
+-        {conditionalRows.length ? <Table columns={conditionalColumns} dataSource={conditionalRows} pagination={false} size="small" scroll={{ x: 1080 }} /> : <Alert type="info" showIcon message="本轮没有可绑定的条件买回草案" description={blockerText(assets.flatMap((asset: any) => asset.conditionalBuyback?.blockers || []))} />}
++        {conditionalRows.length ? <Table columns={conditionalColumns} dataSource={conditionalRows} pagination={false} size="small" scroll={{ x: 1080 }} /> : <Alert type="info" showIcon message={gateActive ? '重锚或对照未完成：条件买回草案不可见、不可复制' : '本轮没有可绑定的条件买回草案'} description={blockerText(assets.flatMap((asset: any) => asset.conditionalBuyback?.blockers || []))} />}
+       </Card>
+
+       <Card className="fams-card" data-testid="attention-synthesis">
+-        <div className="mb-4"><div className="text-[11px] font-bold uppercase tracking-[0.16em] text-blue-700">ATTENTION SYNTHESIS</div><h2 className="mb-0 mt-1 text-xl font-semibold text-slate-950">需要关注的标的</h2><p className="mb-0 mt-1 text-sm leading-6 text-slate-500">正文已经过一次受控汇总；原始证据标识只在高级审计中展示。</p></div>
++        <div className="mb-4"><div className="text-[11px] font-bold tracking-[0.16em] text-blue-700">关注标的汇总</div><h2 className="mb-0 mt-1 text-xl font-semibold text-slate-950">需要关注的标的</h2><p className="mb-0 mt-1 text-sm leading-6 text-slate-500">正文已经过一次受控汇总；原始证据标识只在高级审计中展示。</p></div>
+         <div className="grid gap-3 lg:grid-cols-2">
+           {attentionCandidates.map((candidate: any) => {
+             const summary: any = synthesisBySymbol.get(candidate.symbol)
+@@ -359,7 +376,7 @@
+       </Card>
+
+       <Card className="fams-card" data-testid="grid-derivation-traces">
+-        <div className="mb-4"><div className="text-[11px] font-bold uppercase tracking-[0.16em] text-blue-700">REPRODUCIBLE TRACE</div><h2 className="mb-0 mt-1 text-xl font-semibold text-slate-950">为什么得到这些价格和数量</h2><p className="mb-0 mt-1 text-sm leading-6 text-slate-500">价值评估只提供风险背景；实际价格由技术锚和波动间距生成，数量由资金与仓位约束生成。</p></div>
++        <div className="mb-4"><div className="text-[11px] font-bold tracking-[0.16em] text-blue-700">可复算推导</div><h2 className="mb-0 mt-1 text-xl font-semibold text-slate-950">为什么得到这些价格和数量</h2><p className="mb-0 mt-1 text-sm leading-6 text-slate-500">价值评估只提供风险背景；实际价格由技术锚和波动间距生成，数量由资金与仓位约束生成。</p></div>
+         <Collapse items={assets.map((asset: any) => ({
+           key: asset.symbol,
+           label: <div className="flex flex-wrap items-center gap-2"><strong>{asset.symbol} · {asset.name}</strong><Tag color={(actionMeta[asset.action] || actionMeta.observe).color}>{(actionMeta[asset.action] || actionMeta.observe).label}</Tag><span className="text-xs text-slate-500">锚点 {formatNumber(asset.gridDerivation?.anchor?.value, 4)} · 间距 {formatNumber(asset.gridDerivation?.spacing?.finalPercent, 2)}%</span></div>,
+diff --git a/C/frontend/src/components/review/currentReview.ts b/C/frontend/src/components/review/currentReview.ts
+index 5ff9112851a671db6451566ef9c0dd02c47677a4..d9bceba72b4e48f173b8a4237d676377b9e0c21b 100644
+--- a/C/frontend/src/components/review/currentReview.ts
++++ b/C/frontend/src/components/review/currentReview.ts
+@@ -1,4 +1,5 @@
+ import { z } from 'zod'
++import { readReviewContract } from './reviewContractView'
+
+ const digest = z.string().regex(/^[a-f0-9]{64}$/)
+ const id = z.string().trim().min(1)
+@@ -39,7 +40,11 @@
+       input?.currentAdviceIdentity === undefined && input?.oneClickContext?.currentAdvice === undefined) return null
+   const pending = { verified: false as const }
+   const parsed = evidence.safeParse(flow?.currentAdvice)
+-  if (!parsed.success || !gate.safeParse(review.report.llmGate).success ||
++  // 新合同：业务与解释分离，不再要求模型门；旧记录仍按旧门禁；未知或错配标志一律不核验。
++  const contract = readReviewContract(review.report)
++  const gateOk = contract.kind === 'v1'
++    || (contract.kind === 'legacy' && gate.safeParse(review.report.llmGate).success)
++  if (!parsed.success || contract.kind === 'invalid' || !gateOk ||
+       review.status !== 'completed' || review.report.status !== 'completed' || review.operation?.status !== 'completed' ||
+       !review.operationId || review.operation.id !== review.operationId ||
+       (review.report.reviewId !== undefined && review.report.reviewId !== review.id) ||
+diff --git a/C/frontend/src/components/review/reviewContractView.ts b/C/frontend/src/components/review/reviewContractView.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..65dfeaea69aca91a0c8fa2b00bdb7c7bb7d1f68f
+--- /dev/null
++++ b/C/frontend/src/components/review/reviewContractView.ts
+@@ -0,0 +1,213 @@
++// BP2 纯适配层：把服务端报告按新旧合同拆成「业务」与「解释」两路，供页面与入口共用。
++// 不依赖 zod、React 或任何运行时服务，可直接用 node:test 复看；不发起任何请求，也不触发推理或业务重跑。
++
++export const REVIEW_KERNEL_SCHEMA_VERSION = 'fams.review-business-kernel.v1'
++export const REVIEW_EXPLANATION_SCHEMA_VERSION = 'fams.review-explanation.v1'
++
++const isRecord = (value: unknown): value is Record<string, unknown> =>
++  typeof value === 'object' && value !== null && !Array.isArray(value)
++const nonEmpty = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0
++
++export type ReviewContractKind = 'v1' | 'legacy' | 'invalid'
++
++export type ExplanationState = 'not_enabled' | 'generating' | 'readable' | 'failed' | 'unknown'
++
++export type ReviewContractView = {
++  kind: ReviewContractKind
++  reason: string | null
++  status: string | null
++  released: boolean
++  draftAvailability: string | null
++  hasDrafts: boolean
++  blockers: string[]
++  explanation: {
++    state: ExplanationState
++    callerMayExplain: boolean
++    attempted: boolean
++    attemptCount: number
++    provider: string | null
++    model: string | null
++    failureCode: string | null
++  }
++  legacyGate: { required: boolean; passed: boolean } | null
++}
++
++const EXPLANATION_STATUSES = ['not_requested', 'pending', 'available', 'failed'] as const
++
++// 与服务端 reviewKernel.ts 的 readExplanationRecord 同一套识别规则：字段必须齐备且自洽。
++// 任何单改 status、attemptCount、attempted 或缺字段的解释记录一律判为不可信，不得渲染成可读解释，也不得据此放行。
++function readExplanation(value: unknown): ReviewContractView['explanation'] | null {
++  if (!isRecord(value) || value.schemaVersion !== REVIEW_EXPLANATION_SCHEMA_VERSION) return null
++  if (!EXPLANATION_STATUSES.includes(value.status as typeof EXPLANATION_STATUSES[number])) return null
++  if (typeof value.attempted !== 'boolean' || !Number.isSafeInteger(value.attemptCount) || Number(value.attemptCount) < 0) return null
++  for (const key of ['provider', 'model', 'requestedAt', 'failureCode'] as const) {
++    if (value[key] !== null && !nonEmpty(value[key])) return null
++  }
++  if (value.requestedAt !== null && !Number.isFinite(Date.parse(String(value.requestedAt)))) return null
++  const status = value.status as string
++  const attemptCount = Number(value.attemptCount)
++  if (status === 'not_requested' && (value.attempted || attemptCount !== 0 || value.provider !== null
++    || value.model !== null || value.requestedAt !== null || value.failureCode !== null)) return null
++  if (status === 'pending' && (value.attempted || attemptCount !== 0 || value.failureCode !== null)) return null
++  if (status === 'available' && (!value.attempted || attemptCount < 1 || !nonEmpty(value.provider)
++    || !nonEmpty(value.model) || value.failureCode !== null)) return null
++  if (status === 'failed' && (!value.attempted || attemptCount < 1 || !nonEmpty(value.failureCode))) return null
++  const state: ExplanationState = status === 'not_requested' ? 'not_enabled'
++    : status === 'pending' ? 'generating'
++      : status === 'available' ? 'readable' : 'failed'
++  return {
++    state,
++    callerMayExplain: state === 'not_enabled',
++    attempted: value.attempted,
++    attemptCount,
++    provider: nonEmpty(value.provider) ? value.provider : null,
++    model: nonEmpty(value.model) ? value.model : null,
++    failureCode: nonEmpty(value.failureCode) ? value.failureCode : null,
++  }
++}
++
++// 只读服务端落库报告：缺标志=旧记录；未知版本或自相矛盾=拒绝；客户端字段不参与放行。
++export function readReviewContract(report: unknown): ReviewContractView {
++  const base: ReviewContractView = {
++    kind: 'legacy', reason: null, status: null, released: false, draftAvailability: null,
++    hasDrafts: false, blockers: [],
++    explanation: { state: 'unknown', callerMayExplain: false, attempted: false, attemptCount: 0,
++      provider: null, model: null, failureCode: null },
++    legacyGate: null,
++  }
++  if (!isRecord(report)) return { ...base, kind: 'invalid', reason: 'report_not_object' }
++  const flow = isRecord(report.oneClickWorkflow) ? report.oneClickWorkflow : null
++  const drafts = flow && Array.isArray(flow.tradeDrafts) ? flow.tradeDrafts : []
++  const blockers = Array.isArray(report.blockers) ? report.blockers.filter(nonEmpty) : []
++  // 与服务端 readReviewRelease 同一套不可操作判据：明确业务阻断、非空错误、未完对照、阻断重锚一律不算放行。
++  // 只读真实生产者字段；缺字段（合法无对照、无重锚门）不算阻断，历史记录仍可读。
++  const errors = Array.isArray(report.errors) ? report.errors : []
++  const comparison = flow && isRecord(flow.portfolioComparison) ? flow.portfolioComparison : null
++  const reanchor = isRecord(report.reanchorGate) ? report.reanchorGate : null
++  const notOperable = blockers.length > 0
++    || errors.length > 0
++    || (reanchor !== null && (reanchor.state !== 'clear' || reanchor.ordersActionable !== true
++      || reanchor.requiresAdditionalConfirmation !== false))
++    || (comparison !== null && nonEmpty(comparison.status) && comparison.status !== 'completed')
++  const status = nonEmpty(report.status) ? report.status : null
++  const gate = isRecord(report.llmGate)
++    ? { required: report.llmGate.required === true, passed: report.llmGate.passed === true }
++    : null
++  const adviceStatus = flow && isRecord(flow.currentAdvice) && nonEmpty(flow.currentAdvice.status)
++    ? flow.currentAdvice.status : null
++  const shared = {
++    status,
++    draftAvailability: flow && nonEmpty(flow.draftAvailability) ? flow.draftAvailability : null,
++    hasDrafts: drafts.length > 0,
++    blockers,
++    legacyGate: gate,
++  }
++  if (!Object.prototype.hasOwnProperty.call(report, 'reviewKernel')) {
++    // 旧记录：模型门未通过即未放行；旧失败不得因去掉门禁而翻绿；仅参考记录同样不放行。
++    return { ...base, ...shared, kind: 'legacy',
++      released: flow?.readyForHumanReview === true && gate?.passed !== false && status !== 'failed'
++        && adviceStatus !== 'reference_only' && !notOperable }
++  }
++  if (Object.prototype.hasOwnProperty.call(report, 'llmGate') && !isRecord(report.llmGate)) {
++    return { ...base, ...shared, kind: 'invalid', reason: 'review_llm_gate_invalid' }
++  }
++  const marker = report.reviewKernel
++  if (!isRecord(marker) || marker.schemaVersion !== REVIEW_KERNEL_SCHEMA_VERSION || marker.version !== 1
++    || marker.modelInRuntime !== false || marker.statusSource !== 'deterministic_business_facts') {
++    return { ...base, ...shared, kind: 'invalid', reason: 'review_kernel_marker_unknown' }
++  }
++  const explanation = readExplanation(report.explanation)
++  if (!explanation) return { ...base, ...shared, kind: 'invalid', reason: 'review_explanation_record_invalid' }
++  if (gate && (gate.passed || (isRecord(report.llmGate) && (report.llmGate.source === 'llm' || report.llmGate.status === 'available')))
++    && !(explanation.state === 'readable' && explanation.attempted && isRecord(report.llmGate) && report.llmGate.source === 'llm')) {
++    return { ...base, ...shared, kind: 'invalid', reason: 'review_kernel_llm_gate_mismatch' }
++  }
++  return { ...base, ...shared, kind: 'v1', explanation,
++    released: flow?.readyForHumanReview === true && status === 'completed' && adviceStatus !== 'reference_only'
++      && !notOperable }
++}
++
++// 业务成功不靠解释颜色表示；解释失败也不改业务状态。
++export function businessTone(view: ReviewContractView): 'released' | 'recorded' | 'failed' | 'unknown' {
++  if (view.kind === 'invalid') return 'unknown'
++  if (view.status === 'failed') return 'failed'
++  if (view.released) return 'released'
++  if (view.status === null) return 'unknown'
++  return 'recorded'
++}
++
++export const EXPLANATION_STATE_TEXT: Record<ExplanationState, string> = {
++  not_enabled: '解释未启用：可由 Agent 或 Skill 自行解释，不影响本轮业务结果',
++  generating: '解释生成中',
++  readable: '解释可读',
++  failed: '解释暂不可用',
++  unknown: '解释状态未记录',
++}
++
++export const DRAFT_AVAILABILITY_TEXT: Record<string, string> = {
++  manual_confirmation_required: '待人工核对，未交易',
++  no_action: '依据核验后本次无操作',
++  blocked_by_risk_freeze: '风险冻结：不出可用草案',
++  blocked_by_business_facts: '未通过业务校验：不出可用草案',
++  in_progress: '结果待核对',
++  blocked_by_strict_llm_gate: '旧记录：模型门未通过，草案保持阻断',
++  blocked_by_volatility_audit: '旧记录：波动审计未通过，草案保持阻断',
++}
++
++export type RetryDecision = 'start' | 'merge' | 'discard' | 'not_allowed'
++
++// 仅解释失败且后端允许时才可重试解释；重复点击合并；换 ID 后丢弃迟到响应。
++export function nextExplanationRetry(input: {
++  view: ReviewContractView
++  reviewId: string | null
++  inFlightReviewId: string | null
++  responseReviewId: string | null
++  explanationRetryEnabled: boolean
++  allowed: boolean
++}): RetryDecision {
++  if (!input.reviewId || !input.explanationRetryEnabled || !input.allowed) return 'not_allowed'
++  if (input.view.kind !== 'v1' || input.view.explanation.state !== 'failed') return 'not_allowed'
++  if (input.inFlightReviewId === input.reviewId) return 'merge'
++  if (input.responseReviewId !== null && input.responseReviewId !== input.reviewId) return 'discard'
++  return 'start'
++}
++
++// 迟到响应一律按当前 ID 复核：换 ID 后丢弃，不写状态。
++export function acceptLateResponse(currentReviewId: string | null, responseReviewId: string | null): boolean {
++  return Boolean(currentReviewId) && currentReviewId === responseReviewId
++}
++
++export type AmountCheck = { ok: true; value: number } | { ok: false; reason: string }
++
++// 人工调整只做前端拦截；服务端约束仍然生效，UI 不替代它。
++export function validateManualAmount(raw: unknown, max: number): AmountCheck {
++  if (raw === null || raw === undefined || (typeof raw === 'string' && raw.trim() === '')) {
++    return { ok: false, reason: '请输入金额' }
++  }
++  const value = Number(raw)
++  if (!Number.isFinite(value)) return { ok: false, reason: '金额不是有效数字' }
++  if (value <= 0) return { ok: false, reason: '金额必须大于 0' }
++  if (!(Number.isFinite(max) && value <= max)) return { ok: false, reason: '金额不能超过完整调整额' }
++  return { ok: true, value }
++}
++
++// 窄屏不横溢：抽屉不宽于视口，360px 下也不产生横向滚动。
++export function clampDrawerWidth(viewportWidth: number, desired: number): number {
++  const viewport = Number.isFinite(viewportWidth) && viewportWidth > 0 ? Math.floor(viewportWidth) : 0
++  const target = Number.isFinite(desired) && desired > 0 ? Math.floor(desired) : 0
++  if (!viewport) return target
++  return Math.max(0, Math.min(target, viewport))
++}
++
++// 前置未受理：只展示缺件，不编造复盘编号。
++export function preflightMissingView(preflight: unknown): { accepted: false; reviewId: null; blockers: string[] } {
++  const blockers = isRecord(preflight) && Array.isArray(preflight.blockers)
++    ? preflight.blockers.filter(nonEmpty) : []
++  return { accepted: false, reviewId: null, blockers }
++}
++
++// 旧失败即使 errors 为空也仍显示失败，不得翻绿。
++export function legacyFailureStaysFailed(report: unknown): boolean {
++  const view = readReviewContract(report)
++  return view.kind === 'legacy' && view.status === 'failed'
++}
+diff --git a/C/frontend/src/lib/alipayResultView.ts b/C/frontend/src/lib/alipayResultView.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..3021c3bd2a4f072f3b200600bad9df550df29c5a
+--- /dev/null
++++ b/C/frontend/src/lib/alipayResultView.ts
+@@ -0,0 +1,38 @@
++// BP2 纯适配层：把一键复盘的返回按业务事实转成可见结论。
++// 成功不等于有草案；失败不归因于模型；未证实受理不写「已受理」。不发起任何请求。
++
++const isRecord = (value: unknown): value is Record<string, unknown> =>
++  typeof value === 'object' && value !== null && !Array.isArray(value)
++
++// 只读服务端返回的 context（= 报告的 oneClickWorkflow）；客户端字段不参与放行。
++export function readRunDraftAvailability(payload: unknown): string | null {
++  if (!isRecord(payload) || !isRecord(payload.context)) return null
++  const availability = payload.context.draftAvailability
++  return typeof availability === 'string' && availability.trim().length > 0 ? availability : null
++}
++
++export type RunTone = 'success' | 'warning' | 'error'
++
++export function runResultMessage(input: { status: string; reused: boolean; availability: string | null }):
++  { tone: RunTone; text: string } {
++  if (input.status === 'failed') {
++    return { tone: 'error', text: '本轮复盘未通过业务校验（状态 failed）：金额草案保持阻断，未发生交易。' }
++  }
++  if (input.status !== 'completed') {
++    return { tone: 'warning', text: '本轮复盘已受理，当前状态 ' + input.status + '；完成前不会显示为已生成。' }
++  }
++  if (input.reused) return { tone: 'success', text: '同一业务键重放：复用既有复盘，未新建。' }
++  if (input.availability === 'manual_confirmation_required') {
++    return { tone: 'success', text: '本轮复盘已完成：草案待人工核对，未交易。' }
++  }
++  if (input.availability === 'no_action') {
++    return { tone: 'success', text: '本轮复盘已完成：依据核验后本次无操作。' }
++  }
++  if (input.availability === 'blocked_by_risk_freeze') {
++    return { tone: 'warning', text: '本轮复盘已记录，但风险冻结：不出可用草案。' }
++  }
++  if (input.availability === 'blocked_by_business_facts') {
++    return { tone: 'warning', text: '本轮复盘已记录，但未通过业务校验：不出可用草案。' }
++  }
++  return { tone: 'success', text: '本轮复盘已完成；是否有可核对草案以本轮结果为准。' }
++}
+diff --git a/C/frontend/src/lib/alipayRunFlow.ts b/C/frontend/src/lib/alipayRunFlow.ts
+index a1e7c094416d11a15e4b2b3fef061b954dfc19ad..5a5b66b610c3e0aa725f2e61561422061aa3e864 100644
+--- a/C/frontend/src/lib/alipayRunFlow.ts
++++ b/C/frontend/src/lib/alipayRunFlow.ts
+@@ -25,6 +25,7 @@
+   type PendingMarker,
+   type ReviewLookupEvidence,
+ } from './brokerRunConfirmation'
++import { readRunDraftAvailability, runResultMessage } from './alipayResultView'
+
+ export type AlipayRunBody = {
+   userId: string
+@@ -298,9 +299,12 @@
+       if (!navigated.has(body.idempotencyKey)) { navigated.add(body.idempotencyKey); deps.navigate(outcome.reviewId) }
+       lock = null
+       settleMarker()
+-      if (outcome.status === 'failed') deps.notify.error('严格 LLM 门禁未通过，本轮已失败且金额草案保持阻断。')
+-      else if (outcome.status === 'completed') deps.notify.success(outcome.reused ? '同一业务键重放：复用既有复盘，未新建。' : '支付宝一键复盘已完成；金额草案仍待人工确认。')
+-      else deps.notify.warning('支付宝一键复盘已受理，当前状态 ' + outcome.status + '；完成前不会显示为已生成。')
++      // 成功不等于有草案；失败不归因于模型；是否可核对以服务端业务事实为准。
++      const notice = runResultMessage({ status: outcome.status, reused: outcome.reused,
++        availability: readRunDraftAvailability(payload) })
++      if (notice.tone === 'error') deps.notify.error(notice.text)
++      else if (notice.tone === 'warning') deps.notify.warning(notice.text)
++      else deps.notify.success(notice.text)
+       let historyError: string | null = null
+       try {
+         await deps.refreshHistory()
+@@ -422,6 +426,12 @@
+         epoch += 1
+         settleMarker()
+         deps.notify.success('查询核对确认本轮已受理为复盘 ' + verdict.reviewId + '；已解除锁定。')
++        // 核对成功后刷新历史；刷新失败只告警，不得重新上锁，也不得改回未知。
++        try {
++          await deps.refreshHistory()
++        } catch (error) {
++          deps.notify.warning('本轮已核对结清，但历史列表刷新失败：' + (error instanceof Error ? error.message : '历史列表刷新失败'))
++        }
+         return { ok: true, kind: 'resolved', reviewId: verdict.reviewId }
+       }
+       lock!.observations.push('verify_not_found')
+diff --git a/C/frontend/src/pages/DailyReviews.tsx b/C/frontend/src/pages/DailyReviews.tsx
+index 0ea273901695b769abadb5ec0d87e5d671adca15..160c0a2b867eed5a336d6012d885b6786a0ab746 100644
+--- a/C/frontend/src/pages/DailyReviews.tsx
++++ b/C/frontend/src/pages/DailyReviews.tsx
+@@ -37,6 +37,10 @@
+ import { DailyReviewAuditDrawer } from '../components/review/DailyReviewAuditDrawer'
+ import { SealedReviews } from '../components/review/SealedReviews'
+ import { currentReview } from '../components/review/currentReview'
++import { acceptLateResponse, businessTone, clampDrawerWidth, DRAFT_AVAILABILITY_TEXT, EXPLANATION_STATE_TEXT, legacyFailureStaysFailed, nextExplanationRetry, preflightMissingView, readReviewContract, validateManualAmount } from '../components/review/reviewContractView'
++
++// BP3 解释提供方尚未接通：解释重试入口保持关闭，不得假装有效，也不改业务状态。
++const EXPLANATION_RETRY_ENABLED = false
+ import { DailyReviewDecisionPanel } from '../components/review/DailyReviewDecisionPanel'
+ import { BrokerReconciliationPanel } from '../components/review/BrokerReconciliationPanel'
+ import { OpenInExternalBrainButton } from '../components/external-brain/OpenInExternalBrainButton'
+@@ -395,6 +399,7 @@
+   const [auditFocus, setAuditFocus] = useState<{ symbol?: string; evidenceRefs?: string[] }>({})
+   const [loading, setLoading] = useState(true)
+   const [runLoading, setRunLoading] = useState(false)
++  const explanationRetryInFlight = useRef<string | null>(null)
+   const [decisionLoadingId, setDecisionLoadingId] = useState<string>()
+   const [reanchorDecisionLoadingId, setReanchorDecisionLoadingId] = useState<string>()
+   const [error, setError] = useState<string>()
+@@ -416,6 +421,20 @@
+   const [experienceMode, setExperienceMode] = useState<ExperienceMode>(() => (
+     window.localStorage.getItem('fams.dailyReview.experienceMode') === 'expert' ? 'expert' : 'plain'
+   ))
++  // 历史抽屉宽度跟随视口：360px 窄屏不横溢，改变窗口大小后重新计算。
++  const [viewportWidth, setViewportWidth] = useState(() => (typeof window === 'undefined' ? 520 : window.innerWidth))
++  useEffect(() => {
++    const onResize = () => setViewportWidth(window.innerWidth)
++    window.addEventListener('resize', onResize)
++    return () => window.removeEventListener('resize', onResize)
++  }, [])
++  const verifyButtonRef = useRef<HTMLButtonElement | null>(null)
++  const historyButtonRef = useRef<HTMLButtonElement | null>(null)
++  // 迟到响应一律按当前复盘 ID 复核：换 ID 后到达的旧响应不得写状态。
++  const currentReviewIdRef = useRef<string | undefined>(undefined)
++  currentReviewIdRef.current = detail?.id
++  // 解释重试独立 loading：不与运行、核对共用，避免互相禁用与误显示。
++  const [explanationRetryLoading, setExplanationRetryLoading] = useState(false)
+
+   const changeExperienceMode = (mode: ExperienceMode) => {
+     setExperienceMode(mode)
+@@ -548,23 +567,19 @@
+   alipayRuntime.navigate = (id) => navigate('/daily-reviews/' + id)
+   alipayRuntime.refreshHistory = () => loadHistory().then(() => undefined)
+   const syncAlipay = () => setAlipayLock(alipayFlow.getLock())
++  // 锁态可核对时把焦点送到「查询核对」；不能核对时不得重发，焦点也不去重试。
++  useEffect(() => {
++    if (alipayLock?.verifiable) verifyButtonRef.current?.focus()
++  }, [alipayLock?.key, alipayLock?.verifiable])
+
+   const handleAlipayResult = (result: AlipayResult) => {
+     syncAlipay()
+     if (result.ok) return
+-    if (result.kind === 'key_not_recoverable') { message.error(result.message); return }
++    // 流程本身已经提示过的结果（键不可恢复、未启动、被拒、未知、锁定、迟到作废）这里不再重复提示。
++    if (result.kind === 'not_started') { void checkPreflight(); return }
+     if (result.kind === 'in_flight') { message.warning('上一轮支付宝提交仍在进行；不会并发再发一次，也不会换键。'); return }
+     if (result.kind === 'pending_intent') { message.warning('上一轮支付宝结果仍未决：请用原业务键重试、查询核对，或显式结束本轮后再开新一轮。'); return }
+-    if (result.kind === 'not_started') {
+-      message.warning('本轮明确未启动（' + (result.blockers.join('；') || '运行条件未满足') + '）；未创建任何复盘。')
+-      void checkPreflight()
+-      return
+-    }
+-    if (result.kind === 'rejected') { message.error('支付宝复盘被明确拒绝：' + result.message); return }
+-    if (result.kind === 'unknown') { message.warning('支付宝提交结果未知：已锁定原业务键，请用原键重试、查询核对或显式结束本轮。'); return }
+-    if (result.kind === 'locked') { message.warning('本轮仍保持锁定（' + result.reason + '）；请用原键重试、查询核对或显式结束本轮。'); return }
+     if (result.kind === 'not_locked') { message.warning('当前没有未决的支付宝意图。'); return }
+-    if (result.kind === 'stale_response') { message.info(result.message); return }
+   }
+
+   const runReview = async () => {
+@@ -591,10 +606,8 @@
+       const result = await alipayFlow.verify()
+       syncAlipay()
+       if (result.ok) return
++      // 流程已经提示过的分支（核对失败、证据矛盾、无法核对、未找到）这里不再重复提示。
+       if (result.kind === 'verify_unavailable') message.warning('当前环境没有可用的只读核对路径；请在历史复盘中人工核对后再决定是否结束本轮。')
+-      else if (result.kind === 'identity_mismatch') message.error(result.message)
+-      else if (result.kind === 'unverifiable_intent') message.error(result.message)
+-      else if (result.kind === 'verify_failed') message.warning(result.message)
+       else if (result.kind === 'not_locked') message.warning('当前没有未决的支付宝意图。')
+       else if (result.kind === 'stale_response') message.info(result.message)
+     } finally {
+@@ -864,22 +877,39 @@
+     onOk: runReview,
+   })
+
++  // 仅重试解释：只取原结果，不重跑业务，也不写第二份建议；重复点击合并，换 ID 后丢弃迟到响应。
+   const retryStrictLlm = async () => {
+     if (!detail?.id) return
+-    setRunLoading(true)
++    const reviewId = detail.id
++    const decision = nextExplanationRetry({ view: readReviewContract(detail.report), reviewId,
++      inFlightReviewId: explanationRetryInFlight.current, responseReviewId: null,
++      explanationRetryEnabled: EXPLANATION_RETRY_ENABLED, allowed: true })
++    if (decision !== 'start') {
++      if (decision === 'merge') message.info('解释重试已在进行，重复点击已合并。')
++      else if (decision === 'discard') message.info('已切换到其他复盘，迟到的解释响应已丢弃。')
++      else message.info('当前不可重试解释：解释提供方尚未接通，本轮业务结果不受影响。')
++      return
++    }
++    explanationRetryInFlight.current = reviewId
++    setExplanationRetryLoading(true)
+     try {
+-      const next = await apiJson<ReviewDetail>(`/api/v1/daily-reviews/alipay-one-click/${encodeURIComponent(detail.id)}/retry-llm`, {
++      const next = await apiJson<ReviewDetail>(`/api/v1/daily-reviews/alipay-one-click/${encodeURIComponent(reviewId)}/retry-llm`, {
+         method: 'POST',
+         body: JSON.stringify({ userId: USER_ID }),
+       })
++      if (!acceptLateResponse(currentReviewIdRef.current ?? null, next.id)) {
++        message.info('已切换到其他复盘，迟到的解释响应已丢弃。')
++        return
++      }
+       setDetail(next)
+-      if (next.status === 'completed' || next.status === 'partial') message.success('严格 LLM 重试通过，金额草案已恢复为待人工核对。')
+-      else message.error('严格 LLM 重试仍未通过，金额草案继续保持阻断。')
++      const nextView = readReviewContract(next.report)
++      message.info(EXPLANATION_STATE_TEXT[nextView.explanation.state] + '；业务状态未因解释重试而改变。')
+       await loadHistory()
+     } catch (nextError) {
+-      message.error(nextError instanceof Error ? nextError.message : '严格 LLM 重试失败')
++      message.error(nextError instanceof Error ? nextError.message : '解释重试失败')
+     } finally {
+-      setRunLoading(false)
++      explanationRetryInFlight.current = null
++      setExplanationRetryLoading(false)
+     }
+   }
+
+@@ -891,6 +921,10 @@
+         method: 'POST',
+         body: JSON.stringify({ userId: USER_ID, decision, overrideAmount }),
+       })
++      if (!acceptLateResponse(currentReviewIdRef.current ?? null, next.id)) {
++        message.info('已切换到其他复盘，迟到的决定响应已丢弃。')
++        return
++      }
+       setDetail(next)
+       message.success(decision === 'rejected' ? '已拒绝该草案；未发生交易。' : decision === 'modified' ? '已保存修改金额；未发生交易。' : '已接受该草案；未发生交易。')
+     } catch (nextError) {
+@@ -909,7 +943,12 @@
+         content: <div><p className="text-sm text-slate-600">只能在完整调整额 {formatMoney(draft.fullAmount)} 以内修改；这里只记录计划，不会下单或改持仓。</p><InputNumber className="w-full" min={0.01} max={Number(draft.fullAmount || 0)} precision={2} defaultValue={amount} addonBefore="¥" onChange={(value) => { amount = Number(value) }} /></div>,
+         okText: '保存修改',
+         cancelText: '取消',
+-        onOk: () => saveDraftDecision(draft, 'modified', amount),
++        onOk: () => {
++          // 前端只做拦截：空值、零与超界一律不发；服务端约束仍然生效。
++          const check = validateManualAmount(amount, Number(draft.fullAmount || 0))
++          if (!check.ok) { message.error(check.reason); return Promise.reject(new Error(check.reason)) }
++          return saveDraftDecision(draft, 'modified', check.value)
++        },
+       })
+       return
+     }
+@@ -941,6 +980,10 @@
+           reason: decision === 'confirm' ? '用户在复盘页确认固定网格新锚' : '用户拒绝本次重锚，续跑中该标的仅观察',
+         }),
+       })
++      if (currentReviewIdRef.current !== detail.id) {
++        message.info('已切换到其他复盘，迟到的重锚响应已丢弃。')
++        return
++      }
+       await Promise.all([loadReview(detail.id), loadHistory()])
+       if (result.continuation?.reviewId) {
+         message.success('全部重锚决定已记录；确认版本已激活，旧拟单继续阻断，续跑复盘已进入队列。')
+@@ -976,6 +1019,50 @@
+   const attentionCandidates = workflow?.attentionCandidates || detail?.report?.attentionCandidates || []
+   const errors = detail?.report?.errors || []
+   const oneClick = detail?.report?.oneClickWorkflow
++  const oneClickContract = readReviewContract(detail?.report)
++  const oneClickTone = businessTone(oneClickContract)
++  // BP3 解释提供方未接通前不得展示可用的重试入口，也不得假装重试有效。
++  const explanationRetryVisible = EXPLANATION_RETRY_ENABLED
++    && nextExplanationRetry({ view: oneClickContract, reviewId: detail?.id ?? null,
++      inFlightReviewId: explanationRetryInFlight.current, responseReviewId: null,
++      explanationRetryEnabled: EXPLANATION_RETRY_ENABLED, allowed: true }) === 'start'
++  // 首屏只留结论、时间与复盘编号；结论按真实业务状态，不看 errors 长度。
++  const reviewStateText = detail?.status === 'failed' ? '未通过业务校验'
++    : detail?.status === 'awaiting_reanchor_confirmation' ? '等待重锚决定，草案保持阻断'
++      : detail?.status === 'partial' ? '部分完成：非完整对照'
++        : detail?.status === 'reanchor_resolved' ? '重锚已决定，等待续跑'
++          : detail?.status === 'completed' ? '已完成'
++            : detail?.status ? `状态未识别（${detail.status}）` : '状态未记录'
++  const legacyFailed = legacyFailureStaysFailed(detail?.report)
++  // 失败、冻结、部分、标志非法与未放行一律不显绿；只有确定性完成、无错误、无阻断的记录才显示成功。
++  const blockedAvailability = ['blocked_by_risk_freeze', 'blocked_by_business_facts', 'blocked_by_strict_llm_gate', 'blocked_by_volatility_audit']
++  const reviewNotOperable = detail?.status !== 'completed'
++    || errors.length > 0
++    || oneClickTone === 'unknown'
++    || legacyFailed
++    || blockedAvailability.includes(oneClickContract.draftAvailability ?? '')
++    || (Boolean(oneClick) && !oneClickContract.released)
++  const reviewTone: 'success' | 'warning' | 'error' = detail?.status === 'failed' || legacyFailed || oneClickTone === 'failed'
++    ? 'error'
++    : reviewNotOperable ? 'warning' : 'success'
++  const firstScreenConclusion = !detail ? '尚未生成或选择复盘。'
++    : detail.status === 'failed' ? '本轮未通过业务校验：不出可用草案，未发生交易。'
++      : detail.status === 'awaiting_reanchor_confirmation' ? '等待重锚决定：旧草案保持阻断，未发生交易。'
++        : detail.status === 'partial' ? '部分完成：非完整对照，草案须按业务事实核对。'
++          : detail.status === 'reanchor_resolved' ? '重锚已决定，等待续跑：草案保持阻断。'
++            : current?.verified ? '已核当期建议，仅供人工复核，未交易。'
++              : oneClickContract.released ? '本轮业务结果可人工核对，未交易。'
++                : '本轮已记录，但未放行可核对草案。'
++  const draftStateText = (value: unknown) => value === 'manual_confirmation_required' ? '待人工核对，未交易'
++    : value === 'blocked_pending_redeemability_and_fee' ? '先核验赎回与费用'
++      : value === 'blocked_by_risk_freeze' ? '风险冻结：不可核对'
++        : typeof value === 'string' && value.trim().length > 0 ? `状态未识别（${value}）：不可核对` : '状态未记录：不可核对'
++  const historyStatusText: Record<string, string> = {
++    completed: '已完成', partial: '部分完成', failed: '失败', awaiting_reanchor_confirmation: '等待重锚决定',
++    reanchor_resolved: '重锚已决定，等待续跑', running: '进行中', queued: '排队中', cancelled: '已取消',
++  }
++  // 前置未受理：只展示缺件，不编造复盘编号。
++  const preflightMissing = preflight ? preflightMissingView(preflight) : null
+   const alipaySummary = oneClick?.allocation?.accountSummary
+   const alipayBuckets = alipaySummary?.buckets || []
+   const allocationDrafts = oneClick?.tradeDrafts || []
+@@ -985,11 +1072,18 @@
+     const action = adviceActionById.get(draft.adviceActionId)
+     const decision = action?.execution?.decision
+     const blocked = draft.currentState !== 'manual_confirmation_required'
++    // 记录未放行（失败、冻结、部分、标志非法、明确阻断、非空错误、未完对照或阻断重锚）时不得写出任何决定，含拒绝。
++    const reviewOperable = detail?.status === 'completed' && oneClickContract.kind !== 'invalid'
++      && oneClickContract.released && oneClickContract.draftAvailability === 'manual_confirmation_required'
++    // 已放行记录上：接受与修改要求草案本身可核对；安全拒绝始终可用（只记录拒绝，不产生交易）。
++    const mayAccept = reviewOperable && !blocked
++    const mayReject = reviewOperable
+     return <div className="flex flex-wrap items-center gap-1.5" data-testid={`draft-decision-${draft.symbol}`}>
+       {decision ? <Tag color={decision === 'rejected' ? 'default' : 'blue'}>{decision === 'accepted' ? '已接受' : decision === 'modified' ? '已修改' : '已拒绝'}</Tag> : <Tag>未决定</Tag>}
+-      <Button size="small" disabled={blocked} loading={decisionLoadingId === draft.adviceActionId} onClick={() => requestDraftDecision(draft, 'accepted')}>接受</Button>
+-      <Button size="small" disabled={blocked} onClick={() => requestDraftDecision(draft, 'modified')}>修改</Button>
+-      <Button size="small" danger onClick={() => requestDraftDecision(draft, 'rejected')}>拒绝</Button>
++      {reviewOperable ? null : <Tag color="warning">本轮未放行：不提供决定动作</Tag>}
++      <Button size="small" disabled={!mayAccept} loading={decisionLoadingId === draft.adviceActionId} onClick={() => requestDraftDecision(draft, 'accepted')}>接受</Button>
++      <Button size="small" disabled={!mayAccept} onClick={() => requestDraftDecision(draft, 'modified')}>修改</Button>
++      <Button size="small" danger disabled={!mayReject} onClick={() => requestDraftDecision(draft, 'rejected')}>拒绝</Button>
+     </div>
+   }
+   const showScreenshotWorkflow = portfolioState === 'changed'
+@@ -1065,104 +1159,119 @@
+
+   return (
+     <div className="mx-auto max-w-[1600px] space-y-5" data-testid="daily-review-workbench">
+-      <section className="overflow-hidden rounded-2xl border border-blue-100 bg-gradient-to-br from-white via-blue-50/70 to-slate-100 p-5 shadow-sm md:p-7">
++      <section className="overflow-hidden rounded-2xl border border-blue-100 bg-gradient-to-br from-white via-blue-50/70 to-slate-100 p-5 shadow-sm md:p-7" data-testid="daily-review-first-screen">
+         <div className="flex flex-col gap-5 xl:flex-row xl:items-start xl:justify-between">
+           <div className="max-w-4xl">
+             <div className="inline-flex items-center gap-2 rounded-full border border-blue-200 bg-white px-3 py-1 text-xs font-semibold text-blue-700">
+-              <AuditOutlined /> 每日持仓复盘 · 公开审计工作台
++              <AuditOutlined /> 每日持仓复盘
+             </div>
+             <h1 className="fams-page-title">每日复盘</h1>
+-            <p className="mb-0 mt-3 max-w-3xl text-sm leading-7 text-slate-600 md:text-base">
+-              券商流程先核对持仓、可卖数量、资金、新成交和现有委托，再刷新真实价格、均线、日频 RRG 与消息证据；支付宝仍保留原有一键配置复盘。两条流程都只产出人工计划，不连接外部下单。
+-            </p>
++            <p className="mb-0 mt-2 max-w-3xl text-sm leading-6 text-slate-700" data-testid="daily-review-conclusion">{firstScreenConclusion}</p>
++            <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500">
++              <span>时间：{detail ? formatDateTime(detail.generatedAt) : '未记录'}</span>
++              <span>复盘 ID：{detail?.id ?? '未选择'}</span>
++            </div>
+           </div>
+           <div className="flex flex-wrap gap-2">
+             <ExperienceModeToggle value={experienceMode} onChange={changeExperienceMode} />
+-            <OpenInExternalBrainButton
+-              entryId="daily-review"
+-              label="在外部大脑查看图谱"
+-              request={detail?.id ? {
+-                entryAction: 'open_in_workspace',
+-                routeIntent: 'graph',
+-                routePayload: { workspaceId: PX_DEFAULT_WORKSPACE_ID, graphScope: 'daily-review', graphId: detail.id },
+-              } : undefined}
+-              disabledReason={!detail?.id ? '请先生成或打开一份复盘。' : undefined}
+-            />
+-            <Button icon={<HistoryOutlined />} onClick={() => setHistoryOpen(true)}>历史复盘</Button>
+-            <SealedReviews base={API_BASE} reviewId={reviewId} history={history.items} />
+-            <Button icon={<BellOutlined />} onClick={() => void requestBrowserNotifications()}>{browserNotificationPermission === 'granted' ? '浏览器提醒已开启' : '开启浏览器提醒'}</Button>
+-            <Button icon={<CloudDownloadOutlined />} disabled={!workflow} onClick={() => workflow && downloadJson(`daily-review-${workflow.reviewId}.json`, { detail, workflow, localNodeReviews: nodeReviews, localNodeReviewsAreFormalSignoff: false })}>导出审计 JSON</Button>
+-            <Button icon={<CloudDownloadOutlined />} disabled={!detail?.id} onClick={() => detail?.id && window.open(`${API_BASE}/api/v1/daily-reviews/${encodeURIComponent(detail.id)}/report.html?userId=${USER_ID}`, '_blank', 'noopener,noreferrer')}>打开 HTML 报告</Button>
++            <Button ref={historyButtonRef} icon={<HistoryOutlined />} onClick={() => setHistoryOpen(true)}>历史复盘</Button>
+             <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void refresh()}>刷新</Button>
+           </div>
+         </div>
+-        <div className="mt-6 rounded-xl border border-white bg-white/90 p-4 shadow-sm" data-testid="alipay-one-click-controls">
+-          <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
+-            <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
+-            <Segmented
+-              value={alipaySession}
+-              onChange={(next) => setAlipaySession(next as ReviewSession)}
+-              options={[{ label: '开盘后', value: 'open' }, { label: '收盘前', value: 'pre_close' }, { label: '手动', value: 'manual' }]}
+-            />
+-              <Segmented
+-                aria-label="声明支付宝持仓是否变化"
+-                disabled={preflightLoading}
+-                value={portfolioState}
+-                onChange={(next) => setPortfolioState(next as 'unchanged' | 'changed')}
+-                options={[{ label: '持仓没变化，复用截图', value: 'unchanged' }, { label: '持仓有变化', value: 'changed' }]}
+-              />
++        {alipayLock ? <Alert className="mt-4" type="warning" showIcon data-testid="alipay-pending-banner"
++          message={alipayLock.kind === 'unknown' ? '上一轮支付宝提交结果未知：原业务键已锁定' : '上一轮支付宝已受理但尚未取得复盘身份：原业务键已锁定'}
++          description={<div className="space-y-2">
++            <div>业务键 {alipayLock.key}（场次 {alipayLock.verifiable ? (sessionLabel[alipayLock.sessionType] || alipayLock.sessionType) + (alipayLock.recovered ? '（按业务键恢复）' : '') : '无法从业务键确定'}）；在用原键重试、查询核对或显式结束前不会另开新键；锁态下不能切换场次。</div>
++            {alipayLock.recovered ? <div>这是刷新后按标记恢复的意图：没有原请求上下文，不能重发；{alipayLock.verifiable ? '请查询核对或显式结束本轮。' : '来源或场次无法从业务键确定，不能自动核对结清；请人工核对历史后显式结束本轮。'}</div> : null}
++            {alipayLock.verifiable ? null : <div>本轮来源或场次无法从业务键确定：不得重发，也不能自动核对结清；请人工核对历史后显式结束本轮。</div>}
++            <div className="flex flex-wrap gap-2">
++              <Button size="small" loading={runLoading} disabled={!alipayLock.retryable || !alipayLock.verifiable} onClick={() => void retryAlipayUnknown()}>用原业务键重试（不新建第二份）</Button>
++              <Button size="small" ref={verifyButtonRef} loading={runLoading} disabled={!alipayLock.verifiable} onClick={() => void verifyAlipayUnknown()}>查询核对本轮是否已受理</Button>
++              <Button size="small" danger disabled={runLoading} onClick={endAlipayPending}>显式结束本轮未决意图</Button>
+             </div>
++          </div>} /> : null}
++
++        <details className="mt-4 rounded-xl border border-slate-200 bg-white/90 p-4" data-testid="daily-review-secondary">
++          <summary className="cursor-pointer text-sm font-semibold text-slate-700">更多操作与录入：截图、支付宝一键、券商对账、导出与提醒</summary>
++          <div className="mt-3 space-y-4">
++            <p className="mb-0 max-w-3xl text-sm leading-6 text-slate-600">
++              券商流程先核对持仓、可卖数量、资金、新成交和现有委托，再刷新真实价格、均线、日频 RRG 与消息证据；支付宝仍保留原有一键配置复盘。两条流程都只产出人工计划，不连接外部下单。
++            </p>
+             <div className="flex flex-wrap gap-2">
+-              <Button loading={preflightLoading} onClick={() => void checkPreflight()}>检查运行条件</Button>
+-              <Button type="primary" size="large" icon={<PlayCircleOutlined />} loading={runLoading} disabled={!preflight?.canRun || Boolean(alipayLock) || runLoading} onClick={confirmRun}>一键生成复盘与金额草案</Button>
++              <OpenInExternalBrainButton
++                entryId="daily-review"
++                label="在外部大脑查看图谱"
++                request={detail?.id ? {
++                  entryAction: 'open_in_workspace',
++                  routeIntent: 'graph',
++                  routePayload: { workspaceId: PX_DEFAULT_WORKSPACE_ID, graphScope: 'daily-review', graphId: detail.id },
++                } : undefined}
++                disabledReason={!detail?.id ? '请先生成或打开一份复盘。' : undefined}
++              />
++              <SealedReviews base={API_BASE} reviewId={reviewId} history={history.items} />
++              <Button icon={<BellOutlined />} onClick={() => void requestBrowserNotifications()}>{browserNotificationPermission === 'granted' ? '浏览器提醒已开启' : '开启浏览器提醒'}</Button>
++              <Button icon={<CloudDownloadOutlined />} disabled={!workflow} onClick={() => workflow && downloadJson(`daily-review-${workflow.reviewId}.json`, { detail, workflow, localNodeReviews: nodeReviews, localNodeReviewsAreFormalSignoff: false })}>导出审计 JSON</Button>
++              <Button icon={<CloudDownloadOutlined />} disabled={!detail?.id} onClick={() => detail?.id && window.open(`${API_BASE}/api/v1/daily-reviews/${encodeURIComponent(detail.id)}/report.html?userId=${USER_ID}`, '_blank', 'noopener,noreferrer')}>打开 HTML 报告</Button>
+             </div>
+-          </div>
+-          {alipayLock ? <Alert className="mt-4" type="warning" showIcon data-testid="alipay-pending-banner"
+-            message={alipayLock.kind === 'unknown' ? '上一轮支付宝提交结果未知：原业务键已锁定' : '上一轮支付宝已受理但尚未取得复盘身份：原业务键已锁定'}
+-            description={<div className="space-y-2">
+-              <div>业务键 {alipayLock.key}（场次 {alipayLock.verifiable ? (sessionLabel[alipayLock.sessionType] || alipayLock.sessionType) + (alipayLock.recovered ? '（按业务键恢复）' : '') : '无法从业务键确定'}）；在用原键重试、查询核对或显式结束前不会另开新键。</div>
+-              {alipayLock.recovered ? <div>这是刷新后按标记恢复的意图：没有原请求上下文，不能重发；{alipayLock.verifiable ? '请查询核对或显式结束本轮。' : '来源或场次无法从业务键确定，不能自动核对结清；请人工核对历史后显式结束本轮。'}</div> : null}
+-              <div className="flex flex-wrap gap-2">
+-                <Button size="small" loading={runLoading} disabled={!alipayLock.retryable} onClick={() => void retryAlipayUnknown()}>用原业务键重试（不新建第二份）</Button>
+-                <Button size="small" loading={runLoading} onClick={() => void verifyAlipayUnknown()}>查询核对本轮是否已受理</Button>
+-                <Button size="small" danger disabled={runLoading} onClick={endAlipayPending}>显式结束本轮未决意图</Button>
++            {experienceMode === 'plain' ? (
++              <Card className="fams-card" data-testid="daily-review-plain-guide">
++                <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(280px,0.7fr)]">
++                  <div>
++                    <div className="fams-eyebrow">普通模式</div>
++                    <h2 className="mb-0 mt-1 text-xl font-semibold text-slate-950">先看结论，再决定下一步</h2>
++                    <p className="mb-0 mt-2 text-sm leading-6 text-slate-600">运行前确认持仓是否变化；运行后先看组合摘要和决策面板。只有需要核对模型、行情或审计链时才切换到专家模式。</p>
++                  </div>
++                  <div className="grid gap-2 text-sm text-slate-700">
++                    <div className="rounded-lg bg-slate-50 px-3 py-2"><strong>1.</strong> 检查运行条件是否显示“可以运行”</div>
++                    <div className="rounded-lg bg-slate-50 px-3 py-2"><strong>2.</strong> 生成复盘后查看关键数字与结论</div>
++                    <div className="rounded-lg bg-slate-50 px-3 py-2"><strong>3.</strong> 按“下一步”进入资产或任务中心复核</div>
++                  </div>
++                </div>
++              </Card>
++            ) : null}
++            <div className="rounded-xl border border-white bg-white/90 p-4 shadow-sm" data-testid="alipay-one-click-controls">
++              <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
++                <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
++                  <Segmented
++                    value={alipaySession}
++                    disabled={Boolean(alipayLock)}
++                    onChange={(next) => setAlipaySession(next as ReviewSession)}
++                    options={[{ label: '开盘后', value: 'open' }, { label: '收盘前', value: 'pre_close' }, { label: '手动', value: 'manual' }]}
++                  />
++                  <Segmented
++                    aria-label="声明支付宝持仓是否变化"
++                    disabled={preflightLoading || Boolean(alipayLock)}
++                    value={portfolioState}
++                    onChange={(next) => setPortfolioState(next as 'unchanged' | 'changed')}
++                    options={[{ label: '持仓没变化，复用截图', value: 'unchanged' }, { label: '持仓有变化', value: 'changed' }]}
++                  />
++                </div>
++                <div className="flex flex-wrap gap-2">
++                  <Button loading={preflightLoading} onClick={() => void checkPreflight()}>检查运行条件</Button>
++                  <Button type="primary" size="large" icon={<PlayCircleOutlined />} loading={runLoading} disabled={!preflight?.canRun || Boolean(alipayLock) || runLoading} onClick={confirmRun}>一键生成复盘与金额草案</Button>
++                </div>
+               </div>
+-            </div>} /> : null}
+-          <Alert
+-            className="mt-4"
+-            type={!preflight ? 'info' : preflight.canRun ? 'success' : 'warning'}
+-            showIcon
+-            message={preflightLoading ? '正在检查运行条件' : !preflight ? '尚未检查运行条件' : preflight.canRun ? '可以运行' : '运行前还需处理'}
+-            description={preflight?.canRun
+-              ? `持仓截图已逐分对账（${formatMoney(preflight.sourceSnapshot?.statedTotal)}，数据日 ${preflight.sourceSnapshot?.asOfDate ? new Date(preflight.sourceSnapshot.asOfDate).toLocaleDateString('zh-CN') : '未记录'}）；LLM：${preflight.llm?.provider || 'unknown'} / ${preflight.llm?.model || 'unknown'}。`
+-              : preflight ? preflight.blockers.map(readableBlocker).join('；') : '检查后可生成复盘；浏览历史记录无需预检。'}
+-          />
+-        </div>
+-      </section>
+
+-      {experienceMode === 'plain' ? (
+-        <Card className="fams-card" data-testid="daily-review-plain-guide">
+-          <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(280px,0.7fr)]">
+-            <div>
+-              <div className="fams-eyebrow">普通模式</div>
+-              <h2 className="mb-0 mt-1 text-xl font-semibold text-slate-950">先看结论，再决定下一步</h2>
+-              <p className="mb-0 mt-2 text-sm leading-6 text-slate-600">运行前确认持仓是否变化；运行后先看组合摘要和决策面板。只有需要核对模型、行情或审计链时才切换到专家模式。</p>
+-            </div>
+-            <div className="grid gap-2 text-sm text-slate-700">
+-              <div className="rounded-lg bg-slate-50 px-3 py-2"><strong>1.</strong> 检查上方是否显示“可以运行”</div>
+-              <div className="rounded-lg bg-slate-50 px-3 py-2"><strong>2.</strong> 生成复盘后查看关键数字与结论</div>
+-              <div className="rounded-lg bg-slate-50 px-3 py-2"><strong>3.</strong> 按“下一步”进入资产或任务中心复核</div>
++              <Alert
++                className="mt-4"
++                type={!preflight ? 'info' : preflight.canRun ? 'success' : 'warning'}
++                showIcon
++                message={preflightLoading ? '正在检查运行条件' : !preflight ? '尚未检查运行条件' : preflight.canRun ? '可以运行' : '运行前还需处理'}
++                description={preflight?.canRun
++                  ? `持仓截图已逐分对账（${formatMoney(preflight.sourceSnapshot?.statedTotal)}，数据日 ${preflight.sourceSnapshot?.asOfDate ? new Date(preflight.sourceSnapshot.asOfDate).toLocaleDateString('zh-CN') : '未记录'}）；业务运行不调用模型，解释由后续环节另行取回。`
++                  : preflightMissing ? `本轮未受理：不会生成复盘编号；缺件：${preflightMissing.blockers.map(readableBlocker).join('；') || '运行条件未满足'}` : '检查后可生成复盘；浏览历史记录无需预检。'}
++              />
+             </div>
+           </div>
+-        </Card>
+-      ) : null}
++        </details>
++      </section>
+
+       {experienceMode === 'expert' ? <>
+       <Card className="fams-card" styles={{ body: { padding: 20 } }} data-testid="broker-daily-review-entry">
+         <SectionHeading eyebrow="BROKER WORKFLOW" title="同花顺截图 → 五段式对账 → 每日波动交易草案" description="持仓与近期成交是强制材料；若今天没有新成交，可显式确认。普通委托、条件单是可选材料，但缺失时新增候选必须人工查重。历史成交如已体现在最新持仓快照中，只记流水，不会二次扣加。" />
+         <div className="mb-4 flex flex-col gap-3 rounded-xl border border-blue-100 bg-blue-50/60 p-4 xl:flex-row xl:items-center xl:justify-between">
+           <div className="flex flex-wrap items-center gap-3">
+-            <Segmented value={brokerSession} onChange={(next) => setBrokerSession(next as ReviewSession)} options={[{ label: '开盘后', value: 'open' }, { label: '收盘前', value: 'pre_close' }, { label: '手动', value: 'manual' }]} />
++            <Segmented value={brokerSession} disabled={Boolean(brokerPending)} onChange={(next) => setBrokerSession(next as ReviewSession)} options={[{ label: '开盘后', value: 'open' }, { label: '收盘前', value: 'pre_close' }, { label: '手动', value: 'manual' }]} />
+             <Select aria-label="新成交确认" className="min-w-[190px]" value={brokerZeroChoices.newTrades} placeholder="新成交：未选择" onChange={(next: ZeroChoice) => setBrokerChoice('newTrades', next)} options={[{ label: '已上传近期成交', value: 'has_items' }, { label: '确认今天无新成交', value: 'confirmed_zero' }]} />
+             <Select aria-label="普通委托确认" className="min-w-[190px]" value={brokerZeroChoices.ordinaryOrders} placeholder="普通委托：未选择" onChange={(next: ZeroChoice) => setBrokerChoice('ordinaryOrders', next)} options={[{ label: '已上传普通委托', value: 'has_items' }, { label: '确认本轮无普通委托', value: 'confirmed_zero' }]} />
+             <Select aria-label="条件单确认" className="min-w-[190px]" value={brokerZeroChoices.conditionalOrders} placeholder="条件单：未选择" onChange={(next: ZeroChoice) => setBrokerChoice('conditionalOrders', next)} options={[{ label: '已上传条件单', value: 'has_items' }, { label: '确认本轮无条件单', value: 'confirmed_zero' }]} />
+@@ -1178,7 +1287,7 @@
+             {brokerPending.verifiable ? null : <div>来源或场次无法从业务键确定：不能自动核对结清，请人工核对历史后显式结束本轮。</div>}
+             <div className="flex flex-wrap gap-2">
+               <Button size="small" loading={brokerLoading} disabled={brokerPending.retryExpired} onClick={() => void retryUnknownBrokerRun()}>用原样请求重试（不新建第二份）</Button>
+-              <Button size="small" loading={brokerLoading} onClick={() => void verifyUnknownBrokerRun()}>查询核对本轮是否已受理</Button>
++              <Button size="small" loading={brokerLoading} disabled={!brokerPending.verifiable} onClick={() => void verifyUnknownBrokerRun()}>查询核对本轮是否已受理</Button>
+               <Button size="small" danger disabled={brokerLoading} onClick={endPendingBrokerIntent}>显式结束本轮未决意图</Button>
+             </div>
+           </div>} /> : null}
+@@ -1219,7 +1328,7 @@
+             <div>本轮结果仍未决，原键原体已锁定；请原样重试、查询核对，或显式结束本轮后再开新一轮。</div>
+             <div className="flex flex-wrap gap-2">
+               <Button size="small" loading={brokerLoading} disabled={brokerPending.retryExpired} onClick={() => void retryUnknownBrokerRun()}>用原样请求重试（不新建第二份）</Button>
+-              <Button size="small" loading={brokerLoading} onClick={() => void verifyUnknownBrokerRun()}>查询核对本轮是否已受理</Button>
++              <Button size="small" loading={brokerLoading} disabled={!brokerPending.verifiable} onClick={() => void verifyUnknownBrokerRun()}>查询核对本轮是否已受理</Button>
+               <Button size="small" danger disabled={brokerLoading} onClick={endPendingBrokerIntent}>显式结束本轮未决意图</Button>
+             </div>
+           </div> : null}
+@@ -1263,11 +1372,21 @@
+             <Alert showIcon type="info" message="已核当期建议，仅供人工复核"
+               description={<>计划版本 {current.advice.planVersion} · {current.advice.status === 'no_action' ? '当期无调整建议' : '待人工复核'}
+                 <br />经济时点 {formatDateTime(current.advice.asOf)} · 估值时点 {formatDateTime(current.advice.valuationAsOf)}
+-                <br />有效至 {formatDateTime(current.advice.validUntil)} · 严格 LLM 汇总已通过</>}
++                <br />有效至 {formatDateTime(current.advice.validUntil)} · {EXPLANATION_STATE_TEXT[oneClickContract.explanation.state]}</>}
+               action={<Button onClick={() => navigate('/strategy-run/portfolio')}>到策略工作台复核活动计划</Button>} />
+-          ) : <Alert showIcon type="warning" message="复盘状态待核"
+-            description={`记录状态：${detail.status}。证据、有效期或汇总门禁尚未通过核验。`} />}
+-          <p className="mt-3">执行边界已锁定</p>
++          ) : <Alert showIcon type={oneClickTone === 'failed' ? 'error' : 'warning'}
++            message={oneClickContract.kind === 'invalid' ? '记录标志无法识别：不予放行'
++              : oneClickTone === 'failed' ? '本轮未通过业务校验：不出可用草案'
++                : oneClickContract.draftAvailability === 'blocked_by_risk_freeze' ? '风险冻结：不出可用草案'
++                  : oneClickContract.draftAvailability === 'no_action' ? '依据核验后本次无操作'
++                    : '本轮已记录，但未放行可核对草案'}
++            description={<>
++              {DRAFT_AVAILABILITY_TEXT[oneClickContract.draftAvailability ?? ''] ?? '草案状态未记录'}；解释：{EXPLANATION_STATE_TEXT[oneClickContract.explanation.state]}。
++              <br />记录状态：{reviewStateText}；复盘编号：{detail.id}；生成于 {formatDateTime(detail.generatedAt)}。
++              <br />阻断：{oneClickContract.blockers.length ? oneClickContract.blockers.join('；') : '无'}。
++              <br />本页不提供任何接受、修改或复制动作；草案是否可核对以服务端业务事实为准。
++            </>} />}
++          <p className="mt-3">执行边界已锁定：不创建订单、不自动交易。</p>
+         </section>
+       ) : (
+         <>
+@@ -1281,21 +1400,21 @@
+           </section>
+
+           <Alert
+-            type={errors.length ? 'warning' : 'success'}
++            type={reviewTone}
+             showIcon
+-            message={`${sessionLabel[detail.sessionType] || detail.sessionType}复盘 · ${detail.status}`}
+-            description={`生成于 ${formatDateTime(detail.generatedAt)}；策略判断：${ensureSentenceEnding(assessment?.conclusion || '未生成')}${errors.length ? `有 ${errors.length} 个资产明确降级。` : '本轮资产处理完整。'}`}
++            message={`${sessionLabel[detail.sessionType] || detail.sessionType}复盘 · ${reviewStateText}`}
++            description={`生成于 ${formatDateTime(detail.generatedAt)}；策略判断：${ensureSentenceEnding(assessment?.conclusion || '未生成')}${errors.length ? `有 ${errors.length} 个资产明确降级。` : '本轮没有降级资产。'}`}
+           />
+
+           {oneClick ? (
+             <Card className="fams-card" styles={{ body: { padding: 20 } }} data-testid="alipay-one-click-result">
+               <SectionHeading eyebrow="ONE-CLICK RESULT" title="本轮支付宝配置与金额草案" description="现金、黄金、债券、权益的终局目标为 10/30/30/30，与 S1 过渡阶段分开。偏离严格超过 3 个百分点仅触发复核，不代表可执行。" />
+               <Alert
+-                type={oneClick.readyForHumanReview ? 'success' : 'error'}
++                type={oneClickTone === 'released' ? 'success' : oneClickTone === 'failed' ? 'error' : 'warning'}
+                 showIcon
+-                message={oneClick.readyForHumanReview ? '真实数据与严格 LLM 汇总均已通过，可开始人工核对' : '本轮未通过严格 LLM 门禁，金额草案不可用'}
+-                description={`源截图 ${oneClick.sourceSnapshot?.captureId || '未记录'}；持仓日 ${oneClick.sourceSnapshot?.asOfDate ? new Date(oneClick.sourceSnapshot.asOfDate).toLocaleDateString('zh-CN') : '未记录'}；历史流水 ${oneClick.recentLedger?.entryCount || 0} 条。`}
+-                action={!oneClick.readyForHumanReview ? <Button loading={runLoading} onClick={() => void retryStrictLlm()}>仅重试 LLM 汇总</Button> : undefined}
++                message={oneClickTone === 'released' ? '本轮业务结果可人工核对（未交易）' : oneClickTone === 'failed' ? '本轮未通过业务校验，草案不可用' : '本轮已记录，但未放行可核对草案'}
++                description={`${DRAFT_AVAILABILITY_TEXT[oneClickContract.draftAvailability ?? ''] ?? '草案状态未记录'}；解释：${EXPLANATION_STATE_TEXT[oneClickContract.explanation.state]}。源截图 ${oneClick.sourceSnapshot?.captureId || '未记录'}；持仓日 ${oneClick.sourceSnapshot?.asOfDate ? new Date(oneClick.sourceSnapshot.asOfDate).toLocaleDateString('zh-CN') : '未记录'}；历史流水 ${oneClick.recentLedger?.entryCount || 0} 条。`}
++                action={explanationRetryVisible ? <Button loading={explanationRetryLoading} onClick={() => void retryStrictLlm()}>仅重试解释</Button> : undefined}
+               />
+               <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                 {alipayBuckets.map((bucket: any) => (
+@@ -1324,7 +1443,7 @@
+                           <div className="mt-1 text-2xl font-semibold text-slate-950">{formatMoney(draft.firstTrancheAmount)}</div>
+                         </div>
+                         <Tag color={draft.currentState === 'manual_confirmation_required' ? 'blue' : 'warning'}>
+-                          {draft.currentState === 'manual_confirmation_required' ? '待人工核对' : draft.currentState === 'blocked_pending_redeemability_and_fee' ? '先核验赎回与费用' : 'LLM门禁阻断'}
++                          {draftStateText(draft.currentState)}
+                         </Tag>
+                       </div>
+                       <div className="mt-3 grid grid-cols-2 gap-3 border-t border-slate-100 pt-3 text-sm">
+@@ -1350,7 +1469,7 @@
+                       { title: '标的', dataIndex: 'symbol', width: 110 },
+                       { title: '第一批金额', dataIndex: 'firstTrancheAmount', width: 150, align: 'right', render: formatMoney },
+                       { title: '完整调整额', dataIndex: 'fullAmount', width: 150, align: 'right', render: formatMoney },
+-                      { title: '当前状态', dataIndex: 'currentState', width: 210, render: (value) => <Tag color={value === 'manual_confirmation_required' ? 'blue' : 'warning'}>{value === 'manual_confirmation_required' ? '待你人工核对' : value === 'blocked_pending_redeemability_and_fee' ? '先核验赎回与费用' : 'LLM门禁阻断'}</Tag> },
++                      { title: '当前状态', dataIndex: 'currentState', width: 210, render: (value) => <Tag color={value === 'manual_confirmation_required' ? 'blue' : 'warning'}>{draftStateText(value)}</Tag> },
+                       { title: '后续批次轮动门禁', dataIndex: 'laterTrancheState', width: 250, render: (value: string, record: any) => <span>{record.rrgCurrent?.quadrant || '无坐标'} · {value === 'rrg_condition_met_wait_new_weekly_point' ? '条件通过，仍等新周点' : value === 'blocked_by_current_rrg' ? '当前阻断' : '结构性退出待确认'}</span> },
+                       { title: '人工计划决定', key: 'humanDecision', width: 260, render: (_value: unknown, record: any) => renderDraftDecision(record) },
+                     ]}
+@@ -1376,6 +1495,7 @@
+             llmSynthesis={detail.report.llmSynthesis}
+             attentionCandidates={attentionCandidates}
+             reanchorGate={detail.report.reanchorGate}
++            portfolioComparison={detail.report.oneClickWorkflow?.portfolioComparison}
+             reanchorDecisionLoadingId={reanchorDecisionLoadingId}
+             onReanchorDecision={requestReanchorDecision}
+             onOpenAttentionAudit={(symbol, evidenceRefs) => openNodeAudit('attention', { symbol, evidenceRefs })}
+@@ -1450,12 +1570,12 @@
+         </>
+       )}
+
+-      <Drawer title="历史持仓复盘" width={520} open={historyOpen} onClose={() => setHistoryOpen(false)}>
+-        <div className="mb-4 grid grid-cols-2 gap-3">
++      <Drawer title="历史持仓复盘" width={clampDrawerWidth(viewportWidth, 520)} open={historyOpen} onClose={() => setHistoryOpen(false)} afterOpenChange={(open: boolean) => { if (!open) historyButtonRef.current?.focus() }}>
++        <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+           <Select aria-label="筛选复盘场次" virtual={false} value={historySession} onChange={setHistorySession} options={[{ value: 'all', label: '全部场次' }, { value: 'open', label: '开盘后' }, { value: 'pre_close', label: '收盘前' }, { value: 'manual', label: '手动' }]} />
+           <Select aria-label="筛选复盘状态" virtual={false} value={historyStatus} onChange={setHistoryStatus} options={[{ value: 'all', label: '全部状态' }, { value: 'completed', label: '已完成' }, { value: 'partial', label: '部分完成' }, { value: 'awaiting_reanchor_confirmation', label: '等待重锚决定' }, { value: 'reanchor_resolved', label: '重锚已决定' }, { value: 'failed', label: '失败' }]} />
+         </div>
+-        <div className="space-y-3">{history.items.length ? history.items.map((item) => <button key={item.id} type="button" onClick={() => { navigate(`/daily-reviews/${item.id}`); setHistoryOpen(false) }} className={`w-full rounded-xl border p-4 text-left ${item.id === detail?.id ? 'border-blue-400 bg-blue-50' : 'border-slate-200 bg-white hover:bg-slate-50'}`}><div className="flex items-center justify-between gap-3"><div className="font-semibold text-slate-900">{sessionLabel[item.sessionType] || item.sessionType}复盘</div><Badge status={item.status === 'completed' ? 'success' : ['partial', 'awaiting_reanchor_confirmation'].includes(item.status) ? 'warning' : item.status === 'reanchor_resolved' ? 'processing' : 'error'} text={item.status === 'awaiting_reanchor_confirmation' ? '等待重锚决定' : item.status === 'reanchor_resolved' ? '重锚已决定，等待续跑' : item.status} /></div><div className="mt-2 text-sm text-slate-500">{formatDateTime(item.generatedAt)}</div><div className="mt-2 text-sm text-slate-600">复盘资产 {item.portfolio?.reviewedAssets ?? 0} · 网格 {item.counts?.gridPlans ?? 0}</div></button>) : <Empty description="当前筛选没有历史复盘" />}</div>
++        <div className="space-y-3">{history.items.length ? history.items.map((item) => <button key={item.id} type="button" aria-current={item.id === detail?.id ? 'true' : undefined} onClick={() => { navigate(`/daily-reviews/${item.id}`); setHistoryOpen(false) }} className={`w-full rounded-xl border p-4 text-left ${item.id === detail?.id ? 'border-blue-400 bg-blue-50' : 'border-slate-200 bg-white hover:bg-slate-50'}`}><div className="flex items-center justify-between gap-3"><div className="font-semibold text-slate-900">{sessionLabel[item.sessionType] || item.sessionType}复盘</div><Badge status={item.status === 'completed' ? 'success' : ['partial', 'awaiting_reanchor_confirmation'].includes(item.status) ? 'warning' : item.status === 'reanchor_resolved' ? 'processing' : 'error'} text={historyStatusText[item.status] || '状态未记录'} /></div><div className="mt-2 text-sm text-slate-500">{formatDateTime(item.generatedAt)}</div><div className="mt-2 text-sm text-slate-600">复盘资产 {item.portfolio?.reviewedAssets ?? 0} · 网格 {item.counts?.gridPlans ?? 0}</div></button>) : <Empty description="当前筛选没有历史复盘" />}</div>
+       </Drawer>
+
+       <DailyReviewAuditDrawer
