@@ -211,7 +211,9 @@ export async function joinHandoff(work, space, files,
     assert.equal(withReceipts, true)
     const mod = await import('./prestart-driver.mjs')
     const key = 'e48-control-k11.mjs'
-    const text = mod.prestartDriver(updates[key].toString('utf8'))
+    const ev = await import('./prestart-evidence.mjs')
+    const text = ev.withPrestartEvidence(
+      mod.prestartDriver(updates[key].toString('utf8')))
     execFileSync(process.execPath, ['--input-type=module',
       '--check'], { input: text })
     updates[key] = Buffer.from(text, 'utf8')
