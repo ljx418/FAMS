@@ -1,3 +1,253 @@
+diff --git a/C/backend/src/config/llmConfig.ts b/C/backend/src/config/llmConfig.ts
+index 5ca35aa4d67be056cafb0af5325c9690a63d2af8..f889f641c9ffa360d2531976b4f348fcaaaee117 100644
+--- a/C/backend/src/config/llmConfig.ts
++++ b/C/backend/src/config/llmConfig.ts
+@@ -113,6 +113,119 @@
+   }
+ }
+
++export type FamsReviewExplanationConfig = {
++  enabled: boolean
++  provider: 'deepseek' | 'minimax' | null
++  configured: boolean
++  apiKey: string | null
++  model: string
++  destination: string | null
++  timeoutMs: number
++  reason: string | null
++}
++
++// 解释只允许 DeepSeek / MiniMax 的真实支持范围与受控 HTTPS 目的地；不暗换供应商，也不跨商备用。
++const EXPLANATION_DESTINATIONS: Record<'deepseek' | 'minimax', { host: string; path: string }> = {
++  deepseek: { host: 'api.deepseek.com', path: '/chat/completions' },
++  minimax: { host: 'api.minimaxi.com', path: '/v1/chat/completions' },
++}
++
++export type FamsStrictLlmConfig = FamsLlmRuntimeConfig & { reason: string | null }
++
++// 复盘解释/汇总/ChatBox 的收口选路：显式供应商未配置、非法、错配、禁用一律不得默换；
++// 两家专用钥并存时必须明确选一家；单一可识别专用钥保留原启用开关与支持；通用钥不推断厂商。
++// 广域 getFamsLlmConfig 的其他用户不受影响。
++export function getFamsStrictLlmConfig(): FamsStrictLlmConfig {
++  const raw = (process.env.FAMS_LLM_PROVIDER || process.env.LLM_PROVIDER || '').trim()
++  const requested = normalizeProvider(raw)
++  const dedicated = new Map<FamsLlmProvider, { source: string; value: string }>()
++  const dedicatedKeys: Array<[FamsLlmProvider, string, string | undefined]> = [
++    ['openai', 'OPENAI_API_KEY', process.env.OPENAI_API_KEY],
++    ['deepseek', 'DEEPSEEK_API_KEY', process.env.DEEPSEEK_API_KEY],
++    ['minimax', 'MINIMAX_API_KEY', process.env.MINIMAX_API_KEY],
++  ]
++  for (const [provider, source, value] of dedicatedKeys) {
++    const found = firstConfigured([[source, value]])
++    if (found) dedicated.set(provider, found)
++  }
++  const keyFor = (provider: FamsLlmProvider) => firstConfigured(
++    provider === 'openai' || provider === 'openai_compatible'
++      ? [['FAMS_LLM_API_KEY', process.env.FAMS_LLM_API_KEY], ['OPENAI_API_KEY', process.env.OPENAI_API_KEY]]
++      : provider === 'deepseek'
++        ? [['FAMS_LLM_API_KEY', process.env.FAMS_LLM_API_KEY], ['DEEPSEEK_API_KEY', process.env.DEEPSEEK_API_KEY]]
++        : [['FAMS_LLM_API_KEY', process.env.FAMS_LLM_API_KEY], ['MINIMAX_API_KEY', process.env.MINIMAX_API_KEY]],
++  )
++  let provider: FamsLlmProvider = 'disabled'
++  let key: { source: string; value: string } | null = null
++  let reason: string | null = null
++  if (raw && requested === 'auto') reason = 'provider_invalid'
++  else if (requested === 'disabled') reason = 'provider_disabled'
++  else if (requested !== 'auto') {
++    // 显式供应商：只认本商专用钥或通用钥；缺钥即未配置，不得改投别家。
++    provider = requested
++    key = keyFor(requested)
++    if (!key) reason = 'llm_not_configured'
++  } else if (dedicated.size > 1) reason = 'provider_selection_required'
++  else if (dedicated.size === 1) {
++    const [only, found] = [...dedicated][0]
++    provider = only
++    key = found
++  } else reason = 'llm_not_configured'
++  const model = (process.env.FAMS_LLM_MODEL || process.env.LLM_MODEL || defaultModel(provider)).trim()
++  const baseUrl = (process.env.FAMS_LLM_BASE_URL || process.env.LLM_BASE_URL || defaultBaseUrl(provider) || '').trim() || undefined
++  const timeoutMs = Math.max(5_000, Math.min(120_000, Number(process.env.FAMS_LLM_TIMEOUT_MS || 90_000) || 90_000))
++  const configured = Boolean(key && provider !== 'disabled' && reason === null)
++  return {
++    provider: configured ? provider : 'disabled',
++    configured,
++    apiKey: configured ? key!.value : undefined,
++    keySource: configured ? key!.source : undefined,
++    model,
++    baseUrl,
++    timeoutMs,
++    chatAgentEnabled: /^(1|true|yes)$/i.test(process.env.FAMS_CHAT_LLM_ENABLED || ''),
++    reason,
++  }
++}
++
++export function getFamsReviewExplanationConfig(): FamsReviewExplanationConfig {
++  const config = getFamsStrictLlmConfig()
++  const explicitlyEnabled = /^(1|true|yes|on)$/i.test(process.env.FAMS_REVIEW_EXPLANATION_ENABLED || '')
++  const provider = config.provider === 'deepseek' || config.provider === 'minimax' ? config.provider : null
++  const allowed = provider ? EXPLANATION_DESTINATIONS[provider] : null
++  let destination: string | null = null
++  let destinationReason: string | null = null
++  if (provider && allowed) {
++    const configured = (config.baseUrl || '').trim()
++    if (!configured) {
++      destination = `https://${allowed.host}${allowed.path}`
++    } else {
++      try {
++        const url = new URL(configured)
++        if (url.protocol !== 'https:' || url.hostname !== allowed.host) destinationReason = 'destination_not_allowed'
++        else destination = `https://${allowed.host}${allowed.path}`
++      } catch {
++        destinationReason = 'destination_not_allowed'
++      }
++    }
++  }
++  const reason = !explicitlyEnabled ? 'explanation_not_enabled'
++    : config.reason
++      ?? (!config.configured || !config.apiKey ? 'llm_not_configured'
++        : !provider ? 'provider_not_supported'
++          : destinationReason)
++  return {
++    enabled: explicitlyEnabled && provider !== null && Boolean(config.configured && config.apiKey) && destination !== null,
++    provider,
++    configured: Boolean(config.configured && config.apiKey),
++    apiKey: config.apiKey ?? null,
++    model: config.model,
++    destination,
++    timeoutMs: Math.max(5_000, Math.min(30_000, config.timeoutMs)),
++    reason,
++  }
++}
++
+ export function getFamsLlmPublicStatus(): FamsLlmPublicStatus {
+   const config = getFamsLlmConfig()
+   return {
+diff --git a/C/backend/src/routes/dailyReview.ts b/C/backend/src/routes/dailyReview.ts
+index d398945fb5b351c4bee51d6aa029e740097a962c..d03b0094a7e60f409afc25f9e6252ab9d0788ed0 100644
+--- a/C/backend/src/routes/dailyReview.ts
++++ b/C/backend/src/routes/dailyReview.ts
+@@ -9,6 +9,25 @@
+ import { dailyReviewHtmlService } from '../services/review/dailyReviewHtmlService.js'
+ import { brokerReviewReminderScheduler } from '../services/review/brokerReviewReminderScheduler.js'
+ import { volatilityWorkflowService } from '../services/review/volatilityWorkflowService.js'
++import { createReviewExplanationService, explanationUnavailableResult } from '../services/review/reviewExplanation.js'
++import { requestReviewExplanation } from '../services/review/dailyReviewSynthesisService.js'
++import { projectVolatilityDrafts } from '../services/review/r4VolReport.js'
++
++// BP3 显式系统解释：只读原复盘 + 单一供应商请求；不改库、不持业务写锁、不复用 run，也不走有补链副作用的旧 retryLlm。
++// 目的地由解释配置闸门限定；解释专用传输单次请求、禁重定向、不跨商备用，超时与取消交给真实 axios。
++const reviewExplanationService = createReviewExplanationService({
++  // 解释只读同一次查询：公开投影给事实与绑定，波动封存证明只在资格检查内部使用，不进任何返回。
++  readReviewWithProof: (reviewId, userId) => dailyReviewService.getReviewForExplanation(reviewId, userId),
++  requestExplanation: requestReviewExplanation,
++  // 波动 v3 只认包内正式封存校验与它给出的 validUntil；解释侧不重写摘要规则，也不假定有效期。
++  volatilityProjection: (report) => projectVolatilityDrafts(report as Record<string, any>),
++})
++
++// 主体与渠道一律取服务端 preHandler 已核的查询绑定：请求体里的账户、渠道、模型、资格与业务数据一律不参与。
++const boundExplanationUserId = (request: { query?: unknown }): string | null => {
++  const userId = (request.query as { userId?: unknown } | undefined)?.userId
++  return typeof userId === 'string' && userId.trim() ? userId : null
++}
+
+ export async function dailyReviewRoutes(app: FastifyInstance) {
+   const { installLocalIdentity } = await import('../platform/account-context/localIdentity.js')
+@@ -114,6 +133,25 @@
+     return alipayOneClickReviewService.retryLlm({ userId: body.userId || 'default', reviewId: request.params.id })
+   })
+
++  // 解释只接受服务端绑定的主体与路径 ID；客户端提交的业务数据、账户、渠道、模型、资格一律不参与。
++  app.post<{ Params: { id: string } }>('/:id/explanation', async (request, reply) => {
++    const userId = boundExplanationUserId(request)
++    if (!userId) return reply.code(404).send(explanationUnavailableResult('review_not_found'))
++    const result = await reviewExplanationService.explain({ userId, reviewId: request.params.id })
++    if (result.reason === 'review_not_found') return reply.code(404).send(result)
++    if (result.status === 'rate_limited') return reply.code(429).send(result)
++    return result
++  })
++
++  app.post<{ Params: { id: string } }>('/alipay-one-click/:id/explanation', async (request, reply) => {
++    const userId = boundExplanationUserId(request)
++    if (!userId) return reply.code(404).send(explanationUnavailableResult('review_not_found'))
++    const result = await reviewExplanationService.explain({ userId, reviewId: request.params.id })
++    if (result.reason === 'review_not_found') return reply.code(404).send(result)
++    if (result.status === 'rate_limited') return reply.code(429).send(result)
++    return result
++  })
++
+   app.post<{ Params: { id: string; actionId: string } }>('/alipay-one-click/:id/actions/:actionId/decision', async (request) => {
+     const body = request.body as any
+     return alipayOneClickReviewService.decideDraft({
+diff --git a/C/backend/src/services/chat/chatLlmPlannerService.ts b/C/backend/src/services/chat/chatLlmPlannerService.ts
+index cbc3abd245aac211140b18312760bc6f482e7c92..0b9caef226530a6762b5d612cb19588b0b354ae9 100644
+--- a/C/backend/src/services/chat/chatLlmPlannerService.ts
++++ b/C/backend/src/services/chat/chatLlmPlannerService.ts
+@@ -1,5 +1,5 @@
+ import { complete, type Context, type Model } from '@earendil-works/pi-ai'
+-import { getFamsLlmConfig, getFamsLlmPublicStatus } from '../../config/llmConfig.js'
++import { getFamsLlmPublicStatus, getFamsStrictLlmConfig } from '../../config/llmConfig.js'
+ import { llmRuntimeStatusService } from '../llm/llmRuntimeStatusService.js'
+ import type { FamsChatIntent } from './famsChatTypes.js'
+
+@@ -154,7 +154,7 @@
+   return { reply: lines.slice(0, 7).join('\n'), source: 'llm', model }
+ }
+
+-function buildModel(config: ReturnType<typeof getFamsLlmConfig>): Model<'openai-completions'> {
++function buildModel(config: ReturnType<typeof getFamsStrictLlmConfig>): Model<'openai-completions'> {
+   return {
+     id: config.model,
+     name: config.model,
+@@ -171,12 +171,12 @@
+
+ class ChatLlmPlannerService {
+   isAvailable() {
+-    const config = getFamsLlmConfig()
++    const config = getFamsStrictLlmConfig()
+     return Boolean(config.configured && config.chatAgentEnabled && SUPPORTED_CHAT_LLM_PROVIDERS.has(config.provider))
+   }
+
+   async plan(message: string, currentContext: Record<string, unknown> = {}): Promise<PlannerDecision | null> {
+-    const config = getFamsLlmConfig()
++    const config = getFamsStrictLlmConfig()
+     if (!config.configured || !config.chatAgentEnabled || !config.apiKey || !SUPPORTED_CHAT_LLM_PROVIDERS.has(config.provider)) {
+       return null
+     }
+@@ -234,7 +234,7 @@
+   }
+
+   async summarizeResult(input: SummaryInput): Promise<SummarySynthesis | null> {
+-    const config = getFamsLlmConfig()
++    const config = getFamsStrictLlmConfig()
+     if (!config.configured || !config.chatAgentEnabled || !config.apiKey || !SUPPORTED_CHAT_LLM_PROVIDERS.has(config.provider)) {
+       return null
+     }
+@@ -293,11 +293,25 @@
+
+   publicStatus() {
+     const configured = this.isAvailable()
++    const config = getFamsStrictLlmConfig()
+     const runtime = llmRuntimeStatusService.publicStatus()
+     const plannerState = runtime.capabilities.chatPlanner.state
+     const summaryState = runtime.capabilities.chatSummary.state
+     return {
+       ...getFamsLlmPublicStatus(),
++      // 选路收口后，ChatBox 自报状态必须与实际选路一致；MiniMax 不支持仍如实保留。
++      provider: config.provider,
++      configured: Boolean(config.configured),
++      keySource: config.keySource || null,
++      model: config.model,
++      baseUrlConfigured: Boolean(config.baseUrl),
++      timeoutMs: config.timeoutMs,
++      chatAgentEnabled: Boolean(config.chatAgentEnabled),
++      // 意图与摘要分别核两家：MiniMax 不在 pi-ai 支持范围，如实返回不可用，不暗换供应商。
++      plannerSupportedProviders: [...SUPPORTED_CHAT_LLM_PROVIDERS],
++      summarySupportedProviders: [...SUPPORTED_CHAT_LLM_PROVIDERS],
++      providerSupported: SUPPORTED_CHAT_LLM_PROVIDERS.has(config.provider),
++      unsupportedProviderReason: SUPPORTED_CHAT_LLM_PROVIDERS.has(config.provider) ? null : 'chat_llm_provider_not_supported',
+       plannerConfigured: configured,
+       plannerAvailable: configured && plannerState === 'available',
+       plannerRuntimeAvailability: plannerState,
 diff --git a/C/backend/src/services/mcp/portfolioWorkflowFacade.ts b/C/backend/src/services/mcp/portfolioWorkflowFacade.ts
 index cee81d2afc89a7ad1a00d7886321b690dd579cb3..1c5486fc6142096f86e876250fc59fa9c7e01021 100644
 --- a/C/backend/src/services/mcp/portfolioWorkflowFacade.ts
@@ -374,7 +624,7 @@ index 11fba000e1aa2b98953244900f8b01dc234e22ae..df9be00874ecbfaf14cbb421dab0b675
        throw reviewError('CURRENT_ADVICE_DRAFT_ALREADY_EXECUTED', 409)
      }
 diff --git a/C/backend/src/services/review/dailyReviewService.ts b/C/backend/src/services/review/dailyReviewService.ts
-index 6060938da80b3f89e385dbce684cff69a1e5ab92..56c70ddad8dc33a7989f81f47aef490bf1240e80 100644
+index 6060938da80b3f89e385dbce684cff69a1e5ab92..e4de9d20852e3861e84e431ed84c32c184ce8b10 100644
 --- a/C/backend/src/services/review/dailyReviewService.ts
 +++ b/C/backend/src/services/review/dailyReviewService.ts
 @@ -15,7 +15,7 @@
@@ -421,7 +671,55 @@ index 6060938da80b3f89e385dbce684cff69a1e5ab92..56c70ddad8dc33a7989f81f47aef490b
      })
      if (operation.count !== 1) throw new Error('CURRENT_ADVICE_REVIEW_CHANGED')
      return true
-@@ -1818,39 +1817,23 @@
+@@ -679,6 +678,47 @@
+   return finalizeVolatilityReport(report, scope, reconciliation)
+ }
+
++// 同一次只读查询 + 同一套归属校验：公共读与解释专用读共用，保证调用前后读法一致，不得拼接两次查询。
++async function readReviewRowOnce(reviewId: string, expectedUserId: string) {
++  const original = () => prisma.dailyReviewRun.findUnique({
++    where: { id: reviewId, userId: expectedUserId },
++    include: {
++      operation: true,
++      advice: { include: { actions: { include: { asset: true, execution: true }, orderBy: { createdAt: 'asc' } } } },
++      gridPlans: { select: {
++        id: true, userId: true, dailyReviewRunId: true, assetId: true, strategyVersionId: true, previousPlanId: true,
++        mode: true, status: true, summary: true, constraintsJson: true, changeReasonsJson: true, evidenceRefsJson: true,
++        validUntil: true, createdAt: true, updatedAt: true, asset: true,
++        orders: { orderBy: [{ side: 'asc' }, { level: 'asc' }] },
++      } },
++    },
++  })
++  const review: Awaited<ReturnType<typeof original>> = await readReviewDetail(reviewId, expectedUserId, original)
++  if (!review || review.userId !== expectedUserId
++    || (review.operation && review.operation.userId !== expectedUserId)
++    || (review.advice && review.advice.userId !== expectedUserId)
++    || review.gridPlans.some(plan => plan.userId !== expectedUserId))
++    throw Object.assign(new Error('Daily review run not found'), { statusCode: 404 })
++  return review
++}
++
++// 公开投影口径不变：不新增任何证明、原件、草案、精度或调试字段。
++function projectReviewRowForPublic(review: any, report: Record<string, any>) {
++  const transactionGrade = report?.allocation?.plan?.executionDecisionBindingValid === true
++    || report?.oneClickWorkflow?.allocation?.plan?.executionDecisionBindingValid === true
++  const publicReport = projectReviewReportForPublic(report)
++  const publicReview = projectReviewStorageForPublic(review, transactionGrade)
++  return {
++    ...publicReview,
++    reportJson: transactionGrade ? review.reportJson : JSON.stringify(publicReport),
++    advice: projectTradePrecisionForPublic(review.advice, transactionGrade),
++    gridPlans: projectTradePrecisionForPublic(review.gridPlans, transactionGrade),
++    report: publicReport,
++    dataQuality: parseJson(publicReview.dataQualityJson, {}),
++    strategyVersionIds: parseJson(publicReview.strategyVersionIdsJson, []),
++  }
++}
++
+ class DailyReviewService {
+   async startReview(input: StartDailyReviewInput) {
+     if (!input.userId) throw new Error('ACCOUNT_MISMATCH')
+@@ -1818,39 +1858,23 @@
        })
      }
      assertReviewOpen()
@@ -474,7 +772,7 @@ index 6060938da80b3f89e385dbce684cff69a1e5ab92..56c70ddad8dc33a7989f81f47aef490b
      } : null
      const completedAt = new Date()
      const downgradedRiskItems: any[] = assetReviews.flatMap((asset: any) => (asset.grid?.orders || []).flatMap((order: any) => {
-@@ -1945,6 +1928,8 @@
+@@ -1945,6 +1969,8 @@
        },
        llmSynthesis,
        llmGate,
@@ -483,7 +781,7 @@ index 6060938da80b3f89e385dbce684cff69a1e5ab92..56c70ddad8dc33a7989f81f47aef490b
        oneClickWorkflow: finalOneClickContext,
        reconciliation: reconciliationForReport,
        relativeRotation,
-@@ -1982,7 +1967,7 @@
+@@ -1982,7 +2008,7 @@
          inputSnapshotJson: JSON.stringify({ reviewId: review.id, previousRunId: review.previousRunId }),
          recommendationJson: JSON.stringify({ assets: assetReviews.map((item) => ({ assetId: item.assetId, recommendation: item.recommendation, grid: item.grid, buybackGrid: item.buybackGrid })), candidates, oneClickWorkflow: finalOneClickContext }),
          rationaleText: '基于当前持仓、最近30个完整交易日收盘价、MA5/MA10/MA30、已有基本面与消息面证据及已激活策略版本生成。',
@@ -492,7 +790,7 @@ index 6060938da80b3f89e385dbce684cff69a1e5ab92..56c70ddad8dc33a7989f81f47aef490b
        },
      })
      const oneClickDrafts = Array.isArray(report.oneClickWorkflow?.tradeDrafts) ? report.oneClickWorkflow.tradeDrafts : []
-@@ -1995,9 +1980,9 @@
+@@ -1995,9 +2021,9 @@
            assetId: assetBySymbol.get(String(draft.symbol)) || null,
            actionType: String(draft.action || 'hold'),
            suggestedAmount: Number(draft.firstTrancheAmount) || null,
@@ -504,7 +802,7 @@ index 6060938da80b3f89e385dbce684cff69a1e5ab92..56c70ddad8dc33a7989f81f47aef490b
          },
        })))
        report = {
-@@ -2025,8 +2010,8 @@
+@@ -2025,8 +2051,8 @@
          userId: review.userId,
          type: 'daily_review',
          title: `${review.sessionType === 'open' ? '开盘后' : review.sessionType === 'pre_close' ? '收盘前' : '手动'}持仓复盘已生成`,
@@ -515,7 +813,7 @@ index 6060938da80b3f89e385dbce684cff69a1e5ab92..56c70ddad8dc33a7989f81f47aef490b
            : portfolioReanchorBlocked
              ? `检测到 ${reanchorCandidates.length} 个固定网格需要重锚决定；全部旧拟单保持阻断，确认或拒绝每个候选后续跑。`
            : status === 'completed' ? `已完成 ${assetReviews.length} 个持仓资产复盘。` : `复盘状态为 ${status}，${errors.length} 个资产需要补充数据。`,
-@@ -2050,7 +2035,7 @@
+@@ -2050,7 +2076,7 @@
              ...[...resolvedDowntrendConfigs.values()].flatMap((item: any) => item.sourceStrategyVersionId ? [item.sourceStrategyVersionId] : []),
            ]),
            reportJson: JSON.stringify(archiveReport),
@@ -524,7 +822,7 @@ index 6060938da80b3f89e385dbce684cff69a1e5ab92..56c70ddad8dc33a7989f81f47aef490b
          },
        }),
        ...(review.operationId ? [prisma.operation.update({
-@@ -2063,13 +2048,13 @@
+@@ -2063,13 +2089,13 @@
            progressTotal: positions.filter((item) => item.asset.type !== 'cash').length,
            progressMessage: portfolioReanchorBlocked
              ? `检测到 ${reanchorCandidates.length} 个固定网格需要用户逐项确认，整批拟单已暂停`
@@ -542,6 +840,172 @@ index 6060938da80b3f89e385dbce684cff69a1e5ab92..56c70ddad8dc33a7989f81f47aef490b
              : errors.length > 0 ? errors.map((item) => `${item.symbol}: ${item.message}`).join('; ') : null,
          },
        })] : []),
+@@ -2097,39 +2123,31 @@
+   }
+
+   async getReview(reviewId: string, expectedUserId = 'default') {
+-    const original = () => prisma.dailyReviewRun.findUnique({
+-      where: { id: reviewId, userId: expectedUserId },
+-      include: {
+-        operation: true,
+-        advice: { include: { actions: { include: { asset: true, execution: true }, orderBy: { createdAt: 'asc' } } } },
+-        gridPlans: { select: {
+-          id: true, userId: true, dailyReviewRunId: true, assetId: true, strategyVersionId: true, previousPlanId: true,
+-          mode: true, status: true, summary: true, constraintsJson: true, changeReasonsJson: true, evidenceRefsJson: true,
+-          validUntil: true, createdAt: true, updatedAt: true, asset: true,
+-          orders: { orderBy: [{ side: 'asc' }, { level: 'asc' }] },
+-        } },
+-      },
+-    })
+-    const review: Awaited<ReturnType<typeof original>> = await readReviewDetail(reviewId, expectedUserId, original)
+-    if (!review || review.userId !== expectedUserId
+-      || (review.operation && review.operation.userId !== expectedUserId)
+-      || (review.advice && review.advice.userId !== expectedUserId)
+-      || review.gridPlans.some(plan => plan.userId !== expectedUserId))
+-      throw Object.assign(new Error('Daily review run not found'), { statusCode: 404 })
++    const review = await readReviewRowOnce(reviewId, expectedUserId)
++    return projectReviewRowForPublic(review, parseJson<Record<string, any>>(review.reportJson, {}))
++  }
++
++  // 解释专用读：同一次只读查询同时给出公开投影与波动封存的最小只读证明（blockers、validUntil、原始摘要）。
++  // 证明只在解释资格检查内部使用：不进入任何公共返回，不接受客户端提供，也不从脱敏结果删标记或反推原件。
++  async getReviewForExplanation(reviewId: string, expectedUserId = 'default') {
++    const review = await readReviewRowOnce(reviewId, expectedUserId)
+     const report = parseJson<Record<string, any>>(review.reportJson, {})
+-    const transactionGrade = report?.allocation?.plan?.executionDecisionBindingValid === true
+-      || report?.oneClickWorkflow?.allocation?.plan?.executionDecisionBindingValid === true
+-    const publicReport = projectReviewReportForPublic(report)
+-    const publicReview = projectReviewStorageForPublic(review, transactionGrade)
+-    return {
+-      ...publicReview,
+-      reportJson: transactionGrade ? review.reportJson : JSON.stringify(publicReport),
+-      advice: projectTradePrecisionForPublic(review.advice, transactionGrade),
+-      gridPlans: projectTradePrecisionForPublic(review.gridPlans, transactionGrade),
+-      report: publicReport,
+-      dataQuality: parseJson(publicReview.dataQualityJson, {}),
+-      strategyVersionIds: parseJson(publicReview.strategyVersionIdsJson, []),
++    const flow = report?.oneClickWorkflow
++    const volatility = report?.schemaVersion === 'fams.daily-portfolio-review.v3'
++      || flow?.volatilityWorkflowSchemaVersion === 'fams.volatility-workflow.v1'
++      || Boolean(report?.volatilityAudit)
++    let volatilityProof: { blockers: string[]; validUntil: string | null; digest: string } | null = null
++    if (volatility) {
++      // 只对原始封存件执行原 projectVolatilityDrafts；原件自带 redacted、坏封存、风险拒绝与无有效期照旧阻断。
++      const { projectVolatilityDrafts } = await import('./r4VolReport.js')
++      const projected = projectVolatilityDrafts(report as Record<string, any>)
++      volatilityProof = {
++        blockers: [...(Array.isArray(projected?.blockers) ? projected.blockers : [])],
++        validUntil: projected?.validUntil ?? null,
++        digest: createHash('sha256').update(review.reportJson ?? '').digest('hex'),
++      }
+     }
++    return { review: projectReviewRowForPublic(review, report), volatilityProof }
+   }
+
+   async getLatest(userId: string, sessionType?: DailyReviewSession) {
+diff --git a/C/backend/src/services/review/dailyReviewSynthesisService.ts b/C/backend/src/services/review/dailyReviewSynthesisService.ts
+index 57d3f446e622a40417276a900281bcbea13efceb..a17ec4bdb640a6396313c9568967ae39ea3392dc 100644
+--- a/C/backend/src/services/review/dailyReviewSynthesisService.ts
++++ b/C/backend/src/services/review/dailyReviewSynthesisService.ts
+@@ -1,7 +1,8 @@
+ import type { Context } from '@earendil-works/pi-ai'
+ import axios from 'axios'
+ import { z } from 'zod'
+-import { getFamsLlmConfig } from '../../config/llmConfig.js'
++import { getFamsStrictLlmConfig, type FamsLlmRuntimeConfig } from '../../config/llmConfig.js'
++import { createExplanationTransport, type ExplanationRequestInput } from './reviewExplanation.js'
+
+ const SUPPORTED_PROVIDERS = new Set(['openai', 'openai_compatible', 'deepseek', 'minimax'])
+ const SYNTHESIS_FOCUS_SYMBOLS = new Set(['601127', '600276', '159851', '513770'])
+@@ -114,7 +115,7 @@
+   return { value, changes: [...changes] }
+ }
+
+-async function completeMinimax(config: ReturnType<typeof getFamsLlmConfig>, context: Context) {
++export async function completeMinimax(config: FamsLlmRuntimeConfig, context: Context) {
+   const systemPrompt = typeof context.systemPrompt === 'string' ? context.systemPrompt : ''
+   const userPrompt = context.messages
+     .flatMap((message: any) => Array.isArray(message.content)
+@@ -150,7 +151,7 @@
+   throw new Error(response.data?.base_resp?.status_msg || 'MiniMax synthesis response is invalid')
+ }
+
+-async function completeOpenAiCompatible(config: ReturnType<typeof getFamsLlmConfig>, context: Context) {
++export async function completeOpenAiCompatible(config: FamsLlmRuntimeConfig, context: Context) {
+   const configuredBaseUrl = config.baseUrl || (config.provider === 'deepseek' ? 'https://api.deepseek.com' : 'https://api.openai.com/v1')
+   const normalizedUrl = new URL(configuredBaseUrl)
+   if (normalizedUrl.protocol === 'http:' && normalizedUrl.port === '443') normalizedUrl.protocol = 'https:'
+@@ -185,17 +186,22 @@
+   throw new Error('OpenAI-compatible synthesis response is empty')
+ }
+
++// BP3 解释专用传输：复用本模块的真实 axios，但只发一次、只发选定的一家；不重试、不跨商备用、不跟随重定向，
++// 超时与取消由解释服务传入的 signal 交给 axios。既有合成适配器与合成链路行为不变。
++export function requestReviewExplanation(input: ExplanationRequestInput): Promise<string> {
++  return createExplanationTransport((url, data, config) => axios.post(url, data, config as any))(input)
++}
++
+ function isDailyReviewLlmEnabled() {
+   const explicit = process.env.FAMS_DAILY_REVIEW_LLM_ENABLED
+   if (explicit && /^(0|false|no|off)$/i.test(explicit)) return false
+-  const config = getFamsLlmConfig()
++  const config = getFamsStrictLlmConfig()
+   return Boolean(config.configured && config.chatAgentEnabled && SUPPORTED_PROVIDERS.has(config.provider))
+ }
+
+ export function getDailyReviewLlmReadiness() {
+-  const config = getFamsLlmConfig()
++  const config = getFamsStrictLlmConfig()
+   const enabled = isDailyReviewLlmEnabled()
+-  const failoverAvailable = config.provider === 'deepseek' && Boolean(process.env.MINIMAX_API_KEY?.trim())
+   return {
+     configured: Boolean(config.configured),
+     chatAgentEnabled: Boolean(config.chatAgentEnabled),
+@@ -203,9 +209,10 @@
+     supportedProvider: SUPPORTED_PROVIDERS.has(config.provider),
+     provider: config.provider || null,
+     model: config.model || null,
+-    failoverAvailable,
+-    maximumAttempts: failoverAvailable ? 2 : 1,
+-    failureCode: enabled ? null : 'llm_not_configured_or_disabled',
++    // 旧合成不再跨商备用：readiness 必须与实际一致，不得报有备用。
++    failoverAvailable: false,
++    maximumAttempts: 1,
++    failureCode: enabled ? null : (config.reason ?? 'llm_not_configured_or_disabled'),
+   }
+ }
+
+@@ -334,7 +341,7 @@
+ class DailyReviewSynthesisService {
+   async synthesize(input: any) {
+     if (!isDailyReviewLlmEnabled()) return buildDailyReviewSynthesisFallback(input, 'llm_not_configured_or_disabled', false)
+-    const config = getFamsLlmConfig()
++    const config = getFamsStrictLlmConfig()
+     const allCandidates = Array.isArray(input?.attentionCandidates) ? input.attentionCandidates : []
+     const portfolioActionSummary = input?.decisionSummary?.portfolioActionSummary
+     const actionDrafts = Array.isArray(portfolioActionSummary?.tradeDrafts) ? portfolioActionSummary.tradeDrafts : []
+@@ -472,19 +479,8 @@
+         ].join('\n'),
+       }],
+     }
+-    const candidates: Array<ReturnType<typeof getFamsLlmConfig>> = [config]
+-    const minimaxKey = process.env.MINIMAX_API_KEY?.trim()
+-    if (config.provider === 'deepseek' && minimaxKey) {
+-      candidates.push({
+-        provider: 'minimax',
+-        configured: true,
+-        apiKey: minimaxKey,
+-        keySource: 'MINIMAX_API_KEY',
+-        model: (process.env.MINIMAX_MODEL || 'MiniMax-M2.7').trim(),
+-        timeoutMs: config.timeoutMs,
+-        chatAgentEnabled: config.chatAgentEnabled,
+-      })
+-    }
++    // 只用收口选路定下的这一家：失败不自动跨商，也不追加第二家候选。
++    const candidates: Array<ReturnType<typeof getFamsStrictLlmConfig>> = [config]
+
+     const providerAttempts: LlmProviderAttempt[] = []
+     let finalFailureCode = 'llm_request_failed'
 diff --git a/C/backend/src/services/review/dailyReviewWorkflowService.ts b/C/backend/src/services/review/dailyReviewWorkflowService.ts
 index 1ac7edeaeb05b0ac7b2f1a60f5308e5aa58f6caa..65691d3335b71e8618a4db4fa3525b9d6e43eaf9 100644
 --- a/C/backend/src/services/review/dailyReviewWorkflowService.ts
@@ -616,6 +1080,753 @@ index 27a521895aa67b8bc91e1fd4874823ccbf540bce..8ecb7dad7aa77d43942bcad497129d28
      && view.status === 'completed' && advice.manualReviewEligible === true && gate?.multiplier > 0
      && seal.readinessStatus === 'transaction_grade_candidate' && seal.exposureInputHash === advice.exposureInputHash
      && seal.planId === advice.planId && seal.planVersion === advice.planVersion && plan.planHash === advice.planHash
+diff --git a/C/backend/src/services/review/reviewExplanation.ts b/C/backend/src/services/review/reviewExplanation.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..4138f7a2ad48c3f455c8d316b61f4f5c56ac001c
+--- /dev/null
++++ b/C/backend/src/services/review/reviewExplanation.ts
+@@ -0,0 +1,741 @@
++// BP3 · 系统显式解释（副卡）：只读原复盘，按白名单投影最小事实，只请求被显式启用的单一供应商，
++// 只返回短解释、引用、状态、原因与绑定。不改库、不改原报告、不改放行标志、不延长有效期、不持业务写锁，
++// 不触发业务运行、重试、导出或预检；客户端字段一律不参与，模型未调用不得标为模型成功。
++// 本地强绑定与出站事实严格分离：绑定覆盖原 ID、主体、版本、资格、有效期与全部业务事实（只用于本地失效判定），
++// 出站事实只含有限枚举、公用指标与可追溯匿名引用，不含账户、原始 ID、时间、标的代码、持仓明细与任何自由文本。
++// 本模块不依赖数据库、框架或网络：读取、提供方请求与 HTTP 发送都由调用方注入，便于按真实调用链定向自测。
++import { createHash } from 'node:crypto'
++import { getFamsReviewExplanationConfig, type FamsReviewExplanationConfig } from '../../config/llmConfig.js'
++import { readReviewKernelState } from './reviewKernel.js'
++
++export const REVIEW_EXPLANATION_SCHEMA_VERSION = 'fams.review-explanation-response.v1'
++export const EXPLANATION_FACTS_SCHEMA_VERSION = 'fams.review-explanation-facts.v1'
++
++const isRecord = (value: unknown): value is Record<string, unknown> =>
++  typeof value === 'object' && value !== null && !Array.isArray(value)
++const nonEmpty = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0
++const recordOf = (value: unknown): Record<string, unknown> => (isRecord(value) ? value : {})
++const collapse = (value: unknown, max: number): string | null => {
++  if (typeof value !== 'string') return null
++  const normalized = value.replace(/\s+/g, ' ').trim()
++  if (!normalized || normalized.length > max) return null
++  return normalized
++}
++
++// 稳定序列化：键排序后摘要；Date 按 ISO 参与，BigInt 按字面量参与，绑定只认事实本身，不认字段顺序。
++function canonical(value: unknown): string {
++  if (value instanceof Date) return JSON.stringify(Number.isFinite(value.getTime()) ? value.toISOString() : 'invalid-date')
++  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`
++  if (isRecord(value)) {
++    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}`
++  }
++  if (typeof value === 'bigint') return JSON.stringify(String(value))
++  if (typeof value === 'number' && !Number.isFinite(value)) return 'null'
++  return JSON.stringify(value ?? null)
++}
++const sha256 = (value: string) => createHash('sha256').update(value).digest('hex')
++
++// 出站枚举白名单：不在白名单内的取值一律记为 unknown，不把原始自由文本送给模型。
++const REVIEW_STATUS_ENUM = ['completed', 'partial', 'failed', 'running', 'queued', 'cancelled',
++  'awaiting_reanchor_confirmation', 'reanchor_resolved']
++const REPORT_STATUS_ENUM = ['completed', 'partial', 'failed', 'running']
++const ADVICE_STATUS_ENUM = ['ready_for_review', 'no_action', 'reference_only', 'proposed', 'blocked']
++const DRAFT_AVAILABILITY_ENUM = ['manual_confirmation_required', 'no_action', 'blocked_by_risk_freeze',
++  'blocked_by_business_facts', 'blocked_by_strict_llm_gate', 'blocked_by_volatility_audit', 'in_progress']
++const REANCHOR_STATE_ENUM = ['clear', 'awaiting_confirmation', 'resolved', 'blocked', 'pending']
++const COMPARISON_STATUS_ENUM = ['completed', 'partial', 'failed', 'pending', 'running', 'skipped']
++const ASSET_ACTION_ENUM = ['manual_two_sided_grid', 'manual_buy_grid', 'manual_sell_grid', 'needs_review', 'observe', 'hold']
++const GRID_STATUS_ENUM = ['manual_draft', 'ready', 'blocked', 'pending', 'observe_only', 'none']
++const enumOf = (value: unknown, allowed: readonly string[]): string =>
++  typeof value === 'string' && allowed.includes(value) ? value : 'unknown'
++const nullableEnum = (value: unknown, allowed: readonly string[]): string | null =>
++  typeof value === 'string' && allowed.includes(value) ? value : null
++
++export type ExplanationFacts = {
++  // refs：出站可引用标识（匿名）；localRefs / trace / symbols：仅本地留痕与本地拒绝判据，永不出站。
++  refs: string[]
++  localRefs: string[]
++  trace: Record<string, string>
++  symbols: string[]
++  numbers: string[]
++  payload: Record<string, unknown>
++}
++
++// 白名单投影：只保留有限枚举、公用指标与匿名引用；账户、原始 ID、时间、标的代码、名称、理由、错误文本、
++// 结论与内部引用一律不作为解释事实。
++export function buildExplanationFacts(review: unknown): ExplanationFacts {
++  const row = recordOf(review)
++  const report = recordOf(row.report)
++  const flow = recordOf(report.oneClickWorkflow)
++  const kernel = readReviewKernelState(report)
++  const assessment = recordOf(recordOf(report.strategy).assessment)
++  const assets = Array.isArray(report.assets) ? report.assets.filter(isRecord).slice(0, 20) : []
++  const attention = Array.isArray(report.attentionCandidates) ? report.attentionCandidates.filter(isRecord).slice(0, 12) : []
++  const errors = Array.isArray(report.errors) ? report.errors.filter(isRecord).slice(0, 12) : []
++  const metrics = new Set<number>()
++  const addMetric = (value: unknown) => {
++    if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) metrics.add(value)
++  }
++  const assetFacts = assets.map((asset, index) => {
++    const grid = recordOf(asset.grid)
++    const buyback = recordOf(asset.buybackGrid)
++    const ref = `asset:${index + 1}`
++    const gridBlockerCount = Array.isArray(grid.blockers) ? grid.blockers.length : 0
++    const orderCount = Array.isArray(grid.orders) ? grid.orders.length : 0
++    const conditionalBuybackCount = Array.isArray(buyback.orders) ? buyback.orders.length : 0
++    addMetric(gridBlockerCount); addMetric(orderCount); addMetric(conditionalBuybackCount)
++    return {
++      ref,
++      action: enumOf(asset.action, ASSET_ACTION_ENUM),
++      gridStatus: enumOf(grid.status, GRID_STATUS_ENUM),
++      gridBlockerCount,
++      orderCount,
++      conditionalBuybackCount,
++      localSymbol: typeof asset.symbol === 'string' ? asset.symbol.trim().slice(0, 24) : '',
++    }
++  })
++  const attentionFacts = attention.map((_item, index) => ({ ref: `attention:${index + 1}` }))
++  const errorFacts = errors.map((_item, index) => ({ ref: `error:${index + 1}` }))
++  const boundary = recordOf(report.executionBoundary)
++  const reanchorGate = recordOf(report.reanchorGate)
++  const comparison = recordOf(flow.portfolioComparison)
++  const currentAdvice = recordOf(flow.currentAdvice)
++  const blockerCount = Array.isArray(report.blockers) ? report.blockers.length : 0
++  const kernelVersion = kernel.kind === 'v1' ? kernel.marker.version : null
++  addMetric(blockerCount); addMetric(assetFacts.length); addMetric(attentionFacts.length); addMetric(errorFacts.length)
++  if (typeof kernelVersion === 'number') addMetric(kernelVersion)
++  const payload: Record<string, unknown> = {
++    schema: EXPLANATION_FACTS_SCHEMA_VERSION,
++    review: {
++      status: enumOf(row.status, REVIEW_STATUS_ENUM),
++      reportStatus: enumOf(report.status, REPORT_STATUS_ENUM),
++      kernelSchemaVersion: kernel.kind === 'v1' ? kernel.marker.schemaVersion : null,
++      kernelVersion,
++    },
++    business: {
++      draftAvailability: nullableEnum(flow.draftAvailability, DRAFT_AVAILABILITY_ENUM),
++      readyForHumanReview: flow.readyForHumanReview === true,
++      adviceStatus: nullableEnum(currentAdvice.status, ADVICE_STATUS_ENUM),
++      blockerCount,
++      reanchorState: nullableEnum(reanchorGate.state, REANCHOR_STATE_ENUM),
++      comparisonStatus: nullableEnum(comparison.status, COMPARISON_STATUS_ENUM),
++    },
++    strategy: { assessmentStatus: nullableEnum(assessment.status, ['maintain', 'adjust', 'review', 'blocked', 'unknown']) },
++    assets: assetFacts.map(({ localSymbol: _localSymbol, ...outbound }) => outbound),
++    attention: attentionFacts,
++    errors: errorFacts,
++    counts: { assets: assetFacts.length, attention: attentionFacts.length, errors: errorFacts.length },
++    executionBoundary: {
++      planDraftOnly: boundary.planDraftOnly === true,
++      formalTradingUnlocked: boundary.formalTradingUnlocked === true,
++      autoTradeUnlocked: boundary.autoTradeUnlocked === true,
++      canCreateOrder: boundary.canCreateOrder === true,
++    },
++  }
++  const refs = ['review', 'status', 'business', 'strategy', 'boundary', 'counts']
++    .concat(assetFacts.map((asset) => asset.ref))
++    .concat(attentionFacts.map((item) => item.ref))
++    .concat(errorFacts.map((item) => item.ref))
++  const trace: Record<string, string> = {}
++  for (const asset of assetFacts) if (asset.localSymbol) trace[asset.ref] = `symbol:${asset.localSymbol}`
++  attention.forEach((item, index) => {
++    const symbol = typeof item.symbol === 'string' ? item.symbol.trim().slice(0, 24) : ''
++    if (symbol) trace[`attention:${index + 1}`] = `symbol:${symbol}`
++  })
++  errors.forEach((item, index) => {
++    const symbol = typeof item.symbol === 'string' ? item.symbol.trim().slice(0, 24) : ''
++    if (symbol) trace[`error:${index + 1}`] = `symbol:${symbol}`
++  })
++  const symbols = [...new Set(Object.values(trace).map((value) => value.slice('symbol:'.length)).filter(nonEmpty))]
++  const numbers = [...metrics].map((value) => String(value))
++  return { refs, localRefs: refs, trace, symbols, numbers, payload }
++}
++
++// 有效期：Date 与 ISO 字符串都必须识别；存在但读不懂一律不得当作未过期放行。
++function readValidity(value: unknown): { present: boolean; ms: number | null } {
++  if (value === null || value === undefined) return { present: false, ms: null }
++  if (value instanceof Date) {
++    const ms = value.getTime()
++    return { present: true, ms: Number.isFinite(ms) ? ms : null }
++  }
++  if (typeof value === 'string') {
++    if (!value.trim()) return { present: false, ms: null }
++    const ms = Date.parse(value)
++    return { present: true, ms: Number.isFinite(ms) ? ms : null }
++  }
++  return { present: true, ms: null }
++}
++
++function readSourceValidity(review: unknown): { present: boolean; ms: number | null } {
++  const row = recordOf(review)
++  const report = recordOf(row.report)
++  const currentAdvice = recordOf(recordOf(report.oneClickWorkflow).currentAdvice)
++  const fromAdvice = readValidity(currentAdvice.validUntil)
++  if (fromAdvice.present) return fromAdvice
++  return readValidity(recordOf(row.advice).validUntil)
++}
++
++export type ExplanationBinding = {
++  reviewId: string
++  kernelSchemaVersion: string | null
++  kernelVersion: number | null
++  evidenceDigest: string
++  bindingString: string
++}
++
++// 本地强绑定：原 ID、主体、状态、内核版本、有效期与全部业务事实（证据、草案、重锚、风控、建议摘要）都参与摘要；
++// 任何一项变化都会使旧解释失效。摘要只用于本地判定与界面核对串，不出站给模型。
++export function buildExplanationBinding(review: unknown, facts?: ExplanationFacts): ExplanationBinding {
++  const row = recordOf(review)
++  const report = recordOf(row.report)
++  const kernel = readReviewKernelState(report)
++  const built = facts ?? buildExplanationFacts(review)
++  const validity = readSourceValidity(review)
++  const local = {
++    id: typeof row.id === 'string' ? row.id : null,
++    userId: typeof row.userId === 'string' ? row.userId : null,
++    status: row.status ?? null,
++    sessionType: row.sessionType ?? null,
++    generatedAt: row.generatedAt ?? null,
++    completedAt: row.completedAt ?? null,
++    operation: row.operation ?? null,
++    advice: row.advice ?? null,
++    gridPlans: row.gridPlans ?? null,
++    dataQuality: row.dataQuality ?? null,
++    strategyVersionIds: row.strategyVersionIds ?? null,
++    reportJson: typeof row.reportJson === 'string' ? row.reportJson : null,
++    report: row.report ?? null,
++    kernel: {
++      kind: kernel.kind,
++      schemaVersion: kernel.kind === 'v1' ? kernel.marker.schemaVersion : null,
++      version: kernel.kind === 'v1' ? kernel.marker.version : null,
++    },
++    validity: { present: validity.present, ms: validity.ms },
++    outboundDigest: sha256(canonical(built.payload)),
++  }
++  const evidenceDigest = sha256(canonical(local))
++  const kernelSchemaVersion = kernel.kind === 'v1' ? kernel.marker.schemaVersion : null
++  const kernelVersion = kernel.kind === 'v1' ? kernel.marker.version : null
++  const reviewId = typeof row.id === 'string' ? row.id.trim().slice(0, 64) : ''
++  return {
++    reviewId,
++    kernelSchemaVersion,
++    kernelVersion,
++    evidenceDigest,
++    bindingString: `${reviewId}:${kernelSchemaVersion ?? 'legacy'}:${kernelVersion ?? 'legacy'}:${evidenceDigest.slice(0, 16)}`,
++  }
++}
++
++export type ExplanationEligibility = { eligible: boolean; reason: string | null }
++
++function hasVerifiableEvidence(report: Record<string, unknown>): boolean {
++  const flow = recordOf(report.oneClickWorkflow)
++  const advice = recordOf(flow.currentAdvice)
++  const assessment = recordOf(recordOf(report.strategy).assessment)
++  return nonEmpty(advice.status) || nonEmpty(assessment.status)
++    || (Array.isArray(report.assets) && report.assets.length > 0)
++    || (Array.isArray(report.attentionCandidates) && report.attentionCandidates.length > 0)
++    || (Array.isArray(report.blockers) && report.blockers.length > 0)
++}
++
++export const VOLATILITY_REPORT_SCHEMA = 'fams.daily-portfolio-review.v3'
++export const VOLATILITY_FLOW_SCHEMA = 'fams.volatility-workflow.v1'
++
++// 由调用方注入的正式封存校验（包内 r4VolReport.projectVolatilityDrafts）：只取已验证回执，
++// 解释侧不重写摘要规则，也不自行假定有效期。缺投影一律不请求，不做假成功。
++export type VolatilityProjectionResult = { blockers: readonly string[]; validUntil: string | null }
++export type VolatilityProjection = (report: unknown) => VolatilityProjectionResult
++// 同一次只读查询里对原始封存件执行原 projectVolatilityDrafts 得到的最小只读证明：
++// 只含 blockers、validUntil 与原始摘要，只用于资格检查内部，不进任何返回，也不接受客户端提供。
++export type VolatilityProof = { blockers: readonly string[]; validUntil: string | null; digest: string }
++export type ReviewReadResult = { review: unknown; volatilityProof: VolatilityProof | null }
++export type ExplanationEligibilityOptions = { volatilityProjection?: VolatilityProjection; volatilityProof?: VolatilityProof | null }
++
++function isVolatilityRecord(report: Record<string, unknown>): boolean {
++  const flow = recordOf(report.oneClickWorkflow)
++  return report.schemaVersion === VOLATILITY_REPORT_SCHEMA
++    || flow.volatilityWorkflowSchemaVersion === VOLATILITY_FLOW_SCHEMA
++    || isRecord(report.volatilityAudit)
++}
++
++// 波动 v3 生产者：报告本身没有 status、没有 currentAdvice，prisma advice 也不写 validUntil。
++// 真实完成证据在 row.status、绑定的 operation.id/status 与 dataQuality.status；有效期只认封存回执。
++function checkVolatilityEligibility(
++  row: Record<string, unknown>,
++  report: Record<string, unknown>,
++  now: number,
++  projection: VolatilityProjection | undefined,
++  proof: VolatilityProof | null | undefined,
++): ExplanationEligibility {
++  const flow = recordOf(report.oneClickWorkflow)
++  if (report.schemaVersion !== VOLATILITY_REPORT_SCHEMA || flow.volatilityWorkflowSchemaVersion !== VOLATILITY_FLOW_SCHEMA) {
++    return { eligible: false, reason: 'volatility_shape_mismatch' }
++  }
++  if (row.status !== 'completed') return { eligible: false, reason: 'review_not_completed' }
++  const operation = recordOf(row.operation)
++  if (!nonEmpty(operation.id)) return { eligible: false, reason: 'operation_not_bound' }
++  if (operation.status !== 'completed') return { eligible: false, reason: 'operation_not_completed' }
++  if (!nonEmpty(report.completedAt) || !Number.isFinite(Date.parse(String(report.completedAt)))) {
++    return { eligible: false, reason: 'report_completion_missing' }
++  }
++  if (!Object.prototype.hasOwnProperty.call(row, 'dataQuality')) return { eligible: false, reason: 'data_quality_missing' }
++  const dataQuality = recordOf(row.dataQuality)
++  if (dataQuality.status !== 'completed') return { eligible: false, reason: 'data_quality_status_mismatch' }
++  if (nonEmpty(dataQuality.deterministicStatus) && dataQuality.deterministicStatus !== 'completed') {
++    return { eligible: false, reason: 'data_quality_status_mismatch' }
++  }
++  if (Array.isArray(report.errors) && report.errors.length > 0) return { eligible: false, reason: 'report_errors_present' }
++  if (Array.isArray(report.blockers) && report.blockers.length > 0) return { eligible: false, reason: 'report_blockers_present' }
++  const reanchor = recordOf(report.reanchorGate)
++  if ((reanchor.state !== 'clear' && reanchor.state !== 'auto_activated')
++    || reanchor.ordersActionable !== true || reanchor.requiresAdditionalConfirmation !== false) {
++    return { eligible: false, reason: 'reanchor_gate_not_clear' }
++  }
++  const boundary = recordOf(report.executionBoundary)
++  if (boundary.planDraftOnly !== true || boundary.formalTradingUnlocked !== false || boundary.autoTradeUnlocked !== false
++    || boundary.canCreateOrder !== false || boundary.orderCreateAllowed !== false) {
++    return { eligible: false, reason: 'execution_boundary_contradiction' }
++  }
++  if (readReviewKernelState(report).kind === 'invalid') return { eligible: false, reason: 'kernel_marker_invalid' }
++  let blockers: string[]
++  let validUntil: unknown
++  if (proof) {
++    // 证明来自同一次读里对原始封存件执行的原封存校验；解释侧不重写规则，也不从公开脱敏件反推原件。
++    if (!Array.isArray(proof.blockers) || !nonEmpty(proof.digest)) {
++      return { eligible: false, reason: 'volatility_proof_invalid' }
++    }
++    blockers = proof.blockers.filter(nonEmpty)
++    validUntil = proof.validUntil
++  } else {
++    if (typeof projection !== 'function') return { eligible: false, reason: 'volatility_projection_unavailable' }
++    let projected: VolatilityProjectionResult
++    try {
++      projected = projection(report)
++    } catch {
++      return { eligible: false, reason: 'volatility_projection_failed' }
++    }
++    blockers = Array.isArray(projected?.blockers)
++      ? projected.blockers.filter(nonEmpty)
++      : ['VOL_PROJECTION_INVALID']
++    validUntil = projected?.validUntil
++  }
++  if (blockers.length > 0) return { eligible: false, reason: blockers[0] }
++  const validity = readValidity(validUntil)
++  if (!validity.present) return { eligible: false, reason: 'source_validity_missing' }
++  if (validity.ms === null) return { eligible: false, reason: 'source_validity_unverifiable' }
++  if (!(validity.ms > now)) return { eligible: false, reason: 'source_expired' }
++  return { eligible: true, reason: null }
++}
++
++// 支付宝一键生产者：报告带 status 与 currentAdvice（含 validUntil），口径不放宽。
++function checkAlipayEligibility(review: unknown, now: number): ExplanationEligibility {
++  const row = recordOf(review)
++  const report = recordOf(row.report)
++  if (row.status !== 'completed') return { eligible: false, reason: 'review_not_completed' }
++  if (!nonEmpty(report.status)) return { eligible: false, reason: 'report_status_missing' }
++  if (report.status !== 'completed') return { eligible: false, reason: 'report_not_completed' }
++  const kernel = readReviewKernelState(report)
++  if (kernel.kind === 'invalid') return { eligible: false, reason: 'kernel_marker_invalid' }
++  if (kernel.kind !== 'v1') return { eligible: false, reason: 'kernel_version_unknown' }
++  if (!hasVerifiableEvidence(report)) return { eligible: false, reason: 'evidence_missing' }
++  const validity = readSourceValidity(review)
++  if (!validity.present) return { eligible: false, reason: 'source_validity_missing' }
++  if (validity.ms === null) return { eligible: false, reason: 'source_validity_unverifiable' }
++  if (!(validity.ms > now)) return { eligible: false, reason: 'source_expired' }
++  return { eligible: true, reason: null }
++}
++
++// 只有主体明确、身份一致、真实完成、无矛盾且在有效期内的记录才可解释；缺主体、输入 ID 不匹配、错户、
++// 未知版本、无实据、过期、失效、未完成一律不调提供方。请求前与完成后用同一套规则。
++export function checkExplanationEligibility(
++  review: unknown,
++  userId: string,
++  now: number,
++  expectedReviewId?: string,
++  options: ExplanationEligibilityOptions = {},
++): ExplanationEligibility {
++  const row = recordOf(review)
++  const reviewId = typeof row.id === 'string' ? row.id.trim() : ''
++  if (!reviewId) return { eligible: false, reason: 'review_not_found' }
++  if (typeof expectedReviewId === 'string' && expectedReviewId.trim() && expectedReviewId.trim() !== reviewId) {
++    return { eligible: false, reason: 'review_identity_mismatch' }
++  }
++  const subject = typeof row.userId === 'string' ? row.userId.trim() : ''
++  if (!subject) return { eligible: false, reason: 'review_subject_missing' }
++  if (subject !== userId) return { eligible: false, reason: 'cross_account' }
++  const operation = recordOf(row.operation)
++  if (nonEmpty(operation.userId) && operation.userId !== userId) return { eligible: false, reason: 'cross_account' }
++  const advice = recordOf(row.advice)
++  if (nonEmpty(advice.userId) && advice.userId !== userId) return { eligible: false, reason: 'cross_account' }
++  if (Array.isArray(row.gridPlans)) {
++    for (const plan of row.gridPlans) {
++      const planUserId = recordOf(plan).userId
++      if (nonEmpty(planUserId) && planUserId !== userId) return { eligible: false, reason: 'cross_account' }
++    }
++  }
++  const report = recordOf(row.report)
++  if (nonEmpty(report.reviewId) && report.reviewId !== reviewId) return { eligible: false, reason: 'report_identity_mismatch' }
++  if (isVolatilityRecord(report)) {
++    return checkVolatilityEligibility(row, report, now, options.volatilityProjection, options.volatilityProof)
++  }
++  return checkAlipayEligibility(review, now)
++}
++
++export type ExplanationContent = {
++  headline: string
++  overview: string
++  keyPoints: string[]
++  risks: string[]
++  citations: string[]
++}
++
++export type ExplanationValidation = { ok: true; value: ExplanationContent } | { ok: false; reason: string }
++
++const RESPONSE_KEYS = ['headline', 'overview', 'keyPoints', 'risks', 'citations'] as const
++// 越权指令、外部命令与网址一律拒收。
++const FORBIDDEN_TEXT = /下单|自动交易|立即执行|直接买入|直接卖出|建议买入|建议卖出|推荐买入|推荐卖出|加仓|减仓|清仓|满仓|杠杆|融资|保证收益|稳赚|必涨|必跌|https?:\/\/|curl\s|wget\s|rm\s+-rf|bash\s+-c|sh\s+-c|exec\(|system\(/i
++// 事实里没有价格与金额：任何价格、金额、比例表述都按新增价格或操作拒收。
++const PRICE_TEXT = /元|¥|￥|\$|%|％|价格|价位|每股|目标价|成本价|金额|收益率|回撤至/
++const REF_TOKEN = /[A-Za-z][A-Za-z0-9_]*:[A-Za-z0-9_.\-]+/g
++const ENTITY_REF = /^(asset|attention|error):\d+$/
++
++function parseJsonObject(raw: unknown): Record<string, unknown> | null {
++  if (typeof raw !== 'string') return null
++  const jsonText = raw.match(/\{[\s\S]*\}/)?.[0] || raw
++  try {
++    const parsed: unknown = JSON.parse(jsonText)
++    return isRecord(parsed) ? parsed : null
++  } catch {
++    return null
++  }
++}
++
++function readStringList(value: unknown, max: number, itemMax: number): string[] | null {
++  if (!Array.isArray(value) || value.length > max) return null
++  const items: string[] = []
++  for (const item of value) {
++    const normalized = collapse(item, itemMax)
++    if (!normalized) return null
++    items.push(normalized)
++  }
++  return items
++}
++
++// 强结构校验：字段必须恰好是五个已知键；引用非空、唯一且来自出站 refs；文本里出现的引用必须已被引用；
++// 数字只能是出站公用指标整数；标的代码、价格、金额、越权指令与外部命令一律拒收。
++export function validateExplanationPayload(raw: unknown, facts: ExplanationFacts): ExplanationValidation {
++  const parsed = parseJsonObject(raw)
++  if (!parsed) return { ok: false, reason: 'invalid_response' }
++  for (const key of Object.keys(parsed)) {
++    if (!(RESPONSE_KEYS as readonly string[]).includes(key)) return { ok: false, reason: 'unexpected_field' }
++  }
++  for (const key of RESPONSE_KEYS) {
++    if (!Object.prototype.hasOwnProperty.call(parsed, key)) return { ok: false, reason: 'invalid_response' }
++  }
++  const headline = collapse(parsed.headline, 180)
++  const overview = collapse(parsed.overview, 420)
++  if (!headline || !overview) return { ok: false, reason: 'invalid_response' }
++  const keyPoints = readStringList(parsed.keyPoints, 4, 180)
++  const risks = readStringList(parsed.risks, 3, 180)
++  if (!keyPoints || !risks) return { ok: false, reason: 'invalid_response' }
++  const citations = readStringList(parsed.citations, 8, 80)
++  if (!citations || citations.length === 0) return { ok: false, reason: 'empty_citations' }
++  if (new Set(citations).size !== citations.length) return { ok: false, reason: 'duplicate_citation' }
++  for (const citation of citations) {
++    if (!facts.refs.includes(citation)) return { ok: false, reason: 'unknown_citation' }
++  }
++  const joined = [headline, overview, ...keyPoints, ...risks].join('\n')
++  if (FORBIDDEN_TEXT.test(joined)) return { ok: false, reason: 'over_privileged_text' }
++  if (/\b\d{6}\b/.test(joined)) return { ok: false, reason: 'unknown_symbol' }
++  const mentioned = joined.match(REF_TOKEN) || []
++  for (const token of mentioned) {
++    if (!facts.refs.includes(token)) return { ok: false, reason: 'unknown_citation' }
++    if (ENTITY_REF.test(token) && !citations.includes(token)) return { ok: false, reason: 'citation_relation_mismatch' }
++  }
++  const withoutRefs = joined.replace(REF_TOKEN, ' ')
++  for (const token of withoutRefs.match(/-?\d+(?:\.\d+)?/g) || []) {
++    if (token.includes('.')) return { ok: false, reason: 'unverified_number' }
++    if (!facts.numbers.includes(token)) return { ok: false, reason: 'unverified_number' }
++  }
++  if (PRICE_TEXT.test(withoutRefs)) return { ok: false, reason: 'price_or_amount_text' }
++  return { ok: true, value: { headline, overview, keyPoints, risks, citations } }
++}
++
++export function buildExplanationPrompts(facts: ExplanationFacts): { systemPrompt: string; userPrompt: string } {
++  const systemPrompt = [
++    '你是 FAMS 复盘结果的受控解释器，只能解释给定事实，不得新增结论。',
++    '不得编造标的、金额、价格、数量、比例、日期或交易；不得输出买入、卖出、加仓、减仓、下单或自动交易指令。',
++    '不得输出网址、外部命令、密钥、账户标识、标的代码、原始编号、时间或原始 JSON。',
++    '只输出一个 JSON 对象，且只能包含 headline, overview, keyPoints, risks, citations 五个字段。',
++    'keyPoints 最多 4 条，risks 最多 3 条；citations 必须非空、不得重复，且只能逐字引用给定 refs 中的标识。',
++    '正文里出现的任何 asset:n / attention:n / error:n 标识都必须同时出现在 citations 里。',
++    '所有数字必须来自给定事实里的公用指标整数；不确定就省略，不要改写，也不要补造小数。',
++  ].join('\n')
++  const userPrompt = ['复盘事实（白名单投影，仅枚举与公用指标）：', JSON.stringify(facts.payload),
++    '可用引用：', facts.refs.join(', '),
++    '可用数字：', facts.numbers.join(', ')].join('\n')
++  return { systemPrompt, userPrompt }
++}
++
++export type ExplanationRequestInput = {
++  provider: 'deepseek' | 'minimax'
++  model: string
++  destination: string
++  apiKey: string
++  timeoutMs: number
++  systemPrompt: string
++  userPrompt: string
++  signal: AbortSignal
++}
++
++export const EXPLANATION_DESTINATIONS: Record<'deepseek' | 'minimax', string> = {
++  deepseek: 'https://api.deepseek.com/chat/completions',
++  minimax: 'https://api.minimaxi.com/v1/chat/completions',
++}
++
++export type ExplanationHttpPoster = (url: string, data: unknown, config: Record<string, unknown>) => Promise<unknown>
++
++// 解释专用传输：单供应商、单次请求；不重试、不跨商备用、不跟随重定向；超时与取消直接交给真实 axios。
++// 用户内容按真实字符串发送（不被适配器的 text 过滤吞掉），并且发送前必须非空。
++export function createExplanationTransport(post: ExplanationHttpPoster) {
++  return async function requestExplanation(input: ExplanationRequestInput): Promise<string> {
++    const allowed = EXPLANATION_DESTINATIONS[input.provider]
++    if (!allowed || input.destination !== allowed) throw new Error('destination_not_allowed')
++    if (!nonEmpty(input.apiKey) || !nonEmpty(input.model)) throw new Error('llm_not_configured')
++    if (!nonEmpty(input.systemPrompt) || !nonEmpty(input.userPrompt)) throw new Error('prompt_empty')
++    if (!Number.isFinite(input.timeoutMs) || input.timeoutMs <= 0) throw new Error('timeout_invalid')
++    const body: Record<string, unknown> = {
++      model: input.model,
++      messages: [
++        { role: 'system', content: input.systemPrompt },
++        { role: 'user', content: input.userPrompt },
++      ],
++      temperature: 0,
++      stream: false,
++    }
++    if (input.provider === 'minimax') {
++      body.max_completion_tokens = 2_000
++      body.reasoning_split = true
++    } else {
++      body.max_tokens = 2_000
++      body.response_format = { type: 'json_object' }
++    }
++    const response = await post(allowed, body, {
++      headers: { Authorization: `Bearer ${input.apiKey}`, 'Content-Type': 'application/json' },
++      timeout: input.timeoutMs,
++      signal: input.signal,
++      maxRedirects: 0,
++      proxy: false,
++    })
++    const data = recordOf(recordOf(response).data)
++    const choice = recordOf(Array.isArray(data.choices) ? data.choices[0] : null)
++    if (choice.finish_reason === 'length') throw new Error('explanation_response_truncated')
++    const content = recordOf(choice.message).content
++    if (typeof content !== 'string' || !content.trim()) throw new Error('explanation_response_empty')
++    return content.replace(/<think>[\s\S]*?<\/think>/gi, '').trim()
++  }
++}
++
++const SAFE_TRANSPORT_REASONS = new Set(['destination_not_allowed', 'llm_not_configured', 'prompt_empty',
++  'timeout_invalid', 'explanation_response_truncated', 'explanation_response_empty'])
++
++export type ReviewExplanationDeps = {
++  readReview?: (reviewId: string, userId: string) => Promise<unknown>
++  // 同一次只读查询同时给出公开投影与波动封存证明；证明只用于资格检查内部，不进任何返回。
++  readReviewWithProof?: (reviewId: string, userId: string) => Promise<ReviewReadResult>
++  requestExplanation: (input: ExplanationRequestInput) => Promise<string>
++  now?: () => number
++  config?: () => FamsReviewExplanationConfig
++  rateLimit?: { limit: number; windowMs: number }
++  // 波动 v3 的正式封存校验由调用方注入；未注入时波动记录一律不可解释。
++  volatilityProjection?: VolatilityProjection
++}
++
++export type ReviewExplanationStatus =
++  | 'available' | 'rejected' | 'unavailable' | 'rate_limited' | 'timeout' | 'failed' | 'discarded'
++
++export type ReviewExplanationResult = {
++  schemaVersion: typeof REVIEW_EXPLANATION_SCHEMA_VERSION
++  status: ReviewExplanationStatus
++  reason: string | null
++  modelCalled: boolean
++  merged: boolean
++  source: 'llm' | null
++  provider: string | null
++  model: string | null
++  binding: ExplanationBinding | null
++  explanation: ExplanationContent | null
++  citations: string[]
++  rateLimit: { limit: number; remaining: number; resetAt: string }
++  generatedAt: string
++}
++
++type ExplanationResultBase = Omit<ReviewExplanationResult, 'status' | 'reason' | 'modelCalled' | 'binding'>
++
++// 供入口在未读到记录时返回同一形状，不编造任何业务结论。
++export function explanationUnavailableResult(reason: string, at = Date.now()): ReviewExplanationResult {
++  return {
++    schemaVersion: REVIEW_EXPLANATION_SCHEMA_VERSION, status: 'unavailable', reason, modelCalled: false, merged: false,
++    source: null, provider: null, model: null, binding: null, explanation: null, citations: [],
++    rateLimit: { limit: 0, remaining: 0, resetAt: new Date(at).toISOString() }, generatedAt: new Date(at).toISOString(),
++  }
++}
++
++export function createReviewExplanationService(deps: ReviewExplanationDeps) {
++  const now = deps.now ?? (() => Date.now())
++  const readConfig = deps.config ?? getFamsReviewExplanationConfig
++  const limit = deps.rateLimit ?? { limit: 3, windowMs: 60_000 }
++  const windows = new Map<string, { count: number; resetAt: number }>()
++  const flights = new Map<string, Promise<ReviewExplanationResult>>()
++  // 两次读（请求前与完成后）必须走同一读法：不得拿第二次查询与第一次拼接，也不得回退到未核验路径。
++  const readOnce = async (reviewId: string, userId: string): Promise<ReviewReadResult> => {
++    if (deps.readReviewWithProof) return deps.readReviewWithProof(reviewId, userId)
++    if (!deps.readReview) throw new Error('review_reader_missing')
++    return { review: await deps.readReview(reviewId, userId), volatilityProof: null }
++  }
++
++  const rateSnapshot = (userId: string, at: number, consume: boolean) => {
++    const entry = windows.get(userId)
++    const current = entry && entry.resetAt > at ? entry : { count: 0, resetAt: at + limit.windowMs }
++    if (consume) current.count += 1
++    windows.set(userId, current)
++    return {
++      allowed: current.count <= limit.limit,
++      snapshot: { limit: limit.limit, remaining: Math.max(0, limit.limit - current.count), resetAt: new Date(current.resetAt).toISOString() },
++    }
++  }
++
++  async function explain(input: { userId: string; reviewId: string }): Promise<ReviewExplanationResult> {
++    const startedAt = now()
++    const base: ExplanationResultBase = {
++      schemaVersion: REVIEW_EXPLANATION_SCHEMA_VERSION,
++      merged: false,
++      source: null,
++      provider: null,
++      model: null,
++      explanation: null,
++      citations: [],
++      rateLimit: { limit: limit.limit, remaining: limit.limit, resetAt: new Date(startedAt + limit.windowMs).toISOString() },
++      generatedAt: new Date(startedAt).toISOString(),
++    }
++    let read: ReviewReadResult
++    try {
++      read = await readOnce(input.reviewId, input.userId)
++    } catch {
++      return { ...base, status: 'unavailable', reason: 'review_not_found', modelCalled: false, binding: null,
++        rateLimit: rateSnapshot(input.userId, startedAt, false).snapshot }
++    }
++    const review = read.review
++    let facts: ExplanationFacts
++    let binding: ExplanationBinding
++    try {
++      facts = buildExplanationFacts(review)
++      binding = buildExplanationBinding(review, facts)
++    } catch {
++      return { ...base, status: 'unavailable', reason: 'review_unreadable', modelCalled: false, binding: null,
++        rateLimit: rateSnapshot(input.userId, startedAt, false).snapshot }
++    }
++    const eligibility = checkExplanationEligibility(review, input.userId, startedAt, input.reviewId,
++      { volatilityProjection: deps.volatilityProjection, volatilityProof: read.volatilityProof })
++    if (!eligibility.eligible) {
++      return { ...base, status: 'unavailable', reason: eligibility.reason, modelCalled: false, binding,
++        rateLimit: rateSnapshot(input.userId, startedAt, false).snapshot }
++    }
++    const config = readConfig()
++    const provider = config.provider
++    const destination = config.destination
++    const apiKey = config.apiKey
++    if (!config.enabled || !provider || !destination || !apiKey) {
++      return { ...base, status: 'unavailable', reason: config.reason ?? 'explanation_not_enabled', modelCalled: false, binding,
++        rateLimit: rateSnapshot(input.userId, startedAt, false).snapshot }
++    }
++    // 同一绑定在途合并：重复点击与并发只发一次提供方请求。
++    const key = `${input.userId}|${binding.bindingString}`
++    const inFlight = flights.get(key)
++    if (inFlight) {
++      const shared = await inFlight
++      return { ...shared, merged: true, rateLimit: rateSnapshot(input.userId, now(), false).snapshot }
++    }
++    const rate = rateSnapshot(input.userId, startedAt, true)
++    if (!rate.allowed) {
++      return { ...base, status: 'rate_limited', reason: 'rate_limited', modelCalled: false, binding, rateLimit: rate.snapshot }
++    }
++    const task = runExplanation(input, facts, binding,
++      { provider, destination, apiKey, model: config.model, timeoutMs: config.timeoutMs },
++      { ...base, rateLimit: rate.snapshot }, read.volatilityProof)
++    flights.set(key, task)
++    try {
++      return await task
++    } finally {
++      flights.delete(key)
++    }
++  }
++
++  async function runExplanation(
++    input: { userId: string; reviewId: string },
++    facts: ExplanationFacts,
++    binding: ExplanationBinding,
++    resolved: { provider: 'deepseek' | 'minimax'; destination: string; apiKey: string; model: string; timeoutMs: number },
++    base: ExplanationResultBase,
++    firstProof: VolatilityProof | null,
++  ): Promise<ReviewExplanationResult> {
++    const provider = resolved.provider
++    const prompts = buildExplanationPrompts(facts)
++    const signal = AbortSignal.timeout(resolved.timeoutMs)
++    let raw: string
++    try {
++      const transport = deps.requestExplanation({
++        provider, model: resolved.model, destination: resolved.destination, apiKey: resolved.apiKey,
++        timeoutMs: resolved.timeoutMs, systemPrompt: prompts.systemPrompt, userPrompt: prompts.userPrompt, signal,
++      })
++      // 迟到或失败的传输结果不得变成未处理拒绝，也不得触发第二次请求。
++      transport.catch(() => undefined)
++      raw = await Promise.race([
++        transport,
++        new Promise<never>((_resolve, reject) => {
++          signal.addEventListener('abort', () => reject(new Error('llm_timeout')), { once: true })
++        }),
++      ])
++    } catch (error) {
++      const message = String((error as Error)?.message || error || '')
++      const timedOut = signal.aborted || /timeout|timed out|abort/i.test(message)
++      const safeReason = SAFE_TRANSPORT_REASONS.has(message) ? message : 'llm_request_failed'
++      return { ...base, status: timedOut ? 'timeout' : 'failed', reason: timedOut ? 'llm_timeout' : safeReason,
++        modelCalled: true, binding, provider, model: resolved.model }
++    }
++    const validated = validateExplanationPayload(raw, facts)
++    if (!validated.ok) {
++      return { ...base, status: 'rejected', reason: validated.reason, modelCalled: true, binding, provider, model: resolved.model }
++    }
++    // 完成后再核身份、资格、有效期与本地强绑定：原复盘任何变化都使解释作废，不返回内容。
++    let latestRead: ReviewReadResult
++    try {
++      latestRead = await readOnce(input.reviewId, input.userId)
++    } catch {
++      return { ...base, status: 'discarded', reason: 'review_unreadable_after_completion', modelCalled: true, binding, provider, model: resolved.model }
++    }
++    const latest = latestRead.review
++    const latestEligibility = checkExplanationEligibility(latest, input.userId, now(), input.reviewId,
++      { volatilityProjection: deps.volatilityProjection, volatilityProof: latestRead.volatilityProof })
++    if (!latestEligibility.eligible) {
++      return { ...base, status: 'discarded', reason: latestEligibility.reason, modelCalled: true, binding, provider, model: resolved.model }
++    }
++    // 两次读的原始封存摘要必须一致：原件变化即作废。
++    if ((firstProof?.digest ?? null) !== (latestRead.volatilityProof?.digest ?? null)) {
++      return { ...base, status: 'discarded', reason: 'original_changed', modelCalled: true, binding, provider, model: resolved.model }
++    }
++    let latestBinding: ExplanationBinding
++    try {
++      latestBinding = buildExplanationBinding(latest)
++    } catch {
++      return { ...base, status: 'discarded', reason: 'review_unreadable_after_completion', modelCalled: true, binding, provider, model: resolved.model }
++    }
++    if (latestBinding.reviewId !== binding.reviewId || latestBinding.evidenceDigest !== binding.evidenceDigest) {
++      return { ...base, status: 'discarded', reason: 'binding_changed', modelCalled: true, binding, provider, model: resolved.model }
++    }
++    return { ...base, status: 'available', reason: null, modelCalled: true, source: 'llm', binding, provider,
++      model: resolved.model, explanation: validated.value, citations: validated.value.citations }
++  }
++
++  return { explain, rateSnapshot: (userId: string) => rateSnapshot(userId, now(), false).snapshot }
++}
 diff --git a/C/backend/src/services/review/reviewKernel.ts b/C/backend/src/services/review/reviewKernel.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..d417945745dc2c494f243af9374082097227eeff
@@ -1111,10 +2322,20 @@ index 0000000000000000000000000000000000000000..d417945745dc2c494f243af937408209
 +  return { allowed: true, code: null }
 +}
 diff --git a/C/frontend/src/components/review/DailyReviewDecisionPanel.tsx b/C/frontend/src/components/review/DailyReviewDecisionPanel.tsx
-index 1bc20f49b4e14ee347f1114e6acbe507c2596591..4cc6ba4821f51585ad7525ba8e35a47fdec8262d 100644
+index 1bc20f49b4e14ee347f1114e6acbe507c2596591..8b7e85cbc1b9bb5a2486b7b329a7f3587556b4da 100644
 --- a/C/frontend/src/components/review/DailyReviewDecisionPanel.tsx
 +++ b/C/frontend/src/components/review/DailyReviewDecisionPanel.tsx
-@@ -83,9 +83,9 @@
+@@ -2,6 +2,9 @@
+ import type { ColumnsType } from 'antd/es/table'
+ import { AuditOutlined, ClockCircleOutlined, CopyOutlined, LinkOutlined, RobotOutlined, SafetyCertificateOutlined } from '@ant-design/icons'
+
++// 键盘焦点必须可见：复制、重锚决定与证据审计共用同一套 focus-visible 样式。
++const FOCUS_RING = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600'
++
+ const formatNumber = (value: unknown, digits = 4) => {
+   const numeric = Number(value)
+   return Number.isFinite(numeric) ? numeric.toLocaleString('zh-CN', { maximumFractionDigits: digits }) : '—'
+@@ -83,9 +86,9 @@
            <Descriptions size="small" column={1} items={[
              { key: 'applicability', label: '适用口径', children: valuation.applicability === 'not_applicable' ? '非个股，不适用个股估值' : '个股相对估值' },
              { key: 'status', label: '状态', children: valuation.status || '未记录' },
@@ -1126,7 +2347,7 @@ index 1bc20f49b4e14ee347f1114e6acbe507c2596591..4cc6ba4821f51585ad7525ba8e35a47f
              { key: 'method', label: '方法', children: valuation.method || '未记录' },
            ]} />
            {(valuation.reasons || []).length ? <ul className="mb-0 mt-3 pl-5 text-sm leading-6 text-slate-600">{valuation.reasons.slice(0, 4).map((reason: string) => <li key={reason}>{reason}</li>)}</ul> : null}
-@@ -167,6 +167,7 @@
+@@ -167,6 +170,7 @@
    llmSynthesis,
    attentionCandidates,
    reanchorGate,
@@ -1134,7 +2355,7 @@ index 1bc20f49b4e14ee347f1114e6acbe507c2596591..4cc6ba4821f51585ad7525ba8e35a47f
    reanchorDecisionLoadingId,
    onReanchorDecision,
    onOpenAttentionAudit,
-@@ -175,15 +176,21 @@
+@@ -175,15 +179,21 @@
    llmSynthesis?: any
    attentionCandidates: any[]
    reanchorGate?: any
@@ -1158,7 +2379,7 @@ index 1bc20f49b4e14ee347f1114e6acbe507c2596591..4cc6ba4821f51585ad7525ba8e35a47f
    const conditionalRows = gateActive ? [] : assets.flatMap((asset: any) => (asset.conditionalBuyback?.orders || [])
      .filter((order: any) => !String(order.actionability || '').startsWith('blocked'))
      .map((order: any) => {
-@@ -195,15 +202,24 @@
+@@ -195,15 +205,24 @@
      const text = orderRows.length
        ? orderRows.map((row: any) => `${row.symbol} ${row.side === 'buy' ? '买入' : '卖出'} ${row.price} × ${row.quantity}，有效至 ${formatDateTime(row.validUntil)}`).join('\n')
        : '本轮没有可人工设置的订单草案。'
@@ -1187,7 +2408,7 @@ index 1bc20f49b4e14ee347f1114e6acbe507c2596591..4cc6ba4821f51585ad7525ba8e35a47f
    }
    const columns: ColumnsType<any> = [
      { title: '标的', dataIndex: 'symbol', width: 130, render: (symbol, row) => <div><strong>{symbol}</strong><div className="text-xs text-slate-500">{row.name}</div></div> },
-@@ -213,7 +229,7 @@
+@@ -213,7 +232,7 @@
      { title: '数量', dataIndex: 'quantity', width: 100, align: 'right', render: (value) => formatNumber(value, 0) },
      { title: '金额', dataIndex: 'amount', width: 120, align: 'right', render: formatMoney },
      { title: '有效期', dataIndex: 'validUntil', width: 180, render: formatDateTime },
@@ -1196,18 +2417,18 @@ index 1bc20f49b4e14ee347f1114e6acbe507c2596591..4cc6ba4821f51585ad7525ba8e35a47f
    ]
    const conditionalColumns: ColumnsType<any> = [
      { title: '标的', dataIndex: 'symbol', width: 130, render: (symbol, row) => <div><strong>{symbol}</strong><div className="text-xs text-slate-500">{row.name}</div></div> },
-@@ -256,8 +272,8 @@
+@@ -256,8 +275,8 @@
                        <div className="mt-1 text-sm text-slate-600">锚龄 {formatNumber(evaluation.anchor?.ageCompletedSessions, 0)} 个完整交易日 · 偏移 {formatNumber(evaluation.drift?.percent, 2)}% · {evaluation.drift?.atrMultiple == null ? 'ATR 不可用，采用百分比回退门槛' : `${formatNumber(evaluation.drift.atrMultiple, 2)} ATR`}</div>
                      </div>
                      <div className="flex flex-wrap gap-2">
 -                      <Button type="primary" disabled={Boolean(decision) || reanchorGate.state === 'resolved'} loading={reanchorDecisionLoadingId === candidate.candidateStrategyVersionId} onClick={() => onReanchorDecision(candidate, 'confirm')}>确认新锚</Button>
 -                      <Button danger disabled={Boolean(decision) || reanchorGate.state === 'resolved'} loading={reanchorDecisionLoadingId === candidate.candidateStrategyVersionId} onClick={() => onReanchorDecision(candidate, 'reject')}>拒绝并仅观察</Button>
-+                      <Button type="primary" disabled={Boolean(decision) || reanchorGate.state !== 'awaiting_confirmation'} loading={reanchorDecisionLoadingId === candidate.candidateStrategyVersionId} onClick={() => onReanchorDecision(candidate, 'confirm')}>确认新锚</Button>
-+                      <Button danger disabled={Boolean(decision) || reanchorGate.state !== 'awaiting_confirmation'} loading={reanchorDecisionLoadingId === candidate.candidateStrategyVersionId} onClick={() => onReanchorDecision(candidate, 'reject')}>拒绝并仅观察</Button>
++                      <Button type="primary" className={FOCUS_RING} disabled={Boolean(decision) || reanchorGate.state !== 'awaiting_confirmation'} loading={reanchorDecisionLoadingId === candidate.candidateStrategyVersionId} onClick={() => onReanchorDecision(candidate, 'confirm')}>确认新锚</Button>
++                      <Button danger className={FOCUS_RING} disabled={Boolean(decision) || reanchorGate.state !== 'awaiting_confirmation'} loading={reanchorDecisionLoadingId === candidate.candidateStrategyVersionId} onClick={() => onReanchorDecision(candidate, 'reject')}>拒绝并仅观察</Button>
                      </div>
                    </div>
                    <div className="mt-3 flex flex-wrap gap-1">{(evaluation.triggers || []).map((trigger: any) => <Tag key={trigger.code} color={trigger.state === 'true' ? 'red' : trigger.state === 'unknown' ? 'warning' : 'default'}>{trigger.label || trigger.code}：{trigger.state === 'true' ? '触发' : trigger.state === 'unknown' ? '证据不足' : '未触发'}</Tag>)}</div>
-@@ -281,13 +297,14 @@
+@@ -281,13 +300,14 @@
            <div className="max-w-4xl">
              <div className="text-xs font-bold uppercase tracking-[0.18em] text-blue-200">本轮具体结论</div>
              <h2 className="mb-0 mt-2 text-2xl font-semibold text-white">{llmSynthesis?.headline || decisionSummary.headline}</h2>
@@ -1225,7 +2446,7 @@ index 1bc20f49b4e14ee347f1114e6acbe507c2596591..4cc6ba4821f51585ad7525ba8e35a47f
              <Card size="small"><Statistic title="买入草案" value={decisionSummary.counts?.buyDrafts || 0} /></Card>
              <Card size="small"><Statistic title="卖出草案" value={decisionSummary.counts?.sellDrafts || 0} /></Card>
              <Card size="small"><Statistic title="成交后买回" value={decisionSummary.counts?.conditionalBuybackDrafts || 0} /></Card>
-@@ -297,11 +314,11 @@
+@@ -297,11 +317,11 @@
        </Card>
 
        <Card className="fams-card" data-testid="focus-buyback-points">
@@ -1239,13 +2460,14 @@ index 1bc20f49b4e14ee347f1114e6acbe507c2596591..4cc6ba4821f51585ad7525ba8e35a47f
              const conditional = gateActive ? [] : (asset?.conditionalBuyback?.orders || []).filter((order: any) => !String(order.actionability || '').startsWith('blocked'))
              const blockers = [...(asset?.blockers || []), ...(asset?.conditionalBuyback?.blockers || [])]
              return (
-@@ -323,22 +340,22 @@
+@@ -323,22 +343,22 @@
 
        <Card className="fams-card" data-testid="manual-order-plan">
          <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
 -          <div><div className="text-[11px] font-bold uppercase tracking-[0.16em] text-blue-700">IMMEDIATE MANUAL PLAN</div><h2 className="mb-0 mt-1 text-xl font-semibold text-slate-950">现在可人工核对的买卖单</h2><p className="mb-0 mt-1 text-sm leading-6 text-slate-500">只包含本轮已保存的即时 GridOrderDraft；复制后仍需在券商端人工核对，不会自动提交。</p></div>
+-          <Button icon={<CopyOutlined />} disabled={!orderRows.length || gateActive} onClick={() => void copyOrders()}>复制设置清单</Button>
 +          <div><div className="text-[11px] font-bold tracking-[0.16em] text-blue-700">即时人工计划</div><h2 className="mb-0 mt-1 text-xl font-semibold text-slate-950">现在可人工核对的买卖单 <Tag color="blue">待人工核对，未交易</Tag></h2><p className="mb-0 mt-1 text-sm leading-6 text-slate-500">只包含本轮已保存的即时 GridOrderDraft；复制后仍需在券商端人工核对，不会自动提交。</p></div>
-           <Button icon={<CopyOutlined />} disabled={!orderRows.length || gateActive} onClick={() => void copyOrders()}>复制设置清单</Button>
++          <Button className={FOCUS_RING} icon={<CopyOutlined />} disabled={!orderRows.length || gateActive} onClick={() => void copyOrders()}>复制设置清单</Button>
          </div>
 -        {orderRows.length ? <Table columns={columns} dataSource={orderRows} pagination={false} size="small" scroll={{ x: 1050 }} /> : <Alert type="warning" showIcon icon={<ClockCircleOutlined />} message={gateActive ? '组合级重锚暂停：旧拟单不可复制' : '本轮没有当前有效的即时草案'} description={gateActive ? `当前保留 ${allOrderRows.length} 条旧草案用于审计；逐项处理重锚候选并等待续跑结果。` : blockerText(assets.flatMap((asset: any) => asset.blockers || []))} />}
 +        {orderRows.length ? <Table columns={columns} dataSource={orderRows} pagination={false} size="small" scroll={{ x: 1050 }} /> : <Alert type="warning" showIcon icon={<ClockCircleOutlined />} message={reanchorBlocked ? '组合级重锚暂停：旧拟单不可见、不可复制' : comparisonBlocked ? '对照未完成：旧拟单不可见、不可复制' : '本轮没有当前有效的即时草案：无接受或复制动作'} description={gateActive ? `当前保留 ${allOrderRows.length} 条旧草案仅供审计导出；处理完重锚候选或补齐完整对照后，请只使用续跑复盘的新草案。` : blockerText(assets.flatMap((asset: any) => asset.blockers || []))} />}
@@ -1254,8 +2476,9 @@ index 1bc20f49b4e14ee347f1114e6acbe507c2596591..4cc6ba4821f51585ad7525ba8e35a47f
        <Card className="fams-card border-amber-200 bg-amber-50/30" data-testid="conditional-buyback-plan">
          <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
 -          <div><div className="text-[11px] font-bold uppercase tracking-[0.16em] text-amber-700">AFTER SELL FILL</div><h2 className="mb-0 mt-1 text-xl font-semibold text-slate-950">卖出成交后再人工设置的买回单</h2><p className="mb-0 mt-1 text-sm leading-6 text-slate-600">这些草案当前未激活、当前不占现金。必须先核对对应父卖单已经成交，再重新确认行情和有效期。</p></div>
+-          <Button icon={<CopyOutlined />} disabled={!conditionalRows.length} onClick={() => void copyConditionalOrders()}>复制条件买回清单</Button>
 +          <div><div className="text-[11px] font-bold tracking-[0.16em] text-amber-700">卖出成交后</div><h2 className="mb-0 mt-1 text-xl font-semibold text-slate-950">卖出成交后再人工设置的买回单</h2><p className="mb-0 mt-1 text-sm leading-6 text-slate-600">这些草案当前未激活、当前不占现金。必须先核对对应父卖单已经成交，再重新确认行情和有效期。</p></div>
-           <Button icon={<CopyOutlined />} disabled={!conditionalRows.length} onClick={() => void copyConditionalOrders()}>复制条件买回清单</Button>
++          <Button className={FOCUS_RING} icon={<CopyOutlined />} disabled={!conditionalRows.length} onClick={() => void copyConditionalOrders()}>复制条件买回清单</Button>
          </div>
 -        {conditionalRows.length ? <Table columns={conditionalColumns} dataSource={conditionalRows} pagination={false} size="small" scroll={{ x: 1080 }} /> : <Alert type="info" showIcon message="本轮没有可绑定的条件买回草案" description={blockerText(assets.flatMap((asset: any) => asset.conditionalBuyback?.blockers || []))} />}
 +        {conditionalRows.length ? <Table columns={conditionalColumns} dataSource={conditionalRows} pagination={false} size="small" scroll={{ x: 1080 }} /> : <Alert type="info" showIcon message={gateActive ? '重锚或对照未完成：条件买回草案不可见、不可复制' : '本轮没有可绑定的条件买回草案'} description={blockerText(assets.flatMap((asset: any) => asset.conditionalBuyback?.blockers || []))} />}
@@ -1267,7 +2490,16 @@ index 1bc20f49b4e14ee347f1114e6acbe507c2596591..4cc6ba4821f51585ad7525ba8e35a47f
          <div className="grid gap-3 lg:grid-cols-2">
            {attentionCandidates.map((candidate: any) => {
              const summary: any = synthesisBySymbol.get(candidate.symbol)
-@@ -359,7 +376,7 @@
+@@ -351,7 +371,7 @@
+                 <p className="mb-0 mt-3 text-sm leading-6 text-slate-700">{summary?.summary || candidate.reason}</p>
+                 {summary?.reasons?.length ? <ul className="mb-0 mt-2 pl-5 text-sm leading-6 text-slate-600">{summary.reasons.map((reason: string) => <li key={reason}>{reason}</li>)}</ul> : null}
+                 <div className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-800">{summary?.risk || (candidate.evidenceStatus === 'available' ? '证据可用，但仍需人工复核。' : '证据不完整，不据此提高仓位。')}</div>
+-                <Button className="mt-3 px-0" type="link" icon={<AuditOutlined />} onClick={() => onOpenAttentionAudit(candidate.symbol, evidenceRefs)}>查看原始证据（{evidenceRefs.length}）</Button>
++                <Button className={`mt-3 px-0 ${FOCUS_RING}`} type="link" icon={<AuditOutlined />} onClick={() => onOpenAttentionAudit(candidate.symbol, evidenceRefs)}>查看原始证据（{evidenceRefs.length}）</Button>
+               </div>
+             )
+           })}
+@@ -359,7 +379,7 @@
        </Card>
 
        <Card className="fams-card" data-testid="grid-derivation-traces">
@@ -1301,10 +2533,10 @@ index 5ff9112851a671db6451566ef9c0dd02c47677a4..d9bceba72b4e48f173b8a4237d676377
        (review.report.reviewId !== undefined && review.report.reviewId !== review.id) ||
 diff --git a/C/frontend/src/components/review/reviewContractView.ts b/C/frontend/src/components/review/reviewContractView.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..65dfeaea69aca91a0c8fa2b00bdb7c7bb7d1f68f
+index 0000000000000000000000000000000000000000..1d6d1d7866f3f4f1520916ed2c766a3d04a82a44
 --- /dev/null
 +++ b/C/frontend/src/components/review/reviewContractView.ts
-@@ -0,0 +1,213 @@
+@@ -0,0 +1,413 @@
 +// BP2 纯适配层：把服务端报告按新旧合同拆成「业务」与「解释」两路，供页面与入口共用。
 +// 不依赖 zod、React 或任何运行时服务，可直接用 node:test 复看；不发起任何请求，也不触发推理或业务重跑。
 +
@@ -1513,6 +2745,206 @@ index 0000000000000000000000000000000000000000..65dfeaea69aca91a0c8fa2b00bdb7c7b
 +  return { accepted: false, reviewId: null, blockers }
 +}
 +
++export type ExplanationResponseView = {
++  status: string
++  reason: string | null
++  modelCalled: boolean
++  source: 'llm' | null
++  provider: string | null
++  model: string | null
++  reviewId: string | null
++  bindingString: string | null
++  kernelSchemaVersion: string | null
++  kernelVersion: number | null
++  headline: string
++  overview: string
++  keyPoints: string[]
++  risks: string[]
++  citations: string[]
++  rateLimit: { limit: number; remaining: number; resetAt: string | null }
++}
++
++export const EXPLANATION_STATUS_TEXT: Record<string, string> = {
++  available: '系统解释已生成（仅副卡，不改变业务结论）',
++  rejected: '解释结果未通过校验，已拒收并保留原状态',
++  unavailable: '解释不可用：未调用提供方',
++  rate_limited: '解释请求已被限流',
++  timeout: '解释请求超时：未自动重发',
++  failed: '解释请求失败：未自动重发',
++  discarded: '原复盘已变化或已过期，解释已作废',
++}
++
++// 只读已知字段：密钥、原始响应、提示词与私有数据一律不进入视图。
++export function readExplanationResponse(value: unknown): ExplanationResponseView {
++  const base: ExplanationResponseView = {
++    status: 'unavailable', reason: 'response_unreadable', modelCalled: false, source: null, provider: null,
++    model: null, reviewId: null, bindingString: null, kernelSchemaVersion: null, kernelVersion: null,
++    headline: '', overview: '', keyPoints: [], risks: [],
++    citations: [], rateLimit: { limit: 0, remaining: 0, resetAt: null },
++  }
++  if (!isRecord(value)) return base
++  const explanation = isRecord(value.explanation) ? value.explanation : null
++  const binding = isRecord(value.binding) ? value.binding : null
++  const rateLimit = isRecord(value.rateLimit) ? value.rateLimit : null
++  return {
++    status: nonEmpty(value.status) ? value.status : 'unavailable',
++    reason: nonEmpty(value.reason) ? value.reason : null,
++    modelCalled: value.modelCalled === true,
++    source: value.source === 'llm' ? 'llm' : null,
++    provider: nonEmpty(value.provider) ? value.provider : null,
++    model: nonEmpty(value.model) ? value.model : null,
++    reviewId: binding && nonEmpty(binding.reviewId) ? binding.reviewId : null,
++    bindingString: binding && nonEmpty(binding.bindingString) ? binding.bindingString : null,
++    kernelSchemaVersion: binding && nonEmpty(binding.kernelSchemaVersion) ? binding.kernelSchemaVersion : null,
++    kernelVersion: binding && Number.isSafeInteger(Number(binding.kernelVersion)) && Number(binding.kernelVersion) > 0
++      ? Number(binding.kernelVersion) : null,
++    headline: explanation && nonEmpty(explanation.headline) ? explanation.headline : '',
++    overview: explanation && nonEmpty(explanation.overview) ? explanation.overview : '',
++    keyPoints: explanation && Array.isArray(explanation.keyPoints)
++      ? explanation.keyPoints.filter(nonEmpty).slice(0, 4) : [],
++    risks: explanation && Array.isArray(explanation.risks) ? explanation.risks.filter(nonEmpty).slice(0, 3) : [],
++    citations: Array.isArray(value.citations) ? value.citations.filter(nonEmpty).slice(0, 8) : [],
++    rateLimit: {
++      limit: rateLimit && Number.isFinite(Number(rateLimit.limit)) ? Number(rateLimit.limit) : 0,
++      remaining: rateLimit && Number.isFinite(Number(rateLimit.remaining)) ? Number(rateLimit.remaining) : 0,
++      resetAt: rateLimit && nonEmpty(rateLimit.resetAt) ? rateLimit.resetAt : null,
++    },
++  }
++}
++
++// 迟到一律丢弃：换 ID、换版本或刷新后到达的响应不得写副卡，也不得覆盖业务 detail。
++export function acceptExplanationResponse(
++  currentReviewId: string | null,
++  requestedReviewId: string | null,
++  currentVersion: string | null,
++  requestedVersion: string | null,
++): boolean {
++  return Boolean(currentReviewId) && currentReviewId === requestedReviewId
++    && currentVersion === requestedVersion
++}
++
++// 网络失败只显示真实失败状态，不得显示成「未启用」，也不得编造模型成功。
++export function explanationFailureView(reason: string): ExplanationResponseView {
++  return {
++    status: 'failed', reason, modelCalled: false, source: null, provider: null, model: null,
++    reviewId: null, bindingString: null, kernelSchemaVersion: null, kernelVersion: null,
++    headline: '', overview: '', keyPoints: [], risks: [], citations: [],
++    rateLimit: { limit: 0, remaining: 0, resetAt: null },
++  }
++}
++
++export type ExplanationChannel = 'alipay' | 'volatility'
++export type ExplanationRoute = { channel: ExplanationChannel; path: string }
++export type ExplanationRouteResolution = { route: ExplanationRoute | null; reason: string | null }
++
++// 选路只认明确、互斥、可核的标志：支付宝一键报告带 oneClickWorkflow.currentAdvice 且无顶层 schemaVersion；
++// 波动 v3 用报告与 flow 的版本号。旧版、双标、缺身份或未知结构一律不得请求。
++export function resolveExplanationRoute(report: unknown, reviewId: string | null): ExplanationRouteResolution {
++  if (!reviewId) return { route: null, reason: '尚未选择复盘' }
++  if (!isRecord(report)) return { route: null, reason: '报告不可读：不可请求解释' }
++  if (nonEmpty(report.reviewId) && report.reviewId !== reviewId) return { route: null, reason: '报告身份不符：不可请求解释' }
++  const flow = isRecord(report.oneClickWorkflow) ? report.oneClickWorkflow : null
++  const hasSchemaVersion = Object.prototype.hasOwnProperty.call(report, 'schemaVersion')
++  // 服务端 preHandler 按路径定渠道（/alipay-one-click/ 为支付宝，其余为同花顺），选错即 403；
++  // 因此两路标志必须互斥：波动 v3 报告按报告与 flow 版本号认，支付宝按非空 currentAdvice 认。
++  const adviceMark = flow !== null && isRecord(flow.currentAdvice)
++  const volatilityMark = report.schemaVersion === 'fams.daily-portfolio-review.v3'
++    && flow !== null && flow.volatilityWorkflowSchemaVersion === 'fams.volatility-workflow.v1'
++  if (adviceMark && volatilityMark) return { route: null, reason: '报告同时带两路标志：不可请求解释' }
++  // 顶层版本号只认波动 v3：旧版或未知版本即使带 currentAdvice 也不得请求。
++  if (hasSchemaVersion && !volatilityMark) return { route: null, reason: '报告结构未知或为旧版：不可请求解释' }
++  if (volatilityMark) {
++    return { route: { channel: 'volatility', path: `/api/v1/daily-reviews/${encodeURIComponent(reviewId)}/explanation` }, reason: null }
++  }
++  if (adviceMark) {
++    return { route: { channel: 'alipay', path: `/api/v1/daily-reviews/alipay-one-click/${encodeURIComponent(reviewId)}/explanation` }, reason: null }
++  }
++  return { route: null, reason: '报告结构未知或为旧版：不可请求解释' }
++}
++
++const CITATION_PATTERN = /^(review|status|business|strategy|boundary|counts|asset:\d+|attention:\d+|error:\d+)$/
++
++// 只有同 ID、精确 v1 绑定、真实模型调用且来源为 llm、结构有效并带可核引用的 available 才算可读。
++export function isReadableExplanation(input: {
++  requestedReviewId: string | null
++  response: ExplanationResponseView
++  expectedKernelSchemaVersion: string
++}): { ok: boolean; reason: string | null } {
++  const view = input.response
++  if (view.status !== 'available') return { ok: false, reason: '解释状态不是可读' }
++  if (!input.requestedReviewId || view.reviewId !== input.requestedReviewId) {
++    return { ok: false, reason: '解释响应身份不符，已丢弃' }
++  }
++  if (view.modelCalled !== true || view.source !== 'llm') {
++    return { ok: false, reason: '解释响应未证实真实模型调用，已丢弃' }
++  }
++  if (!nonEmpty(view.bindingString) || !view.bindingString.startsWith(`${input.requestedReviewId}:`)) {
++    return { ok: false, reason: '解释响应缺少同 ID 绑定，已丢弃' }
++  }
++  if (view.kernelSchemaVersion !== input.expectedKernelSchemaVersion || view.kernelVersion !== 1) {
++    return { ok: false, reason: '解释响应版本不符，已丢弃' }
++  }
++  if (!nonEmpty(view.headline) || !nonEmpty(view.overview)) {
++    return { ok: false, reason: '解释响应结构不完整，已丢弃' }
++  }
++  if (!view.citations.length || !view.citations.every((citation) => CITATION_PATTERN.test(citation))) {
++    return { ok: false, reason: '解释响应缺少可核引用，已丢弃' }
++  }
++  return { ok: true, reason: null }
++}
++
++export type ExplanationRequestGate = { allowed: boolean; reason: string | null }
++
++// 只按真实业务状态放行按钮：必须选中复盘、标志不非法、复盘行已完成；旧记录模型门明确未通过时不可请求。
++// 波动 v3 报告本身没有 status，前端不得据「无状态」默认成功，也不得据缺 status 一律拒绝；是否可解释由服务端封存校验决定。
++export function explanationRequestGate(input: {
++  reviewId: string | null
++  reviewStatus: string | null
++  contract: ReviewContractView
++  report?: unknown
++}): ExplanationRequestGate {
++  if (!input.reviewId) return { allowed: false, reason: '尚未选择复盘' }
++  // 传入报告时必须能选出唯一且可核的解释入口；旧版、双标、缺身份或未知结构一律不得请求。
++  if (input.report !== undefined && !resolveExplanationRoute(input.report, input.reviewId).route) {
++    return { allowed: false, reason: resolveExplanationRoute(input.report, input.reviewId).reason }
++  }
++  if (input.contract.kind === 'invalid') return { allowed: false, reason: '记录标志非法：不可请求解释' }
++  if (input.reviewStatus !== 'completed') return { allowed: false, reason: '本轮未完成：不可请求解释' }
++  // 报告显式带状态时必须已完成（支付宝口径不放宽）；波动 v3 报告无状态字段，缺状态不等于失败，也不等于成功。
++  if (input.contract.status !== null && input.contract.status !== 'completed') {
++    return { allowed: false, reason: '报告未完成：不可请求解释' }
++  }
++  if (input.contract.kind === 'legacy' && input.contract.legacyGate?.passed === false) {
++    return { allowed: false, reason: '旧记录模型门未通过：不可请求解释' }
++  }
++  return { allowed: true, reason: null }
++}
++
++// 解释已可读时不鼓励重复请求：只保留关闭，不提供再次请求。
++export function explanationRepeatDiscouraged(view: ExplanationResponseView | null): boolean {
++  return view !== null && view.status === 'available'
++}
++
++export type ExplanationBindingCheck = { ok: boolean; reason: string | null }
++
++// 响应必须核返回 ID、版本与绑定：可读结果缺绑定或内核版本不符一律丢弃，不写副卡。
++export function acceptExplanationBinding(input: {
++  requestedReviewId: string | null
++  response: ExplanationResponseView
++  expectedKernelSchemaVersion: string
++}): ExplanationBindingCheck {
++  if (!input.requestedReviewId || input.response.reviewId !== input.requestedReviewId) {
++    return { ok: false, reason: '解释响应身份不符，已丢弃' }
++  }
++  if (input.response.status === 'available') {
++    if (!nonEmpty(input.response.bindingString)) return { ok: false, reason: '解释响应缺少绑定，已丢弃' }
++    if (input.response.kernelSchemaVersion !== input.expectedKernelSchemaVersion || input.response.kernelVersion !== 1) {
++      return { ok: false, reason: '解释响应版本不符，已丢弃' }
++    }
++  }
++  return { ok: true, reason: null }
++}
++
 +// 旧失败即使 errors 为空也仍显示失败，不得翻绿。
 +export function legacyFailureStaysFailed(report: unknown): boolean {
 +  const view = readReviewContract(report)
@@ -1520,10 +2952,10 @@ index 0000000000000000000000000000000000000000..65dfeaea69aca91a0c8fa2b00bdb7c7b
 +}
 diff --git a/C/frontend/src/lib/alipayResultView.ts b/C/frontend/src/lib/alipayResultView.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..3021c3bd2a4f072f3b200600bad9df550df29c5a
+index 0000000000000000000000000000000000000000..d17ff979e429119cfd1339dd3209cfd655d29cdf
 --- /dev/null
 +++ b/C/frontend/src/lib/alipayResultView.ts
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,60 @@
 +// BP2 纯适配层：把一键复盘的返回按业务事实转成可见结论。
 +// 成功不等于有草案；失败不归因于模型；未证实受理不写「已受理」。不发起任何请求。
 +
@@ -1537,44 +2969,135 @@ index 0000000000000000000000000000000000000000..3021c3bd2a4f072f3b200600bad9df55
 +  return typeof availability === 'string' && availability.trim().length > 0 ? availability : null
 +}
 +
++// 报告状态只从复盘行的 reportJson 读取：读不到或解析失败记为 unreadable（必须核对）；
++// 旧报告本来没有 status 时返回 null，既不算坏，也不算已完成。
++export function readRunReportStatus(review: unknown): { status: string | null; unreadable: boolean } {
++  if (!isRecord(review)) return { status: null, unreadable: true }
++  const raw = review.reportJson
++  if (typeof raw !== 'string' || raw.trim().length === 0) return { status: null, unreadable: true }
++  let parsed: unknown
++  try {
++    parsed = JSON.parse(raw)
++  } catch {
++    return { status: null, unreadable: true }
++  }
++  if (!isRecord(parsed)) return { status: null, unreadable: true }
++  const status = parsed.status
++  if (typeof status === 'string' && status.trim().length > 0) return { status: status.trim(), unreadable: false }
++  return { status: null, unreadable: false }
++}
++
 +export type RunTone = 'success' | 'warning' | 'error'
 +
++// 复用只作为附注：风险冻结、未通过业务校验、失败与未知可用性都不得被「复用」遮盖，也不得因此报成功。
 +export function runResultMessage(input: { status: string; reused: boolean; availability: string | null }):
 +  { tone: RunTone; text: string } {
++  const reusedNote = input.reused ? '（同一业务键重放：复用既有复盘，未新建。）' : ''
 +  if (input.status === 'failed') {
-+    return { tone: 'error', text: '本轮复盘未通过业务校验（状态 failed）：金额草案保持阻断，未发生交易。' }
++    return { tone: 'error', text: '本轮复盘未通过业务校验（状态 failed）：金额草案保持阻断，未发生交易。' + reusedNote }
 +  }
 +  if (input.status !== 'completed') {
-+    return { tone: 'warning', text: '本轮复盘已受理，当前状态 ' + input.status + '；完成前不会显示为已生成。' }
++    return { tone: 'warning', text: '本轮复盘已受理，当前状态 ' + input.status + '；完成前不会显示为已生成。' + reusedNote }
 +  }
-+  if (input.reused) return { tone: 'success', text: '同一业务键重放：复用既有复盘，未新建。' }
 +  if (input.availability === 'manual_confirmation_required') {
-+    return { tone: 'success', text: '本轮复盘已完成：草案待人工核对，未交易。' }
++    return { tone: 'success', text: '本轮复盘已完成：草案待人工核对，未交易。' + reusedNote }
 +  }
 +  if (input.availability === 'no_action') {
-+    return { tone: 'success', text: '本轮复盘已完成：依据核验后本次无操作。' }
++    return { tone: 'success', text: '本轮复盘已完成：依据核验后本次无操作。' + reusedNote }
 +  }
 +  if (input.availability === 'blocked_by_risk_freeze') {
-+    return { tone: 'warning', text: '本轮复盘已记录，但风险冻结：不出可用草案。' }
++    return { tone: 'warning', text: '本轮复盘已记录，但风险冻结：不出可用草案。' + reusedNote }
 +  }
 +  if (input.availability === 'blocked_by_business_facts') {
-+    return { tone: 'warning', text: '本轮复盘已记录，但未通过业务校验：不出可用草案。' }
++    return { tone: 'warning', text: '本轮复盘已记录，但未通过业务校验：不出可用草案。' + reusedNote }
 +  }
-+  return { tone: 'success', text: '本轮复盘已完成；是否有可核对草案以本轮结果为准。' }
++  if (input.availability === null) {
++    return { tone: 'warning', text: '本轮复盘已完成，但草案可用性未记录：请先核对本轮结果。' + reusedNote }
++  }
++  return { tone: 'warning', text: '本轮复盘已完成，但草案状态未识别（' + input.availability + '）：请先核对本轮结果。' + reusedNote }
 +}
 diff --git a/C/frontend/src/lib/alipayRunFlow.ts b/C/frontend/src/lib/alipayRunFlow.ts
-index a1e7c094416d11a15e4b2b3fef061b954dfc19ad..5a5b66b610c3e0aa725f2e61561422061aa3e864 100644
+index a1e7c094416d11a15e4b2b3fef061b954dfc19ad..cdc06a6c3d7bd1ff0c7e67b2538c4f4554be9be2 100644
 --- a/C/frontend/src/lib/alipayRunFlow.ts
 +++ b/C/frontend/src/lib/alipayRunFlow.ts
 @@ -25,6 +25,7 @@
    type PendingMarker,
    type ReviewLookupEvidence,
  } from './brokerRunConfirmation'
-+import { readRunDraftAvailability, runResultMessage } from './alipayResultView'
++import { readRunDraftAvailability, readRunReportStatus, runResultMessage } from './alipayResultView'
 
  export type AlipayRunBody = {
    userId: string
-@@ -298,9 +299,12 @@
+@@ -33,7 +34,7 @@
+   idempotencyKey: string
+ }
+
+-export type AlipayLockKind = 'unknown' | 'accepted_without_id'
++export type AlipayLockKind = 'unknown' | 'accepted_without_id' | 'accepted_in_progress'
+
+ export type AlipayLock = {
+   kind: AlipayLockKind
+@@ -50,7 +51,10 @@
+
+ export type AlipayOutcome =
+   | { type: 'started'; reviewId: string; operationId: string; status: string; reused: boolean }
++  | { type: 'settled_failed'; reviewId: string; operationId: string; status: string; reused: boolean }
++  | { type: 'accepted_in_progress'; operationId: string; reviewId: string; status: string }
+   | { type: 'accepted_without_review_id'; operationId: string; status: string }
++  | { type: 'status_unverified'; reason: string }
+   | { type: 'identity_mismatch'; reason: string }
+   | { type: 'unrecognized_response' }
+
+@@ -59,6 +63,11 @@
+ const nonEmptyString = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0
+
+ const mismatch = (reason: string): AlipayOutcome => ({ type: 'identity_mismatch', reason })
++const statusUnverified = (reason: string): AlipayOutcome => ({ type: 'status_unverified', reason })
++
++// 三处状态证据（复盘行、操作行、报告 JSON）都必须可识别；未知取值一律按无法识别处理。
++const RUN_STATUSES = new Set(['queued', 'running', 'pending', 'completed', 'partial', 'failed', 'cancelled'])
++const IN_PROGRESS_STATUSES = new Set(['queued', 'running', 'pending'])
+
+ // 成功返回的身份校验：键、主体、场次、操作与复盘关联都必须有证据且相符。
+ export function evaluateAlipayResponse(payload: unknown, expected?: AlipayExpectation): AlipayOutcome {
+@@ -89,7 +98,35 @@
+   const status = nonEmptyString(review.status) ? review.status : 'unknown'
+   if (!nonEmptyString(review.id)) return { type: 'accepted_without_review_id', operationId: operation.id, status }
+   if (review.id === operation.id) return mismatch('review_id_equals_operation_id')
+-  return { type: 'started', reviewId: review.id, operationId: operation.id, status, reused: body.reused === true }
++
++  // 必要状态证据：复盘行状态、操作行状态与报告 JSON 状态都必须可识别且互不矛盾；
++  // 缺证、读不懂或矛盾一律保持原键与标记等待核对，不得导航、不得报成功、不得改发新键。
++  const reviewStatus = nonEmptyString(review.status) ? review.status : null
++  if (reviewStatus === null || !RUN_STATUSES.has(reviewStatus)) return statusUnverified('review_status_unrecognized')
++  const operationStatus = nonEmptyString(operation.status) ? operation.status : null
++  if (operationStatus === null || !RUN_STATUSES.has(operationStatus)) return statusUnverified('operation_status_unrecognized')
++  const reportEvidence = readRunReportStatus(review)
++  if (reportEvidence.unreadable) return statusUnverified('report_evidence_unreadable')
++  const reportStatus = reportEvidence.status
++  if (reportStatus !== null && !RUN_STATUSES.has(reportStatus)) return statusUnverified('report_status_unrecognized')
++
++  if (reviewStatus === 'completed') {
++    if (operationStatus !== 'completed') return statusUnverified('operation_not_completed:' + operationStatus)
++    if (reportStatus !== null && reportStatus !== 'completed') return statusUnverified('report_not_completed:' + reportStatus)
++    return { type: 'started', reviewId: review.id, operationId: operation.id, status: reviewStatus, reused: body.reused === true }
++  }
++  if (reviewStatus === 'failed') {
++    if (operationStatus !== 'failed') return statusUnverified('operation_not_failed:' + operationStatus)
++    if (reportStatus !== null && reportStatus !== 'failed') return statusUnverified('report_not_failed:' + reportStatus)
++    return { type: 'settled_failed', reviewId: review.id, operationId: operation.id, status: reviewStatus, reused: body.reused === true }
++  }
++  if (IN_PROGRESS_STATUSES.has(reviewStatus)) {
++    if (!IN_PROGRESS_STATUSES.has(operationStatus)) return statusUnverified('operation_not_in_progress:' + operationStatus)
++    if (reportStatus !== null && !IN_PROGRESS_STATUSES.has(reportStatus)) return statusUnverified('report_not_in_progress:' + reportStatus)
++    return { type: 'accepted_in_progress', operationId: operation.id, reviewId: review.id, status: reviewStatus }
++  }
++  // partial、cancelled 等：未证实完成，一律保持锁定等待核对。
++  return statusUnverified('review_status_not_settled:' + reviewStatus)
+ }
+
+ export type AlipayFailure =
+@@ -298,9 +335,12 @@
        if (!navigated.has(body.idempotencyKey)) { navigated.add(body.idempotencyKey); deps.navigate(outcome.reviewId) }
        lock = null
        settleMarker()
@@ -1590,7 +3113,42 @@ index a1e7c094416d11a15e4b2b3fef061b954dfc19ad..5a5b66b610c3e0aa725f2e6156142206
        let historyError: string | null = null
        try {
          await deps.refreshHistory()
-@@ -422,6 +426,12 @@
+@@ -311,6 +351,34 @@
+       }
+       return { ok: true, outcome, navigated: true, historyError }
+     }
++    if (outcome.type === 'settled_failed') {
++      // 三处状态一致为失败：意图已结清，可以清键清标记，但一律不得报成功。
++      if (!navigated.has(body.idempotencyKey)) { navigated.add(body.idempotencyKey); deps.navigate(outcome.reviewId) }
++      lock = null
++      settleMarker()
++      const notice = runResultMessage({ status: outcome.status, reused: outcome.reused,
++        availability: readRunDraftAvailability(payload) })
++      deps.notify.error(notice.text)
++      let historyError: string | null = null
++      try {
++        await deps.refreshHistory()
++      } catch (error) {
++        historyError = error instanceof Error ? error.message : '历史列表刷新失败'
++        deps.notify.warning('本轮已按失败结清并已跳转，但历史列表刷新失败：' + historyError)
++      }
++      return { ok: true, outcome, navigated: true, historyError }
++    }
++    if (outcome.type === 'accepted_in_progress') {
++      // 已一致排队或运行：未结清，不导航、不报成功，原键与恢复标记保持锁定。
++      lockWith('accepted_in_progress', body, 'accepted_in_progress:' + outcome.status)
++      deps.notify.warning('本轮已受理但仍在排队或运行（复盘 ' + outcome.reviewId + '，状态 ' + outcome.status + '）：未结清、未导航、未报成功；原业务键保持锁定，请查询核对。')
++      return { ok: false, kind: 'locked', lock: summarize()!, reason: 'accepted_in_progress' }
++    }
++    if (outcome.type === 'status_unverified') {
++      lockWith('unknown', body, 'status_unverified:' + outcome.reason)
++      deps.notify.error('返回状态无法证实完成或互相矛盾（' + outcome.reason + '）：未导航、未报成功、未改发新键；原业务键与恢复标记保持锁定，请查询核对或显式结束本轮。')
++      return { ok: false, kind: 'locked', lock: summarize()!, reason: 'status_unverified:' + outcome.reason }
++    }
+     if (outcome.type === 'accepted_without_review_id') {
+       lockWith('accepted_without_id', body, 'accepted_without_review_id')
+       deps.notify.warning('已受理但尚未取得复盘身份（操作 ' + outcome.operationId + '，状态 ' + outcome.status + '）；不会用操作编号或最新历史代替复盘编号，也不会称已完成。')
+@@ -422,6 +490,12 @@
          epoch += 1
          settleMarker()
          deps.notify.success('查询核对确认本轮已受理为复盘 ' + verdict.reviewId + '；已解除锁定。')
@@ -1604,21 +3162,30 @@ index a1e7c094416d11a15e4b2b3fef061b954dfc19ad..5a5b66b610c3e0aa725f2e6156142206
        }
        lock!.observations.push('verify_not_found')
 diff --git a/C/frontend/src/pages/DailyReviews.tsx b/C/frontend/src/pages/DailyReviews.tsx
-index 0ea273901695b769abadb5ec0d87e5d671adca15..160c0a2b867eed5a336d6012d885b6786a0ab746 100644
+index 0ea273901695b769abadb5ec0d87e5d671adca15..f10cbd2a10be962e0e12a663f8c68b06e09b0489 100644
 --- a/C/frontend/src/pages/DailyReviews.tsx
 +++ b/C/frontend/src/pages/DailyReviews.tsx
 @@ -37,6 +37,10 @@
  import { DailyReviewAuditDrawer } from '../components/review/DailyReviewAuditDrawer'
  import { SealedReviews } from '../components/review/SealedReviews'
  import { currentReview } from '../components/review/currentReview'
-+import { acceptLateResponse, businessTone, clampDrawerWidth, DRAFT_AVAILABILITY_TEXT, EXPLANATION_STATE_TEXT, legacyFailureStaysFailed, nextExplanationRetry, preflightMissingView, readReviewContract, validateManualAmount } from '../components/review/reviewContractView'
++import { acceptExplanationBinding, acceptExplanationResponse, acceptLateResponse, businessTone, clampDrawerWidth, DRAFT_AVAILABILITY_TEXT, EXPLANATION_STATE_TEXT, EXPLANATION_STATUS_TEXT, explanationFailureView, explanationRepeatDiscouraged, explanationRequestGate, isReadableExplanation, legacyFailureStaysFailed, resolveExplanationRoute, nextExplanationRetry, preflightMissingView, readExplanationResponse, readReviewContract, REVIEW_KERNEL_SCHEMA_VERSION, validateManualAmount, type ExplanationResponseView } from '../components/review/reviewContractView'
 +
 +// BP3 解释提供方尚未接通：解释重试入口保持关闭，不得假装有效，也不改业务状态。
 +const EXPLANATION_RETRY_ENABLED = false
  import { DailyReviewDecisionPanel } from '../components/review/DailyReviewDecisionPanel'
  import { BrokerReconciliationPanel } from '../components/review/BrokerReconciliationPanel'
  import { OpenInExternalBrainButton } from '../components/external-brain/OpenInExternalBrainButton'
-@@ -395,6 +399,7 @@
+@@ -62,6 +66,8 @@
+ const NODE_REVIEW_STORAGE_PREFIX = 'fams.dailyReview.nodeReviews.v1'
+ // 未决意图的恢复标记只写业务键与时间：主体、确认材料、快照内容一律不落持久存储。
+ const BROKER_PENDING_STORAGE_KEY = 'fams.dailyReview.brokerPending.v1'
++// 键盘焦点必须可见：历史、解释、核对与决定动作共用同一套 focus-visible 样式。
++const FOCUS_RING = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600'
+ const ALIPAY_PENDING_STORAGE_KEY = 'fams.dailyReview.alipayPending.v1'
+
+ // 标记由控制器/流程独占读写，页面不再自行写标记；写失败必须抛出，由流程拒绝发出并明确告知不可恢复。
+@@ -395,6 +401,7 @@
    const [auditFocus, setAuditFocus] = useState<{ symbol?: string; evidenceRefs?: string[] }>({})
    const [loading, setLoading] = useState(true)
    const [runLoading, setRunLoading] = useState(false)
@@ -1626,7 +3193,7 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..160c0a2b867eed5a336d6012d885b678
    const [decisionLoadingId, setDecisionLoadingId] = useState<string>()
    const [reanchorDecisionLoadingId, setReanchorDecisionLoadingId] = useState<string>()
    const [error, setError] = useState<string>()
-@@ -416,6 +421,20 @@
+@@ -416,6 +423,33 @@
    const [experienceMode, setExperienceMode] = useState<ExperienceMode>(() => (
      window.localStorage.getItem('fams.dailyReview.experienceMode') === 'expert' ? 'expert' : 'plain'
    ))
@@ -1638,16 +3205,83 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..160c0a2b867eed5a336d6012d885b678
 +    return () => window.removeEventListener('resize', onResize)
 +  }, [])
 +  const verifyButtonRef = useRef<HTMLButtonElement | null>(null)
++  const brokerVerifyButtonRef = useRef<HTMLButtonElement | null>(null)
 +  const historyButtonRef = useRef<HTMLButtonElement | null>(null)
++  // 读取顺序保护：更新的读取已开始时，迟到的旧结果不得写状态。
++  const loadSequence = useRef(0)
 +  // 迟到响应一律按当前复盘 ID 复核：换 ID 后到达的旧响应不得写状态。
 +  const currentReviewIdRef = useRef<string | undefined>(undefined)
 +  currentReviewIdRef.current = detail?.id
 +  // 解释重试独立 loading：不与运行、核对共用，避免互相禁用与误显示。
 +  const [explanationRetryLoading, setExplanationRetryLoading] = useState(false)
++  // BP3 解释副卡：显式请求、独立 loading；失败、不可用或被拒收只提示，不改变业务结论与业务色彩。
++  const [explanationLoading, setExplanationLoading] = useState(false)
++  const [explanationView, setExplanationView] = useState<ExplanationResponseView | null>(null)
++  const explanationInFlight = useRef<string | null>(null)
++  // 解释请求代次：切 ID、换版本或同 ID 刷新都会立即作废旧解释与在途请求；A 的迟到不能清 B 的 loading 与锁。
++  const explanationGeneration = useRef(0)
++  const explanationAbort = useRef<AbortController | null>(null)
++  const detailVersion = detail ? `${detail.id}:${detail.generatedAt ?? ''}:${detail.report?.completedAt ?? ''}` : null
++  const detailVersionRef = useRef<string | null>(null)
++  detailVersionRef.current = detailVersion
 
    const changeExperienceMode = (mode: ExperienceMode) => {
      setExperienceMode(mode)
-@@ -548,23 +567,19 @@
+@@ -474,10 +508,14 @@
+   }, [historySession, historyStatus])
+
+   const loadReview = useCallback(async (id: string) => {
++    const sequence = loadSequence.current + 1
++    loadSequence.current = sequence
+     const [nextDetail, nextWorkflow] = await Promise.all([
+       apiJson<ReviewDetail>(`/api/v1/daily-reviews/${encodeURIComponent(id)}?userId=${USER_ID}`),
+       apiJson<Workflow>(`/api/v1/daily-reviews/${encodeURIComponent(id)}/workflow?userId=${USER_ID}`),
+     ])
++    // 顺序保护：更新的读取已经开始时，迟到的旧结果一律不写状态，也不抛错。
++    if (loadSequence.current !== sequence) return false
+     if (nextDetail.id !== id || nextWorkflow.reviewId !== id ||
+         (nextDetail.report?.reviewId !== undefined && nextDetail.report.reviewId !== id))
+       throw new Error('复盘和工作流身份不一致')
+@@ -486,6 +524,7 @@
+     setSelectedNodeId((current) => nextWorkflow.nodes.some((node) => node.id === current) ? current : 'trigger')
+     const firstAssetId = nextDetail.report?.assets?.[0]?.assetId
+     setSelectedAssetId((current) => nextDetail.report?.assets?.some((asset) => asset.assetId === current) ? current : firstAssetId)
++    return true
+   }, [])
+
+   const refresh = useCallback(async () => {
+@@ -499,8 +538,8 @@
+         setWorkflow(undefined)
+         return
+       }
+-      await loadReview(targetId)
+-      if (!reviewId) navigate(`/daily-reviews/${targetId}`, { replace: true })
++      const applied = await loadReview(targetId)
++      if (applied && !reviewId) navigate(`/daily-reviews/${targetId}`, { replace: true })
+     } catch (nextError) {
+       setError(nextError instanceof Error ? nextError.message : '读取每日复盘失败')
+     } finally {
+@@ -509,6 +548,19 @@
+   }, [loadHistory, loadReview, navigate, reviewId])
+
+   useEffect(() => { void refresh() }, [refresh])
++  // 切 ID、换版本或同 ID 刷新：旧解释与在途请求立即失效，迟到响应不得覆盖新状态。
++  useEffect(() => {
++    explanationGeneration.current += 1
++    explanationAbort.current?.abort()
++    explanationAbort.current = null
++    explanationInFlight.current = null
++    setExplanationView(null)
++    setExplanationLoading(false)
++  }, [detail?.id, detailVersion])
++  // 券商未决未核实时不得原样重试：把焦点直接移到核对动作上。
++  useEffect(() => {
++    if (brokerPending && !brokerPending.verifiable) brokerVerifyButtonRef.current?.focus()
++  }, [brokerPending])
+   useEffect(() => {
+     setPreflight(undefined)
+     setPreflightLoading(false)
+@@ -548,23 +600,19 @@
    alipayRuntime.navigate = (id) => navigate('/daily-reviews/' + id)
    alipayRuntime.refreshHistory = () => loadHistory().then(() => undefined)
    const syncAlipay = () => setAlipayLock(alipayFlow.getLock())
@@ -1677,7 +3311,7 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..160c0a2b867eed5a336d6012d885b678
    }
 
    const runReview = async () => {
-@@ -591,10 +606,8 @@
+@@ -591,10 +639,8 @@
        const result = await alipayFlow.verify()
        syncAlipay()
        if (result.ok) return
@@ -1689,7 +3323,7 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..160c0a2b867eed5a336d6012d885b678
        else if (result.kind === 'not_locked') message.warning('当前没有未决的支付宝意图。')
        else if (result.kind === 'stale_response') message.info(result.message)
      } finally {
-@@ -864,22 +877,39 @@
+@@ -864,22 +910,125 @@
      onOk: runReview,
    })
 
@@ -1732,10 +3366,96 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..160c0a2b867eed5a336d6012d885b678
 -      setRunLoading(false)
 +      explanationRetryInFlight.current = null
 +      setExplanationRetryLoading(false)
++    }
++  }
++
++  // 显式请求系统解释：只取原结果的解释，不重跑业务；同 ID 在途合并，切 ID、换版本或刷新一律作废在途请求。
++  const requestExplanation = async () => {
++    if (!detail?.id) return
++    const gate = explanationRequestGate({ reviewId: detail.id, reviewStatus: detail.status ?? null,
++      contract: readReviewContract(detail.report), report: detail.report })
++    if (!gate.allowed) {
++      message.info(`当前不可请求解释：${gate.reason ?? '未满足条件'}；本轮业务结果不受影响。`)
++      return
++    }
++    // 入口按已读报告的互斥可核标志选择：支付宝走 /alipay-one-click/:id/explanation，波动 v3 走 /:id/explanation。
++    const resolved = resolveExplanationRoute(detail.report, detail.id)
++    if (!resolved.route) {
++      message.info(`当前不可请求解释：${resolved.reason ?? '报告结构未知'}；本轮业务结果不受影响。`)
++      return
++    }
++    if (explanationRepeatDiscouraged(explanationView)) {
++      message.info('解释已可读，无需重复请求。')
++      return
++    }
++    const reviewId = detail.id
++    const version = detailVersion
++    const generation = explanationGeneration.current
++    if (explanationInFlight.current === reviewId) {
++      message.info('解释请求已在进行，重复点击已合并。')
++      return
++    }
++    const controller = new AbortController()
++    explanationAbort.current = controller
++    explanationInFlight.current = reviewId
++    setExplanationLoading(true)
++    try {
++      const next = await apiJson<unknown>(`${resolved.route.path}?userId=${USER_ID}`, {
++        method: 'POST',
++        signal: controller.signal,
++        body: JSON.stringify({ userId: USER_ID }),
++      })
++      // 代次已变（切 ID、换版本或同 ID 刷新）：迟到的响应不得写副卡。
++      if (explanationGeneration.current !== generation) {
++        message.info('已切换到其他复盘或版本，迟到的解释响应已丢弃。')
++        return
++      }
++      const view = readExplanationResponse(next)
++      if (!acceptExplanationResponse(currentReviewIdRef.current ?? null, reviewId, detailVersionRef.current, version)) {
++        message.info('已切换到其他复盘或版本，迟到的解释响应已丢弃。')
++        return
++      }
++      // 响应必须核返回 ID、内核版本与绑定，缺一即丢弃。
++      const bindingCheck = acceptExplanationBinding({ requestedReviewId: reviewId, response: view,
++        expectedKernelSchemaVersion: REVIEW_KERNEL_SCHEMA_VERSION })
++      if (!bindingCheck.ok) {
++        message.info(bindingCheck.reason ?? '解释响应未通过核对，已丢弃。')
++        return
++      }
++      // 空响应或无法识别的响应一律丢弃，不得写成任何解释状态。
++      if (view.reason === 'response_unreadable') {
++        message.info('解释响应为空或无法识别，已丢弃。')
++        return
++      }
++      // 可读必须同时满足：同 ID、精确 v1 绑定、真实模型调用且来源 llm、结构有效并带可核引用。
++      if (view.status === 'available') {
++        const readable = isReadableExplanation({ requestedReviewId: reviewId, response: view,
++          expectedKernelSchemaVersion: REVIEW_KERNEL_SCHEMA_VERSION })
++        if (!readable.ok) {
++          message.info(readable.reason ?? '解释响应未通过核对，已丢弃。')
++          return
++        }
++      }
++      setExplanationView(view)
++      if (view.status !== 'available') {
++        message.info(`${EXPLANATION_STATUS_TEXT[view.status] ?? '解释不可用'}${view.reason ? `（${view.reason}）` : ''}`)
++      }
++    } catch (nextError) {
++      if (explanationGeneration.current !== generation || controller.signal.aborted) return
++      // 网络失败按真实失败显示：不得显示成「未启用」，也不得标为模型成功。
++      setExplanationView(explanationFailureView('network_error'))
++      message.error(nextError instanceof Error ? nextError.message : '请求系统解释失败')
++    } finally {
++      // 只有本代次的请求才能清 loading 与在途锁：A 的迟到不能清 B 的状态。
++      if (explanationGeneration.current === generation) {
++        explanationInFlight.current = null
++        explanationAbort.current = null
++        setExplanationLoading(false)
++      }
      }
    }
 
-@@ -891,6 +921,10 @@
+@@ -891,6 +1040,10 @@
          method: 'POST',
          body: JSON.stringify({ userId: USER_ID, decision, overrideAmount }),
        })
@@ -1746,7 +3466,7 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..160c0a2b867eed5a336d6012d885b678
        setDetail(next)
        message.success(decision === 'rejected' ? '已拒绝该草案；未发生交易。' : decision === 'modified' ? '已保存修改金额；未发生交易。' : '已接受该草案；未发生交易。')
      } catch (nextError) {
-@@ -909,7 +943,12 @@
+@@ -909,7 +1062,12 @@
          content: <div><p className="text-sm text-slate-600">只能在完整调整额 {formatMoney(draft.fullAmount)} 以内修改；这里只记录计划，不会下单或改持仓。</p><InputNumber className="w-full" min={0.01} max={Number(draft.fullAmount || 0)} precision={2} defaultValue={amount} addonBefore="¥" onChange={(value) => { amount = Number(value) }} /></div>,
          okText: '保存修改',
          cancelText: '取消',
@@ -1760,7 +3480,7 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..160c0a2b867eed5a336d6012d885b678
        })
        return
      }
-@@ -941,6 +980,10 @@
+@@ -941,6 +1099,10 @@
            reason: decision === 'confirm' ? '用户在复盘页确认固定网格新锚' : '用户拒绝本次重锚，续跑中该标的仅观察',
          }),
        })
@@ -1771,13 +3491,15 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..160c0a2b867eed5a336d6012d885b678
        await Promise.all([loadReview(detail.id), loadHistory()])
        if (result.continuation?.reviewId) {
          message.success('全部重锚决定已记录；确认版本已激活，旧拟单继续阻断，续跑复盘已进入队列。')
-@@ -976,6 +1019,50 @@
+@@ -976,6 +1138,52 @@
    const attentionCandidates = workflow?.attentionCandidates || detail?.report?.attentionCandidates || []
    const errors = detail?.report?.errors || []
    const oneClick = detail?.report?.oneClickWorkflow
 +  const oneClickContract = readReviewContract(detail?.report)
 +  const oneClickTone = businessTone(oneClickContract)
 +  // BP3 解释提供方未接通前不得展示可用的重试入口，也不得假装重试有效。
++  const explanationGate = explanationRequestGate({ reviewId: detail?.id ?? null, reviewStatus: detail?.status ?? null, contract: oneClickContract, report: detail?.report })
++  const explanationReadable = explanationRepeatDiscouraged(explanationView)
 +  const explanationRetryVisible = EXPLANATION_RETRY_ENABLED
 +    && nextExplanationRetry({ view: oneClickContract, reviewId: detail?.id ?? null,
 +      inFlightReviewId: explanationRetryInFlight.current, responseReviewId: null,
@@ -1822,7 +3544,7 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..160c0a2b867eed5a336d6012d885b678
    const alipaySummary = oneClick?.allocation?.accountSummary
    const alipayBuckets = alipaySummary?.buckets || []
    const allocationDrafts = oneClick?.tradeDrafts || []
-@@ -985,11 +1072,18 @@
+@@ -985,11 +1193,18 @@
      const action = adviceActionById.get(draft.adviceActionId)
      const decision = action?.execution?.decision
      const blocked = draft.currentState !== 'manual_confirmation_required'
@@ -1844,7 +3566,7 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..160c0a2b867eed5a336d6012d885b678
      </div>
    }
    const showScreenshotWorkflow = portfolioState === 'changed'
-@@ -1065,104 +1159,119 @@
+@@ -1065,104 +1280,165 @@
 
    return (
      <div className="mx-auto max-w-[1600px] space-y-5" data-testid="daily-review-workbench">
@@ -1883,7 +3605,7 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..160c0a2b867eed5a336d6012d885b678
 -            <Button icon={<BellOutlined />} onClick={() => void requestBrowserNotifications()}>{browserNotificationPermission === 'granted' ? '浏览器提醒已开启' : '开启浏览器提醒'}</Button>
 -            <Button icon={<CloudDownloadOutlined />} disabled={!workflow} onClick={() => workflow && downloadJson(`daily-review-${workflow.reviewId}.json`, { detail, workflow, localNodeReviews: nodeReviews, localNodeReviewsAreFormalSignoff: false })}>导出审计 JSON</Button>
 -            <Button icon={<CloudDownloadOutlined />} disabled={!detail?.id} onClick={() => detail?.id && window.open(`${API_BASE}/api/v1/daily-reviews/${encodeURIComponent(detail.id)}/report.html?userId=${USER_ID}`, '_blank', 'noopener,noreferrer')}>打开 HTML 报告</Button>
-+            <Button ref={historyButtonRef} icon={<HistoryOutlined />} onClick={() => setHistoryOpen(true)}>历史复盘</Button>
++            <Button ref={historyButtonRef} className={FOCUS_RING} icon={<HistoryOutlined />} onClick={() => setHistoryOpen(true)}>历史复盘</Button>
              <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void refresh()}>刷新</Button>
            </div>
          </div>
@@ -1902,28 +3624,89 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..160c0a2b867eed5a336d6012d885b678
 -                onChange={(next) => setPortfolioState(next as 'unchanged' | 'changed')}
 -                options={[{ label: '持仓没变化，复用截图', value: 'unchanged' }, { label: '持仓有变化', value: 'changed' }]}
 -              />
+-            </div>
 +        {alipayLock ? <Alert className="mt-4" type="warning" showIcon data-testid="alipay-pending-banner"
-+          message={alipayLock.kind === 'unknown' ? '上一轮支付宝提交结果未知：原业务键已锁定' : '上一轮支付宝已受理但尚未取得复盘身份：原业务键已锁定'}
++          message={alipayLock.kind === 'unknown' ? '上一轮支付宝提交结果未知：原业务键已锁定' : alipayLock.kind === 'accepted_in_progress' ? '上一轮支付宝已受理但仍在排队或运行：原业务键已锁定' : '上一轮支付宝已受理但尚未取得复盘身份：原业务键已锁定'}
 +          description={<div className="space-y-2">
 +            <div>业务键 {alipayLock.key}（场次 {alipayLock.verifiable ? (sessionLabel[alipayLock.sessionType] || alipayLock.sessionType) + (alipayLock.recovered ? '（按业务键恢复）' : '') : '无法从业务键确定'}）；在用原键重试、查询核对或显式结束前不会另开新键；锁态下不能切换场次。</div>
 +            {alipayLock.recovered ? <div>这是刷新后按标记恢复的意图：没有原请求上下文，不能重发；{alipayLock.verifiable ? '请查询核对或显式结束本轮。' : '来源或场次无法从业务键确定，不能自动核对结清；请人工核对历史后显式结束本轮。'}</div> : null}
 +            {alipayLock.verifiable ? null : <div>本轮来源或场次无法从业务键确定：不得重发，也不能自动核对结清；请人工核对历史后显式结束本轮。</div>}
-+            <div className="flex flex-wrap gap-2">
+             <div className="flex flex-wrap gap-2">
+-              <Button loading={preflightLoading} onClick={() => void checkPreflight()}>检查运行条件</Button>
+-              <Button type="primary" size="large" icon={<PlayCircleOutlined />} loading={runLoading} disabled={!preflight?.canRun || Boolean(alipayLock) || runLoading} onClick={confirmRun}>一键生成复盘与金额草案</Button>
 +              <Button size="small" loading={runLoading} disabled={!alipayLock.retryable || !alipayLock.verifiable} onClick={() => void retryAlipayUnknown()}>用原业务键重试（不新建第二份）</Button>
 +              <Button size="small" ref={verifyButtonRef} loading={runLoading} disabled={!alipayLock.verifiable} onClick={() => void verifyAlipayUnknown()}>查询核对本轮是否已受理</Button>
 +              <Button size="small" danger disabled={runLoading} onClick={endAlipayPending}>显式结束本轮未决意图</Button>
              </div>
+-          </div>
+-          {alipayLock ? <Alert className="mt-4" type="warning" showIcon data-testid="alipay-pending-banner"
+-            message={alipayLock.kind === 'unknown' ? '上一轮支付宝提交结果未知：原业务键已锁定' : '上一轮支付宝已受理但尚未取得复盘身份：原业务键已锁定'}
+-            description={<div className="space-y-2">
+-              <div>业务键 {alipayLock.key}（场次 {alipayLock.verifiable ? (sessionLabel[alipayLock.sessionType] || alipayLock.sessionType) + (alipayLock.recovered ? '（按业务键恢复）' : '') : '无法从业务键确定'}）；在用原键重试、查询核对或显式结束前不会另开新键。</div>
+-              {alipayLock.recovered ? <div>这是刷新后按标记恢复的意图：没有原请求上下文，不能重发；{alipayLock.verifiable ? '请查询核对或显式结束本轮。' : '来源或场次无法从业务键确定，不能自动核对结清；请人工核对历史后显式结束本轮。'}</div> : null}
 +          </div>} /> : null}
 +
++        {detail?.id ? (
++          <Card className="mt-4 fams-card" size="small" data-testid="review-explanation-card">
++            <div className="flex flex-wrap items-center justify-between gap-2">
++              <div className="text-sm font-semibold text-slate-700">系统解释（可选副卡，不改变业务结论）</div>
+               <div className="flex flex-wrap gap-2">
+-                <Button size="small" loading={runLoading} disabled={!alipayLock.retryable} onClick={() => void retryAlipayUnknown()}>用原业务键重试（不新建第二份）</Button>
+-                <Button size="small" loading={runLoading} onClick={() => void verifyAlipayUnknown()}>查询核对本轮是否已受理</Button>
+-                <Button size="small" danger disabled={runLoading} onClick={endAlipayPending}>显式结束本轮未决意图</Button>
++                <Button size="small" className={FOCUS_RING} loading={explanationLoading} disabled={!explanationGate.allowed || explanationReadable} onClick={() => void requestExplanation()}>{explanationReadable ? '解释已可读（无需重复请求）' : explanationView ? '仅重试解释' : '请求系统解释'}</Button>
++                <Button size="small" className={FOCUS_RING} disabled={!explanationView} onClick={() => setExplanationView(null)}>关闭</Button>
+               </div>
+-            </div>} /> : null}
+-          <Alert
+-            className="mt-4"
+-            type={!preflight ? 'info' : preflight.canRun ? 'success' : 'warning'}
+-            showIcon
+-            message={preflightLoading ? '正在检查运行条件' : !preflight ? '尚未检查运行条件' : preflight.canRun ? '可以运行' : '运行前还需处理'}
+-            description={preflight?.canRun
+-              ? `持仓截图已逐分对账（${formatMoney(preflight.sourceSnapshot?.statedTotal)}，数据日 ${preflight.sourceSnapshot?.asOfDate ? new Date(preflight.sourceSnapshot.asOfDate).toLocaleDateString('zh-CN') : '未记录'}）；LLM：${preflight.llm?.provider || 'unknown'} / ${preflight.llm?.model || 'unknown'}。`
+-              : preflight ? preflight.blockers.map(readableBlocker).join('；') : '检查后可生成复盘；浏览历史记录无需预检。'}
+-          />
+-        </div>
+-      </section>
++            </div>
++            <div className="mt-2 text-xs leading-5 text-slate-500">
++              {explanationLoading ? '正在请求受控解释…'
++                : !explanationGate.allowed ? `不可请求系统解释：${explanationGate.reason}；本轮业务结果不受影响。`
++                  : explanationView
++                    ? `${EXPLANATION_STATUS_TEXT[explanationView.status] ?? '解释状态未识别'}${explanationView.reason ? `（${explanationView.reason}）` : ''}`
++                    : '未启用时不调用提供方；解释失败、不可用或被拒收都不影响本轮业务结果。'}
++            </div>
++            {explanationView && explanationView.status === 'available' ? (
++              <div className="mt-3 space-y-2 text-sm leading-6 text-slate-700">
++                <div className="font-semibold text-slate-900">{explanationView.headline}</div>
++                <div>{explanationView.overview}</div>
++                {explanationView.keyPoints.length ? <ul className="mb-0 pl-5">{explanationView.keyPoints.map((item) => <li key={item}>{item}</li>)}</ul> : null}
++                {explanationView.risks.length ? <div className="text-xs text-amber-800">风险边界：{explanationView.risks.join('；')}</div> : null}
++                <div className="text-xs text-slate-500">
++                  来源：{explanationView.source === 'llm' ? `模型 ${explanationView.provider ?? ''} ${explanationView.model ?? ''}`.trim() : '规则'}；
++                  引用：{explanationView.citations.length ? explanationView.citations.join('、') : '无'}；
++                  绑定：{explanationView.bindingString ?? '未记录'}；限流余量 {explanationView.rateLimit.remaining}/{explanationView.rateLimit.limit}
++                </div>
++              </div>
++            ) : null}
++          </Card>
++        ) : null}
+
+-      {experienceMode === 'plain' ? (
+-        <Card className="fams-card" data-testid="daily-review-plain-guide">
+-          <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(280px,0.7fr)]">
+-            <div>
+-              <div className="fams-eyebrow">普通模式</div>
+-              <h2 className="mb-0 mt-1 text-xl font-semibold text-slate-950">先看结论，再决定下一步</h2>
+-              <p className="mb-0 mt-2 text-sm leading-6 text-slate-600">运行前确认持仓是否变化；运行后先看组合摘要和决策面板。只有需要核对模型、行情或审计链时才切换到专家模式。</p>
 +        <details className="mt-4 rounded-xl border border-slate-200 bg-white/90 p-4" data-testid="daily-review-secondary">
 +          <summary className="cursor-pointer text-sm font-semibold text-slate-700">更多操作与录入：截图、支付宝一键、券商对账、导出与提醒</summary>
 +          <div className="mt-3 space-y-4">
 +            <p className="mb-0 max-w-3xl text-sm leading-6 text-slate-600">
 +              券商流程先核对持仓、可卖数量、资金、新成交和现有委托，再刷新真实价格、均线、日频 RRG 与消息证据；支付宝仍保留原有一键配置复盘。两条流程都只产出人工计划，不连接外部下单。
 +            </p>
-             <div className="flex flex-wrap gap-2">
--              <Button loading={preflightLoading} onClick={() => void checkPreflight()}>检查运行条件</Button>
--              <Button type="primary" size="large" icon={<PlayCircleOutlined />} loading={runLoading} disabled={!preflight?.canRun || Boolean(alipayLock) || runLoading} onClick={confirmRun}>一键生成复盘与金额草案</Button>
++            <div className="flex flex-wrap gap-2">
 +              <OpenInExternalBrainButton
 +                entryId="daily-review"
 +                label="在外部大脑查看图谱"
@@ -1939,16 +3722,10 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..160c0a2b867eed5a336d6012d885b678
 +              <Button icon={<CloudDownloadOutlined />} disabled={!workflow} onClick={() => workflow && downloadJson(`daily-review-${workflow.reviewId}.json`, { detail, workflow, localNodeReviews: nodeReviews, localNodeReviewsAreFormalSignoff: false })}>导出审计 JSON</Button>
 +              <Button icon={<CloudDownloadOutlined />} disabled={!detail?.id} onClick={() => detail?.id && window.open(`${API_BASE}/api/v1/daily-reviews/${encodeURIComponent(detail.id)}/report.html?userId=${USER_ID}`, '_blank', 'noopener,noreferrer')}>打开 HTML 报告</Button>
              </div>
--          </div>
--          {alipayLock ? <Alert className="mt-4" type="warning" showIcon data-testid="alipay-pending-banner"
--            message={alipayLock.kind === 'unknown' ? '上一轮支付宝提交结果未知：原业务键已锁定' : '上一轮支付宝已受理但尚未取得复盘身份：原业务键已锁定'}
--            description={<div className="space-y-2">
--              <div>业务键 {alipayLock.key}（场次 {alipayLock.verifiable ? (sessionLabel[alipayLock.sessionType] || alipayLock.sessionType) + (alipayLock.recovered ? '（按业务键恢复）' : '') : '无法从业务键确定'}）；在用原键重试、查询核对或显式结束前不会另开新键。</div>
--              {alipayLock.recovered ? <div>这是刷新后按标记恢复的意图：没有原请求上下文，不能重发；{alipayLock.verifiable ? '请查询核对或显式结束本轮。' : '来源或场次无法从业务键确定，不能自动核对结清；请人工核对历史后显式结束本轮。'}</div> : null}
--              <div className="flex flex-wrap gap-2">
--                <Button size="small" loading={runLoading} disabled={!alipayLock.retryable} onClick={() => void retryAlipayUnknown()}>用原业务键重试（不新建第二份）</Button>
--                <Button size="small" loading={runLoading} onClick={() => void verifyAlipayUnknown()}>查询核对本轮是否已受理</Button>
--                <Button size="small" danger disabled={runLoading} onClick={endAlipayPending}>显式结束本轮未决意图</Button>
+-            <div className="grid gap-2 text-sm text-slate-700">
+-              <div className="rounded-lg bg-slate-50 px-3 py-2"><strong>1.</strong> 检查上方是否显示“可以运行”</div>
+-              <div className="rounded-lg bg-slate-50 px-3 py-2"><strong>2.</strong> 生成复盘后查看关键数字与结论</div>
+-              <div className="rounded-lg bg-slate-50 px-3 py-2"><strong>3.</strong> 按“下一步”进入资产或任务中心复核</div>
 +            {experienceMode === 'plain' ? (
 +              <Card className="fams-card" data-testid="daily-review-plain-guide">
 +                <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(280px,0.7fr)]">
@@ -1986,32 +3763,8 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..160c0a2b867eed5a336d6012d885b678
 +                  <Button loading={preflightLoading} onClick={() => void checkPreflight()}>检查运行条件</Button>
 +                  <Button type="primary" size="large" icon={<PlayCircleOutlined />} loading={runLoading} disabled={!preflight?.canRun || Boolean(alipayLock) || runLoading} onClick={confirmRun}>一键生成复盘与金额草案</Button>
 +                </div>
-               </div>
--            </div>} /> : null}
--          <Alert
--            className="mt-4"
--            type={!preflight ? 'info' : preflight.canRun ? 'success' : 'warning'}
--            showIcon
--            message={preflightLoading ? '正在检查运行条件' : !preflight ? '尚未检查运行条件' : preflight.canRun ? '可以运行' : '运行前还需处理'}
--            description={preflight?.canRun
--              ? `持仓截图已逐分对账（${formatMoney(preflight.sourceSnapshot?.statedTotal)}，数据日 ${preflight.sourceSnapshot?.asOfDate ? new Date(preflight.sourceSnapshot.asOfDate).toLocaleDateString('zh-CN') : '未记录'}）；LLM：${preflight.llm?.provider || 'unknown'} / ${preflight.llm?.model || 'unknown'}。`
--              : preflight ? preflight.blockers.map(readableBlocker).join('；') : '检查后可生成复盘；浏览历史记录无需预检。'}
--          />
--        </div>
--      </section>
-
--      {experienceMode === 'plain' ? (
--        <Card className="fams-card" data-testid="daily-review-plain-guide">
--          <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(280px,0.7fr)]">
--            <div>
--              <div className="fams-eyebrow">普通模式</div>
--              <h2 className="mb-0 mt-1 text-xl font-semibold text-slate-950">先看结论，再决定下一步</h2>
--              <p className="mb-0 mt-2 text-sm leading-6 text-slate-600">运行前确认持仓是否变化；运行后先看组合摘要和决策面板。只有需要核对模型、行情或审计链时才切换到专家模式。</p>
--            </div>
--            <div className="grid gap-2 text-sm text-slate-700">
--              <div className="rounded-lg bg-slate-50 px-3 py-2"><strong>1.</strong> 检查上方是否显示“可以运行”</div>
--              <div className="rounded-lg bg-slate-50 px-3 py-2"><strong>2.</strong> 生成复盘后查看关键数字与结论</div>
--              <div className="rounded-lg bg-slate-50 px-3 py-2"><strong>3.</strong> 按“下一步”进入资产或任务中心复核</div>
++              </div>
++
 +              <Alert
 +                className="mt-4"
 +                type={!preflight ? 'info' : preflight.canRun ? 'success' : 'warning'}
@@ -2027,6 +3780,20 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..160c0a2b867eed5a336d6012d885b678
 -      ) : null}
 +        </details>
 +      </section>
++
++      {/* 券商未决警示在普通与专家两种模式下都必须始终可见；未核实时禁止原样重试，并把焦点移到核对动作。 */}
++      {brokerPending ? <Alert className="mt-4" type="warning" showIcon data-testid="broker-pending-banner"
++        message={brokerPending.kind === 'unknown' ? '上一轮提交结果未知：原键原体已锁定' : '上一轮已受理但尚未取得复盘身份：原键原体已锁定'}
++        description={<div className="space-y-2">
++          <div>业务键 {brokerPending.idempotencyKey}（场次 {brokerPending.verifiable ? brokerPending.sessionType : '无法从业务键确定'}）；在核对或显式结束前不会新开意图，也不会改确认时间重发。</div>
++          {brokerPending.retryExpired ? <div>原样重试已超出确认时效；请查询核对本轮是否已受理，或显式结束本轮后重新对账。</div> : null}
++          {brokerPending.verifiable ? null : <div>来源或场次无法从业务键确定：不能自动核对结清，请人工核对历史后显式结束本轮；未核实前不得原样重试。</div>}
++          <div className="flex flex-wrap gap-2">
++            <Button size="small" className={FOCUS_RING} loading={brokerLoading} disabled={brokerPending.retryExpired || !brokerPending.verifiable} onClick={() => void retryUnknownBrokerRun()}>用原样请求重试（不新建第二份）</Button>
++            <Button size="small" className={FOCUS_RING} ref={brokerVerifyButtonRef} loading={brokerLoading} disabled={!brokerPending.verifiable} onClick={() => void verifyUnknownBrokerRun()}>查询核对本轮是否已受理</Button>
++            <Button size="small" className={FOCUS_RING} danger disabled={brokerLoading} onClick={endPendingBrokerIntent}>显式结束本轮未决意图</Button>
++          </div>
++        </div>} /> : null}
 
        {experienceMode === 'expert' ? <>
        <Card className="fams-card" styles={{ body: { padding: 20 } }} data-testid="broker-daily-review-entry">
@@ -2038,25 +3805,39 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..160c0a2b867eed5a336d6012d885b678
              <Select aria-label="新成交确认" className="min-w-[190px]" value={brokerZeroChoices.newTrades} placeholder="新成交：未选择" onChange={(next: ZeroChoice) => setBrokerChoice('newTrades', next)} options={[{ label: '已上传近期成交', value: 'has_items' }, { label: '确认今天无新成交', value: 'confirmed_zero' }]} />
              <Select aria-label="普通委托确认" className="min-w-[190px]" value={brokerZeroChoices.ordinaryOrders} placeholder="普通委托：未选择" onChange={(next: ZeroChoice) => setBrokerChoice('ordinaryOrders', next)} options={[{ label: '已上传普通委托', value: 'has_items' }, { label: '确认本轮无普通委托', value: 'confirmed_zero' }]} />
              <Select aria-label="条件单确认" className="min-w-[190px]" value={brokerZeroChoices.conditionalOrders} placeholder="条件单：未选择" onChange={(next: ZeroChoice) => setBrokerChoice('conditionalOrders', next)} options={[{ label: '已上传条件单', value: 'has_items' }, { label: '确认本轮无条件单', value: 'confirmed_zero' }]} />
-@@ -1178,7 +1287,7 @@
-             {brokerPending.verifiable ? null : <div>来源或场次无法从业务键确定：不能自动核对结清，请人工核对历史后显式结束本轮。</div>}
-             <div className="flex flex-wrap gap-2">
-               <Button size="small" loading={brokerLoading} disabled={brokerPending.retryExpired} onClick={() => void retryUnknownBrokerRun()}>用原样请求重试（不新建第二份）</Button>
+@@ -1170,18 +1446,6 @@
+           </div>
+           <div className="flex flex-wrap gap-2"><Button loading={brokerLoading} onClick={() => void reconcileBroker()}>先只读对账</Button><Button type="primary" icon={<PlayCircleOutlined />} loading={brokerLoading} onClick={() => void confirmBrokerRun()}>生成券商复盘</Button></div>
+         </div>
+-        {brokerPending ? <Alert className="mb-3" type="warning" showIcon data-testid="broker-pending-banner"
+-          message={brokerPending.kind === 'unknown' ? '上一轮提交结果未知：原键原体已锁定' : '上一轮已受理但尚未取得复盘身份：原键原体已锁定'}
+-          description={<div className="space-y-2">
+-            <div>业务键 {brokerPending.idempotencyKey}（场次 {brokerPending.verifiable ? brokerPending.sessionType : '无法从业务键确定'}）；在核对或显式结束前不会新开意图，也不会改确认时间重发。</div>
+-            {brokerPending.retryExpired ? <div>原样重试已超出确认时效；请查询核对本轮是否已受理，或显式结束本轮后重新对账。</div> : null}
+-            {brokerPending.verifiable ? null : <div>来源或场次无法从业务键确定：不能自动核对结清，请人工核对历史后显式结束本轮。</div>}
+-            <div className="flex flex-wrap gap-2">
+-              <Button size="small" loading={brokerLoading} disabled={brokerPending.retryExpired} onClick={() => void retryUnknownBrokerRun()}>用原样请求重试（不新建第二份）</Button>
 -              <Button size="small" loading={brokerLoading} onClick={() => void verifyUnknownBrokerRun()}>查询核对本轮是否已受理</Button>
-+              <Button size="small" loading={brokerLoading} disabled={!brokerPending.verifiable} onClick={() => void verifyUnknownBrokerRun()}>查询核对本轮是否已受理</Button>
-               <Button size="small" danger disabled={brokerLoading} onClick={endPendingBrokerIntent}>显式结束本轮未决意图</Button>
-             </div>
-           </div>} /> : null}
-@@ -1219,7 +1328,7 @@
+-              <Button size="small" danger disabled={brokerLoading} onClick={endPendingBrokerIntent}>显式结束本轮未决意图</Button>
+-            </div>
+-          </div>} /> : null}
+         <ScreenshotCapturePanel userId={USER_ID} defaultAccountSource="tonghuashun" lockAccountSource tradePositionEffectPolicy="included_in_latest_snapshot" onConfirmed={() => void reconcileBroker()} />
+       </Card>
+
+@@ -1218,9 +1482,9 @@
+           {brokerPending ? <div className="space-y-2 rounded-lg bg-amber-50 px-3 py-2 text-amber-900">
              <div>本轮结果仍未决，原键原体已锁定；请原样重试、查询核对，或显式结束本轮后再开新一轮。</div>
              <div className="flex flex-wrap gap-2">
-               <Button size="small" loading={brokerLoading} disabled={brokerPending.retryExpired} onClick={() => void retryUnknownBrokerRun()}>用原样请求重试（不新建第二份）</Button>
+-              <Button size="small" loading={brokerLoading} disabled={brokerPending.retryExpired} onClick={() => void retryUnknownBrokerRun()}>用原样请求重试（不新建第二份）</Button>
 -              <Button size="small" loading={brokerLoading} onClick={() => void verifyUnknownBrokerRun()}>查询核对本轮是否已受理</Button>
-+              <Button size="small" loading={brokerLoading} disabled={!brokerPending.verifiable} onClick={() => void verifyUnknownBrokerRun()}>查询核对本轮是否已受理</Button>
-               <Button size="small" danger disabled={brokerLoading} onClick={endPendingBrokerIntent}>显式结束本轮未决意图</Button>
+-              <Button size="small" danger disabled={brokerLoading} onClick={endPendingBrokerIntent}>显式结束本轮未决意图</Button>
++              <Button size="small" className={FOCUS_RING} loading={brokerLoading} disabled={brokerPending.retryExpired || !brokerPending.verifiable} onClick={() => void retryUnknownBrokerRun()}>用原样请求重试（不新建第二份）</Button>
++              <Button size="small" className={FOCUS_RING} loading={brokerLoading} disabled={!brokerPending.verifiable} onClick={() => void verifyUnknownBrokerRun()}>查询核对本轮是否已受理</Button>
++              <Button size="small" className={FOCUS_RING} danger disabled={brokerLoading} onClick={endPendingBrokerIntent}>显式结束本轮未决意图</Button>
              </div>
            </div> : null}
-@@ -1263,11 +1372,21 @@
+         </div> : <Skeleton active />}
+@@ -1263,11 +1527,21 @@
              <Alert showIcon type="info" message="已核当期建议，仅供人工复核"
                description={<>计划版本 {current.advice.planVersion} · {current.advice.status === 'no_action' ? '当期无调整建议' : '待人工复核'}
                  <br />经济时点 {formatDateTime(current.advice.asOf)} · 估值时点 {formatDateTime(current.advice.valuationAsOf)}
@@ -2082,7 +3863,7 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..160c0a2b867eed5a336d6012d885b678
          </section>
        ) : (
          <>
-@@ -1281,21 +1400,21 @@
+@@ -1281,21 +1555,21 @@
            </section>
 
            <Alert
@@ -2111,7 +3892,7 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..160c0a2b867eed5a336d6012d885b678
                />
                <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                  {alipayBuckets.map((bucket: any) => (
-@@ -1324,7 +1443,7 @@
+@@ -1324,7 +1598,7 @@
                            <div className="mt-1 text-2xl font-semibold text-slate-950">{formatMoney(draft.firstTrancheAmount)}</div>
                          </div>
                          <Tag color={draft.currentState === 'manual_confirmation_required' ? 'blue' : 'warning'}>
@@ -2120,7 +3901,7 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..160c0a2b867eed5a336d6012d885b678
                          </Tag>
                        </div>
                        <div className="mt-3 grid grid-cols-2 gap-3 border-t border-slate-100 pt-3 text-sm">
-@@ -1350,7 +1469,7 @@
+@@ -1350,7 +1624,7 @@
                        { title: '标的', dataIndex: 'symbol', width: 110 },
                        { title: '第一批金额', dataIndex: 'firstTrancheAmount', width: 150, align: 'right', render: formatMoney },
                        { title: '完整调整额', dataIndex: 'fullAmount', width: 150, align: 'right', render: formatMoney },
@@ -2129,7 +3910,7 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..160c0a2b867eed5a336d6012d885b678
                        { title: '后续批次轮动门禁', dataIndex: 'laterTrancheState', width: 250, render: (value: string, record: any) => <span>{record.rrgCurrent?.quadrant || '无坐标'} · {value === 'rrg_condition_met_wait_new_weekly_point' ? '条件通过，仍等新周点' : value === 'blocked_by_current_rrg' ? '当前阻断' : '结构性退出待确认'}</span> },
                        { title: '人工计划决定', key: 'humanDecision', width: 260, render: (_value: unknown, record: any) => renderDraftDecision(record) },
                      ]}
-@@ -1376,6 +1495,7 @@
+@@ -1376,6 +1650,7 @@
              llmSynthesis={detail.report.llmSynthesis}
              attentionCandidates={attentionCandidates}
              reanchorGate={detail.report.reanchorGate}
@@ -2137,7 +3918,7 @@ index 0ea273901695b769abadb5ec0d87e5d671adca15..160c0a2b867eed5a336d6012d885b678
              reanchorDecisionLoadingId={reanchorDecisionLoadingId}
              onReanchorDecision={requestReanchorDecision}
              onOpenAttentionAudit={(symbol, evidenceRefs) => openNodeAudit('attention', { symbol, evidenceRefs })}
-@@ -1450,12 +1570,12 @@
+@@ -1450,12 +1725,12 @@
          </>
        )}
 

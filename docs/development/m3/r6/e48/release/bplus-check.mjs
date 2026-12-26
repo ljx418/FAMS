@@ -60,9 +60,10 @@ function businessProbes(driver) {
     .replace('bind "$r/work/kit/C/backend/dist"', 'bind "$root/C/backend/dist"')
     .replace('bind /tmp/role-C C/scripts', 'bind "$root/C/scripts" C/scripts')
     .replace('  role_visible "$r/work/C/scripts"', '  [[ $(find "$r/work/C/scripts" -maxdepth 1 -name "*.mjs" | wc -l) == 9 ]]')
-    .replace(/installed-probes\.mjs (359|458) && \/usr\/bin\/node --import tsx --test tests\/(\w+\.test\.ts)/g,
+    .replace(/installed-probes\.mjs (359|458|658) && \/usr\/bin\/node --import tsx --test tests\/(\w+\.test\.ts)/g,
       'installed-probes.mjs $1 && /usr/bin/node /work/bp/bplus-verify.mjs case-$1 && /usr/bin/node --import tsx --test tests/bplus-$2')
   assert(setup.includes('tests/bplus-r6joinedVol.test.ts') && setup.includes('tests/bplus-r6boundPosition.test.ts'))
+  assert(setup.includes('tests/bplus-r6alipayAnalysis.test.ts'))
   assert(!setup.includes('kit/C/backend/dist') && !setup.includes('role_visible'))
   if (positionOnly) {
     const start = setup.indexOf('probe_setup /tmp/probe-359')
@@ -77,11 +78,12 @@ function prepare(work, space, pkg, mode) {
   const old = work + '/e48/plan-a-integration/source-86/'
   const driver = read(old + 'detached-build.sh', 'a613a4319434a907b9f0a43a7bc02a882914dbf12ee2162ee3d9ae1ebd5c7b52').toString()
   const audit = read(old + 'd47f-linkaudit.mjs', '53889607cae7b2950e43ec5ffc375112638ea8f8d138db24f3df539e6c7e6c70')
-  const plan = { ...capture(pkg), probes, positionOnly }
+  const plan = { ...capture(pkg), probes, positionOnly, bundle }
   const checks = read(local('bplus-verify.mjs'))
   const inputs = Buffer.from(JSON.stringify(plan))
   const extra = { 'bplus-verify.mjs': checks, 'phase-read-manifest.json': inputs }
   if (probes) extra['bplus-release.mjs'] = read(local('bplus-release.mjs'))
+  if (bundle) extra['bplus-bundle.mjs'] = read(local('bplus-bundle.mjs'))
   const copy = Object.entries(extra).map(([name, bytes]) =>
     'cp "$tools/' + name + '" "$r/work/bp/' + name + '"\n' +
     '[[ $(sha256sum "$r/work/bp/' + name + '" | cut -c1-64) == ' + sha(bytes) + ' ]]')
@@ -98,6 +100,7 @@ function prepare(work, space, pkg, mode) {
     'mkdir "$r/work/bp"\n' + copy.join('\n') + '\nexport FAMS_RESEARCH_SANDBOX=') +
     '\nln -s /work/C/frontend/node_modules C/frontend/node_modules\n' +
     '[[ $(df -k --output=avail /tmp | tail -1) -gt 65536 ]]\n' +
+    (bundle ? '[[ $(df -k --output=avail /tmp | tail -1) -gt 102400 ]]\n' : '') +
     'timeout 260 node --max-old-space-size=256 /work/bp/bplus-verify.mjs\n' +
     (probes && !positionOnly ? 'timeout 15 node --max-old-space-size=128 /work/bp/bplus-release.mjs C\n' : '') +
     "'\n[[ ! -e \"$r/work/C/test.db\" ]]\n" + (probes ? businessProbes(driver) : '')
@@ -117,6 +120,8 @@ function prepare(work, space, pkg, mode) {
 const [, , work, space, pkg, id, mode, option] = process.argv
 const positionOnly = option === '--position'
 const probes = positionOnly || option === '--probes'
-assert.equal(process.argv.length, probes ? 8 : 7)
+const bundle = option === '--bundle'
+assert([undefined, '--probes', '--position', '--bundle'].includes(option), 'unknown option: ' + option)
+assert.equal(process.argv.length, probes || bundle ? 8 : 7)
 assert.match(id, /^\d{2}$/)
 await stageTools(work, space, 'source-' + id, mode, () => prepare(work, space, pkg, mode), 'bplus-check.sh')

@@ -16,19 +16,91 @@ if (process.cwd() !== '/work/C/backend') assert.match(process.cwd(), /^\/tmp\/k1
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 const plan = JSON.parse(fs.readFileSync('/work/bp/phase-read-manifest.json'))
 
+const brokerReadback = `  // Exercise the registered Agent reader and explicit HTTP route on the actual next review.
+  const { portfolioWorkflowFacade } = await import('../dist/services/mcp/portfolioWorkflowFacade.js')
+  const { hash: digest } = await import('../dist/platform/account-context/contracts.js')
+  const unchanged = async () => hash(JSON.stringify([
+    await read(next.reviewId), await db.dailyReviewRun.count(), await db.operation.count(),
+    await db.advice.count(), await db.adviceAction.count(), await db.gridPlan.count(),
+    await db.gridOrderDraft.count(), await db.transaction.count(),
+  ]))
+  const beforeExplain = await unchanged()
+  const { projectReviewReportForPublic } = await import('../dist/services/allocation/portfolioPublicProjection.js')
+  const redacted = JSON.parse(JSON.stringify(projectReviewReportForPublic(later.report)))
+  assert.equal(redacted.precisionRedacted, true)
+  assert.equal(redacted.amountDisclosure, 'withheld_non_transaction_grade')
+  assert.deepEqual(laterRead.report, redacted)
+  assert.deepEqual(projectVolatilityDrafts(laterRead.report).blockers, ['VOL_PRECISION_WITHHELD'])
+  const fromAgent = await portfolioWorkflowFacade.readWorkflow(userId, 'volatility',
+    {reviewId:next.reviewId}, new Set(['tonghuashun']))
+  const projected = fromAgent.result
+  assert.equal(projected.reviewId, laterRead.id)
+  assert.equal(projected.operationId, next.operationId)
+  assert.equal(projected.status, laterRead.status)
+  assert.equal(projected.bindings.reportDigest, digest(later.row.reportJson))
+  assert.deepEqual(projected.drafts, projectVolatilityDrafts(later.report).drafts)
+  assert.equal(projected.historyOnly, true)
+  assert.equal(projected.executionAllowed, false)
+  const pathForExplanation = '/' + next.reviewId + '/explanation'
+  const blockedUser = await raw('POST', pathForExplanation, {userId:'another-user'})
+  const blockedChannel = await raw('POST', '/alipay-one-click' + pathForExplanation, {})
+  assert.equal(blockedUser.statusCode, 403)
+  assert.equal(blockedChannel.statusCode, 403)
+  let firstBinding
+  for (let attempt=0; attempt<2; attempt++) {
+    const response = await call('POST', pathForExplanation, {})
+    assert.equal(response.status, 'unavailable', String(response.reason))
+    assert.equal(response.reason, 'explanation_not_enabled')
+    assert.equal(response.modelCalled, false)
+    assert.deepEqual(Object.keys(response).sort(), [
+      'binding','citations','explanation','generatedAt','merged','model','modelCalled','provider',
+      'rateLimit','reason','schemaVersion','source','status',
+    ].sort())
+    assert.equal(response.binding?.reviewId, next.reviewId)
+    assert.deepEqual(Object.keys(response.binding).sort(), [
+      'bindingString','evidenceDigest','kernelSchemaVersion','kernelVersion','reviewId',
+    ])
+    assert.equal(response.binding.kernelSchemaVersion, later.report.reviewKernel.schemaVersion)
+    assert.equal(response.binding.kernelVersion, 1)
+    assert.match(response.binding.evidenceDigest, /^[0-9a-f]{64}$/)
+    if (attempt === 0) firstBinding = response.binding
+    else assert.deepEqual(response.binding, firstBinding)
+    assert.equal(response.source, null)
+    assert.deepEqual(response.citations, [])
+    assert.equal(response.explanation, null)
+    assert.equal(await unchanged(), beforeExplain)
+  }
+  assert.deepEqual((await call('GET','/'+next.reviewId)).report, laterRead.report)
+  t.diagnostic('BPLUS_VOL Agent projection matched; explicit disabled twice; wrong user/channel denied; source and counts unchanged')`
+const historyReadback = `  const { portfolioWorkflowFacade } = await import('../dist/services/mcp/portfolioWorkflowFacade.js')
+  const scope = new Set(['alipay'])
+  const fromAgent = await portfolioWorkflowFacade.readWorkflow(userId, 'position', {reviewId:created.reviewId}, scope)
+  assert.deepEqual(fromAgent.result, history.result)
+  const blockedExplanation = await app.inject({
+    method:'POST', remoteAddress:'127.0.0.1', payload:{},
+    url:'/api/v1/daily-reviews/alipay-one-click/'+created.reviewId+'/explanation',
+  })
+  assert.equal(blockedExplanation.statusCode, 403)
+  assert.deepEqual((await get('')).json().report, detail.report)
+  assert.deepEqual(await effects(), after)
+  t.diagnostic('BPLUS_POSITION Agent history matched; old analysis refused by one-click route; source and counts unchanged')`
+
 function prepareCase(id) {
   assert.equal(process.cwd(), '/work/C/backend')
+  const history = id === 'case-658'
   const vol = id === 'case-359'
-  const file = vol ? 'r6joinedVol.test.ts' : 'r6boundPosition.test.ts'
+  const file = history ? 'r6alipayAnalysis.test.ts' : vol ? 'r6joinedVol.test.ts' : 'r6boundPosition.test.ts'
   const text = fs.readFileSync('tests/' + file, 'utf8')
-  assert.equal(sha(text), vol ? 'b13b8f8cd975e9a0fb29df7fea9b2c792c450be3fd90cd55967334c99e8dfb89'
+  assert.equal(sha(text), history ? '453e2f0cc23d679979843404693bd6b4f1ac397427d361580013fd0fc5d2735c'
+    : vol ? 'b13b8f8cd975e9a0fb29df7fea9b2c792c450be3fd90cd55967334c99e8dfb89'
     : 'e154e73090c88fa4ca95e4ea48db823dadcebe8b086c931cc393fa825f4ad8ce')
-  const anchor = vol ? "    assert.equal(quality.deterministicStatus,'completed',detail)"
+  const anchor = history ? "  assert.equal(detail.report.allocation.plan.priceAwareExecutionPolicy.portfolioDrawdownGate.multiplier, 0)"
+    : vol ? "    assert.equal(quality.deterministicStatus,'completed',detail)"
     : "  assert.deepEqual(preflight.blockers,['CURRENT_ADVICE_ACTIVE_PLAN_REQUIRED','strict_llm_unavailable'])"
   assert.equal(text.split(anchor).length, 2)
   // B+ changes exactly the obsolete model blocker. Keep the missing-plan refusal,
   // its 409 response, zero-write assertions and the original fixture intact.
-  const replacement = vol ? [anchor,
+  const replacement = history ? anchor + '\n' + historyReadback : vol ? [anchor,
     "    assert.equal(report.reviewKernel?.modelInRuntime, false)",
     "    assert.equal(report.explanation?.status, 'not_requested')",
     "    assert.equal(report.explanation?.attempted, false)",
@@ -52,7 +124,12 @@ function prepareCase(id) {
     "})",
     "",
   ].join('\n')
-  const next = observer + text.replace(anchor, replacement)
+  let next = observer + text.replace(anchor, replacement)
+  if (vol) {
+    const beforeReplay = "  phase='run:replay'"
+    assert.equal(next.split(beforeReplay).length, 2)
+    next = next.replace(beforeReplay, brokerReadback + '\n' + beforeReplay)
+  }
   fs.writeFileSync('tests/bplus-' + file, next, { flag: 'wx', mode: 0o400 })
   console.log('BPLUS_CASE', id, sha(next))
 }
@@ -61,10 +138,15 @@ function typecheck(side) {
   assert.equal(path.basename(process.cwd()), side)
   const require = createRequire(process.cwd() + '/package.json')
   const ts = require('typescript')
-  const emit = plan.probes && side === 'backend'
+  const emit = (plan.probes || plan.bundle) && side === 'backend'
   const config = ts.getParsedCommandLineOfConfigFile(path.resolve('tsconfig.json'), { noEmit: !emit },
     { ...ts.sys, onUnRecoverableConfigFileDiagnostic: d => { throw Error(String(d.messageText)) } })
   assert(config.options.strict && config.fileNames.length)
+  // --bundle 的后端实包必须保留声明与映射（与原 source-build 的后端口径一致）。
+  if (plan.bundle && side === 'backend') {
+    assert(config.options.declaration && config.options.declarationMap && config.options.sourceMap,
+      'backend bundle emit must keep declarations and source maps')
+  }
   const program = ts.createProgram({ rootNames: config.fileNames, options: config.options,
     projectReferences: config.projectReferences })
   const covered = Object.keys(plan.overlay).filter(name => name.startsWith(side + '/'))
@@ -172,6 +254,12 @@ async function verify() {
     }
   }
   checkScope(plan.scope)
+  // --bundle：只生成实包与差异，不启动业务探针；全部串行，原 chroot 与只读绑定不变。
+  if (plan.bundle) {
+    const { runBundle } = await import('/work/bp/bplus-bundle.mjs')
+    await runBundle({ plan, self, completeRuntime })
+    return
+  }
   for (const side of plan.positionOnly ? ['backend'] : ['backend', 'frontend']) {
     const result = spawnSync(process.execPath, ['--max-old-space-size=2600', self, side],
       { cwd: 'C/' + side, stdio: 'inherit', timeout: 115000 })
@@ -181,6 +269,6 @@ async function verify() {
   }
   if (plan.probes && !process.exitCode) completeRuntime()
 }
-if (['case-359', 'case-458'].includes(process.argv[2]) && plan.probes) prepareCase(process.argv[2])
+if (['case-359', 'case-458', 'case-658'].includes(process.argv[2]) && plan.probes) prepareCase(process.argv[2])
 else if (process.argv[2]) typecheck(process.argv[2])
 else await verify()
