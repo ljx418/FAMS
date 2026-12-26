@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { sha } from '../integration/plan.mjs'
 import { usedKiB, withStageLock } from './stage-k11.mjs'
+import { assertBatchAllowed, assertStagedNameAllowed } from './sealed-candidate.mjs'
 import { k11LimitKiB } from './matrix.mjs'
 
 // A new entry may promote the parent directory from one block to an index.
@@ -16,14 +17,16 @@ export function verifyAllocation({ before, after, size, child, parentGrowth }) {
 }
 
 export async function stageTools(work, space, batch, mode, prepare, driver) {
-  assert.match(batch, /^(controltrace|webproxy|image|slots|compact|inflight|ack|replay|source|browser|continuation|scope)-\d{2}$/)
+  // 两位批号保持原兼容；三位只给 bplus-check.sh 驱动的 source 批（100–999），其它种类与旧驱动不放行。
+  assertBatchAllowed(batch, driver)
   assert(['--check', '--stage', '--verify'].includes(mode))
   await withStageLock(work, space, (root, checkLock) => {
     const dir = root + '/' + batch
     const inputs = prepare(work)
     const files = Object.keys(inputs)
     for (const name of files) {
-      assert.match(name, /^(?:[\w-]+\.(?:mjs|sh)|(?:phase-read-manifest|scope-contract)\.json|retained-kernel\.js|source-kit\.py)$/)
+      // 原白名单不变；封存补丁只允许 bplus-check.sh 驱动的 source 批带这一件精确文件名。
+      assertStagedNameAllowed(name, batch, driver)
       assert(Buffer.isBuffer(inputs[name]))
     }
     const used = usedKiB(work, space)

@@ -241,19 +241,67 @@ async function verify() {
   patch(prefix + 'planCoordination.ts', (await import('/work/core-scope.mjs')).patchSource)
   checkScope(plan.baseline)
 
-  for (const [name, { bytes, hash }] of Object.entries(plan.overlay)) {
-    const file = 'C/' + name
-    const content = fs.readFileSync('/work/bp/' + hash)
-    assert.equal(sha(content), hash)
-    assert.equal(content.length, bytes)
-    if (names.has(file)) patch(file, () => content)
-    else {
-      assert.equal(fs.realpathSync(path.dirname(file)), path.resolve(path.dirname(file)))
-      fs.writeFileSync(file, content, { flag: 'wx' })
+  if (plan.sealedBundle) {
+    // 新模式：不读工作区源码，只用封存补丁在当前 restored 根重建 17 件，再核 625 件与 scope。
+    const source = plan.source
+    // overlay 必须正好是这 17 件且摘要与封存 inputs 一致：typecheck 与 bplus-bundle 靠它做覆盖断言。
+    assert.deepEqual(Object.keys(plan.overlay).sort(), Object.keys(source.inputs).sort(), 'sealed overlay keys')
+    for (const name of Object.keys(source.inputs)) {
+      assert.equal(plan.overlay[name].hash, source.inputs[name], 'sealed overlay digest: ' + name)
+    }
+    const patchFile = '/work/bp/candidate-99.patch'
+    const patchBytes = fs.readFileSync(patchFile)
+    assert.equal(sha(patchBytes), source.patch, 'sealed patch digest')
+    assert.equal(patchBytes.length, source.patchBytes, 'sealed patch bytes')
+    const targets = Object.keys(source.inputs)
+    assert.equal(targets.length, 17, 'sealed inputs must be 17')
+    // 封存还原件是只读的：只给本次补丁要改的既有件放开写权限（不动内容），新件由 git 新建。
+    for (const name of targets) {
+      const file = 'C/' + name
+      if (!names.has(file)) continue
+      const stat = fs.lstatSync(file)
+      assert(stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1,
+        'sealed target must be a single-link regular file: ' + name)
+      fs.chmodSync(file, 0o600)
+    }
+    // 不访问 git 库：--no-index 且隔绝系统与全局配置；只认退出码，不回显补丁或源码内容。
+    const git = (args) => spawnSync('/usr/bin/git', ['apply', '--no-index', '-p1', ...args, patchFile], {
+      cwd: process.cwd(),
+      env: { PATH: '/usr/bin:/bin', LANG: 'C', HOME: '/nonexistent', XDG_CONFIG_HOME: '/nonexistent',
+        GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0',
+        GIT_CEILING_DIRECTORIES: path.dirname(process.cwd()) },
+      timeout: 60000, maxBuffer: 64 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    const checked = git(['--check'])
+    assert(!checked.error && !checked.signal && checked.status === 0, 'sealed patch check failed')
+    const applied = git([])
+    assert(!applied.error && !applied.signal && applied.status === 0, 'sealed patch apply failed')
+    for (const name of targets) {
+      const file = 'C/' + name
+      const stat = fs.lstatSync(file)
+      assert(stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1,
+        'sealed output must be a single-link regular file: ' + name)
+      assert.equal(fs.realpathSync(file), path.resolve(file), name)
+      assert.equal(sha(fs.readFileSync(file)), source.inputs[name], 'sealed output digest: ' + name)
       names.add(file)
     }
+    assert.equal(names.size, source.files, 'sealed files must be ' + source.files)
+    checkScope(plan.scope)
+  } else {
+    for (const [name, { bytes, hash }] of Object.entries(plan.overlay)) {
+      const file = 'C/' + name
+      const content = fs.readFileSync('/work/bp/' + hash)
+      assert.equal(sha(content), hash)
+      assert.equal(content.length, bytes)
+      if (names.has(file)) patch(file, () => content)
+      else {
+        assert.equal(fs.realpathSync(path.dirname(file)), path.resolve(path.dirname(file)))
+        fs.writeFileSync(file, content, { flag: 'wx' })
+        names.add(file)
+      }
+    }
+    checkScope(plan.scope)
   }
-  checkScope(plan.scope)
   // --bundle：只生成实包与差异，不启动业务探针；全部串行，原 chroot 与只读绑定不变。
   if (plan.bundle) {
     const { runBundle } = await import('/work/bp/bplus-bundle.mjs')

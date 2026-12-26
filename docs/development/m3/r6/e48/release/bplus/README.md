@@ -2,6 +2,30 @@
 
 **2026-12-26，定向验证，不能安装。** [任务与边界](../../../../R6.md#r6-fast) · [验收定义](../../../../ROLLOUT.md#r6-bplus) · [基线](../README.md#inputs84)
 
+## 第 100 批：从封存补丁复建第 99 批
+
+**通过的是隔离源码复建，不是异机安装或生产切换。** 入口不再从作者的 `inputs-108/work` 提取补丁。沿用私有 C84 输入、原隔离构建工具和资源根，只从 Git 取 [补丁](candidate.patch) 和 [基准清单](candidate-99.json)。仍需原私有依赖，公开仓不能单独构建。旧编号只能用当批工具验原回执，不能重写。
+
+1. 先核对封存件 SHA-256：补丁 `4047bb460c844cda78118dec8b846c20a9962e061b13875ae13d0ec2f561ee12`，清单 `622502365af09b42ee67b51b1b74f65c6b52f4c6853edb6fd34b671439bd75c0`。从空编号开始，原 `inputs-108` 路径只用于资源和身份核算，不读取作者工作树作为源码。
+2. 原 D47f 所有者在已核隔离区运行下列三步。每步非零立即停止，不复用占用编号，不直接启动内层脚本。工具验证成功不等于实构成功。
+
+```bash
+# WORK、SPACE、PKG 分别为原 D47f 根、原 UI 工作集根、原 G1 inputs-108；ID 为新的空三位编号
+entry=docs/development/m3/r6/e48/release/bplus-check.mjs
+node "$entry" "$WORK" "$SPACE" "$PKG" "$ID" --check --sealed-bundle
+node "$entry" "$WORK" "$SPACE" "$PKG" "$ID" --stage --sealed-bundle
+node "$entry" "$WORK" "$SPACE" "$PKG" "$ID" --verify --sealed-bundle
+```
+
+3. 仅在预算、串行锁和原保护全部成立时，走原资源包装器。保留失败原件。比较新回执中唯一一行 `BPLUS_BUNDLE` 的 JSON 原文与 99 的原文，逐项核对有效输入摘要、两侧实物、模板、输出差异和退出状态。不要拿整个日志摘要充当产物摘要。
+
+```bash
+D47F_WORKDIR="$WORK" D47F_LOGDIR="$WORK/e48" bash "$SPACE/ui47f/tools/d47f-heavy.sh" \
+  "e48-bpcheck$ID" /bin/bash "$WORK/e48/plan-a-integration/source-$ID/bplus-check.sh" outer
+```
+
+本次工程交件 110：作者自测与总控复核分记。总控核过 8 项封存测试、3 项安装清单测试及 3 个拒绝组合。工具暂存 344 KiB，17 份差分还原后源摘要 `c1bdb288`。第 100 批实构正常退出，88.776 秒是构建耗时，不是切换计时；内存峰值 3,458,289,664 B，单元 swap 峰值 0。私有管道 SHA-256 `cc6d6a26a434c4db75d687b4711bb072ced500d40fb77a6bf259d0abb82e7a7c`。与 99 的产物记录逐项及 JSON 原文摘要 `5e5ccf222ff7eb8e39bce505bc438b14dd53b1abc893f8d7f30d74914f5dddaf` 一致，后端 2,054、前端 62。111 是相对原始账本的差异条数，不是相对 C84 的 96 个变动路径。未改 N、R，没有重跑业务或浏览器。
+
 ## 第 99 批：B+ 候选实构已通过
 
 **只完成隔离构建和清单核验，未签同版回归，不可切换。** [差分](candidate.patch) · [构建清单](candidate-99.json) · [业务缺件](../../regression/README.md#alipay-required-inputs) · [覆盖矩阵](../coverage.md)
@@ -75,7 +99,7 @@ console.log(meta.status, summary.rows.sha256)
 CHECK
 ```
 
-从源码重建时，按下节把当前补丁应用于已核 C84 私有副本。仅向原 `inputs-108/work` 结构提供清单 `source.inputs` 中的 17 个覆盖件；独立还原须用新的隔离目录，不覆盖交件。使用同一套 [驱动](../bplus-check.mjs)、空编号和 `--bundle`；在原资源边界执行，不能把 `--verify` 暂存检查当成构建成功。比较实物两侧总摘要及输出差分，再复算三段。
+历史手动路线（仅复核 Git `b1db9856` 的 99 原件，新复建用上面的封存入口）：按下节把当前补丁应用于已核 C84 私有副本。仅向原 `inputs-108/work` 结构提供清单 `source.inputs` 中的 17 个覆盖件；独立还原须用新的隔离目录，不覆盖交件。使用同一套 [驱动](../bplus-check.mjs)、空编号和 `--bundle`；在原资源边界执行，不能把 `--verify` 暂存检查当成构建成功。比较实物两侧总摘要及输出差分，再复算三段。
 
 </details>
 

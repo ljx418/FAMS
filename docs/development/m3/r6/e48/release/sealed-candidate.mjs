@@ -1,0 +1,122 @@
+// 110 封存候选的纯函数：批次与文件名闸门、封存清单绑定、scope 复算。
+// 不读工作区源码、不联网、无副作用；只被 bplus-check.mjs、stage-tools.mjs 与本包自测引用。
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+
+// 封存身份：清单与补丁的固定摘要、字节与目标 scope；任一不符即失败，不得静默忽略。
+export const SEALED_DRIVER = 'bplus-check.sh'
+export const SEALED_JSON = 'bplus/candidate-99.json'
+export const SEALED_JSON_SHA = '622502365af09b42ee67b51b1b74f65c6b52f4c6853edb6fd34b671439bd75c0'
+export const SEALED_PATCH = 'bplus/candidate.patch'
+export const SEALED_PATCH_SHA = '4047bb460c844cda78118dec8b846c20a9962e061b13875ae13d0ec2f561ee12'
+export const SEALED_PATCH_BYTES = 266476
+export const SEALED_SCOPE = 'c1bdb288d8017f0cfc8aedb9d7d616eddcd9e4075f1191806ad0f03e9b2f089c'
+export const SEALED_FILES = 625
+export const SEALED_INPUTS = 17
+// 包内暂存名按约定用 candidate-99.patch；输入仍是工具模块旁的 bplus/candidate.patch。
+export const SEALED_STAGED_NAME = 'candidate-99.patch'
+export const BASELINE_FILES = 621
+export const BASELINE_SCOPE = 'f22766e133ecf06166828b50b68b4382702db44b9124667f3b5485c92381ddf8'
+
+const BATCH_KINDS = 'controltrace|webproxy|image|slots|compact|inflight|ack|replay|source|browser|continuation|scope'
+const TWO_DIGIT_BATCH = new RegExp('^(?:' + BATCH_KINDS + ')-\\d{2}$')
+// 三位批号只给 bplus-check.sh 驱动的 source 批：100–999，禁止 001/010 之类的前导零写法。
+const THREE_DIGIT_SOURCE_BATCH = /^source-[1-9]\d{2}$/
+const STAGED_NAME = /^(?:[\w-]+\.(?:mjs|sh)|(?:phase-read-manifest|scope-contract)\.json|retained-kernel\.js|source-kit\.py)$/
+const SOURCE_NAME = /^(backend|frontend)\/src\/[\w/-]+\.tsx?$/
+
+const sha = bytes => createHash('sha256').update(bytes).digest('hex')
+
+// 基线钉子表：每行「sha256 两空格 名称」；重复或格式不符一律拒绝。
+export function parsePins(text) {
+  const pins = new Map()
+  for (const line of String(text).trimEnd().split('\n')) {
+    assert(/^[a-f0-9]{64} {2}\S+$/.test(line), 'pin line')
+    const digest = line.slice(0, 64)
+    const name = line.slice(66)
+    assert(!pins.has(name), 'duplicate pin: ' + name)
+    pins.set(name, digest)
+  }
+  return pins
+}
+
+// 用封存 inputs 复算 scope：621 个基线钉子里 13 件被改、4 件新增，不删；总数必须正好 625。
+export function sealScope({ pins, inputs, additions }) {
+  assert(pins instanceof Map && pins.size === BASELINE_FILES, 'baseline pins must be ' + BASELINE_FILES)
+  assert(inputs !== null && typeof inputs === 'object' && !Array.isArray(inputs), 'sealed inputs must be an object')
+  assert.equal(Object.keys(inputs).length, SEALED_INPUTS, 'sealed inputs must be exactly ' + SEALED_INPUTS)
+  const next = new Map(pins)
+  const added = []
+  const modified = []
+  for (const [name, digest] of Object.entries(inputs)) {
+    assert.match(name, SOURCE_NAME, 'sealed input name')
+    assert(/^[a-f0-9]{64}$/.test(digest), 'sealed input digest: ' + name)
+    if (next.has(name)) {
+      assert.notEqual(next.get(name), digest, 'unchanged sealed input: ' + name)
+      modified.push(name)
+    } else {
+      assert(additions.has(name), 'unexpected new sealed input: ' + name)
+      added.push(name)
+    }
+    next.set(name, digest)
+  }
+  assert.equal(added.length, 4, 'sealed additions must be 4')
+  assert.equal(modified.length, 13, 'sealed modifications must be 13')
+  assert.equal(next.size, SEALED_FILES, 'sealed files must be ' + SEALED_FILES)
+  const scope = sha([...next.keys()].sort().map(name => next.get(name) + '  ' + name + '\n').join(''))
+  return { scope, added, modified, names: next }
+}
+
+// 封存清单必须逐字段绑定：形状、件数、补丁身份与复算出的 scope 都要一致。
+export function assertSealedSource(source, { pins, additions }) {
+  assert(source !== null && typeof source === 'object' && !Array.isArray(source), 'sealed source must be an object')
+  assert.deepEqual(Object.keys(source).sort(), ['files', 'inputs', 'patch', 'patchBytes', 'scope'], 'sealed source shape')
+  assert.equal(source.files, SEALED_FILES, 'sealed files')
+  assert.equal(source.patch, SEALED_PATCH_SHA, 'sealed patch digest')
+  assert.equal(source.patchBytes, SEALED_PATCH_BYTES, 'sealed patch bytes')
+  assert.equal(source.scope, SEALED_SCOPE, 'sealed scope')
+  const sealed = sealScope({ pins, inputs: source.inputs, additions })
+  assert.equal(sealed.scope, source.scope, 'sealed scope mismatch')
+  return sealed
+}
+
+// 封存清单是外层对象：五个字段在 .source 里；外层不是对象或没有 source 一律拒绝。
+export function assertSealedDocument(document, { pins, additions }) {
+  assert(document !== null && typeof document === 'object' && !Array.isArray(document),
+    'sealed document must be an object')
+  assert(document.source !== null && typeof document.source === 'object' && !Array.isArray(document.source),
+    'sealed document must carry a source object')
+  return assertSealedSource(document.source, { pins, additions })
+}
+
+// 封存模式仍要给出含 17 键的 overlay：typecheck 与 bplus-bundle 靠 Object.keys(plan.overlay) 做覆盖断言。
+// 摘要直接取自封存 inputs，不带工作区字节数；verify 侧再核键与摘要一致。
+export function sealedOverlay(inputs) {
+  assert(inputs !== null && typeof inputs === 'object' && !Array.isArray(inputs), 'sealed inputs must be an object')
+  const overlay = {}
+  for (const [name, digest] of Object.entries(inputs)) {
+    assert.match(name, SOURCE_NAME, 'sealed overlay name')
+    assert(/^[a-f0-9]{64}$/.test(digest), 'sealed overlay digest: ' + name)
+    overlay[name] = { hash: digest }
+  }
+  assert.equal(Object.keys(overlay).length, SEALED_INPUTS, 'sealed overlay must have ' + SEALED_INPUTS + ' keys')
+  return overlay
+}
+
+// 批号闸门：两位保持原兼容；三位只给 bplus-check.sh 驱动的 source 批，且必须是 100–999。
+export function assertBatchAllowed(batch, driver) {
+  assert(typeof batch === 'string' && batch.length > 0, 'batch must be a string')
+  if (TWO_DIGIT_BATCH.test(batch)) return batch
+  assert.equal(driver, SEALED_DRIVER, 'three-digit batch is only allowed for ' + SEALED_DRIVER)
+  assert.match(batch, THREE_DIGIT_SOURCE_BATCH, 'three-digit batch must be source-100..999')
+  return batch
+}
+
+// 暂存文件名闸门：原有白名单不变；封存补丁只允许 bplus-check.sh 驱动的 source 批带这一件精确文件名。
+export function assertStagedNameAllowed(name, batch, driver) {
+  if (STAGED_NAME.test(name)) return name
+  assert.equal(name, SEALED_STAGED_NAME, 'unexpected staged file: ' + name)
+  assert.equal(driver, SEALED_DRIVER, 'sealed patch is only allowed for ' + SEALED_DRIVER)
+  assert.match(batch, /^source-/, 'sealed patch is only allowed for source batches')
+  return name
+}

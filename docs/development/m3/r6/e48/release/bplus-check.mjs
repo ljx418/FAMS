@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { read, sha } from '../integration/plan.mjs'
 import { parentReserveKiB, stageTools } from './stage-tools.mjs'
+import { SEALED_JSON, SEALED_JSON_SHA, SEALED_PATCH, SEALED_PATCH_SHA, SEALED_PATCH_BYTES, SEALED_STAGED_NAME, assertSealedDocument, parsePins, sealedOverlay } from './sealed-candidate.mjs'
 import { usedKiB } from './stage-k11.mjs'
 import { k11LimitKiB } from './matrix.mjs'
 
@@ -46,6 +47,26 @@ function capture(pkg) {
   return { baseline, scope, overlay }
 }
 
+// --sealed-bundle：只用封存清单与补丁重建，不再读工作区源码；pkg 只做原路径校验与 G1 容量统计。
+function captureSealed(pkg) {
+  assert.match(pkg, /^\/home\/[\w.-]+\/orca\/workspaces\/financial-asset-manager\/fams-platform-g1\/docs\/development\/m3\/r6\/e48\/release\/review\/inputs-108$/)
+  const pins = parsePins(read(local('c84-source-scope.sha256'), baseline).toString())
+  const document = JSON.parse(read(local(SEALED_JSON), SEALED_JSON_SHA).toString())
+  const patch = read(local(SEALED_PATCH), SEALED_PATCH_SHA)
+  assert.equal(patch.length, SEALED_PATCH_BYTES, 'sealed patch bytes')
+  const sealed = assertSealedDocument(document, { pins, additions })
+  const source = document.source
+  return {
+    plan: {
+      baseline, scope: sealed.scope, overlay: sealedOverlay(source.inputs), probes: false, positionOnly: false,
+      bundle: true, sealedBundle: true,
+      source: { scope: sealed.scope, files: source.files, patch: source.patch,
+        patchBytes: source.patchBytes, inputs: source.inputs },
+    },
+    patch,
+  }
+}
+
 // Reuse the original isolated installed probes without running the frozen N/C/R verifier.
 // These are targeted tests of freshly emitted JS, not a release or a switch rehearsal.
 function businessProbes(driver) {
@@ -78,17 +99,20 @@ function prepare(work, space, pkg, mode) {
   const old = work + '/e48/plan-a-integration/source-86/'
   const driver = read(old + 'detached-build.sh', 'a613a4319434a907b9f0a43a7bc02a882914dbf12ee2162ee3d9ae1ebd5c7b52').toString()
   const audit = read(old + 'd47f-linkaudit.mjs', '53889607cae7b2950e43ec5ffc375112638ea8f8d138db24f3df539e6c7e6c70')
-  const plan = { ...capture(pkg), probes, positionOnly, bundle }
+  const sealed = sealedBundle ? captureSealed(pkg) : null
+  const plan = sealed ? sealed.plan : { ...capture(pkg), probes, positionOnly, bundle }
   const checks = read(local('bplus-verify.mjs'))
   const inputs = Buffer.from(JSON.stringify(plan))
   const extra = { 'bplus-verify.mjs': checks, 'phase-read-manifest.json': inputs }
   if (probes) extra['bplus-release.mjs'] = read(local('bplus-release.mjs'))
-  if (bundle) extra['bplus-bundle.mjs'] = read(local('bplus-bundle.mjs'))
+  if (bundle || sealedBundle) extra['bplus-bundle.mjs'] = read(local('bplus-bundle.mjs'))
+  if (sealed) extra[SEALED_STAGED_NAME] = sealed.patch
   const copy = Object.entries(extra).map(([name, bytes]) =>
     'cp "$tools/' + name + '" "$r/work/bp/' + name + '"\n' +
     '[[ $(sha256sum "$r/work/bp/' + name + '" | cut -c1-64) == ' + sha(bytes) + ' ]]')
   // Only bounded copies of the reviewed sources enter tmpfs. No workspace mount.
-  for (const [name, { bytes, hash }] of Object.entries(plan.overlay)) {
+  // 封存模式不从 pkg/work 取任何应用源码：overlay 只作覆盖断言，源码由封存补丁重建。
+  if (!sealed) for (const [name, { bytes, hash }] of Object.entries(plan.overlay)) {
     const file = pkg + '/work/' + name
     copy.push('[[ -f ' + file + ' && $(realpath -e ' + file + ') == ' + file + ' ]]',
       'head -c ' + (bytes + 1) + ' ' + file + ' > "$r/work/bp/' + hash + '"',
@@ -100,7 +124,7 @@ function prepare(work, space, pkg, mode) {
     'mkdir "$r/work/bp"\n' + copy.join('\n') + '\nexport FAMS_RESEARCH_SANDBOX=') +
     '\nln -s /work/C/frontend/node_modules C/frontend/node_modules\n' +
     '[[ $(df -k --output=avail /tmp | tail -1) -gt 65536 ]]\n' +
-    (bundle ? '[[ $(df -k --output=avail /tmp | tail -1) -gt 102400 ]]\n' : '') +
+    (bundle || sealedBundle ? '[[ $(df -k --output=avail /tmp | tail -1) -gt 102400 ]]\n' : '') +
     'timeout 260 node --max-old-space-size=256 /work/bp/bplus-verify.mjs\n' +
     (probes && !positionOnly ? 'timeout 15 node --max-old-space-size=128 /work/bp/bplus-release.mjs C\n' : '') +
     "'\n[[ ! -e \"$r/work/C/test.db\" ]]\n" + (probes ? businessProbes(driver) : '')
@@ -121,7 +145,9 @@ const [, , work, space, pkg, id, mode, option] = process.argv
 const positionOnly = option === '--position'
 const probes = positionOnly || option === '--probes'
 const bundle = option === '--bundle'
-assert([undefined, '--probes', '--position', '--bundle'].includes(option), 'unknown option: ' + option)
-assert.equal(process.argv.length, probes || bundle ? 8 : 7)
-assert.match(id, /^\d{2}$/)
+const sealedBundle = option === '--sealed-bundle'
+assert([undefined, '--probes', '--position', '--bundle', '--sealed-bundle'].includes(option), 'unknown option: ' + option)
+assert.equal(process.argv.length, probes || bundle || sealedBundle ? 8 : 7)
+// 三位批号只在封存模式放开（100–999，禁止前导零）；其它模式维持两位。
+assert(sealedBundle ? /^(?:\d{2}|[1-9]\d{2})$/.test(id) : /^\d{2}$/.test(id), 'unexpected batch id: ' + id)
 await stageTools(work, space, 'source-' + id, mode, () => prepare(work, space, pkg, mode), 'bplus-check.sh')
