@@ -172,9 +172,10 @@ ${css}
 <div id="workspace"><div><div id="mapScroll" tabindex="0"><div id="sheet"></div></div><div id="ports"></div></div>
 <aside id="info" hidden></aside></div><template id="base">${targetSvg}</template></section>
 <section class="section" id="changes"><div class="section-head"><h2>R1 第三稿 · 已批准</h2><div class="ref-links"><a href="../m3/R6.md">R6 进展</a><a href="../m3/R5.md">R5 验收</a><a href="../m3/R4.md">R4 验收</a><a href="../m3/R3.md">R3 验收</a><a href="../m3/R2.md">R2 验收</a><a href="../m3/README.md">设计与裁决</a><a href="../m3/domains.html">Archify</a><a href="../m3/CONTINUITY.md">连续性</a><a href="../m3/EXTENSIONS.md">扩展</a><a href="../m3/ROLLOUT.md">实施</a><a href="../m3/CONTRACTS.md">合同与矩阵</a></div></div><div id="matrix" class="section-body"></div></section>
-<section class="section" id="timeline"><div class="section-head"><h2>架构迭代与出门条件</h2><p>M3 分为 R0 至 R6，R2 隔离功能 73/73 通过 · c05adce2。R3 隔离专项 70/70 通过，R4 隔离通过：旧决策 19/19、R0 24/24、新增 64/64。未上线，R5 88/88 · 5221309d。R6a 集成中，生产切换另审。</p></div><div class="section-body" id="phaseRows"></div></section>
+<section class="section" id="timeline"><div class="section-head"><h2>架构迭代与出门条件</h2><p>M3 分为 R0 至 R6，R2 隔离功能 73/73 通过 · c05adce2。R3 隔离专项 70/70 通过，R4 隔离通过：旧决策 19/19、R0 24/24、新增 64/64。未上线，R5 88/88 · 5221309d。${escapeHtml(status.stopReason)}</p></div><div class="section-body" id="phaseRows"></div></section>
 <section class="section" id="agents"><div class="section-head"><h2>职责与接续</h2><p>角色不等于在岗。仅展示快照时可核实的活动。</p></div><div class="section-body"><div class="lane-grid" id="agentLanes"></div></div></section>
 <section class="section" id="roadmap"><div class="section-head"><h2>开发与验收</h2><p>恢复 → 稳定基线 → 重构与研究并行 → 平台。M 为交付顺序，原 S 编号保留在检查点。</p></div><div class="section-body">
+<p><a href="../../FAMS_COORDINATED_RESEARCH_ENGINEERING_PLAN_2026-11-22.md#forecast">总计划与工期</a> / <a href="../m3/R6.md#r6-forecast">R6 排期与备选</a> / <a href="../m3/ROLLOUT.md#r6-human">人工验收单</a> · ${escapeHtml(delivery.forecast)}</p>
 <p><a href="../../FAMS_INVESTMENT_PLATFORM_PRD.md">PRD 28 项 · 10 个场景</a> / <a href="../../FAMS_COORDINATED_RESEARCH_ENGINEERING_PLAN_2026-11-22.md">原 S-A 至 S-F</a> / <a href="../STRATEGY-OUTCOMES-AND-DELEGATION.md">研究口径</a>。共 ${plans.length} 个工作包，映射不等于验收。未来负责人为计划职责。</p><div>路线版本筛选</div><div class="phasebar" id="roadmapVersion"></div>
 <div class="table-wrap"><table class="roadmap-table"><thead><tr><th>阶段 / 交付</th><th>用户结果</th><th>组件 / 依赖</th><th>责任 / 范围</th><th>验收步骤 / 证据</th></tr></thead><tbody id="roadmapRows"></tbody></table></div>
 <p>未映射任务：${data.unmappedTasks.map(t=>escapeHtml(t.title)).join('、')||'无'}</p></div></section>
@@ -188,20 +189,26 @@ const task=p=>D.tasks.find(t=>t.id===p.ref)
 const labels=nodes=>nodes.map(id=>esc(entity(id)?.label||id)).join('、')
 const $=s=>document.querySelector(s), esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 ${view}
+const focusRefs=new Set(D.delivery.focusRefs)
+const taskDetails=t=>'<details class="agent"><summary>'+esc(t.title+' · '+t.statusLabel)+'</summary><p>'+esc(t.owner+' · '+t.next)+'</p><small>'+esc(t.evidence)+'</small></details>'
 function renderAgents(){
   $('#agentLanes').innerHTML=Object.entries(D.domains).map(([lane,m])=>{
     const seats=D.agents.filter(a=>a.lane===lane)
-    const rows=D.tasks.filter(t=>t.lane===lane && ['blocked','review','active','accepted','sent','ready'].includes(t.state))
+    const rows=D.tasks.filter(t=>t.lane===lane && (focusRefs.has(t.id)||['blocked','active','accepted','sent','ready'].includes(t.state)))
+    const reviews=D.tasks.filter(t=>t.lane===lane && t.state==='review' && !focusRefs.has(t.id))
     return '<section class="lane"><h3>'+esc(m.label)+'</h3><div class="lane-body">'+
-      (rows.map(t=>'<details class="agent"><summary>'+esc(t.title+' · '+t.statusLabel)+'</summary><p>'+esc(t.owner+' · '+t.next)+'</p><small>'+esc(t.evidence)+'</small></details>').join('')||'<p>无已核实在办项</p>')+
+      (rows.map(taskDetails).join('')||'<p>无本期任务或在办回执</p>')+
+      (reviews.length?'<details><summary>其他复核记录（'+reviews.length+'）</summary>'+reviews.map(taskDetails).join('')+'</details>':'')+
       seats.map(a=>'<div class="agent"><b>'+esc(a.name)+'</b><small>'+esc(a.sessionStatus)+'</small><p>'+esc(a.scope)+'</p><button class="btn" data-locate="'+a.id+'">定位工作域</button>').join('')+'</div></section>'
   }).join('')
 }
 function renderRoadmap(){
   const cols=[...document.querySelectorAll('.roadmap-table th')]
   $('#roadmapRows').innerHTML=D.plans.map(p=>{
-    const t=task(p), now=p.phase===D.delivery.current && (p.phase!=='M3'||['m3-r2a','m3-r2b'].includes(p.ref))
-    const cells=['<b>'+esc(p.number+' · '+p.title)+'</b><p>'+esc(p.lane)+(now?' · 当前':p.ref==='m3-r1'?' · 已批准':p.ref==='m3-r0'?' · 已交基线':p.phase<'M3'?' · 历史':p.phase==='M3'?' · 未启动':' · 计划')+'</p><small>'+esc(p.trace.replace(' ',' · FIP ').replace(/ (E[0-9])/,' · $1'))+'</small>',esc(p.outcome),labels(p.nodes)+'<p>依赖：'+esc(p.dependency)+'</p>',esc(p.owner)+'<p>'+esc(p.scope)+'</p>',esc(p.accept)+(t?'<details><summary>关联证据（非本包验收）</summary>'+esc(t.evidence)+'<p>'+esc(t.ref)+'</p><a href="../../FAMS_PLATFORM_COORDINATION_CHECKPOINT.md">查看检查点</a></details>':'<p>待交付 · 未验收</p>')]
+    const t=task(p), now=p.phase===D.delivery.current && focusRefs.has(p.ref)
+    const stage=p.phase==='M3'?p.title.split(' · ')[0]:p.phase
+    const note=D.delivery.stageLabels?.[stage] || t?.statusLabel || '未核实'
+    const cells=['<b>'+esc(p.number+' · '+p.title)+'</b><p>'+esc(p.lane+(now?' · 本期':'')+' · '+note)+'</p><small>'+esc(p.trace.replace(' ',' · FIP ').replace(/ (E[0-9])/,' · $1'))+'</small>',esc(p.outcome),labels(p.nodes)+'<p>依赖：'+esc(p.dependency)+'</p>',esc(p.owner)+'<p>'+esc(p.scope)+'</p>',esc(p.accept)+(t?'<details><summary>关联证据（非本包验收）</summary>'+esc(t.evidence)+'<p>'+esc(t.ref||'')+'</p><a href="../../FAMS_PLATFORM_COORDINATION_CHECKPOINT.md">查看检查点</a></details>':'<p>待交付 · 未验收</p>')]
     return '<tr class="'+(now?'now':'')+'" data-version="'+p.phase+'">'+cells.map((c,i)=>'<td data-label="'+esc(cols[i].textContent)+'">'+c+'</td>').join('')+'</tr>'
   }).join('')
   for(const v of ['全部',...D.milestones]){
