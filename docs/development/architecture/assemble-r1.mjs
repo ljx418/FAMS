@@ -32,7 +32,7 @@ export function assemble(agents,blocks){
     assert(x.targets.length&&x.targets.every(k=>byId[k])&&x.action&&x.test&&x.impact&&x.reason&&x.stage&&x.owner,x.id)
     checkFile(x.source)
   }
-  const blockMap={'r6-rollback':'publish verify transaction archive','r6-ui-bplus':'web review position verify','nav-unit':'fills cash transaction','ap-binding':'auth position runner','ap-nav':'performance position risk',samples:'rrg experiment backtest'}
+  const blockMap={'r6-rollback':'publish verify transaction archive','r6-ui-bplus':'web review position verify','r6-capacity':'publish verify','nav-unit':'fills cash transaction','ap-binding':'auth position runner','ap-nav':'performance position risk',samples:'rrg experiment backtest'}
   for(const b of blocks)assert(blockMap[b.id],b.id)
   for(const c of components){
     assert(domains.some(d=>d.id===c.domain)&&c.owners.every(x=>agents[x])&&c.error&&c.parts.length>=2,c.id)

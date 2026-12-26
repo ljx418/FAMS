@@ -7,10 +7,27 @@ import {
   BASELINE_FILES, BASELINE_SCOPE, SEALED_DRIVER, SEALED_FILES, SEALED_INPUTS, SEALED_JSON, SEALED_JSON_SHA,
   SEALED_PATCH, SEALED_PATCH_BYTES, SEALED_PATCH_SHA, SEALED_SCOPE, SEALED_STAGED_NAME,
   assertBatchAllowed, assertSealedDocument, assertSealedSource, assertStagedNameAllowed, parsePins, sealScope,
-  sealedOverlay,
+  sealedOverlay, checkBplusCapacity,
 } from './sealed-candidate.mjs'
 
 const digest = text => createHash('sha256').update(text).digest('hex')
+
+const g1 = { 'inputs-108': 1192, 'inputs-109': 144, 'inputs-110': 68, 'inputs-111': 80 }
+test('B+ charges four remaining G1 allocations and P43 before staging or verifying', () => {
+  assert.equal(checkBplusCapacity(140456, g1, 84 + 8, 141384), 141208)
+  assert.equal(checkBplusCapacity(140576, g1, 84 + 8, 141384), 141328)
+  assert.throws(() => checkBplusCapacity(140696, g1, 56 + 8, 141384), /141420 KiB/)
+  assert.throws(() => checkBplusCapacity(140788, g1, 56 + 8, 141384), /141512 KiB/)
+  assert.equal(checkBplusCapacity(140723, g1, 0, 141384), 141383)
+  assert.throws(() => checkBplusCapacity(140724, g1, 0, 141384), /below 141384/)
+})
+
+test('B+ rejects unknown or over-limit inputs; filling a booked slot does not change the peak', () => {
+  for (const value of [undefined, NaN, 0, -1, 4.5, 80, 84])
+    assert.throws(() => checkBplusCapacity(140456, { ...g1, 'inputs-110': value }, 92, 141384), /inputs-110/)
+  assert.equal(checkBplusCapacity(140460, { ...g1, 'inputs-111': 84 }, 92, 141384), 141208)
+  assert.throws(() => checkBplusCapacity(100, g1, 0, 141384), /inconsistent/)
+})
 
 // 合成 621 个基线钉子 + 17 件变化（13 改 4 增，不删）。
 const pins = new Map()

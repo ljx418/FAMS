@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { read, sha } from '../integration/plan.mjs'
 import { parentReserveKiB, stageTools } from './stage-tools.mjs'
-import { SEALED_JSON, SEALED_JSON_SHA, SEALED_PATCH, SEALED_PATCH_SHA, SEALED_PATCH_BYTES, SEALED_STAGED_NAME, assertSealedDocument, parsePins, sealScope, sealedOverlay } from './sealed-candidate.mjs'
+import { REVIEW_LIMITS_KIB, checkBplusCapacity, SEALED_JSON, SEALED_JSON_SHA, SEALED_PATCH, SEALED_PATCH_SHA, SEALED_PATCH_BYTES, SEALED_STAGED_NAME, assertSealedDocument, parsePins, sealScope, sealedOverlay } from './sealed-candidate.mjs'
 import { clientsCopyCommands, diagnosticLine } from './bplus-clients.mjs'
 import { usedKiB } from './stage-k11.mjs'
 import { k11LimitKiB } from './matrix.mjs'
@@ -194,13 +194,19 @@ function prepare(work, space, pkg, mode) {
     "'\n[[ ! -e \"$r/work/C/test.db\" ]]\n" + (probes ? businessProbes(driver) : '')
   execFileSync('/bin/bash', ['-n'], { input: script })
   const files = { ...extra, 'd47f-linkaudit.mjs': audit, 'bplus-check.sh': Buffer.from(script) }
-  // Include the G1 writer's entire remaining allowance, not just today's allocation.
-  const size = (...args) => Number(execFileSync('/usr/bin/du', ['-sk', ...args]).toString().split('\t')[0])
-  const reserve = size('--exclude=inputs-108', path.dirname(pkg)) + 1200
-  assert(size(pkg) < 1200)
+  const root = path.dirname(pkg)
+  const size = file => {
+    assert.equal(fs.realpathSync(file), file)
+    assert(fs.lstatSync(file).isDirectory(), file)
+    const [blocks, actual] = execFileSync('/usr/bin/du', ['-sk', '--', file], { encoding: 'utf8', timeout: 15000 })
+      .trimEnd().split('\t')
+    assert(actual === file && /^[1-9]\d*$/.test(blocks), file)
+    return Number(blocks)
+  }
+  const sizes = Object.fromEntries(Object.keys(REVIEW_LIMITS_KIB).map(name => [name, size(path.join(root, name))]))
+  const used = usedKiB(work, space) + size(root)
   const charge = Object.values(files).reduce((n, b) => n + Math.ceil(b.length / 4096) * 4, 4)
-  const peak = usedKiB(work, space) + reserve + 192 + (mode === '--verify' ? 0 : charge + parentReserveKiB)
-  assert(peak < k11LimitKiB, 'G1 + diagnostic + log allowance exceeds E48 budget')
+  const peak = checkBplusCapacity(used, sizes, mode === '--verify' ? 0 : charge + parentReserveKiB, k11LimitKiB)
   console.log(JSON.stringify({ scope: plan.scope, changed: Object.keys(plan.overlay).length, peakKiB: peak }))
   return files
 }

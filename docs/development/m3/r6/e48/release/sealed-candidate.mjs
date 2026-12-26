@@ -15,6 +15,26 @@ export const SEALED_FILES = 625
 export const SEALED_INPUTS = 17
 // 包内暂存名按约定用 candidate-99.patch；输入仍是工具模块旁的 bplus/candidate.patch。
 export const SEALED_STAGED_NAME = 'candidate-99.patch'
+
+export const REVIEW_LIMITS_KIB = Object.freeze({ 'inputs-108': 1200, 'inputs-109': 160, 'inputs-110': 80, 'inputs-111': 96 })
+
+// G1 is already counted in used. Charge only its unspent allocation, plus P43 and this run.
+export function checkBplusCapacity(used, sizes, staging, limit) {
+  for (const n of [used, staging, limit]) assert(Number.isSafeInteger(n) && n >= 0)
+  let headroom = 0
+  let allocated = 0
+  for (const [name, cap] of Object.entries(REVIEW_LIMITS_KIB)) {
+    const kib = sizes[name]
+    assert(Number.isSafeInteger(kib) && kib > 0 && kib < cap, 'missing or over-budget G1 directory: ' + name)
+    headroom += cap - kib
+    allocated += kib
+  }
+  assert(allocated <= used, 'G1 total is inconsistent with workspace use')
+  const peakKiB = used + headroom + 416 + 192 + staging
+  assert(Number.isSafeInteger(peakKiB) && peakKiB < limit,
+    'R6a capacity: ' + peakKiB + ' KiB must be below ' + limit + ' KiB (G1 reserve ' + headroom + ', samples 416, logs 192)')
+  return peakKiB
+}
 export const BASELINE_FILES = 621
 export const BASELINE_SCOPE = 'f22766e133ecf06166828b50b68b4382702db44b9124667f3b5485c92381ddf8'
 
