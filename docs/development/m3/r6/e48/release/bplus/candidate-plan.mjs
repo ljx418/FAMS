@@ -83,7 +83,7 @@ export async function buildPlan(work) {
     source: display.source.scope, rollback,
     ...layers, contract: summary, slots, budget,
   }
-  return { rows: next.rows, artifacts, manifest }
+  return { rows: next.rows, artifacts, manifest, priorBytes: deps.priorBytes }
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {

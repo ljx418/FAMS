@@ -135,7 +135,7 @@ function businessProbes(driver) {
 }
 
 
-function prepare(work, space, pkg, mode) {
+async function prepare(work, space, pkg, mode) {
   const old = work + '/e48/plan-a-integration/source-86/'
   const driver = read(old + 'detached-build.sh', 'a613a4319434a907b9f0a43a7bc02a882914dbf12ee2162ee3d9ae1ebd5c7b52').toString()
   const audit = read(old + 'd47f-linkaudit.mjs', '53889607cae7b2950e43ec5ffc375112638ea8f8d138db24f3df539e6c7e6c70')
@@ -145,6 +145,11 @@ function prepare(work, space, pkg, mode) {
   const checks = read(local('bplus-verify.mjs'))
   const inputs = Buffer.from(JSON.stringify(plan))
   const extra = { 'bplus-verify.mjs': checks, 'phase-read-manifest.json': inputs }
+  if (sealedAssembly) {
+    assert.equal(sha(checks), 'e2d491e9670f707860ad34d2979ed68570ce99ae0be1567cde915eee40b5aff7')
+    const { assembly } = await import('./bplus/slot-assembly.mjs')
+    extra['bplus-assemble.mjs'] = await assembly(work, plan.scope, sha(inputs))
+  }
   if (probes) extra['bplus-release.mjs'] = read(local('bplus-release.mjs'))
   if (bundle || (sealedBundle && !sealedBinding)) extra['bplus-bundle.mjs'] = read(local('bplus-bundle.mjs'))
   const reusePatch = sealedClients || sealedDisplay
@@ -190,6 +195,7 @@ function prepare(work, space, pkg, mode) {
     '[[ $(df -k --output=avail /tmp | tail -1) -gt 65536 ]]\n' +
     (bundle || sealedBundle ? '[[ $(df -k --output=avail /tmp | tail -1) -gt 102400 ]]\n' : '') +
     'timeout 260 node --max-old-space-size=256 /work/bp/bplus-verify.mjs\n' +
+    (sealedAssembly ? 'timeout 25 node --max-old-space-size=192 /work/bp/bplus-assemble.mjs\n' : '') +
     (probes && !positionOnly ? 'timeout 15 node --max-old-space-size=128 /work/bp/bplus-release.mjs C\n' : '') +
     "'\n[[ ! -e \"$r/work/C/test.db\" ]]\n" + (probes ? businessProbes(driver) : '')
   execFileSync('/bin/bash', ['-n'], { input: script })
@@ -213,13 +219,14 @@ function prepare(work, space, pkg, mode) {
 
 const [, , work, space, pkg, id, mode, option] = process.argv
 const positionOnly = option === '--position'
-const sealedBinding = option === '--sealed-binding'
+const sealedAssembly = option === '--sealed-assembly'
+const sealedBinding = option === '--sealed-binding' || sealedAssembly
 const sealedDisplay = option === '--sealed-display' || sealedBinding
 const sealedBundle = option === '--sealed-bundle' || sealedDisplay
 const sealedClients = option === '--sealed-clients'
 const probes = positionOnly || option === '--probes' || sealedClients
 const bundle = option === '--bundle'
-assert([undefined, '--probes', '--position', '--bundle', '--sealed-bundle', '--sealed-clients', '--sealed-display', '--sealed-binding'].includes(option),
+assert([undefined, '--probes', '--position', '--bundle', '--sealed-bundle', '--sealed-clients', '--sealed-display', '--sealed-binding', '--sealed-assembly'].includes(option),
   'unknown option: ' + option)
 assert.equal(process.argv.length, probes || bundle || sealedBundle || sealedClients ? 8 : 7)
 // 三位批号只在封存模式放开（100–999，禁止前导零）；其它模式维持两位。

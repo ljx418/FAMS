@@ -6,6 +6,7 @@
 - **候选 C84**：[86 复建](README.md#installed84)、[359、458、658 及 073](../regression/README.md#p24)、[历史补充线](../regression/README.md#b3-20261222)、[88 控制器](../controller/README.md#c84-handoff)、[93 冷开](../navigation/README.md#p35)、[94 失败与 95 重连](../navigation/README.md#p40)。浏览器和服务使用隔离数据。
 - **[B+ 定向交件](bplus/README.md)**：前端合成回执、无网错误注入、已编译的隔离服务、真实浏览器与当期账户分别判定。`source-92/93` 是同源不同范围；`source-96` 暴露系统解释误读脱敏件。不同版本结果不得拼成一次最终验收。 [97](bplus/README.md) 已核 359 正例、658 历史、458 拒绝和 11 组选路；[99](bplus/candidate-99.json) 加页面焦点修复及模板投影，已实构、独立重算 N/C/R，未安装。 [100](bplus/README.md) 从封存补丁隔离复建，99/100 输出记录一致，不改变业务通过范围。 [102](bplus/README.md#display102) 对 C 的当期阅读提示做两文件修正及实构，N/R 不变，严编未替代页面实测。
 - **[106 兼容与恢复](../controller/README.md#recovery106)**：[104](bplus/README.md#binding104) 保留技术结果，资源超限不追认。N、C104 不变，R 增两件，清单 `be2eb13c`。中断位置核验及同卷容量观察没有启动服务，不能代替同版业务、两次校准与六轮切换。见 [WSL 预算](../regression/MATRIX.md#peak106)。
+- **[107 空根装配](bplus/README.md#assembly107)**：上列同一清单由 625 项封存源码实构并读回三个目录。未触达应用与业务接口，不能据此签收回退续办。
 - **交付时**：以最终清单绑定同一候选、场景、结果与摘要，保留失败和未验项。工程、研究资格、运营、人验分别判；按 [R6 人工验收单](../../../ROLLOUT.md#r6-human) 统一交付。此表不授权发布。
 
 | 需求 | 原映射 | 已知依据及范围 | 本候选缺口 | 最终核验要点 |

@@ -20,9 +20,10 @@ export async function stageTools(work, space, batch, mode, prepare, driver) {
   // 两位批号保持原兼容；三位只给 bplus-check.sh 驱动的 source 批（100–999），其它种类与旧驱动不放行。
   assertBatchAllowed(batch, driver)
   assert(['--check', '--stage', '--verify'].includes(mode))
-  await withStageLock(work, space, (root, checkLock) => {
+  await withStageLock(work, space, async (root, checkLock) => {
     const dir = root + '/' + batch
-    const inputs = prepare(work)
+    const inputs = await prepare(work)
+    checkLock()
     const files = Object.keys(inputs)
     for (const name of files) {
       // 原白名单不变；封存补丁只允许 bplus-check.sh 驱动的 source 批带这一件精确文件名。
