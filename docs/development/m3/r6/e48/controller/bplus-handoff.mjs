@@ -185,7 +185,7 @@ function shareTools(files, dir, withReceipts) {
 }
 
 export async function joinHandoff(work, space, files,
-  withReceipts = false, withPrestart = false) {
+  withReceipts = false, withPrestart = false, fault = false) {
   const receipt = JSON.parse(read(fileURLToPath(new URL('../release/bplus/assembly-107.json', import.meta.url)),
     'e771eac7d39425666207635348fc9898f99f8c7829aa6f982329de5559af6418'))
   assert.deepEqual(Object.fromEntries(Object.entries(files).map(([k,v])=>[k,sha(v)])),receipt.tools)
@@ -207,13 +207,15 @@ export async function joinHandoff(work, space, files,
     const { receiptDriver } = await import('./bplus-receipts.mjs')
     updates['e48-control-k11.mjs'] = receiptDriver(updates['e48-control-k11.mjs'])
   }
+  assert.equal(typeof fault, 'boolean')
+  if (fault) assert.equal(withPrestart, true)
   if (withPrestart) {
     assert.equal(withReceipts, true)
     const mod = await import('./prestart-driver.mjs')
     const key = 'e48-control-k11.mjs'
     const ev = await import('./prestart-evidence.mjs')
     const text = ev.withPrestartEvidence(
-      mod.prestartDriver(updates[key].toString('utf8')))
+      mod.prestartDriver(updates[key].toString('utf8')), fault)
     execFileSync(process.execPath, ['--input-type=module',
       '--check'], { input: text })
     updates[key] = Buffer.from(text, 'utf8')
