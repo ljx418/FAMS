@@ -140,3 +140,88 @@ export function assertStagedNameAllowed(name, batch, driver) {
   assert.match(batch, /^source-/, 'sealed patch is only allowed for source batches')
   return name
 }
+
+// 换根装配：只有新批次的纯 --sealed-assembly 换根；旧 107 与其它模式保持原模式。
+export const SEALED_ASSEMBLY_BATCH = '107'
+export const SEALED_107_RECEIPT = 'bplus/assembly-107.json'
+export const SEALED_107_RECEIPT_SHA = 'e771eac7d39425666207635348fc9898f99f8c7829aa6f982329de5559af6418'
+
+// 分派只认批号与选项；三位限制只落在新装配路径上。
+export function assemblyMode(id, option) {
+  if (option !== '--sealed-assembly' || id === SEALED_ASSEMBLY_BATCH) return 'legacy'
+  assert(/^[1-9]\d{2}$/.test(id), 'relocated assembly batch id must be 100..999')
+  return 'relocated'
+}
+
+const refuse = (condition, message) => condition + ' || { echo "REFUSE: ' + message + '" >&2; exit 9; }'
+
+// 绑定在挂载前 20 项与首次切目录之前：启动根取 pwd -P、驱动目录取 $0 的 realpath，须同根；
+// 随后立即核审计件与全部暂存工具的本根规范路径，早于任何工具读取。
+export function assemblyBindCommands(names) {
+  return [
+    'b107_root=$(pwd -P)',
+    refuse('[[ -n "$b107_root" && -d "$b107_root" && ! -L "$b107_root" && "$(realpath -e "$b107_root")" == "$b107_root" ]]',
+      'startup root is not canonical'),
+    refuse('[[ -d "$b107_root/d47" && ! -L "$b107_root/d47" && -d "$b107_root/e48" && ! -L "$b107_root/e48" ]]',
+      'startup root does not hold the pinned inputs'),
+    'b107_tools=$(dirname "$(realpath -e "$0")")',
+    refuse('[[ -d "$b107_tools" && ! -L "$b107_tools" && "$(realpath -e "$b107_tools")" == "$b107_tools" ]]',
+      'driver directory is not canonical'),
+    'b107_stage=$b107_root/e48/plan-a-integration',
+    refuse('[[ -d "$b107_stage" && ! -L "$b107_stage" && "$(realpath -e "$b107_stage")" == "$b107_stage" ]]',
+      'stage directory is not canonical'),
+    refuse('[[ "$b107_tools" == "$b107_stage"/source-[1-9][0-9][0-9] ]]',
+      'driver is not staged under the startup root'),
+    ...relocatedToolGuards(names),
+  ]
+}
+
+// 驱动 tools 行之后立即复核：早期工具读取前不得换根。
+export function relocatedToolsPin() {
+  return refuse('[[ "$tools" == "$b107_tools" ]]', 'driver tools do not come from the bound canonical root')
+}
+
+export function relocatedToolGuards(names) {
+  assert(Array.isArray(names) && names.length > 0, 'relocated tools must be a non-empty array')
+  return names.map(name => {
+    assert.match(name, /^[A-Za-z0-9][\w.-]*$/, 'relocated tool name')
+    const fixed = '$b107_tools/' + name
+    return refuse('[[ -f "' + fixed + '" && ! -L "' + fixed + '" && "$(realpath -e "' + fixed + '")" == "' + fixed + '" ]]',
+      name + ' is not a canonical tool file')
+  })
+}
+
+export function relocatedRootGuards() {
+  return [
+    refuse('[[ -n "${b107_root:-}" && -n "${b107_tools:-}" && -n "${b107_stage:-}" ]]',
+      'canonical root was not bound before the first directory change'),
+    refuse('[[ -n "${inputs:-}" && -d "${inputs:-}" ]]', 'pinned inputs mount is missing'),
+    refuse('[[ -d "$b107_stage" && ! -L "$b107_stage" && "$(realpath -e "$b107_stage")" == "$b107_stage" ]]',
+      'stage directory changed after binding'),
+    'b107_src=$b107_stage/source-100',
+    refuse('[[ "$b107_src" != "$b107_tools" ]]', 'driver directory cannot be the source-100 directory'),
+    refuse('[[ -d "$b107_src" && ! -L "$b107_src" && "$(realpath -e "$b107_src")" == "$b107_src" ]]',
+      'source-100 is missing or not a canonical directory'),
+  ]
+}
+
+export function relocatedSourceCommands(inputs) {
+  assert(Array.isArray(inputs) && inputs.length > 0, 'relocated inputs must be a non-empty array')
+  const lines = []
+  for (const [name, digest, expected] of inputs) {
+    assert.match(name, /^[A-Za-z0-9][\w.-]*$/, 'relocated input name')
+    assert(/^[a-f0-9]{64}$/.test(digest), 'relocated input digest: ' + name)
+    assert(Buffer.isBuffer(expected) && expected.length > 0, 'relocated input bytes: ' + name)
+    assert.equal(sha(expected), digest, 'relocated input must match its digest: ' + name)
+    const fixed = '$b107_src/' + name
+    lines.push(
+      refuse('[[ -f "' + fixed + '" && ! -L "' + fixed + '" && "$(realpath -e "' + fixed + '")" == "' + fixed + '" ]]',
+        name + ' is missing or not a canonical file'),
+      refuse('[[ "$(stat -c %h "' + fixed + '")" == 1 && $(( 8#$(stat -c %a "' + fixed + '") & 8#222 )) == 0 ]]',
+        name + ' is not a read-only single-link file'),
+      'head -c ' + (expected.length + 1) + ' "' + fixed + '" > "$r/work/bp/' + name + '"',
+      refuse('[[ $(sha256sum "$r/work/bp/' + name + '" | cut -c1-64) == ' + digest + ' ]]',
+        name + ' digest mismatch'))
+  }
+  return lines
+}

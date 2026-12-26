@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { read, sha } from '../integration/plan.mjs'
 import { parentReserveKiB, stageTools } from './stage-tools.mjs'
-import { REVIEW_LIMITS_KIB, checkBplusCapacity, SEALED_JSON, SEALED_JSON_SHA, SEALED_PATCH, SEALED_PATCH_SHA, SEALED_PATCH_BYTES, SEALED_STAGED_NAME, assertSealedDocument, parsePins, sealScope, sealedOverlay } from './sealed-candidate.mjs'
+import { REVIEW_LIMITS_KIB, checkBplusCapacity, SEALED_JSON, SEALED_JSON_SHA, SEALED_PATCH, SEALED_PATCH_SHA, SEALED_PATCH_BYTES, SEALED_STAGED_NAME, SEALED_107_RECEIPT, SEALED_107_RECEIPT_SHA, SEALED_ASSEMBLY_BATCH, assemblyBindCommands, assemblyMode, assertSealedDocument, parsePins, relocatedRootGuards, relocatedSourceCommands, relocatedToolGuards, relocatedToolsPin, sealScope, sealedOverlay } from './sealed-candidate.mjs'
 import { clientsCopyCommands, diagnosticLine } from './bplus-clients.mjs'
 import { usedKiB } from './stage-k11.mjs'
 import { k11LimitKiB } from './matrix.mjs'
@@ -171,6 +171,7 @@ async function prepare(work, space, pkg, mode) {
     const inputs = [[SEALED_STAGED_NAME, SEALED_PATCH_SHA, sealed.patch]]
     if (sealedBinding) inputs.push(['bplus-bundle.mjs',
       '0a499feca16d8751374b53069f9c182b7ddd8fc6692314702e0a8368ae3d03ab', read(local('bplus-bundle.mjs'))])
+    const verified = []
     for (const [name, digest, expected] of inputs) {
       const fixed = work + '/e48/plan-a-integration/source-100/' + name
       assert.equal(fs.realpathSync(fixed), fixed, 'not a canonical path: ' + name)
@@ -180,15 +181,29 @@ async function prepare(work, space, pkg, mode) {
       assert.equal(stat.size, expected.length, name)
       assert.equal(sha(expected), digest, name)
       read(fixed, digest)
+      verified.push([name, digest, expected])
+      // 换根装配改发运行期取件片段；其余模式逐字节保持既有生成机绝对路径行。
+      if (relocated) continue
       copy.push('[[ -f ' + fixed + ' && $(realpath -e ' + fixed + ') == ' + fixed + ' ]]',
         'head -c ' + (stat.size + 1) + ' ' + fixed + ' > "$r/work/bp/' + name + '"',
         '[[ $(sha256sum "$r/work/bp/' + name + '" | cut -c1-64) == ' + digest + ' ]]')
     }
+    if (relocated) copy.push(...relocatedSourceCommands(verified))
     // 两件读器原件：只读挂载源，只写 $r/work/bp，逐个核摘要。
     if (sealedClients) copy.push(...clientsCopyCommands())
+    if (relocated) copy.unshift(...relocatedRootGuards())
   }
-  const [head, tail] = driver.split('\nside=frontend\n')
-  assert(tail && head.endsWith('ln -s /work/interview_service interview_service'))
+  const [head0, tail] = driver.split('\nside=frontend\n')
+  assert(tail && head0.endsWith('ln -s /work/interview_service interview_service'))
+  let head = head0
+  if (relocated) {
+    // 绑定与工具规范路径核验必须早于首次工具读取：插在驱动自身 tools 行之前，其后立即复核 tools。
+    const anchor = 'tools=$(dirname "$(realpath -e "$0")")\n'
+    const parts = head.split(anchor)
+    assert.equal(parts.length, 2, 'driver tools anchor must appear exactly once')
+    const names = ['d47f-linkaudit.mjs', ...Object.keys(extra)]
+    head = parts[0] + assemblyBindCommands(names).join('\n') + '\n' + anchor + relocatedToolsPin() + '\n' + parts[1]
+  }
   const script = head.replace('export FAMS_RESEARCH_SANDBOX=',
     'mkdir "$r/work/bp"\n' + copy.join('\n') + '\nexport FAMS_RESEARCH_SANDBOX=') +
     '\nln -s /work/C/frontend/node_modules C/frontend/node_modules\n' +
@@ -198,8 +213,21 @@ async function prepare(work, space, pkg, mode) {
     (sealedAssembly ? 'timeout 25 node --max-old-space-size=192 /work/bp/bplus-assemble.mjs\n' : '') +
     (probes && !positionOnly ? 'timeout 15 node --max-old-space-size=128 /work/bp/bplus-release.mjs C\n' : '') +
     "'\n[[ ! -e \"$r/work/C/test.db\" ]]\n" + (probes ? businessProbes(driver) : '')
+  if (relocated) {
+    // 本次已校验的规范输入根必须是驱动同级目录；输出不得含生成机绝对路径。
+    const stageRoot = work + '/e48/plan-a-integration'
+    assert.equal(fs.realpathSync(stageRoot), stageRoot)
+    assert.equal(fs.realpathSync(stageRoot + '/source-100'), stageRoot + '/source-100')
+    assert(!script.includes(work) && !script.includes(pkg), 'relocated driver must not embed the generator root')
+  }
   execFileSync('/bin/bash', ['-n'], { input: script })
   const files = { ...extra, 'd47f-linkaudit.mjs': audit, 'bplus-check.sh': Buffer.from(script) }
+  if (option === '--sealed-assembly' && id === SEALED_ASSEMBLY_BATCH && mode === '--verify') {
+    // 已封存 107 按原模式逐字节复验：与回执 tools 逐件比对，不与新脚本比较。
+    const receipt = JSON.parse(read(local(SEALED_107_RECEIPT), SEALED_107_RECEIPT_SHA).toString())
+    assert.deepEqual(Object.fromEntries(Object.entries(files).map(([name, bytes]) => [name, sha(bytes)])), receipt.tools,
+      'sealed 107 must reproduce its receipt byte for byte')
+  }
   if (sealedHandoff) await (await import('../controller/bplus-handoff.mjs')).joinHandoff(work,space,files,sealedReceipts)
   if (pageMode) (await import('../navigation/bplus-pages.mjs')).withPages(work, files, pageMode, intents)
   if (positionSession) (await import('../navigation/bplus-position.mjs')).withPositionSession(work, files)
@@ -229,6 +257,8 @@ const pageMode = option === '--sealed-page-check' || option === '--sealed-intent
 const sealedReceipts = option === '--sealed-receipts' || !!pageMode
 const sealedHandoff = option === '--sealed-handoff' || sealedReceipts
 const sealedAssembly = option === '--sealed-assembly' || sealedHandoff
+// 换根只给新批次的纯 --sealed-assembly；旧 107、两位批号与其它模式保持原模式。
+const relocated = assemblyMode(id, option) === 'relocated'
 const sealedBinding = option === '--sealed-binding' || sealedAssembly
 const sealedDisplay = option === '--sealed-display' || sealedBinding
 const sealedBundle = option === '--sealed-bundle' || sealedDisplay
