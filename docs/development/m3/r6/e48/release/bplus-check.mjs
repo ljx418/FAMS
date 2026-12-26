@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { read, sha } from '../integration/plan.mjs'
 import { parentReserveKiB, stageTools } from './stage-tools.mjs'
 import { SEALED_JSON, SEALED_JSON_SHA, SEALED_PATCH, SEALED_PATCH_SHA, SEALED_PATCH_BYTES, SEALED_STAGED_NAME, assertSealedDocument, parsePins, sealedOverlay } from './sealed-candidate.mjs'
+import { clientsCopyCommands, diagnosticLine } from './bplus-clients.mjs'
 import { usedKiB } from './stage-k11.mjs'
 import { k11LimitKiB } from './matrix.mjs'
 
@@ -48,7 +49,7 @@ function capture(pkg) {
 }
 
 // --sealed-bundle：只用封存清单与补丁重建，不再读工作区源码；pkg 只做原路径校验与 G1 容量统计。
-function captureSealed(pkg) {
+function captureSealed(pkg, overrides = {}) {
   assert.match(pkg, /^\/home\/[\w.-]+\/orca\/workspaces\/financial-asset-manager\/fams-platform-g1\/docs\/development\/m3\/r6\/e48\/release\/review\/inputs-108$/)
   const pins = parsePins(read(local('c84-source-scope.sha256'), baseline).toString())
   const document = JSON.parse(read(local(SEALED_JSON), SEALED_JSON_SHA).toString())
@@ -62,6 +63,7 @@ function captureSealed(pkg) {
       bundle: true, sealedBundle: true,
       source: { scope: sealed.scope, files: source.files, patch: source.patch,
         patchBytes: source.patchBytes, inputs: source.inputs },
+      ...overrides,
     },
     patch,
   }
@@ -77,15 +79,36 @@ function businessProbes(driver) {
   }
   const runtime = section('export FAMS_DAILY_REVIEW_LLM_ENABLED=false', 'mkdir -p "$r/work/N/backend"')
   const probes = section('[[ -f "$stage/installed-probes.mjs" ]]', '# P12')
-  const setup = section('probe_setup() {', 'probe_setup /tmp/probe-073')
+  let setup = section('probe_setup() {', 'probe_setup /tmp/probe-073')
     .replace('bind "$r/work/kit/C/backend/dist"', 'bind "$root/C/backend/dist"')
     .replace('bind /tmp/role-C C/scripts', 'bind "$root/C/scripts" C/scripts')
     .replace('  role_visible "$r/work/C/scripts"', '  [[ $(find "$r/work/C/scripts" -maxdepth 1 -name "*.mjs" | wc -l) == 9 ]]')
     .replace(/installed-probes\.mjs (359|458|658) && \/usr\/bin\/node --import tsx --test tests\/(\w+\.test\.ts)/g,
-      'installed-probes.mjs $1 && /usr/bin/node /work/bp/bplus-verify.mjs case-$1 && /usr/bin/node --import tsx --test tests/bplus-$2')
+      (match, id, file) => 'installed-probes.mjs ' + id + ' && /usr/bin/node /work/bp/bplus-verify.mjs case-' + id +
+        (sealedClients && id !== '458' ? ' && /usr/bin/node /work/bp/bplus-clients.mjs case-' + id : '') +
+        ' && /usr/bin/node --import tsx --test tests/bplus-' + file)
   assert(setup.includes('tests/bplus-r6joinedVol.test.ts') && setup.includes('tests/bplus-r6boundPosition.test.ts'))
   assert(setup.includes('tests/bplus-r6alipayAnalysis.test.ts'))
   assert(!setup.includes('kit/C/backend/dist') && !setup.includes('role_visible'))
+  if (sealedClients) {
+    for (const id of [359, 658]) {
+      assert.equal(setup.split('/work/bp/bplus-clients.mjs case-' + id).length, 2)
+      const end = 'echo E48_PROBE_END ' + id
+      const tap = '"$r/work/C/probe-' + id + '.tap"'
+      const marker = '# ' + diagnosticLine('case-' + id)
+      assert(!/['\r\n]/.test(marker))
+      assert.equal(setup.split(end).length, 2)
+      // probe_setup remounts the working tree. Check this TAP before the next mount.
+      setup = setup.replace(end, [
+        '[[ -f ' + tap + ' && ! -L ' + tap + ' ]]',
+        "[[ $(grep -Fxc -- '" + marker + "' " + tap + ') == 1 ]]',
+        end,
+      ].join('\n'))
+    }
+    assert(!setup.includes('/work/bp/bplus-clients.mjs case-458'))
+    setup = setup.replaceAll('tests/bplus-r6joinedVol.test.ts', 'tests/clients-r6joinedVol.test.ts')
+      .replaceAll('tests/bplus-r6alipayAnalysis.test.ts', 'tests/clients-r6alipayAnalysis.test.ts')
+  }
   if (positionOnly) {
     const start = setup.indexOf('probe_setup /tmp/probe-359')
     const end = setup.indexOf('probe_setup /tmp/probe-458')
@@ -95,18 +118,22 @@ function businessProbes(driver) {
   return runtime + probes + setup
 }
 
+
 function prepare(work, space, pkg, mode) {
   const old = work + '/e48/plan-a-integration/source-86/'
   const driver = read(old + 'detached-build.sh', 'a613a4319434a907b9f0a43a7bc02a882914dbf12ee2162ee3d9ae1ebd5c7b52').toString()
   const audit = read(old + 'd47f-linkaudit.mjs', '53889607cae7b2950e43ec5ffc375112638ea8f8d138db24f3df539e6c7e6c70')
-  const sealed = sealedBundle ? captureSealed(pkg) : null
+  const sealed = sealedBundle || sealedClients
+    ? captureSealed(pkg, sealedClients ? { probes: true, bundle: false } : {}) : null
   const plan = sealed ? sealed.plan : { ...capture(pkg), probes, positionOnly, bundle }
   const checks = read(local('bplus-verify.mjs'))
   const inputs = Buffer.from(JSON.stringify(plan))
   const extra = { 'bplus-verify.mjs': checks, 'phase-read-manifest.json': inputs }
   if (probes) extra['bplus-release.mjs'] = read(local('bplus-release.mjs'))
-  if (bundle || sealedBundle) extra['bplus-bundle.mjs'] = read(local('bplus-bundle.mjs'))
-  if (sealed) extra[SEALED_STAGED_NAME] = sealed.patch
+  if (bundle || (sealedBundle && !sealedClients)) extra['bplus-bundle.mjs'] = read(local('bplus-bundle.mjs'))
+  // 容量裁决：--sealed-clients 不再落盘第二份补丁，改由 copy 从固定只读路径按原规范方式复制并核摘要。
+  if (sealed && !sealedClients) extra[SEALED_STAGED_NAME] = sealed.patch
+  if (sealedClients) extra['bplus-clients.mjs'] = read(local('bplus-clients.mjs'))
   const copy = Object.entries(extra).map(([name, bytes]) =>
     'cp "$tools/' + name + '" "$r/work/bp/' + name + '"\n' +
     '[[ $(sha256sum "$r/work/bp/' + name + '" | cut -c1-64) == ' + sha(bytes) + ' ]]')
@@ -117,6 +144,22 @@ function prepare(work, space, pkg, mode) {
     copy.push('[[ -f ' + file + ' && $(realpath -e ' + file + ') == ' + file + ' ]]',
       'head -c ' + (bytes + 1) + ' ' + file + ' > "$r/work/bp/' + hash + '"',
       '[[ $(sha256sum "$r/work/bp/' + hash + '" | cut -c1-64) == ' + hash + ' ]]')
+  }
+  if (sealedClients) {
+    // 固定只读单链接规范路径，且与 captureSealed 核过的补丁原文一致；缺件或不一致即失败。
+    const fixed = work + '/e48/plan-a-integration/source-100/candidate-99.patch'
+    assert.equal(fs.realpathSync(fixed), fixed, 'fixed patch must be a canonical path')
+    const fixedStat = fs.lstatSync(fixed)
+    assert(fixedStat.isFile() && !fixedStat.isSymbolicLink() && fixedStat.nlink === 1,
+      'fixed patch must be a single-link regular file')
+    assert.equal(fixedStat.mode & 0o222, 0, 'fixed patch must be read-only')
+    const fixedBytes = read(fixed, SEALED_PATCH_SHA)
+    assert.equal(sha(fixedBytes), sha(sealed.patch), 'fixed patch must match the reviewed original')
+    copy.push('[[ -f ' + fixed + ' && $(realpath -e ' + fixed + ') == ' + fixed + ' ]]',
+      'head -c ' + (fixedBytes.length + 1) + ' ' + fixed + ' > "$r/work/bp/' + SEALED_STAGED_NAME + '"',
+      '[[ $(sha256sum "$r/work/bp/' + SEALED_STAGED_NAME + '" | cut -c1-64) == ' + SEALED_PATCH_SHA + ' ]]')
+    // 两件读器原件：只读挂载源，只写 $r/work/bp，逐个核摘要。
+    copy.push(...clientsCopyCommands())
   }
   const [head, tail] = driver.split('\nside=frontend\n')
   assert(tail && head.endsWith('ln -s /work/interview_service interview_service'))
@@ -143,11 +186,14 @@ function prepare(work, space, pkg, mode) {
 
 const [, , work, space, pkg, id, mode, option] = process.argv
 const positionOnly = option === '--position'
-const probes = positionOnly || option === '--probes'
-const bundle = option === '--bundle'
 const sealedBundle = option === '--sealed-bundle'
-assert([undefined, '--probes', '--position', '--bundle', '--sealed-bundle'].includes(option), 'unknown option: ' + option)
-assert.equal(process.argv.length, probes || bundle || sealedBundle ? 8 : 7)
+const sealedClients = option === '--sealed-clients'
+const probes = positionOnly || option === '--probes' || sealedClients
+const bundle = option === '--bundle'
+assert([undefined, '--probes', '--position', '--bundle', '--sealed-bundle', '--sealed-clients'].includes(option),
+  'unknown option: ' + option)
+assert.equal(process.argv.length, probes || bundle || sealedBundle || sealedClients ? 8 : 7)
 // 三位批号只在封存模式放开（100–999，禁止前导零）；其它模式维持两位。
-assert(sealedBundle ? /^(?:\d{2}|[1-9]\d{2})$/.test(id) : /^\d{2}$/.test(id), 'unexpected batch id: ' + id)
+assert(sealedClients ? /^[1-9]\d{2}$/.test(id) : sealedBundle ? /^(?:\d{2}|[1-9]\d{2})$/.test(id) : /^\d{2}$/.test(id),
+  'unexpected batch id: ' + id)
 await stageTools(work, space, 'source-' + id, mode, () => prepare(work, space, pkg, mode), 'bplus-check.sh')
