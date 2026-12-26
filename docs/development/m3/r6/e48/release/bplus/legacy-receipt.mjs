@@ -52,3 +52,25 @@ for (const [label, gate, status, operationId, expected, keep] of [
   assert.notEqual(qr(pending, { ...input, portfolioChangedSinceLastCapture: true }, generate).idempotencyKey, body.idempotencyKey)
   console.log('BASELINE_ONLY', label, receipt.state, keep ? 'held' : 'cleared')
 }
+
+// A surviving tab and a reloaded tab have different key lifetimes. Never send the test body.
+const init = js.match(/\bqe=new Map;/g)
+assert.deepEqual(init, ['qe=new Map;'])
+assert(!js.includes('sessionStorage'))
+const openTab = () => vm.runInNewContext(keys + ';' + decode + ';const ' + init[0] +
+  '({pending:qe,qr,Br,Sa,St,ga})', Object.create(null), { timeout: 500 })
+const old = openTab()
+const body = old.qr(old.pending, input, () => 'key-1')
+const progress = '当期建议复盘已完成'
+const receipt = old.Sa({ started: true, operation: { id: 'op', status: 'completed', progressMessage: progress },
+  review: { id: 'example', operationId: 'op', status: 'completed',
+    report: { llmGate: off, oneClickWorkflow: { currentAdvice: { status: 'no_action' }, readyForHumanReview: true } } } })
+assert.equal(receipt.progress, progress)
+assert.equal(receipt.state, 'unknown')
+assert(!old.St(off) && !old.ga(off))
+old.Br(old.pending, body, receipt.state)
+assert.equal(old.qr(old.pending, input, () => assert.fail('original tab reissued key')), body)
+const reloaded = openTab()
+assert.equal(reloaded.pending.size, 0)
+assert.notEqual(reloaded.qr(reloaded.pending, input, () => 'key-2').idempotencyKey, body.idempotencyKey)
+console.log('BASELINE_ONLY same-tab retained; reload lost key; no request sent')

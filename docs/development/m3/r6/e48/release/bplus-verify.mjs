@@ -248,6 +248,12 @@ async function verify() {
     if (display) {
       assert(plan.bundle && !plan.probes && plan.scope !== source.scope)
       assert.equal(sha(display.patch), 'b5de4506dcef5db647721885d4bd4688038418a898dce321f4574ce157e566e7')
+      if (display.binding !== undefined) {
+        assert.equal(sha(display.binding), '6500de21707d6995df805593fd1da6b2f96d190db3dfad2aefa36b5f8c361231')
+      }
+      assert.equal(display.inputs['frontend/src/components/review/currentReview.ts'], display.binding
+        ? 'ae5d04df7b1dec9ca8803cb57606dc0f911199a3e29ca4eccbfa255db51020ab'
+        : 'e6daa610d6058bbbc194923c17a74ac234c27e6ff5c2fd9c0e50c0c28fece017')
       assert.deepEqual(Object.keys(display.inputs).sort(),
         ['frontend/src/components/review/currentReview.ts', 'frontend/src/pages/DailyReviews.tsx'])
     }
@@ -295,9 +301,11 @@ async function verify() {
     assert.equal(names.size, source.files, 'sealed files must be ' + source.files)
     if (display) {
       checkScope(source.scope)
-      for (const args of [['--check'], []]) {
-        const result = git(['--directory=C', '--whitespace=error', ...args], display.patch)
-        assert(!result.error && !result.signal && result.status === 0, 'display patch ' + (args[0] ?? 'apply') + ' failed')
+      for (const patch of [display.patch, display.binding].filter(Boolean)) {
+        for (const args of [['--check'], []]) {
+          const result = git(['--directory=C', '--whitespace=error', ...args], patch)
+          assert(!result.error && !result.signal && result.status === 0, 'display patch ' + (args[0] ?? 'apply') + ' failed')
+        }
       }
       for (const [name, digest] of Object.entries(display.inputs)) {
         const file = 'C/' + name

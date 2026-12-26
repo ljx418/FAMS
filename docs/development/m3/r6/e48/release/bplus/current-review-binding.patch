@@ -1,0 +1,56 @@
+diff --git a/frontend/src/components/review/currentReview.ts b/frontend/src/components/review/currentReview.ts
+--- a/frontend/src/components/review/currentReview.ts
++++ b/frontend/src/components/review/currentReview.ts
+@@ -22,7 +22,39 @@
+   operationId?: string | null
+   operation?: Record<string, unknown> | null
++  adviceId?: string | null
+   advice?: { schemaVersion?: string } | null
+   report: { reviewId?: string; status?: string; llmGate?: unknown; oneClickWorkflow?: Record<string, any> | null }
+ }
+-
++
++// 公开投影可能隐藏金额；只核对本次复盘的建议和动作，不从金额反推归属。
++const reference = z.string().regex(/^\S+$/)
++const direction = z.enum(['buy', 'sell'])
++const linkedAdvice = z.object({
++  id: reference, schemaVersion: z.literal('fams.alipay-current-advice-review.v1'), status: z.literal('proposed'),
++  actions: z.array(z.object({ id: reference, adviceId: reference, actionType: direction, status: z.literal('proposed'),
++    execution: z.null(), executedAt: z.null() })),
++})
++const linkedDrafts = z.array(z.object({
++  legId: reference, adviceActionId: reference, action: direction, validUntil: instant,
++  currentState: z.literal('manual_confirmation_required'), humanDecision: z.never().nullish(),
++}))
++
++function draftsMatch(review: Review, rows: unknown, until: string) {
++  const link = linkedAdvice.safeParse(review.advice)
++  const drafts = linkedDrafts.safeParse(rows)
++  if (!link.success || link.data.id !== review.adviceId || !drafts.success ||
++      link.data.actions.length !== drafts.data.length) return false
++  const actions = new Map(link.data.actions.map(a => [a.id, a]))
++  const legs = new Set<string>()
++  if (actions.size !== drafts.data.length) return false
++  for (const draft of drafts.data) {
++    const action = actions.get(draft.adviceActionId)
++    if (!action || action.adviceId !== link.data.id || action.actionType !== draft.action ||
++        draft.validUntil !== until || legs.has(draft.legId)) return false
++    actions.delete(action.id)
++    legs.add(draft.legId)
++  }
++  return true
++}
++
+ function inputOf(operation?: Review['operation']) {
+@@ -56,6 +88,11 @@
+     const noAction = advice.status === 'no_action'
+     if (!Array.isArray(flow.tradeDrafts) || noAction !== (flow.tradeDrafts.length === 0) ||
+         contract.draftAvailability !== (noAction ? 'no_action' : 'manual_confirmation_required')) return pending
++    if (noAction ? review.advice !== null || review.adviceId !== null
++        : !draftsMatch(review, flow.tradeDrafts, advice.validUntil)) return pending
++    const saved = input?.oneClickContext?.currentAdvice
++    if (!saved || !['type', 'status', 'planId', 'exposureSnapshotId', 'adviceDigest', 'asOf', 'valuationAsOf',
++      'materializedAt', 'decisionId', 'sourceOperationId'].every(k => saved[k] === flow.currentAdvice[k])) return pending
+   }
+   const plan = flow.allocation?.plan
+   const original = input?.oneClickContext?.currentAdvice

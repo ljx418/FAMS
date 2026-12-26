@@ -66,6 +66,11 @@ function captureSealed(pkg, overrides = {}) {
       'frontend/src/components/review/currentReview.ts': 'e6daa610d6058bbbc194923c17a74ac234c27e6ff5c2fd9c0e50c0c28fece017',
     },
   } : undefined
+  if (sealedBinding) {
+    display.binding = read(local('bplus/current-review-binding.patch'),
+      '6500de21707d6995df805593fd1da6b2f96d190db3dfad2aefa36b5f8c361231').toString()
+    display.inputs['frontend/src/components/review/currentReview.ts'] = 'ae5d04df7b1dec9ca8803cb57606dc0f911199a3e29ca4eccbfa255db51020ab'
+  }
   const inputs = { ...source.inputs, ...display?.inputs }
   const { scope } = display ? sealScope({ pins, inputs, additions }) : sealed
   return {
@@ -141,7 +146,7 @@ function prepare(work, space, pkg, mode) {
   const inputs = Buffer.from(JSON.stringify(plan))
   const extra = { 'bplus-verify.mjs': checks, 'phase-read-manifest.json': inputs }
   if (probes) extra['bplus-release.mjs'] = read(local('bplus-release.mjs'))
-  if (bundle || (sealedBundle && !sealedClients)) extra['bplus-bundle.mjs'] = read(local('bplus-bundle.mjs'))
+  if (bundle || (sealedBundle && !sealedBinding)) extra['bplus-bundle.mjs'] = read(local('bplus-bundle.mjs'))
   const reusePatch = sealedClients || sealedDisplay
   if (sealed && !reusePatch) extra[SEALED_STAGED_NAME] = sealed.patch
   if (sealedClients) extra['bplus-clients.mjs'] = read(local('bplus-clients.mjs'))
@@ -157,18 +162,23 @@ function prepare(work, space, pkg, mode) {
       '[[ $(sha256sum "$r/work/bp/' + hash + '" | cut -c1-64) == ' + hash + ' ]]')
   }
   if (reusePatch) {
-    // 固定只读单链接规范路径，且与 captureSealed 核过的补丁原文一致；缺件或不一致即失败。
-    const fixed = work + '/e48/plan-a-integration/source-100/candidate-99.patch'
-    assert.equal(fs.realpathSync(fixed), fixed, 'fixed patch must be a canonical path')
-    const fixedStat = fs.lstatSync(fixed)
-    assert(fixedStat.isFile() && !fixedStat.isSymbolicLink() && fixedStat.nlink === 1,
-      'fixed patch must be a single-link regular file')
-    assert.equal(fixedStat.mode & 0o222, 0, 'fixed patch must be read-only')
-    const fixedBytes = read(fixed, SEALED_PATCH_SHA)
-    assert.equal(sha(fixedBytes), sha(sealed.patch), 'fixed patch must match the reviewed original')
-    copy.push('[[ -f ' + fixed + ' && $(realpath -e ' + fixed + ') == ' + fixed + ' ]]',
-      'head -c ' + (fixedBytes.length + 1) + ' ' + fixed + ' > "$r/work/bp/' + SEALED_STAGED_NAME + '"',
-      '[[ $(sha256sum "$r/work/bp/' + SEALED_STAGED_NAME + '" | cut -c1-64) == ' + SEALED_PATCH_SHA + ' ]]')
+    // Reuse the same bounded, read-only inputs from the sealed 100 build.
+    const inputs = [[SEALED_STAGED_NAME, SEALED_PATCH_SHA, sealed.patch]]
+    if (sealedBinding) inputs.push(['bplus-bundle.mjs',
+      '0a499feca16d8751374b53069f9c182b7ddd8fc6692314702e0a8368ae3d03ab', read(local('bplus-bundle.mjs'))])
+    for (const [name, digest, expected] of inputs) {
+      const fixed = work + '/e48/plan-a-integration/source-100/' + name
+      assert.equal(fs.realpathSync(fixed), fixed, 'not a canonical path: ' + name)
+      const stat = fs.lstatSync(fixed)
+      assert(stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1 && (stat.mode & 0o222) === 0,
+        'expected a read-only single-link file: ' + name)
+      assert.equal(stat.size, expected.length, name)
+      assert.equal(sha(expected), digest, name)
+      read(fixed, digest)
+      copy.push('[[ -f ' + fixed + ' && $(realpath -e ' + fixed + ') == ' + fixed + ' ]]',
+        'head -c ' + (stat.size + 1) + ' ' + fixed + ' > "$r/work/bp/' + name + '"',
+        '[[ $(sha256sum "$r/work/bp/' + name + '" | cut -c1-64) == ' + digest + ' ]]')
+    }
     // 两件读器原件：只读挂载源，只写 $r/work/bp，逐个核摘要。
     if (sealedClients) copy.push(...clientsCopyCommands())
   }
@@ -197,12 +207,13 @@ function prepare(work, space, pkg, mode) {
 
 const [, , work, space, pkg, id, mode, option] = process.argv
 const positionOnly = option === '--position'
-const sealedDisplay = option === '--sealed-display'
+const sealedBinding = option === '--sealed-binding'
+const sealedDisplay = option === '--sealed-display' || sealedBinding
 const sealedBundle = option === '--sealed-bundle' || sealedDisplay
 const sealedClients = option === '--sealed-clients'
 const probes = positionOnly || option === '--probes' || sealedClients
 const bundle = option === '--bundle'
-assert([undefined, '--probes', '--position', '--bundle', '--sealed-bundle', '--sealed-clients', '--sealed-display'].includes(option),
+assert([undefined, '--probes', '--position', '--bundle', '--sealed-bundle', '--sealed-clients', '--sealed-display', '--sealed-binding'].includes(option),
   'unknown option: ' + option)
 assert.equal(process.argv.length, probes || bundle || sealedBundle || sealedClients ? 8 : 7)
 // 三位批号只在封存模式放开（100–999，禁止前导零）；其它模式维持两位。
