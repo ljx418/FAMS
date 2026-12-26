@@ -1,0 +1,900 @@
+--- /dev/null
++++ b/docs/development/m3/r6/e48/release/compact-return.mjs
+@@ -0,0 +1,447 @@
++// Return to N after a failed candidate start. Authorization needs a
++// receipt the original chain emits; the file handoff layer is complete
++// and stops at a refusal until that producer exists. compact.mjs,
++// compact-live.mjs and slots.mjs stay unchanged.
++import assert from 'node:assert/strict'
++import fs from 'node:fs'
++import path from 'node:path'
++import { fileURLToPath, pathToFileURL } from 'node:url'
++import { compact, digest, direction, inventory, phase }
++  from './compact.mjs'
++import * as shared from './slots.mjs'
++
++const here = fileURLToPath(import.meta.url)
++const staged = '/work/e48-tools/compact-return.mjs'
++const rowsFile = '/work/C/backend/tests/retire19/rows.json'
++const stepsFile = '/work/C/backend/tests/retire19/frontend/'
++  + 'steps.mjs'
++const stepsSha = '186a75a8e5b1f3f34fe2c228ed73'
++  + '36ad649c5e0a7e2ca107ad9c3b2f33e'
++  + '64086'
++  const volume = '/work/C/app'
++  const zero = '0'.repeat(64)
++  const BOUND = Symbol('return-n.bound')
++
++// No producer in the read chain emits these receipts, so the list is empty
++// and every source is refused until one exists.
++export const SIGNAL_SOURCES = Object.freeze([])
++const REQUIRED = Object.freeze(['failure', 'writer-exit',
++  'no-write', 'external-effects'])
++export const MISSING_PRODUCERS = Object.freeze({
++  failure: 'compact-live.mjs writes no failure receipt',
++  'writer-exit': 'no writer exit receipt in the read chain',
++  'no-write': 'attachSlot(version, wrote) defaults to false;'
++    + ' a caller boolean is not a proof',
++  'external-effects': 'the driver logs after-C-write effects,'
++    + ' never an absence of effects',
++})
++
++const hex = value => typeof value === 'string'
++  && /^[a-f0-9]{64}$/.test(value) && value !== zero
++const objects = (dirs, key) => dirs[key.split('/')[0]]
++  + key.slice(key.indexOf('/'))
++  const addresses = world => Object.fromEntries(
++    Object.entries({ ...world.mounts, active: world.active })
++  .map(([tag, dir]) => [tag, world.id(dir)]))
++  const intentFile = world => world.root + '/leg-return.json'
++  export const seal = value => digest(canonical(value))
++
++export function canonical(value) {
++  if (Array.isArray(value)) {
++    return '[' + value.map(canonical).join(',') + ']'
++  }
++  if (value && typeof value === 'object') {
++    const body = Object.keys(value).sort().map(key => {
++      return JSON.stringify(key) + ':' + canonical(value[key])
++    })
++    return '{' + body.join(',') + '}'
++  }
++  return JSON.stringify(value)
++}
++
++function sync(dir) {
++  const flags = fs.constants.O_DIRECTORY | fs.constants.O_RDONLY
++    | fs.constants.O_NOFOLLOW
++  const fd = fs.openSync(dir, flags)
++  try { fs.fsyncSync(fd) } finally { fs.closeSync(fd) }
++}
++
++// The compact-live quiet gate plus withdrawal: no listener, and nothing
++// of this slot tree may still be mounted.
++export function quiet(world) {
++  world.guard()
++  assert.equal(here, staged, 'NOT_STAGED')
++  for (const file of ['/proc/net/tcp', '/proc/net/tcp6']) {
++    if (!fs.existsSync(file)) continue
++    const text = fs.readFileSync(file, 'utf8').trim()
++    for (const row of text.split('\n').slice(1)) {
++      const fields = row.trim().split(/\s+/)
++      const port = fields[1].endsWith(':0FA0')
++      assert(!(port && fields[3] === '0A'), 'backend still listening')
++    }
++  }
++  const points = fs.readFileSync('/proc/self/mountinfo', 'utf8')
++    .split('\n').map(line => line.split(' ')[4])
++  const mounted = volume + '/backend/dist'
++  assert(!points.includes(mounted), 'candidate mounted')
++  for (const dir of [world.active, ...Object.values(world.mounts)]) {
++    assert(!points.includes(dir), 'slot still mounted')
++  }
++}
++
++// Only a signal bound by bindSignal can authorize. A hand-filled object,
++// any source string, an all-zero digest or an HTTP result is refused.
++export function returnTarget(signal) {
++  assert(signal && typeof signal === 'object', 'MISSING_SIGNAL')
++  assert(signal[BOUND] === true, 'UNBOUND_SIGNAL')
++  const known = SIGNAL_SOURCES.includes(signal.source)
++  assert(known, 'UNKNOWN_SIGNAL_SOURCE')
++  assert(!('wrote' in signal) && !('http' in signal), 'NOT_A_PROOF')
++  const proof = signal.proof
++  assert(proof && typeof proof === 'object', 'MISSING_PROOF')
++  const keys = ['effects', 'failure', 'writer', 'ledger', 'version']
++  for (const key of keys) {
++    assert(hex(proof[key]), 'MISSING_PROOF:' + key)
++  }
++  const writer = signal.writer
++  assert(writer && hex(writer.holder), 'UNKNOWN_HOLDER')
++  assert(hex(writer.exit), 'WRITER_NOT_STOPPED')
++  assert.equal(writer.peakWriters, 1, 'DUAL_WRITER')
++  const effects = signal.externalEffects
++  assert(Number.isInteger(effects) && effects >= 0, 'UNKNOWN_EFFECTS')
++  const outcomes = ['no-write', 'committed', 'unknown']
++  assert(outcomes.includes(signal.outcome), 'UNKNOWN_OUTCOME')
++  if (signal.outcome === 'no-write' && effects === 0) return 'N'
++  if (signal.outcome === 'committed' && effects === 0
++    && signal.continuedOnce === true) return 'R'
++  assert.fail('UNKNOWN_EFFECT')
++}
++
++// Only the finished N→C leg is reversed, in reverse order. Reversing the
++// whole R→C leg is not a C→N return.
++export function reverseLeg(moves) {
++  assert(Array.isArray(moves) && moves.length > 0, 'EMPTY_LEG')
++  return [...moves].reverse()
++    .map(move => ({ from: move.to, to: move.from, sha: move.sha }))
++}
++
++export function stagedWorld() {
++  assert.equal(here, staged, 'NOT_STAGED')
++  const world = { active: shared.active, root: shared.root,
++    ledger: shared.ledger, sha: shared.sha, id: shared.id,
++    guard: shared.guard, inspect: shared.inspect, move: shared.move,
++    mounts: { base: shared.old, next: shared.next, delta: shared.delta,
++      undo: shared.undo },
++    journal: stage => shared.root + '/leg-' + stage + '.json',
++    tmp: '/tmp' }
++  for (const [name, value] of Object.entries(world)) {
++    assert(value !== undefined, 'NOT_STAGED:' + name)
++  }
++  for (const value of Object.values(world.mounts)) {
++    assert(typeof value === 'string', 'NOT_STAGED:mounts')
++  }
++  world.quiet = () => quiet(world)
++  return world
++}
++
++// Same directory identity, inode and single-link checks as the live scan.
++// The capacity total is compared with the current manifest, never a pin.
++export function scan(world, pins) {
++  const state = addresses(world)
++  const { side } = direction(2, pins, state)
++  const dirs = side
++    ? { ...world.mounts, [side]: world.active }
++    : world.mounts
++  const files = new Map()
++  const inodes = new Set()
++  const dev = fs.statSync(world.root).dev
++  let kib = 0
++  for (const [tag, dir] of Object.entries(dirs)) {
++    for (const entry of fs.readdirSync(dir,
++      { recursive: true, withFileTypes: true })) {
++      const file = path.join(entry.parentPath, entry.name)
++      const st = fs.lstatSync(file)
++      assert.equal(st.dev, dev, 'DEVICE_DRIFT')
++      if (entry.isDirectory()) continue
++      const single = entry.isFile() && st.isFile() && st.nlink === 1
++      assert(single && st.uid === process.getuid(), 'IDENTITY_DRIFT')
++      assert(!inodes.has(st.ino), 'DUPLICATE_INODE')
++      inodes.add(st.ino)
++      const key = tag + '/' + path.relative(dir, file)
++      const bytes = fs.readFileSync(file)
++      files.set(key, { ino: st.ino, mode: st.mode, bytes: st.size,
++        sha: world.sha(bytes) })
++      kib += st.blocks / 2
++    }
++  }
++  return { state, side, files, kib }
++}
++
++// Read-only verification of the same-batch originals. Nothing is written
++// and nothing is moved here.
++export function verifyReturnState(world, { manifest, prepared }) {
++  world.quiet()
++  const leg = JSON.parse(fs.readFileSync(world.journal(1), 'utf8'))
++  assert.equal(leg.stage, 1, 'NOT_THE_HANDOFF_LEG')
++  assert.equal(leg.committed, false, 'COMMITTED_USE_R')
++  assert.equal(leg.ledger, world.ledger, 'DIFFERENT_LEDGER')
++  for (const stage of [2, 3]) {
++    const file = world.journal(stage)
++    const later = fs.lstatSync(file, { throwIfNoEntry: false })
++    assert.equal(later, undefined, 'LATER_LEG_PRESENT')
++  }
++  assert(manifest && manifest.budget, 'MISSING_MANIFEST')
++  assert(Number.isInteger(manifest.kib), 'MISSING_MANIFEST')
++  assert.deepEqual(prepared.budget, manifest.budget, 'STALE_BUDGET')
++  const list = prepared.moves[0]
++  assert.equal(digest(list), leg.moves, 'MIXED_BATCH')
++  const reverse = reverseLeg(list)
++  const { state, side, files, kib } = scan(world, leg.pins)
++  const undo = [...files.keys()].some(key => key.startsWith('undo/'))
++  assert(!undo, 'COMMITTED_USE_R')
++  assert.equal(kib, manifest.kib, 'CAPACITY_DRIFT')
++  assert.equal(kib, prepared.budget.kib, 'CAPACITY_DRIFT')
++  const batch = digest({ ledger: world.ledger, pins: leg.pins,
++    preimage: leg.preimage, postimage: leg.postimage, moves: leg.moves })
++  return { leg, reverse, state, side, files, kib, batch, manifest, prepared }
++}
++
++function buildIntent(world, plan, signal) {
++  const { leg, reverse, batch, prepared } = plan
++  return { step: 'return-N', stage: 1, ledger: world.ledger,
++    committed: false, batch, pins: leg.pins, preimage: leg.preimage,
++    postimage: leg.postimage, moves: digest(reverse),
++    budget: prepared.budget, kib: plan.kib,
++    signal: signal === null ? null : canonical(signal) }
++}
++
++// Authorization binds to receipts the original chain emits. This chain
++// emits none of the four required ones, so the binding stops at the first
++// missing producer and names it.
++export function bindSignal(world, options) {
++  verifyReturnState(world, options)
++  for (const name of REQUIRED) {
++    assert(SIGNAL_SOURCES.includes(name),
++      'NO_SIGNAL_SOURCE:' + name + ': ' +
++      MISSING_PRODUCERS[name])
++  }
++  assert.fail('SIGNAL_BINDING_NOT_IMPLEMENTED')
++}
++
++function readIntent(file) {
++  try {
++    return fs.readFileSync(file, 'utf8')
++  } catch (error) {
++    assert.equal(error.code, 'ENOENT', 'INTENT_UNREADABLE')
++    return null
++  }
++}
++
++// Orientation and prefix of the reversed first leg only: next -> base.
++// It is a direction and prefix check, never a commit.
++function locate(plan) {
++  const { leg, reverse, files, state } = plan
++  try {
++    return phase(2, leg.pins, state, reverse, files, leg.postimage)
++  } catch (error) {
++    const text = String(error && error.message)
++    assert(!text.includes('strictly equal'),
++      'IMPOSSIBLE_STATE:' + text.slice(0, 48))
++    throw error
++  }
++}
++
++// no-intent -> intent-only -> withdrawn -> partial -> moved -> attached.
++// The intent is written first, C is withdrawn and synced before any
++// shared file moves, and N is attached only after the whole leg is
++// verified. An impossible state is refused before anything is written.
++function execute(world, plan, saved, stop) {
++  const { leg, reverse, files, prepared, manifest } = plan
++  const file = intentFile(world)
++  const prior = readIntent(file)
++  if (prior === null) {
++    assert.notEqual(plan.state.active, leg.pins.base,
++      'IMPOSSIBLE_STATE')
++    if (plan.state.active === null) {
++      assert.notEqual(inventory(files), leg.postimage,
++        'IMPOSSIBLE_STATE')
++      assert.fail('HANDOFF_NOT_FINISHED')
++    }
++    assert.equal(plan.state.active, leg.pins.next,
++      'HANDOFF_NOT_FINISHED')
++    assert.equal(plan.state.base, leg.pins.base,
++      'HANDOFF_NOT_FINISHED')
++    assert.equal(inventory(files), leg.postimage, 'PREIMAGE_DRIFT')
++    assert.equal(plan.kib, manifest.kib, 'CAPACITY_DRIFT')
++    assert.deepEqual(saved.budget, prepared.budget,
++      'STALE_BUDGET')
++    assert.equal(saved.kib, plan.kib, 'CAPACITY_DRIFT')
++  }
++  const at = locate(plan)
++  const stage = at.side === 'next' ? 'intent-only'
++    : at.side === 'base' ? 'attached'
++    : at.offset === 0 ? 'withdrawn'
++    : at.offset === reverse.length ? 'moved' : 'partial'
++  const entry = prior === null ? 'no-intent' : stage
++  const brk = typeof stop === 'string' ? stop : null
++  const halt = (where, count) => {
++    const hit = brk === where
++      || (where === 'moves' && stop === count)
++    if (!hit) return
++    const error = new Error('INTERRUPTED')
++    error.code = 'INTERRUPTED'
++    error.at = where
++    error.stage = entry
++    throw error
++  }
++  if (prior === null) {
++    fs.writeFileSync(file, JSON.stringify(saved),
++      { flag: 'wx', mode: 0o400, flush: true })
++    sync(world.root)
++    halt('intent')
++  } else {
++    assert.equal(seal(JSON.parse(prior)), seal(saved),
++      'MIXED_BATCH')
++  }
++  if (at.side === 'next') {
++    world.move(world.active, world.mounts.next)
++    sync(world.root)
++    sync(world.tmp)
++    halt('withdraw')
++  }
++  world.quiet()
++  const dirs = world.mounts
++  const touched = new Set()
++  let moved = 0
++  for (const move of reverse.slice(at.offset)) {
++    const from = objects(dirs, move.from)
++    const to = objects(dirs, move.to)
++    const st = fs.lstatSync(from)
++    const pin = files.get(move.from)
++    assert(st.isFile() && st.nlink === 1 && st.ino === pin.ino
++      && move.sha === pin.sha, 'IDENTITY_DRIFT')
++    const taken = fs.lstatSync(to, { throwIfNoEntry: false })
++    assert.equal(taken, undefined, 'DESTINATION_OCCUPIED')
++    world.move(from, to)
++    touched.add(path.dirname(from))
++    touched.add(path.dirname(to))
++    files.set(move.to, pin)
++    files.delete(move.from)
++    moved++
++    halt('moves', moved)
++  }
++  for (const dir of touched) sync(dir)
++  halt('done')
++  const ready = scan(world, leg.pins)
++  const end = locate({ ...plan, state: ready.state,
++    files: ready.files })
++  assert.equal(end.offset, reverse.length, 'RETURN_INCOMPLETE')
++  assert.notEqual(ready.state.active, leg.pins.next,
++    'WITHDRAW_MISSING')
++  assert.equal(inventory(ready.files), leg.preimage,
++    'PREIMAGE_DRIFT')
++  assert.equal(ready.kib, saved.kib, 'CAPACITY_DRIFT')
++  if (ready.state.active !== leg.pins.base) {
++    world.move(world.mounts.base, world.active)
++  }
++  sync(world.root)
++  sync(world.tmp)
++  const wanted = [[world.active, leg.pins.base, 'WRONG_ACTIVE'],
++    [world.mounts.next, leg.pins.next, 'WRONG_NEXT'],
++    [world.mounts.delta, leg.pins.delta, 'WRONG_DELTA'],
++    [world.mounts.undo, leg.pins.undo, 'WRONG_UNDO']]
++  for (const [dir, pin, code] of wanted) {
++    assert.equal(world.id(dir), pin, code)
++  }
++  world.inspect(world.active, prepared.plan.N)
++  world.inspect(world.mounts.next, prepared.trees.next)
++  world.inspect(world.mounts.delta, prepared.trees.delta)
++  world.inspect(world.mounts.undo, prepared.trees.undo)
++  return { step: 'return-N', batch: saved.batch, stage: entry,
++    offset: at.offset, moved, restored: true,
++    active: world.id(world.active), preimage: leg.preimage,
++    postimage: inventory(ready.files) }
++}
++
++export function returnTicket(world, options) {
++  const plan = verifyReturnState(world, options)
++  const signal = options.signal
++  assert.equal(returnTarget(signal), 'N', 'COMMITTED_USE_R')
++  return seal(buildIntent(world, plan, signal))
++}
++
++export function returnToN(world, options) {
++  const { ticket, signal, stop } = options
++  assert.equal(returnTarget(signal), 'N', 'COMMITTED_USE_R')
++  const plan = verifyReturnState(world, options)
++  const saved = buildIntent(world, plan, signal)
++  assert.equal(seal(saved), ticket, 'TICKET_MISMATCH')
++  return execute(world, plan, saved, stop)
++}
++
++// Test-only physical handoff. It is not an authorization path: the
++// module must not be the staged entry and the world must be a real
++// case-N directory under the explicitly declared exclusive test root,
++// with exactly the subpaths makeWorld builds. /tmp/target and
++// /tmp/k11-slots can never match.
++export const FIXTURE = Symbol('return-n.fixture')
++export function fixtureReturn(world, options) {
++  assert.equal(options.fixture, FIXTURE, 'FIXTURE_ONLY')
++  assert.notEqual(here, staged, 'FIXTURE_IN_STAGED_ENTRY')
++  assert.notEqual(world.root, shared.root, 'NOT_A_FIXTURE_WORLD')
++  assert.notEqual(world.active, shared.active,
++    'NOT_A_FIXTURE_WORLD')
++  assert.notEqual(world.move, shared.move, 'NOT_A_FIXTURE_WORLD')
++  assert.notEqual(world.ledger, shared.ledger,
++    'NOT_A_FIXTURE_WORLD')
++  for (const [tag, dir] of Object.entries(world.mounts)) {
++    const real = shared[tag === 'base' ? 'old' : tag]
++    assert.notEqual(dir, real, 'NOT_A_FIXTURE_WORLD:' + tag)
++  }
++  const declared = process.env.RETURN_N_TEST_ROOT
++  assert(declared && path.isAbsolute(declared), 'FIXTURE_PATH')
++  const base = path.dirname(world.root)
++  const shape = /^(.+)[/]case-([0-9]+)$/.exec(base)
++  assert(shape && path.isAbsolute(base), 'FIXTURE_PATH')
++  assert.equal(shape[1], path.resolve(declared), 'FIXTURE_PATH')
++  assert.equal(world.root, base + '/slots', 'FIXTURE_PATH')
++  assert.equal(world.active, base + '/target', 'FIXTURE_PATH')
++  const leaves = { base: 'base', next: 'candidate',
++    delta: 'delta', undo: 'original' }
++  for (const [tag, leaf] of Object.entries(leaves)) {
++    assert.equal(world.mounts[tag], world.root + '/' + leaf,
++      'FIXTURE_PATH')
++  }
++  const st = fs.lstatSync(base, { throwIfNoEntry: false })
++  assert(st && st.isDirectory() && !st.isSymbolicLink(),
++    'FIXTURE_PATH')
++  const plan = verifyReturnState(world, options)
++  const saved = buildIntent(world, plan, null)
++  return execute(world, plan, saved, options.stop)
++}
++
++export async function livePrepared(world, rows = rowsFile,
++  steps = stepsFile) {
++  const rowBytes = fs.readFileSync(rows)
++  assert.equal(world.sha(rowBytes), world.ledger, 'DIFFERENT_LEDGER')
++  const stepBytes = fs.readFileSync(steps)
++  assert.equal(world.sha(stepBytes), stepsSha, 'DIFFERENT_STEPS')
++  const { steps: stepFns } = await import(pathToFileURL(steps).href)
++  const plan = shared.layout(JSON.parse(rowBytes), stepFns)
++  return { ...compact(plan), plan }
++}
++
++if (process.argv[1] === here) {
++  assert.equal(process.argv.length, 4,
++    'node compact-return.mjs ticket manifest.json')
++  const world = stagedWorld()
++  const text = fs.readFileSync(process.argv[3], 'utf8')
++  const manifest = JSON.parse(text)
++  const prepared = await livePrepared(world)
++  const options = { manifest, prepared }
++  const signal = bindSignal(world, options)
++  const ticket = returnTicket(world, { ...options, signal })
++  assert.equal(ticket, process.argv[2], 'TICKET_MISMATCH')
++  console.log(JSON.stringify(returnToN(world,
++    { ...options, signal, ticket: process.argv[2] })))
++}
+--- /dev/null
++++ b/docs/development/m3/r6/e48/release/compact-return.test.mjs
+@@ -0,0 +1,425 @@
++// Synthetic small example of the file handoff layer. It is not an
++// authorized switch and proves nothing about production or the volume.
++import assert from 'node:assert/strict'
++import test from 'node:test'
++import fs from 'node:fs'
++import os from 'node:os'
++import path from 'node:path'
++import { createHash } from 'node:crypto'
++import { compact, digest, inventory, resumeAt } from './compact.mjs'
++import { FIXTURE, bindSignal, canonical, fixtureReturn,
++  returnTarget, returnToN, returnTicket, reverseLeg, scan, seal }
++  from './compact-return.mjs'
++
++const sha = bytes => createHash('sha256').update(bytes).digest('hex')
++const ledger = 'a'.repeat(64)
++const zero = '0'.repeat(64)
++const store = new Map()
++const meta = name => {
++  const head = Buffer.from('relocated-' + name + '\n')
++  const bytes = Buffer.concat([head, Buffer.alloc(5000, 0x61)])
++  store.set(sha(bytes), bytes)
++  return { sha256: sha(bytes), bytes: bytes.length }
++}
++const files = { large: meta('large'), before: meta('before'), kept: meta('kept'),
++  current: meta('current'), late: meta('late'), after: meta('after') }
++const N = { 'backend/dist/large.js': files.large,
++  'backend/dist/changed.js': files.before,
++  'frontend/dist/assets/kept.js': files.kept }
++const C = { 'backend/dist/large.js': files.large,
++  'backend/dist/changed.js': files.current,
++  'frontend/dist/assets/kept.js': files.kept,
++  'frontend/dist/assets/late.js': files.late }
++const add = { 'backend/dist/changed.js': files.after,
++  'frontend/dist/assets/late.js': files.late }
++const R = { ...N, ...add }
++const plan = { N, C, R, add, save: { 'backend/dist/changed.js': files.before } }
++const prepared = { ...compact(plan), plan }
++const reverse = reverseLeg(prepared.moves[0])
++const objects = (dirs, key) => dirs[key.split('/')[0]]
++  + key.slice(key.indexOf('/'))
++  const parent = process.env.RETURN_N_TEST_ROOT || os.tmpdir()
++  fs.mkdirSync(parent, { recursive: true })
++let serial = 0
++const log = []
++const mountPoints = () => fs.readFileSync('/proc/self/mountinfo',
++  'utf8').split('\n').map(line => line.split(' ')[4])
++
++const id = dir => {
++  const st = fs.lstatSync(dir, { throwIfNoEntry: false })
++  return st ? st.dev + ':' + st.ino : null
++}
++const move = (from, to) => {
++  assert.equal(fs.realpathSync(from), from)
++  assert.equal(fs.lstatSync(to, { throwIfNoEntry: false }), undefined)
++  fs.renameSync(from, to)
++}
++const inspect = (dir, tree) => {
++  assert(id(dir))
++  const paths = []
++  for (const entry of fs.readdirSync(dir,
++    { withFileTypes: true, recursive: true })) {
++    if (entry.isDirectory()) continue
++    const file = path.join(entry.parentPath, entry.name)
++    const p = path.relative(dir, file)
++    assert(tree[p], p)
++    const st = fs.lstatSync(file)
++    assert(st.nlink === 1)
++    const data = fs.readFileSync(file)
++    assert.equal(data.length, tree[p].bytes)
++    assert.equal(sha(data), tree[p].sha256, file)
++    paths.push(p)
++  }
++  assert.deepEqual(paths.sort(), Object.keys(tree).sort())
++  return paths.length
++}
++const guard = dir => {
++  const disk = fs.statfsSync(dir)
++  assert(disk.bavail * disk.bsize > 0, 'NO_SPACE')
++  return disk.bavail * disk.bsize
++}
++
++function makeWorld(base) {
++  const slots = path.join(base, 'slots')
++  const world = { active: path.join(base, 'target'), root: slots,
++    ledger, sha, id, inspect, mounts: { base: path.join(slots, 'base'),
++      next: path.join(slots, 'candidate'),
++      delta: path.join(slots, 'delta'),
++      undo: path.join(slots, 'original') },
++    journal: stage => path.join(slots, 'leg-' + stage + '.json'),
++    tmp: base }
++  const names = [[world.active, 'active']]
++  for (const [tag, dir] of Object.entries(world.mounts)) {
++    names.push([dir, tag])
++  }
++  const label = file => {
++    for (const [dir, tag] of names) {
++      if (file === dir) return tag
++      if (file.startsWith(dir + '/')) {
++        return tag + file.slice(dir.length)
++      }
++    }
++    return file
++  }
++  world.move = (from, to) => {
++    log.push(label(from) + '>' + label(to))
++    move(from, to)
++  }
++  world.quiet = () => {
++    guard(slots)
++    const points = mountPoints()
++    for (const dir of [world.active,
++      ...Object.values(world.mounts)]) {
++      assert(!points.includes(dir), 'slot still mounted')
++    }
++  }
++  return world
++}
++
++function prepare(world) {
++  fs.mkdirSync(world.root, { mode: 0o700 })
++  for (const [tag, tree] of Object.entries(prepared.trees)) {
++    fs.mkdirSync(world.mounts[tag])
++    for (const [p, m] of Object.entries(tree)) {
++      const file = path.join(world.mounts[tag], p)
++      fs.mkdirSync(path.dirname(file), { recursive: true })
++      fs.writeFileSync(file, store.get(m.sha256), { flag: 'wx', mode: 0o400 })
++    }
++  }
++  for (const m of prepared.moves.flat()) {
++    fs.mkdirSync(path.dirname(objects(world.mounts, m.to)),
++      { recursive: true })
++  }
++  const pins = { base: id(world.mounts.base), next: id(world.mounts.next),
++    delta: id(world.mounts.delta), undo: id(world.mounts.undo) }
++  world.move(world.mounts.base, world.active)
++  return pins
++}
++
++function simulate(files, list) {
++  const copy = new Map(files)
++  for (const m of list) {
++    copy.set(m.to, copy.get(m.from))
++    copy.delete(m.from)
++  }
++  return inventory(copy)
++}
++
++function handoff(world, pins, stop) {
++  const before = scan(world, pins)
++  const leg = { stage: 1, ledger, committed: false, pins,
++    preimage: inventory(before.files),
++    postimage: simulate(before.files, prepared.moves[0]),
++    moves: digest(prepared.moves[0]) }
++  fs.writeFileSync(world.journal(1), JSON.stringify(leg),
++    { flag: 'wx', mode: 0o400 })
++  world.move(world.active, world.mounts.base)
++  const list = stop === undefined
++    ? prepared.moves[0]
++    : prepared.moves[0].slice(0, stop)
++  for (const m of list) {
++    world.move(objects(world.mounts, m.from), objects(world.mounts, m.to))
++  }
++  if (stop === undefined) world.move(world.mounts.next, world.active)
++  return { leg, after: scan(world, pins) }
++}
++
++function removeTree(dir) {
++  const entries = fs.readdirSync(dir, { withFileTypes: true, recursive: true })
++  const leaf = entries.filter(e => !e.isDirectory())
++    .map(e => path.join(e.parentPath, e.name))
++  const branch = entries.filter(e => e.isDirectory())
++    .map(e => path.join(e.parentPath, e.name))
++  for (const file of leaf.sort((a, b) => b.length - a.length)) {
++    fs.unlinkSync(file)
++  }
++  for (const sub of branch.sort((a, b) => b.length - a.length)) {
++    fs.rmdirSync(sub)
++  }
++  fs.rmdirSync(dir)
++}
++
++// One sample on disk at a time: each case is removed before the next one.
++function withWorld(fn, stop) {
++  const base = path.join(parent, 'case-' + (++serial))
++  fs.mkdirSync(base)
++  const world = makeWorld(base)
++  const pins = prepare(world)
++  const done = handoff(world, pins, stop)
++  log.length = 0
++  try {
++    return fn({ world, pins, ...done })
++  } finally {
++    removeTree(base)
++  }
++}
++
++const manifestOf = after => ({ budget: prepared.budget, kib: after.kib })
++
++const fixture = (world, options) => fixtureReturn(world,
++  { ...options, fixture: FIXTURE })
++const order = list => list.map(m => m.from + '>' + m.to)
++
++test('文件交接层：无写可逆，撤下 C 在移动前，N 与共享件还原', () => {
++  withWorld(({ world, pins, leg, after }) => {
++    const manifest = manifestOf(after)
++    const receipt = fixture(world, { manifest, prepared })
++    assert.equal(receipt.restored, true)
++    assert.equal(receipt.stage, 'no-intent')
++    assert.equal(receipt.offset, 0)
++    assert.equal(receipt.moved, reverse.length)
++    assert.equal(receipt.postimage, leg.preimage)
++    assert.equal(world.id(world.active), pins.base)
++    assert.deepEqual(log, ['active>next']
++      .concat(order(reverse), ['base>active']))
++    const now = scan(world, pins)
++    assert.equal(inventory(now.files), leg.preimage)
++    assert.equal(now.kib, manifest.kib)
++    const undo = [...now.files.keys()]
++      .filter(key => key.startsWith('undo/'))
++    assert.deepEqual(undo, [])
++    const delta = now.files.get('delta/backend/dist/changed.js')
++    assert.equal(delta.sha, files.after.sha256)
++    const kept = now.files.get('base/frontend/dist/assets/kept.js')
++    assert.equal(kept.sha, files.kept.sha256)
++    const next = now.files.get('next/backend/dist/changed.js')
++    assert.equal(next.sha, files.current.sha256)
++  })
++})
++
++test('六个状态分别成立：断点真实中断，重跑不重复移动', () => {
++  withWorld(({ world, pins, leg, after }) => {
++    const manifest = manifestOf(after)
++    const options = { manifest, prepared }
++    const runs = [
++      ['intent', 'no-intent', []],
++      ['withdraw', 'intent-only', ['active>next']],
++      [1, 'withdrawn', order(reverse.slice(0, 1))],
++      ['done', 'partial', order(reverse.slice(1))],
++    ]
++    for (const [value, state, tail] of runs) {
++      log.length = 0
++      assert.throws(() => fixture(world, { ...options, stop: value }),
++        error => error.code === 'INTERRUPTED'
++          && error.stage === state && error.at !== undefined)
++      assert.deepEqual(log, tail)
++    }
++    log.length = 0
++    const receipt = fixture(world, options)
++    assert.equal(receipt.stage, 'moved')
++    assert.equal(receipt.offset, reverse.length)
++    assert.equal(receipt.moved, 0)
++    assert.deepEqual(log, ['base>active'])
++    log.length = 0
++    const again = fixture(world, options)
++    assert.equal(again.stage, 'attached')
++    assert.equal(again.moved, 0)
++    assert.deepEqual(log, [])
++    assert.equal(inventory(scan(world, pins).files), leg.preimage)
++    const file = world.root + '/leg-return.json'
++    const saved = JSON.parse(fs.readFileSync(file, 'utf8'))
++    fs.chmodSync(file, 0o600)
++    fs.writeFileSync(file, JSON.stringify({ ...saved,
++      batch: 'b'.repeat(64) }))
++    assert.throws(() => fixture(world, options), /MIXED_BATCH/)
++  })
++})
++
++test('写前核完整前像与派生预算，未进后续 leg，真实挂载即拒', () => {
++  withWorld(({ world, after }) => {
++    const manifest = manifestOf(after)
++    const file = path.join(world.mounts.delta,
++      'backend/dist/changed.js')
++    fs.chmodSync(file, 0o600)
++    fs.writeFileSync(file, Buffer.alloc(files.after.bytes, 0x63))
++    assert.throws(() => fixture(world, { manifest, prepared }),
++      /PREIMAGE_DRIFT/)
++    assert.deepEqual(log, [])
++    assert(!fs.existsSync(world.root + '/leg-return.json'), 'no intent')
++  })
++  withWorld(({ world, after }) => {
++    const manifest = { budget: prepared.budget, kib: after.kib + 4 }
++    assert.throws(() => fixture(world, { manifest, prepared }),
++      /CAPACITY_DRIFT/)
++    assert.deepEqual(log, [])
++    assert(!fs.existsSync(world.root + '/leg-return.json'), 'no intent')
++  })
++  withWorld(({ world, pins, after }) => {
++    const manifest = manifestOf(after)
++    fs.writeFileSync(world.journal(2), '{}',
++      { flag: 'wx', mode: 0o400 })
++    assert.throws(() => fixture(world, { manifest, prepared }),
++      /LATER_LEG_PRESENT/)
++    assert.deepEqual(log, [])
++    assert.equal(scan(world, pins).state.active, pins.next)
++  })
++  withWorld(({ world, after }) => {
++    const manifest = manifestOf(after)
++    assert(mountPoints().includes('/'), 'root is a mount point')
++    world.mounts.undo = '/'
++    // refused by the fixture path rule, before any scan or quiet check
++    assert.throws(() => fixture(world, { manifest, prepared }),
++      /FIXTURE_PATH/)
++    assert.deepEqual(log, [])
++  })
++  withWorld(({ world, after }) => {
++    const manifest = manifestOf(after)
++    assert.throws(() => fixture(world, { manifest, prepared }),
++      /HANDOFF_NOT_FINISHED/)
++    assert.deepEqual(log, [])
++    assert(!fs.existsSync(world.root + '/leg-return.json'), 'no intent')
++  }, 1)
++  withWorld(({ world, after }) => {
++    const manifest = manifestOf(after)
++    const saved = path.join(world.mounts.undo,
++      'backend/dist/changed.js')
++    fs.writeFileSync(saved, store.get(files.before.sha256),
++      { flag: 'wx', mode: 0o400 })
++    assert.throws(() => fixture(world, { manifest, prepared }),
++      /COMMITTED_USE_R/)
++    assert.deepEqual(log, [])
++  })
++})
++
++test('不可能状态写前拒绝：无意图已撤下、无意图已接回', () => {
++  withWorld(({ world, after }) => {
++    const manifest = manifestOf(after)
++    const options = { manifest, prepared }
++    world.move(world.active, world.mounts.next)
++    log.length = 0
++    assert.throws(() => fixture(world, options), /IMPOSSIBLE_STATE/)
++    assert.deepEqual(log, [])
++    assert(!fs.existsSync(world.root + '/leg-return.json'), 'no intent')
++  })
++  withWorld(({ world, after }) => {
++    const manifest = manifestOf(after)
++    const options = { manifest, prepared }
++    fixture(world, options)
++    const file = world.root + '/leg-return.json'
++    fs.chmodSync(file, 0o600)
++    fs.unlinkSync(file)
++    log.length = 0
++    assert.throws(() => fixture(world, options), /IMPOSSIBLE_STATE/)
++    assert.deepEqual(log, [])
++    assert(!fs.existsSync(file), 'no intent')
++  })
++})
++
++test('授权闸：手填信号、任意来源、全零凭据与缺信号源一律拒绝', () => {
++  withWorld(({ world, pins, after }) => {
++    const manifest = manifestOf(after)
++    const options = { manifest, prepared }
++    const fake = { source: 'ledger-audit', outcome: 'no-write',
++      externalEffects: 0, ledger,
++      proof: { effects: zero, failure: zero, writer: zero, ledger: zero,
++        version: zero },
++      writer: { holder: zero, exit: zero, peakWriters: 1 } }
++    assert.throws(() => returnTarget(fake), /UNBOUND_SIGNAL/)
++    assert.throws(() => returnTarget({ ...fake, source: 'anything' }),
++      /UNBOUND_SIGNAL/)
++    assert.throws(() => returnToN(world, { ...options, signal: fake,
++      ticket: 'x'.repeat(64) }), /UNBOUND_SIGNAL/)
++    assert.throws(() => returnTicket(world, { ...options, signal: fake }),
++      /UNBOUND_SIGNAL/)
++    assert.throws(() => bindSignal(world, options),
++      /NO_SIGNAL_SOURCE:failure/)
++    assert.throws(() => fixtureReturn(world, options), /FIXTURE_ONLY/)
++    const sealed = seal(fake)
++    assert.notEqual(sealed, seal({ ...fake, source: 'other' }))
++    assert.notEqual(sealed, seal({ ...fake,
++      proof: { ...fake.proof, failure: 'f'.repeat(64) } }))
++    assert.notEqual(sealed, seal({ ...fake,
++      proof: { ...fake.proof, writer: 'w'.repeat(64) } }))
++    assert.notEqual(sealed, seal({ ...fake,
++      proof: { ...fake.proof, ledger: 'l'.repeat(64) } }))
++    assert.equal(canonical({ b: 1, a: 2 }), canonical({ a: 2, b: 1 }))
++    assert.deepEqual(log, [])
++    assert.equal(scan(world, pins).state.active, pins.next)
++  })
++})
++
++test('混批、非连续续做与文件身份漂移一律拒绝', () => {
++  withWorld(({ world, after }) => {
++    const manifest = manifestOf(after)
++    const wrong = { ...prepared,
++      moves: [prepared.moves[2], prepared.moves[1], prepared.moves[2]] }
++    assert.throws(() => fixture(world, { manifest, prepared: wrong }),
++      /MIXED_BATCH/)
++    assert.deepEqual(log, [])
++  })
++  withWorld(({ world, after }) => {
++    const manifest = manifestOf(after)
++    const options = { manifest, prepared }
++    assert.throws(() => fixture(world, { ...options,
++      stop: 'withdraw' }),
++      error => error.code === 'INTERRUPTED'
++        && error.at === 'withdraw'
++        && error.stage === 'no-intent')
++    const last = reverse[reverse.length - 1]
++    world.move(objects(world.mounts, last.from),
++      objects(world.mounts, last.to))
++    assert.deepEqual(log, ['active>next',
++      last.from + '>' + last.to])
++    log.length = 0
++    assert.throws(() => fixture(world, options),
++      /non-contiguous move sequence/)
++    assert.deepEqual(log, [])
++    assert.throws(() => fixture(world, options),
++      /non-contiguous move sequence/)
++    assert.deepEqual(log, [])
++  })
++  withWorld(({ world, after }) => {
++    const manifest = manifestOf(after)
++    const options = { manifest, prepared }
++    assert.throws(() => fixture(world, { ...options, stop: 1 }),
++      error => error.code === 'INTERRUPTED')
++    const last = reverse[reverse.length - 1]
++    const left = objects(world.mounts, last.from)
++    fs.chmodSync(left, 0o600)
++    fs.writeFileSync(left, Buffer.alloc(files.large.bytes, 0x62))
++    log.length = 0
++    assert.throws(() => fixture(world, options),
++      /move missing or ambiguous/)
++    assert.deepEqual(log, [])
++  })
++})
+--- /dev/null
++++ b/docs/development/m3/r6/e48/release/bplus/return-n-recovery.mjs
+@@ -0,0 +1,19 @@
++// Wiring boundary: this adapter only routes a bound signal into the return
++// entry. It takes no evidence file and never performs the R continuation.
++import assert from 'node:assert/strict'
++import fs from 'node:fs'
++import { bindSignal, livePrepared, returnTicket, returnToN,
++  stagedWorld } from '../compact-return.mjs'
++
++assert.equal(process.argv.length, 4,
++  'node return-n-recovery.mjs ticket manifest.json')
++const world = stagedWorld()
++const text = fs.readFileSync(process.argv[3], 'utf8')
++const manifest = JSON.parse(text)
++const prepared = await livePrepared(world)
++const options = { manifest, prepared }
++const signal = bindSignal(world, options)
++const ticket = returnTicket(world, { ...options, signal })
++assert.equal(ticket, process.argv[2], 'TICKET_MISMATCH')
++console.log(JSON.stringify(returnToN(world,
++  { ...options, signal, ticket: process.argv[2] })))
