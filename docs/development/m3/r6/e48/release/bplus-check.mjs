@@ -200,7 +200,7 @@ async function prepare(work, space, pkg, mode) {
     "'\n[[ ! -e \"$r/work/C/test.db\" ]]\n" + (probes ? businessProbes(driver) : '')
   execFileSync('/bin/bash', ['-n'], { input: script })
   const files = { ...extra, 'd47f-linkaudit.mjs': audit, 'bplus-check.sh': Buffer.from(script) }
-  if (sealedHandoff) await (await import('../controller/bplus-handoff.mjs')).joinHandoff(work,space,files)
+  if (sealedHandoff) await (await import('../controller/bplus-handoff.mjs')).joinHandoff(work,space,files,sealedReceipts)
   const root = path.dirname(pkg)
   const size = file => {
     assert.equal(fs.realpathSync(file), file)
@@ -220,7 +220,8 @@ async function prepare(work, space, pkg, mode) {
 
 const [, , work, space, pkg, id, mode, option] = process.argv
 const positionOnly = option === '--position'
-const sealedHandoff = option === '--sealed-handoff'
+const sealedReceipts = option === '--sealed-receipts'
+const sealedHandoff = option === '--sealed-handoff' || sealedReceipts
 const sealedAssembly = option === '--sealed-assembly' || sealedHandoff
 const sealedBinding = option === '--sealed-binding' || sealedAssembly
 const sealedDisplay = option === '--sealed-display' || sealedBinding
@@ -228,7 +229,7 @@ const sealedBundle = option === '--sealed-bundle' || sealedDisplay
 const sealedClients = option === '--sealed-clients'
 const probes = positionOnly || option === '--probes' || sealedClients
 const bundle = option === '--bundle'
-assert([undefined, '--probes', '--position', '--bundle', '--sealed-bundle', '--sealed-clients', '--sealed-display', '--sealed-binding', '--sealed-assembly', '--sealed-handoff'].includes(option),
+assert([undefined, '--probes', '--position', '--bundle', '--sealed-bundle', '--sealed-clients', '--sealed-display', '--sealed-binding', '--sealed-assembly', '--sealed-handoff', '--sealed-receipts'].includes(option),
   'unknown option: ' + option)
 assert.equal(process.argv.length, probes || bundle || sealedBundle || sealedClients ? 8 : 7)
 // 三位批号只在封存模式放开（100–999，禁止前导零）；其它模式维持两位。

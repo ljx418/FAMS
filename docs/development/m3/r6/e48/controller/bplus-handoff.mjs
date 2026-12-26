@@ -121,7 +121,7 @@ function h2Probe(source) {
   return body
 }
 
-function entry(old, updates, h2) {
+function entry(old, updates, h2, withReceipts) {
   let body = old['entry.sh'].toString()
   assert.equal(sha(old['entry.sh']), '245b7890177310647bef0a45ccca467c1c43c00fa6f1445e9fef25a6fc213be4')
   body = sub(body,'E48_D47="$E48_D47"', 'E48_JOIN="$E48_JOIN" E48_PROBE="$E48_PROBE" E48_D47="$E48_D47"')
@@ -129,7 +129,8 @@ function entry(old, updates, h2) {
   body = sub(body,'371c7231fcd1ac527a407cf124b5c0dc8716e50d65db6abee1b482411ca3a534',sha(h2))
   body = sub(body,'mount -t tmpfs -o size=256m tmpfs /tmp',privateMount)
   for (const [name, bytes] of Object.entries(updates)) {
-    body = sub(body, '"$delta/' + name + '"', '"$E48_JOIN/' + name + '"', 3)
+    const base = withReceipts && name === 'e48-control-k11.mjs' ? '$E48_PROBE' : '$E48_JOIN'
+    body = sub(body, '"$delta/' + name + '"', '"' + base + '/' + name + '"', 3)
     body = sub(body, sha(old[name]), sha(bytes))
   }
   body = sub(body, 'local src="$r/tmp/control-overlay/$1"', 'local src="/tmp/built107/work/bp/$1"')
@@ -161,13 +162,14 @@ export async function controlRuntime(work, space) {
 
 // The original attempt and all logs stay immutable. Reuse identical files only
 // when the whole set can be verified both here and immediately before use.
-function shareTools(files, dir) {
+function shareTools(files, dir, withReceipts) {
   if (!fs.lstatSync(dir,{ throwIfNoEntry:false })) return
   assert.equal(fs.realpathSync(dir),dir)
   assert.match(dir,/^\/[A-Za-z0-9/_.-]+$/)
   const pins = ['tools=' + dir]
   for (const [name, bytes] of Object.entries(files)) {
     if (['bplus-check.sh','handoff.sh','e48-h2.mjs'].includes(name)) continue
+    if (withReceipts && name === 'e48-control-k11.mjs') continue
     const src = dir + '/' + name
     assert.equal(fs.realpathSync(src),src)
     const st = fs.lstatSync(src)
@@ -182,7 +184,7 @@ function shareTools(files, dir) {
   files['bplus-check.sh'] = Buffer.from(script)
 }
 
-export async function joinHandoff(work, space, files) {
+export async function joinHandoff(work, space, files, withReceipts = false) {
   const receipt = JSON.parse(read(fileURLToPath(new URL('../release/bplus/assembly-107.json', import.meta.url)),
     'e771eac7d39425666207635348fc9898f99f8c7829aa6f982329de5559af6418'))
   assert.deepEqual(Object.fromEntries(Object.entries(files).map(([k,v])=>[k,sha(v)])),receipt.tools)
@@ -200,7 +202,11 @@ export async function joinHandoff(work, space, files) {
   const updates = toolsForTarget(old)
   const h2 = h2Probe(read(root + '/continuation-36/e48-h2.mjs',
     '371c7231fcd1ac527a407cf124b5c0dc8716e50d65db6abee1b482411ca3a534'))
-  const controller = entry(old,updates,h2)
+  if (withReceipts) {
+    const { receiptDriver } = await import('./bplus-receipts.mjs')
+    updates['e48-control-k11.mjs'] = receiptDriver(updates['e48-control-k11.mjs'])
+  }
+  const controller = entry(old,updates,h2,withReceipts)
   const assemble = files['bplus-assemble.mjs']
   const exported = Buffer.from(assemble.toString() + `
 fs.writeFileSync('/work/bp/rows.json', JSON.stringify(rows), { mode:0o400, flag:'wx' })
@@ -229,5 +235,5 @@ fs.writeFileSync('/work/bp/drain.ts', Buffer.from('${Buffer.from(wire.next).toSt
   execFileSync('/bin/bash',['-n'],{ input:script })
   Object.assign(files,updates,{ 'handoff.sh':controller, 'e48-h2.mjs':h2,
     'bplus-assemble.mjs':exported, 'bplus-check.sh':Buffer.from(script) })
-  shareTools(files,root + '/source-109')
+  shareTools(files,root + '/source-109',withReceipts)
 }

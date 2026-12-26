@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { read, sha } from '../integration/plan.mjs'
 import { absentAdvice, controlRuntime } from './bplus-handoff.mjs'
+import { verifyReceiptHistory } from './bplus-receipts.mjs'
 import { verifyContinuation } from './continuation-audit.mjs'
 import { controlManifest, decode, isCandidate } from './verify.mjs'
 
@@ -86,4 +87,31 @@ test('read the same service run; reject stale ledger, missing rollback, and a ch
   const record = JSON.parse(row.slice(marker.length))
   record.alipay.riskRefusal.blockers = JSON.stringify(['strict_llm_unavailable'])
   bad(row,marker + JSON.stringify(record))
+})
+
+test('HTTP historical receipts require both endpoints, same effects, conflicts, order and matching live PIDs', {
+  skip: process.env.E48_RECEIPT_PIPE ? false : 'no isolated history HTTP run',
+},()=>{
+  const bytes = read(process.env.E48_RECEIPT_PIPE)
+  assert.equal(verifyContinuation(bytes,target).positiveWorkflowAcceptance,false)
+  const { lifecycle } = decode(bytes,target).receipt
+  const verify = data=>verifyReceiptHistory(data,lifecycle)
+  const legs = verify(bytes)
+  assert.deepEqual(legs.map(x=>x.same),[[200,200,200,200],[200,409,200,409],[200,200,200,200]])
+  const prefix = 'E48_BPLUS_RECEIPTS '
+  const raw = bytes.toString()
+  const row = raw.split(/\r?\n/).filter(l=>l.startsWith(prefix))[1]
+  const reject = altered=>assert.throws(()=>verify(Buffer.from(raw.replace(row,altered))))
+  reject('')
+  reject(row+'\n'+row)
+  for (const change of [
+    x=>{x.pid++}, x=>{x.after=x.before.split('').reverse().join('')}, x=>{x.leg='C2'},
+    x=>x.rows.pop(), x=>{x.rows[1].status=200}, x=>{x.rows[3].operation='other'},
+    x=>{x.rows[2].conflict=200}, x=>{x.rows[0].reused=false}, x=>{x.rows[0].code='CONFLICT'},
+    x=>{x.rows[1].envelope='CONFLICT'}, x=>{x.rows[1].cause='generic'},
+  ]) {
+    const value = JSON.parse(row.slice(prefix.length))
+    change(value)
+    reject(prefix+JSON.stringify(value))
+  }
 })

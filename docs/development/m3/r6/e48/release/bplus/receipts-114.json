@@ -1,0 +1,90 @@
+{
+  "target": "B107",
+  "scope": "ed196c93043c011d553efd311ee685267f5dc7ce9f81a032cd9888484b2584b9",
+  "orderedCases": [
+    "one-click/saved",
+    "one-click/contradiction",
+    "research/saved",
+    "research/contradiction"
+  ],
+  "runs": [
+    {
+      "id": 113,
+      "pipe": "bb34160c2ee6f856d1427e360cf1f768c5aeb913722395fcc12d1c8da0ffc59d",
+      "bytes": 63826,
+      "status": "code=exited/status=1",
+      "runtime": "1min 39.301s",
+      "memory": 3542704128,
+      "swap": "0B",
+      "failure": "Expected values to be strictly deep-equal:\n+ actual - expected\n\n  {\n+   code: 'daily_review_idempotency_key_conflict',\n-   code: 'CONFLICT',\n    error: 'daily_review_idempotency_key_conflict',\n    message: 'daily_review_idempotency_key_conflict',\n    success: false\n  }\n",
+      "peakPlannedKiB": 140512,
+      "driver": "c87523e76aedf7131d371596bde62c114bed9bde8b18a665b11514db0af0def1",
+      "probe": "ca510cb220c45bdd8b2f0d5e1e4554c4ed113551b70f9eb16e6593194ba627b2"
+    },
+    {
+      "id": 114,
+      "pipe": "5a7d1bd74d8d0da6780c5f064f2aa4f0b5f7c3bff637901e0a0d0ce4023c75a3",
+      "bytes": 117968,
+      "status": "code=exited/status=0",
+      "runtime": "1min 43.973s",
+      "memory": 3531116544,
+      "swap": "0B",
+      "checks": 54,
+      "events": 38,
+      "controllerRetired": true,
+      "receiptChecks": [
+        {
+          "leg": "C1",
+          "same": [
+            200,
+            200,
+            200,
+            200
+          ],
+          "changed": [
+            409,
+            409,
+            409,
+            409
+          ]
+        },
+        {
+          "leg": "R",
+          "same": [
+            200,
+            409,
+            200,
+            409
+          ],
+          "changed": [
+            409,
+            409,
+            409,
+            409
+          ]
+        },
+        {
+          "leg": "C2",
+          "same": [
+            200,
+            200,
+            200,
+            200
+          ],
+          "changed": [
+            409,
+            409,
+            409,
+            409
+          ]
+        }
+      ],
+      "positiveWorkflowAcceptance": false,
+      "peakPlannedKiB": 140736,
+      "driver": "01909a5259adb3a959a6bf8d85f28b130b6b986836705549a742f16cc5ebc868",
+      "probe": "fc093e7d5950daaea22003749562d8c4a97c39840d87450f76c223d7583627c3"
+    }
+  ],
+  "browserVerified": false,
+  "fullSwitchDrills": 0
+}
