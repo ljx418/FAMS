@@ -7,6 +7,7 @@ import { read, sha } from '../integration/plan.mjs'
 import { controlManifest } from '../controller/verify.mjs'
 import { browserInputs } from './browser-prepare.mjs'
 import { profileInputs } from './profile-prepare.mjs'
+import { addIntents } from './bplus-intents.mjs'
 
 const pins = {
   'bplus-check.sh': '01909a5259adb3a959a6bf8d85f28b130b6b986836705549a742f16cc5ebc868',
@@ -81,7 +82,7 @@ function checkPreflight(work) {
   assert.equal(result.reads,52)
 }
 
-function pageTools(work, files, live) {
+function pageTools(work, files, live, intents) {
   const batch = live ? 'browser-35' : 'browser-31'
   const root = work + '/e48/plan-a-integration/'
   const sources = profileInputs(work,batch)
@@ -110,9 +111,13 @@ function pageTools(work, files, live) {
         "      }"
       ].join('\n')))
   }
-  const lines = []
+  const lines = intents ? addIntents({work,sources,files,live,once,pins}) : []
   for (const [name,data] of Object.entries(sources)) {
-    if (live && Object.hasOwn(shared,name)) {
+    if (live && intents && name === 'proxy-scope.mjs') {
+      const digest = sha(data)
+      read(root + 'source-119/' + name,digest)
+      origins[name] = ['source-119',digest]
+    } else if (live && Object.hasOwn(shared,name)) {
       assert.equal(sha(data),shared[name],name)
       read(root + 'source-116/' + name,shared[name])
       origins[name] = ['source-116',shared[name]]
@@ -133,7 +138,7 @@ function pageTools(work, files, live) {
   return lines.join('\n')
 }
 
-export function withPages(work, files, mode) {
+export function withPages(work, files, mode, intents = false) {
   assert(['pre','live'].includes(mode))
   const live = mode === 'live'
   if (live) checkPreflight(work)
@@ -149,7 +154,7 @@ export function withPages(work, files, mode) {
     .toString().split('\n').slice(177,186).join('\n')
   let inner = files['handoff.sh'].toString()
   inner = once(inner,'E48_PROBE="$E48_PROBE"','E48_PROBE="$E48_PROBE" E48_PAGES="$E48_PAGES"')
-  inner = once(inner,'r=/tmp/root',pageTools(work,files,live) + '\nr=/tmp/root')
+  inner = once(inner,'r=/tmp/root',pageTools(work,files,live,intents) + '\nr=/tmp/root')
   // 1440 build + 80 intermediate layers + 176 install + 96 profile = 1792 MiB.
   inner = once(inner,'size=256m,nosuid','size=176m,nosuid')
   inner = once(inner,'= 65536 ]]','= 45056 ]]')

@@ -305,7 +305,18 @@ export function verify(r, target) {
     assert.deepEqual(result.sideEffects, { perTable: {}, total: 0 })
   }
   const run = single(r.independentReadback.runs.filter(x => x.id === reviewId))
-  const op = single(r.independentReadback.operations.filter(x => x.idempotencyKey === 'e48-v4-ths-C'))
+  const confirmation = r.rollback.continuation.original
+  let key = 'e48-v4-ths-C'
+  // The browser form is bound to the hash of the actual confirmed request.
+  if (target === 'B107' && Object.hasOwn(confirmation, 'checkHash')) {
+    assert.match(confirmation.checkHash, /^[0-9a-f]{64}$/)
+    assert.equal(confirmation.checkHashPresent, true)
+    assert.equal(confirmation.confirmedBy, userId)
+    assert.equal(r.projectionExpectation.sessionType, 'manual')
+    key = 'broker-review:manual:' + confirmation.checkHash + ':' + key
+    assert.equal(confirmation.idempotencyKey, key)
+  }
+  const op = single(r.independentReadback.operations.filter(x => x.idempotencyKey === key))
   assert(run.operationId === operationId && op.id === operationId)
   for (const row of [run, op]) assert(row.status === 'completed' && row.userId === userId)
   return { checks: r.checksTotal, legs, projectionsVerified: 3, commands: commands.size, uniqueBackendPids: ids.size,

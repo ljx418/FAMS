@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { checkPages } from './bplus-audit.mjs'
+import { checkIntentDetails } from './intent-audit.mjs'
 
 function edit(bytes,tag,change) {
   const lines = bytes.toString().split('\n')
@@ -13,6 +14,32 @@ function edit(bytes,tag,change) {
 }
 
 for (const kind of ['pre','live']) {
+  const intent = process.env[kind === 'pre' ? 'E48_INTENT_PRE' : 'E48_INTENT_LIVE']
+  if (intent) test('B107 intent '+kind+': reject missing, stale, misbound or unrelated keys', ()=>{
+    const bytes = readFileSync(intent)
+    assert.equal(checkIntentDetails(bytes,kind).lookupLegs,3)
+    const reject = fn => assert.throws(()=>checkIntentDetails(edit(bytes,'E48_KEYS',fn),kind))
+    reject()
+    reject(v=>({...v,role:'R'}))
+    reject(v=>({...v,records:5}))
+    for (const i of [0,1]) for (const j of [0,1,2]) {
+      reject(v=>{v.matches[i][j]=v.matches[1-i][j]; return v})
+    }
+    if (kind==='live') {
+      for (const change of [undefined,v=>({...v,focus:'hint'}),v=>({...v,retained:false}),v=>({...v,overflow:1})]) {
+        assert.throws(()=>checkIntentDetails(edit(bytes,'E48_PENDING',change),kind))
+      }
+      for (const change of [['sameDocument',false],['cleared',false],['reads',[1,0,1,1,1,1,1,1]]]) {
+        const rows = bytes.toString().split('\n')
+        const i = rows.findIndex(line=>line.startsWith('E48_PENDING ') && line.includes('"point":"resolved"'))
+        assert(i>=0)
+        const item = JSON.parse(rows[i].slice('E48_PENDING '.length))
+        item[change[0]] = change[1]
+        rows[i]='E48_PENDING '+JSON.stringify(item)
+        assert.throws(()=>checkIntentDetails(Buffer.from(rows.join('\n')),kind))
+      }
+    }
+  })
   const path = process.env[kind === 'pre' ? 'E48_B107_PRE' : 'E48_B107_LIVE']
   test('B107 '+kind+': reject a different profile, missing data or a first risk', {skip:!path}, ()=>{
     const bytes = readFileSync(path)
