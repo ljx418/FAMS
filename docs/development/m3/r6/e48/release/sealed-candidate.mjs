@@ -225,3 +225,33 @@ export function relocatedSourceCommands(inputs) {
   }
   return lines
 }
+// 新三位批号 >122 且 sealedHandoff：约束插在原头三行之后，外内两次最先运行；旧批与 F1 逐字节不变。
+export function bindDriverPath(script, id, work, handoff) {
+  if (!handoff || !/^[1-9][0-9]{2}$/.test(id) || Number(id) <= 122) {
+    return script
+  }
+  const nl = String.fromCharCode(10), text = Buffer.from(script); let at = 0
+  const parts = work.split('/')
+  assert(parts[0] === '' && parts.slice(1).every(p => p !== '' &&
+    p !== '.' && p !== '..' && /^[A-Za-z0-9._-]+$/.test(p)),
+    'REFUSE: work path must be canonical')
+  for (const line of ['#!/bin/bash',
+    '# Isolated C84 assembly with ephemeral installed probes only.',
+    'set -euo pipefail']) {
+    const next = text.indexOf(nl, at)
+    assert(next > 0 && text.toString('utf8', at, next) === line, 'REFUSE: head')
+    at = next + 1
+  }
+  const bound = [
+    "_bound_work='" + work + "'", "_bound_id='" + id + "'",
+    refuse('[[ "$0" == /* ]]', 'driver path must be absolute'),
+    refuse('[[ ! -L "$0" ]]', 'driver must not be a symlink'),
+    refuse('[[ "$(pwd -P)" == "$_bound_work" ]]',
+      'start root must equal the generated work root'),
+    refuse('[[ "$(realpath -e "$0")" == ' +
+      '"$_bound_work/e48/plan-a-integration/source-$_bound_id' +
+      '/bplus-check.sh" ]]', 'driver must be the canonical path'),
+  ].join(nl) + nl
+  return Buffer.concat([text.subarray(0, at), Buffer.from(bound),
+    text.subarray(at)])
+}

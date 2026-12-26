@@ -231,6 +231,9 @@ async function prepare(work, space, pkg, mode) {
   if (sealedHandoff) await (await import('../controller/bplus-handoff.mjs')).joinHandoff(work,space,files,sealedReceipts)
   if (pageMode) (await import('../navigation/bplus-pages.mjs')).withPages(work, files, pageMode, intents)
   if (positionSession) (await import('../navigation/bplus-position.mjs')).withPositionSession(work, files)
+  const { bindDriverPath } = await import('./sealed-candidate.mjs')
+  files['bplus-check.sh'] = bindDriverPath(files['bplus-check.sh'],
+    id, work, sealedHandoff)
   const root = path.dirname(pkg)
   const size = file => {
     assert.equal(fs.realpathSync(file), file)
