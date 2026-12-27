@@ -8,8 +8,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 // --bundle-s1 reuses the --bundle-b107 raw materials, argument checks and summary-only output.
+// --bundle-history reuses the same 126 rebuild and only adds the pinned history-guard patch.
+const bundleHistory = process.argv[2] === '--bundle-history'
 const bundleS1 = process.argv[2] === '--bundle-s1'
-const bundle107 = bundleS1 || process.argv[2] === '--bundle-b107'
+const bundle107 = bundleS1 || bundleHistory || process.argv[2] === '--bundle-b107'
 const bundle84 = bundle107 || process.argv[2] === '--bundle-c84'
 const c84 = bundle84 || process.argv[2] === '--c84'
 const current = c84 || process.argv[2] === '--c60'
@@ -119,8 +121,9 @@ async function review(root, show) {
     if (bundle84) {
       const py = bundle107 ? 'bplus_sources.py' : 'c84_bundle.py'
       const script = fileURLToPath(new URL('./' + py, import.meta.url))
+      const flag = bundleHistory ? '--bundle-history' : (bundleS1 ? '--bundle-s1' : null)
       const summary = JSON.parse(execFileSync('/usr/bin/python3',
-        bundleS1 ? ['-ISB', script, '--bundle-s1'] : ['-ISB', script], {
+        flag ? ['-ISB', script, flag] : ['-ISB', script], {
         ...options, input: Buffer.concat([archive, Buffer.from(JSON.stringify(replacements))]),
         maxBuffer: 131072,
       }))
@@ -130,6 +133,22 @@ async function review(root, show) {
         const okInt = (v) => Number.isSafeInteger(v) && v > 0
         const hex64 = (v) => typeof v === 'string' && v.length === 64
           && !/[^0-9a-f]/.test(v)
+        if (bundleHistory) {
+          // 历史修订包：八个键与全部字段逐项精确核对；包长、清单摘要与包摘要按总控隔离复建
+          // 独验实测值补钉，不再只做结构校验，也不再用“不等于 126”的临时条件。
+          assert.deepEqual(Object.keys(summary).sort(), ['archiveBytes', 'archiveSha256',
+            'manifestSha256', 'schema', 'sourceBytes', 'sourceCount', 'sourceSha256',
+            'supportCount'], 'history summary keys')
+          assert.equal(summary.schema, 'fams.s1.history.sources.v1')
+          assert.equal(summary.sourceCount, 626)
+          assert.equal(summary.supportCount, 22)
+          assert.equal(summary.sourceBytes, 13835682)
+          assert.equal(summary.sourceSha256, 'b0fb84720844ce6d80988375a78d54a3100f633d3a35f58acc42b6f64c71bcc6')
+          assert.equal(summary.archiveBytes, 15790080)
+          assert.equal(summary.manifestSha256, '79ed82fbf40eb32bd48b941ecdd1d1ef9c5f9498c2328204409d8dd6477ff4fa')
+          assert.equal(summary.archiveSha256, '415671b990302c1d31c5cec7d2d8afef6a3244cfd0f69413ad1dcbdf8e11c696')
+          return JSON.stringify(summary) + '\n'
+        }
         if (bundleS1) {
           // 摘要输出白名单：只接受 Python 实算的八个键，数值与摘要逐项精确核对。
           assert.deepEqual(Object.keys(summary).sort(), ['archiveBytes', 'archiveSha256',
@@ -175,6 +194,6 @@ const [root, show] = args
 const choices = ['assignment', 'position', ...(current ? Object.keys(targets) : [])]
 assert(args.length === 1 || (!c84 && args.length === 2 && choices.includes(show)),
       'usage: node c48-sources.mjs [--c60] ABSOLUTE_PRIVATE_ROOT ['
-        + choices.join('|') + '] or (--c84|--bundle-c84|--bundle-b107|--bundle-s1)'
+        + choices.join('|') + '] or (--c84|--bundle-c84|--bundle-b107|--bundle-s1|--bundle-history)'
         + ' ABSOLUTE_PRIVATE_ROOT')
 process.stdout.write(await review(root, show))

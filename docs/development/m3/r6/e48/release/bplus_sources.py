@@ -322,14 +322,313 @@ def build_s1(raw, replacements):
         archiveSha256=old._sha(out))
 
 
-def main():
-    mode = sys.argv[1:]
-    if mode not in ([], ['--bundle-s1']):
+# 历史修订增量（唯一显式 --bundle-history）：先完整复算并核验 126 全清单与既有 tar 摘要，
+# 再由正规路径 regression/position/s1-history/history-guard.patch 只改固定三源；
+# 其余 623 源与 22 辅助逐字节不变。新包复用 s1-reuse-manifest.sha256 名称与 GNU tar 格式，
+# 但用独立 schema；新包清单摘要、包长与包摘要按总控隔离复建独验实测值钉入 H_OUT。
+H_MAN = S1_MAN
+H_SCHEMA = 'fams.s1.history.sources.v1'
+H_PATCH = 'history-guard.patch'
+H = {
+    'dir': 'backend/src/services/review',
+    'patchSha': '2726be8f52078258f5c03b8fa3b3553dcc93b3b618f79dd6a0b8f307e680beb6',
+    'patchBytes': 18604,
+    'targets': (
+        ('backend/src/services/review/alipayTransitionAnalysis.ts',
+         '8d5b1a8a95374610805c1f64e974271f587cb50129d198c16a323efaad790ddb',
+         'f792859b2724feefd63d8bb34cef3f807a207bf7549f28a4b783bb3a3c5c580d'),
+        ('backend/src/services/review/alipayTransitionSource.ts',
+         '7b71b05654464667de28506c9c54f1df1585d29f85889b19f3b9a7d0f6f9fb34',
+         'ab2322dd62cedb41ea4edefe8b11f356b8ad42028866544bf53cf6cf0386a9bc'),
+        ('backend/src/services/review/r4PositionProjection.ts',
+         '266384c7a01b2b85bfd62634e37c92beaabf7315c8094761073e565021d3bcc9',
+         'c8e8e5f520dac508c0919ce71a24616dccb3bec26b7c55aee6edf75d27d3cce0'),
+    ),
+    'prior': 626,
+    'files': 626,
+    'support': 22,
+    'scope': 'b0fb84720844ce6d80988375a78d54a3100f633d3a35f58acc42b6f64c71bcc6',
+    'sourceBytes': 13835682,
+}
+# 历史修订归档三钉（总控隔离复建独验实测值）：包长、清单摘要与包摘要逐项锁定；
+# 只在真实写出并 _audit 读回之后核对实算结果，不跳过原始 tar 重算，也不改任何旧版分支。
+H_OUT = {
+    'archiveBytes': 15790080,
+    'manifestSha256': '79ed82fbf40eb32bd48b941ecdd1d1ef9c5f9498c2328204409d8dd6477ff4fa',
+    'archiveSha256': '415671b990302c1d31c5cec7d2d8afef6a3244cfd0f69413ad1dcbdf8e11c696',
+}
+# 126 既有产物旧钉：历史修订之前必须先真实复算并逐项核对这些值，不放开、不改写。
+S1_OUT = {
+    'sourceBytes': 13827592,
+    'archiveBytes': 15779840,
+    'manifestSha256': 'daf47636c7aa954d319f4abdb7f693c080820eb0c848177c5cd73df974648f8b',
+    'archiveSha256': 'd9eff413a1027665dd7a5c651f78326a3ed24af282f285414eb30d1fe622948e',
+}
+MODES = ([], ['--bundle-s1'], ['--bundle-history'])
+
+
+def _mode(argv):
+    """参数闸门：只认无参、--bundle-s1 与 --bundle-history，其余一律拒绝。"""
+    mode = list(argv)
+    if mode not in MODES:
         raise old.Refused('args')
+    return mode
+
+
+def h_inputs():
+    """历史修订补丁：只读固定相对位置，先验长度与全 SHA 再用；无内嵌副本、无回退。"""
+    return _s1_read(H_PATCH, H['patchSha'], H['patchBytes'])
+
+
+def _hunk_head(line):
+    """hunk 头纯判别：@@ -旧[,数] +新[,数] @@；返回 (旧起, 旧数, 新起, 新数) 或 None。"""
+    if not line.startswith(b'@@ -'):
+        return None
+    parts = line[3:].split(b' @@')[0].split(b' ')
+    if len(parts) != 2:
+        return None
+    nums = []
+    for part, sign in zip(parts, (b'-', b'+')):
+        if not part.startswith(sign):
+            return None
+        fields = part[1:].split(b',')
+        if len(fields) > 2 or not all(f.isdigit() for f in fields):
+            return None
+        nums.append((int(fields[0]),
+                     int(fields[1]) if len(fields) == 2 else 1))
+    return (nums[0][0], nums[0][1], nums[1][0], nums[1][1])
+
+
+def h_paths(patch):
+    """补丁结构纯闸门：只接受若干段 a==b 的纯修改 diff，无新增、删除、改名、模式或二进制；
+    每个 hunk 的实际行数必须与声明计数一致，返回按出现顺序的路径元组。
+    多路径、重复与不安全路径在此拒绝，不进临时区。"""
+    if not patch or type(patch) is not bytes:
+        raise old.Refused('doc')
+    lines = patch.split(b'\n')
+    if lines.pop() != b'' or not lines or not lines[0].startswith(b'diff --git '):
+        raise old.Refused('patch')
+    out = []
+    i = 0
+    total = len(lines)
+    while i < total:
+        head = lines[i].split(b' ')
+        if (len(head) != 4 or head[0] != b'diff' or head[1] != b'--git'
+                or not head[2].startswith(b'a/')
+                or not head[3].startswith(b'b/')):
+            raise old.Refused('patch')
+        if head[2][2:] != head[3][2:]:
+            raise old.Refused('path')
+        try:
+            name = head[2][2:].decode('utf-8')
+        except UnicodeDecodeError:
+            raise old.Refused('path') from None
+        if (not old._safe_name(name) or '.git' in name
+                or any(c in name for c in '*?[')):
+            raise old.Refused('path')
+        if name in out:
+            raise old.Refused('duplicate')
+        if (i + 2 >= total or lines[i + 1] != b'--- a/' + head[2][2:]
+                or lines[i + 2] != b'+++ b/' + head[3][2:]):
+            raise old.Refused('patch')
+        i += 3
+        hunks = 0
+        oldn = newn = 0
+        want = None
+        while i < total and not lines[i].startswith(b'diff --git '):
+            line = lines[i]
+            if line.startswith(b'@@ '):
+                if want is not None and (oldn != want[1] or newn != want[3]):
+                    raise old.Refused('patch')
+                want = _hunk_head(line)
+                if want is None:
+                    raise old.Refused('patch')
+                hunks += 1
+                oldn = newn = 0
+            elif line.startswith(b'\\ '):
+                if not hunks:
+                    raise old.Refused('patch')
+            elif line[:1] in (b' ', b'+', b'-') or line == b'':
+                # 空行按被剥去前导空格的空上下文行计，仍须与声明计数自洽。
+                if not hunks:
+                    raise old.Refused('patch')
+                if line[:1] == b'-':
+                    oldn += 1
+                elif line[:1] == b'+':
+                    newn += 1
+                else:
+                    oldn += 1
+                    newn += 1
+            else:
+                raise old.Refused('patch')
+            i += 1
+        if not hunks or oldn != want[1] or newn != want[3]:
+            raise old.Refused('patch')
+        out.append(name)
+    return tuple(out)
+
+
+def h_gate(patch, spec):
+    """来源闸门：长度与全 SHA 先验，路径集合与固定三源精确一致；多路径、缺项、重复一律拒绝。"""
+    if type(spec) is not dict or not patch or type(patch) is not bytes:
+        raise old.Refused('doc')
+    if len(patch) != spec.get('patchBytes'):
+        raise old.Refused('bytes')
+    if old._sha(patch) != spec.get('patchSha'):
+        raise old.Refused('sha')
+    rows = spec.get('targets')
+    root = spec.get('dir')
+    if type(rows) is not tuple or len(rows) != 3:
+        raise old.Refused('doc')
+    for row in rows:
+        if (type(row) is not tuple or len(row) != 3
+                or not all(isinstance(v, str) for v in row)):
+            raise old.Refused('doc')
+    if not isinstance(root, str) or not root:
+        raise old.Refused('doc')
+    paths = h_paths(patch)
+    if any(not p.startswith(root + '/') for p in paths):
+        raise old.Refused('path')
+    want = [row[0] for row in rows]
+    if len(set(paths)) != len(paths):
+        raise old.Refused('duplicate')
+    if set(paths) - set(want):
+        raise old.Refused('extra')
+    if set(want) - set(paths):
+        raise old.Refused('missing')
+    return paths
+
+
+def h_check(files, before, spec):
+    """历史修订全量核验：只改固定三源，其余 623 源与 22 辅助逐字节不变；返回实算 scope。"""
+    rows = spec.get('targets') or ()
+    posts = {}
+    for name, pre, post in rows:
+        key = 'C/' + name
+        if key not in files:
+            raise old.Refused('missing')
+        if old._sha(files[key]) != post:
+            raise old.Refused('postimage')
+        posts[key] = post
+    if len(files) != len(before):
+        raise old.Refused('count')
+    for name, digest in before.items():
+        if name in posts:
+            continue
+        if name not in files:
+            raise old.Refused('missing')
+        if old._sha(files[name]) != digest:
+            raise old.Refused('drift')
+    keys = sorted(n for n in files if n.startswith('C/'))
+    if (len(keys) != spec.get('files')
+            or len(files) - len(keys) != spec.get('support')):
+        raise old.Refused('count')
+    seal = ''.join(old._line(old._sha(files[n]), n[2:]) for n in keys)
+    scope = old._sha(seal.encode())
+    if scope != spec.get('scope'):
+        raise old.Refused('scope')
+    if sum(len(files[n]) for n in keys) != spec.get('sourceBytes'):
+        raise old.Refused('bytes')
+    return scope
+
+
+def h_manifest(files):
+    """新包清单：复用 s1-reuse-manifest.sha256 名称与原行格式，按全文件名排序。"""
+    return ''.join(old._line(old._sha(files[n]), n)
+        for n in sorted(files)).encode()
+
+
+def apply_history(files, spec, patch):
+    """历史修订增量：复用原最小临时区、git 补丁与 _collect 全量核验；临时区之前先过纯闸门。"""
+    if type(spec) is not dict or type(files) is not dict or not files:
+        raise old.Refused('doc')
+    h_gate(patch, spec)
+    keys = []
+    for name, pre, post in spec['targets']:
+        key = 'C/' + name
+        if key in keys:
+            raise old.Refused('name')
+        if key not in files:
+            raise old.Refused('missing')
+        if old._sha(files[key]) != pre:
+            raise old.Refused('preimage')
+        keys.append(key)
+    if sum(1 for n in files if n.startswith('C/')) != spec.get('prior'):
+        raise old.Refused('count')
+    before = {n: old._sha(files[n]) for n in files}
+    inputs = {name: post for name, pre, post in spec['targets']}
+    args = [GIT, 'apply', '--no-index', '-p1']
+    args += ['--include=' + key for key in keys]
+    args += ['--directory=C', '--whitespace=error']
+    _guard_tmp()
+    with tempfile.TemporaryDirectory(dir='/tmp') as root:
+        for key in keys:
+            (Path(root) / key).parent.mkdir(parents=True, exist_ok=True)
+            (Path(root) / key).write_bytes(files[key])
+        for extra in (['--check'], []):
+            try:
+                r = subprocess.run(args + extra, input=patch, cwd=root,
+                    env=ENV, capture_output=True, timeout=3)
+            except Exception:
+                raise old.Refused('git') from None
+            if r.returncode:
+                raise old.Refused('git')
+        _collect(root, files, inputs)
+    return h_check(files, before, spec)
+
+
+def h_out(summary):
+    """历史修订归档钉：实算包长、清单摘要与包摘要须与 H_OUT 逐项一致，缺项或类型不符一律拒绝。"""
+    if type(summary) is not dict:
+        raise old.Refused('doc')
+    for key in sorted(H_OUT):
+        want = H_OUT[key]
+        got = summary.get(key)
+        if type(got) is not type(want) or got != want:
+            raise old.Refused('out')
+    return summary
+
+
+def build_history(raw, replacements):
+    out126, sum126 = build_s1(raw, replacements)
+    if (sum126.get('schema') != S1_SCHEMA
+            or sum126.get('sourceCount') != S1['files']
+            or sum126.get('supportCount') != S1['support']
+            or sum126.get('sourceSha256') != S1['scope']
+            or sum126.get('sourceBytes') != S1_OUT['sourceBytes']
+            or sum126.get('archiveBytes') != S1_OUT['archiveBytes']
+            or sum126.get('manifestSha256') != S1_OUT['manifestSha256']
+            or sum126.get('archiveSha256') != S1_OUT['archiveSha256']):
+        raise old.Refused('s1')
+    with tarfile.open(fileobj=io.BytesIO(out126), mode='r') as tf:
+        files = old._collect(tf)
+    if H_MAN not in files or len(files) != S1['files'] + S1['support'] + 1:
+        raise old.Refused('s1')
+    files.pop(H_MAN)
+    patch = h_inputs()
+    scope = apply_history(files, H, patch)
+    src = [n for n in files if n.startswith('C/')]
+    if len(src) != H['files'] or len(files) - len(src) != H['support']:
+        raise old.Refused('count')
+    manifest = h_manifest(files)
+    out = old._write({**files, H_MAN: manifest})
+    old._audit(out, files, manifest, H_MAN)
+    return out, h_out(dict(schema=H_SCHEMA, sourceCount=len(src),
+        supportCount=len(files) - len(src),
+        sourceBytes=sum(len(files[n]) for n in src), sourceSha256=scope,
+        archiveBytes=len(out), manifestSha256=old._sha(manifest),
+        archiveSha256=old._sha(out)))
+
+
+def main():
+    mode = _mode(sys.argv[1:])
     blob = sys.stdin.buffer.read(old.RAW_BYTES + old.LIMIT + 1)
     raw = blob[:old.RAW_BYTES]
     payload = old._parse_payload(blob[old.RAW_BYTES:])
-    out, summary = build_s1(raw, payload) if mode else build(raw, payload)
+    if mode == ['--bundle-history']:
+        out, summary = build_history(raw, payload)
+    else:
+        out, summary = build_s1(raw, payload) if mode else build(raw, payload)
     sys.stdout.write(json.dumps(summary))
 
 

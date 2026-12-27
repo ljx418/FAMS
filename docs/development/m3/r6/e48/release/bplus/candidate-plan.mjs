@@ -133,6 +133,145 @@ export async function buildS1Plan(work, scope) {
   }
 }
 
+// 历史修订候选（已核 126 → 修订后）三段计划的只读复算内核：不写任何产物、不放行、不接外部路径或用户输入，
+// 也不新增命令；旧 107/126 的 derive / buildPlan / buildS1Plan 与 CLI 一律不动。
+// 变更表由调用方给出（已核 126 到修订后完整后端 dist 的精确有序差分），本函数只做闸门、复算与正反核。
+const HISTORY_DIST_SUFFIXES = Object.freeze(['.js', '.js.map', '.d.ts', '.d.ts.map'])
+
+// 三个修订源在 dist 侧的对应件：由钉死的源目录推导，不另写第二份常量。
+function historyDistPaths(targets, dir) {
+  assert(dir.startsWith('backend/src/'), 'history sources must live under backend/src: ' + dir)
+  const distDir = dir.replace('/src/', '/dist/') + '/'
+  const paths = new Set()
+  for (const target of targets) {
+    const name = target.name
+    assert(name.startsWith(dir + '/') && name.endsWith('.ts'), 'history target must be a review source: ' + name)
+    const stem = name.slice(dir.length + 1, -3)
+    for (const suffix of HISTORY_DIST_SUFFIXES) {
+      const path = distDir + stem + suffix
+      assert(inScope(path), 'history dist path must stay in scope: ' + path)
+      paths.add(path)
+    }
+  }
+  assert.equal(paths.size, targets.length * HISTORY_DIST_SUFFIXES.length, 'history dist paths must be unique')
+  return paths
+}
+
+// 变更闸门：非空、单调唯一、无新增删除、精确键型、只准三源十二件、真变化。
+// 条目形状、越界、空变更与假变化一律交给既有 applyChanges 判定，不另写一套。
+function assertHistoryChanges(changes, allowed) {
+  assert(Array.isArray(changes) && changes.length > 0, 'history changes must be a non-empty array')
+  let previous = null
+  for (const change of changes) {
+    assert(change !== null && typeof change === 'object' && !Array.isArray(change),
+      'history change must be an object')
+    assert.deepEqual(Object.keys(change).sort(), ['after', 'before', 'path'], 'history change shape')
+    const name = change.path
+    assert(typeof name === 'string' && inScope(name),
+      'history change outside backend/dist or frontend/dist: ' + name)
+    assert(allowed.has(name), 'history change outside the three revised sources: ' + name)
+    if (previous !== null) assert(name > previous, 'history changes must be strictly ascending by path: ' + name)
+    previous = name
+    assert(change.before !== null && typeof change.before === 'object' && !Array.isArray(change.before),
+      'history change must not add a file: ' + name)
+    assert(change.after !== null && typeof change.after === 'object' && !Array.isArray(change.after),
+      'history change must not remove a file: ' + name)
+    assert.deepEqual(applyChanges(new Map([[name, change.before]]), [change]), new Map([[name, change.after]]),
+      'history change must be a real replacement: ' + name)
+  }
+}
+
+// 整 C 含 dist 之外的生命周期脚本与前端件，而既有 applyChanges 只接受 dist 路径（dropPlaceholders 会拒 scripts/…）。
+// 因此只在完整 C 的副本上，对已声明且已由闸门限定为三源十二件的路径应用变更并写回；
+// 其余条目（生命周期脚本、frontend/dist 与未变 dist 件）原样保留，原树不被改写；inScope 与旧行为一律不改。
+export function applyHistoryChanges(fullTree, changes, allowed) {
+  assert(fullTree instanceof Map, 'history C tree must be a Map')
+  assert(allowed instanceof Set, 'history allowed paths must be a Set')
+  assert(Array.isArray(changes) && changes.length > 0, 'history changes must be a non-empty array')
+  const subset = new Map()
+  for (const change of changes) {
+    assert(change !== null && typeof change === 'object' && !Array.isArray(change),
+      'history change must be an object')
+    assert(allowed.has(change.path), 'history change outside the three revised sources: ' + change.path)
+    const current = fullTree.get(change.path)
+    assert(current !== undefined, 'history change needs a sealed 126 C file: ' + change.path)
+    subset.set(change.path, current)
+  }
+  const applied = applyChanges(subset, changes)
+  const next = new Map(fullTree)
+  for (const change of changes) {
+    const entry = applied.get(change.path)
+    assert(entry !== undefined, 'history change must stay in the C tree: ' + change.path)
+    next.set(change.path, entry)
+  }
+  assert.deepEqual([...next.keys()].sort(), [...fullTree.keys()].sort(), 'history must not add or remove C files')
+  const touched = new Set(changes.map(change => change.path))
+  for (const [path, entry] of fullTree) {
+    if (touched.has(path)) continue
+    assert.deepEqual(next.get(path), entry, 'history must leave every other C file untouched: ' + path)
+  }
+  return next
+}
+// 内部只读复算：scope 必须是同目录 history-assembly 钉死的 HISTORY_SCOPE；
+// 返回与 buildS1Plan 同形可消费的形状，但不带 checked（本函数不签收任何批次）。
+export async function deriveHistoryPlan(work, scope, changes) {
+  const { HISTORY_DIR, HISTORY_SCOPE, HISTORY_TARGETS, assertHistoryTargets } = await import('./history-assembly.mjs')
+  const targets = assertHistoryTargets()
+  assert.equal(scope, HISTORY_SCOPE, 'history plan scope must be the pinned HISTORY_SCOPE')
+  const allowed = historyDistPaths(targets, HISTORY_DIR)
+  assertHistoryChanges(changes, allowed)
+  const s1 = await buildS1Plan(work, S1_EXPECTED.scope)
+  const trees = treesOf(s1.rows)
+  // 实前像：每条变更的前像必须正是已核 126 的 C 实件。
+  for (const change of changes) {
+    const current = trees.C.get(change.path)
+    assert(current !== undefined, 'history change needs a sealed 126 C file: ' + change.path)
+    assert.deepEqual(current, change.before, 'history change pre-image must be the sealed 126 image: ' + change.path)
+  }
+  const changed = applyHistoryChanges(trees.C, changes, allowed)
+  assert.deepEqual([...changed.keys()].sort(), [...trees.C.keys()].sort(), 'history must not add or remove C files')
+  const next = await s1.deps.plan(s1.deps.tools, { N: trees.N, C: changed, R: trees.R })
+  // 全表正：路径集合与行数不变、N/R 逐行全等、C 只在声明的路径上变为后像。
+  const priorByPath = new Map(s1.rows.map(row => [row.path, row]))
+  const byPath = new Map(changes.map(change => [change.path, change]))
+  assert.equal(next.rows.length, s1.rows.length, 'history must not add or remove rows')
+  for (const row of next.rows) {
+    const from = priorByPath.get(row.path)
+    assert(from, 'history row must exist in the sealed 126 table: ' + row.path)
+    assert.deepEqual(row.N, from.N, 'history must not change N: ' + row.path)
+    assert.deepEqual(row.R, from.R, 'history must not change R: ' + row.path)
+    const change = byPath.get(row.path)
+    assert.deepEqual(row.C, change ? change.after : from.C, 'history C image: ' + row.path)
+  }
+  // 全表反：把后像换回前像再 plan，逐行回到 126；派生列由原 planner 重算，不删行、不伪造。
+  const reverse = changes.map(({ path, before, after }) => ({ path, before: after, after: before }))
+  const restored = applyHistoryChanges(changed, reverse, allowed)
+  assert.deepEqual(restored, trees.C, 'the reverse changes must restore the sealed 126 C tree')
+  const back = await s1.deps.plan(s1.deps.tools, { N: trees.N, C: restored, R: trees.R })
+  assert.equal(back.legs.length, 3, 'the reverse plan must keep all three legs')
+  assert.deepEqual(back.rows, s1.rows, 'the reverse plan must restore every sealed 126 row')
+  // 重算三段、槽、层与预算，并核派生一致（rebuild 自身已核 planner 重算结果与清单一致）。
+  const rebuilt = await rebuild(s1.deps, next.rows)
+  const { layers, summary, slots, budget } = rebuilt
+  assert(summary && summary.trees && summary.legs, 'history summary must carry trees and legs')
+  assert.equal(next.legs.length, 3, 'history plan must keep all three legs')
+  assert.equal(summary.legs.length, 3, 'history summary must keep all three legs')
+  assert.deepEqual(rebuilt.legs, next.legs, 'history legs must be reproducible from the rows')
+  assert.equal(s1RowsDigest(next.rows).count, s1RowsDigest(s1.rows).count, 'history must not add or remove rows')
+  assert.notEqual(s1RowsDigest(next.rows).sha256, s1RowsDigest(s1.rows).sha256, 'history rows must really change')
+  assert.deepEqual(layers.N, s1.layers.N, 'history must not change the N layer')
+  assert.deepEqual(layers.R, s1.layers.R, 'history must not change the R layer')
+  assert.equal(layers.C.files, s1.layers.C.files, 'history must not add or remove C files')
+  assert.notEqual(layers.C.digest, s1.layers.C.digest, 'history C layer must really change')
+  return {
+    rows: next.rows, prior: s1.rows, priorBytes: s1.priorBytes, deps: s1.deps,
+    artifacts: s1.artifacts, baseManifest: s1.baseManifest,
+    legs: next.legs, layers, summary, slots, budget,
+    manifest: { ...s1.baseManifest, source: scope, contract: summary, slots, budget,
+      N: layers.N, C: layers.C, R: layers.R },
+  }
+}
+
 // node candidate-plan.mjs WORK | --changes WORK | --s1 WORK | --s1 --changes WORK
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const s1 = s1CliArgs(process.argv)
