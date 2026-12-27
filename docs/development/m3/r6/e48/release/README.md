@@ -631,13 +631,16 @@ E48_WORK="$W" node --experimental-import-meta-resolve --test dependencies.test.m
 
 ### 同 ID 离线核验
 
-**先按用途选读器。** 下述 `readback.mjs` 核普通每日复盘，不能代验原过渡分析。`checkProjection` 对 `alipay_transition_analysis` 返回 `EXPECTATION`（已用无账户数据的类型对照核验）。禁止改报 `manual` 或补造 `portfolioActionSummary`。这类原报告走[过渡专用读回](../regression/position/transition-readback.mjs)及[原三路校验](../regression/position/published-analysis.mjs)：同一操作、复盘和 S1 证据，风险冻结且倍率为零、零可执行单、错用户拒绝、读前后无新增。首份报告的三路 HTTP 核验和[换持仓后新 ID 的持久化及工作流读回](../regression/position/S1.md#reuse-route)分列，不能相互替代，也不是新计划首办。
+**先按用途选读器。** `readback.mjs` 的 `inspect` 和命令行按独立期望分流：普通每日复盘核渠道，支付宝原过渡分析核 S1 冻结证据。只有简化投影时，`checkProjection` 对 `alipay_transition_analysis` 仍返回 `EXPECTATION`。禁止改报 `manual`、补造 `portfolioActionSummary` 或重写存档。真实业务仍需[过渡专用读回](../regression/position/transition-readback.mjs)及[原三路校验](../regression/position/published-analysis.mjs)：同一操作、复盘和 S1 证据，风险冻结且倍率为零、零可执行单、错用户拒绝、读前后无新增。首份报告的三路 HTTP 核验和[换持仓后新 ID 的持久化及工作流读回](../regression/position/S1.md#reuse-route)分列，不能相互替代，也不是新计划首办。
 
 本目录执行 `node --test readback.test.mjs`；核验私有材料时用 `node readback.mjs PINS.json < RESPONSES.json`。脚本不联网、不读取服务配置、不输出原文。文件及响应必须留在受控私有区，不含凭据。摘要比对不是签名验证；版本和身份必须来自独立可信回执，不能从待验响应反填。
 
-- 两个 JSON 顶层都含 `ledger`、`backend`（装配清单及后端的 64 位小写 SHA-256）、`alipay`、`tonghuashun`。期望文件 ≤16 KiB，每路含 `account`（同路名）、`userId`（default）、`sessionType`（manual/open/pre_close）、`reviewId`、`operationId`。两路各自唯一，禁用 latest。
+- 两个 JSON 顶层都含 `ledger`、`backend`（装配清单及后端的 64 位小写 SHA-256）、`alipay`、`tonghuashun`。期望文件 ≤16 KiB，每路含 `account`（同路名）、`userId`（default）、`sessionType`（普通为 manual/open/pre_close）、`reviewId`、`operationId`。两路各自唯一，两类 ID 都禁用任意大小写的 latest。
+- 仅支付宝存量过渡分析可指定 `sessionType=alipay_transition_analysis`。另在 `pins.alipay` 给出 `stageId=S1_CONSERVATIVE_REBUILD`、`ledgerDigest`（原业务专账，不能复用顶层构建摘要）和 `reportSha256`（独立存档中公开 `reportJson` 字符串的 UTF-8 原字节摘要，不能重排 JSON），两项摘要均为 64 位小写 SHA-256。核报告原文与对象、阶段和来源、历史只读、冻结倍率为零、无可执行单、工作流三节点两条边、锁定边界、UTC 时刻及完整报告页。
 - 标准输入 ≤32 MiB；每路含 `detail`、`workflow`、`reportHtml`。各含 `method`（GET）、`path`（/api/v1/daily-reviews/指定ID 后分别接空串、/workflow、/report.html，再接 ?userId=default）、`redirected`（false）、`status`（200）、`contentType`、`body`（原始字符串）。正文必须是实际响应，不能填投影摘要。
-- 退出 0 仅说明指定构建、三处渠道和详情、操作、流程、报告页眉身份相符，1 为不匹配，2 为外层输入错误。历史缺字段保留缺口。已有 Q8 控制器回执 37d71754 的同花顺 C→R→C 三份**投影**核对通过，支付宝旧样本缺渠道。结构测试 3/3 不替代两路原始响应或 [P/V 业务正例](../business/README.md)。
+- 退出 0 仅表示离线核对相符，1 为不匹配，2 为外层输入错误。历史缺字段或渠道矛盾保留拒绝。已有 Q8 控制器回执 37d71754 的同花顺 C→R→C 三份**投影**核对通过，支付宝普通旧样本缺渠道。均不能替代两路原始响应或 [P/V 业务正例](../business/README.md)。
+
+**12 月 28 日 06:38 · 工具验收。** G1 初稿自测 9/9，独验 60 个反例中 16 个误收、1 个抛错。修订自测 14/14，另修普通复盘操作 ID 接受别名。合并后独立运行 15/15，无跳过；54 个过渡反例、6 个混用反例和 4 个操作 ID 别名全部拒绝。用原支付宝详情及候选源码生成的工作流、HTML 做离线对照通过，另一侧为结构样本。另以[同花顺原详情](../regression/MATRIX.md#vol-archive)核得 `tonghuashun:CHANNEL`。两组均不计同版 HTTP 或当期首办。
 
 ## 文件和运行边界
 
