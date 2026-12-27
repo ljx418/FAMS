@@ -43,6 +43,246 @@ const once = (text, from, to) => {
 
 const after = (text, anchor, lines) => once(text, anchor, anchor + NL + lines.join(NL))
 
+// 隔离注入用全库只读窗口核对助手：必须自包含（.toString() 内联），依赖全部由 deps 传入；
+// 每次 capture 独立打开固定 APP_DB 的只读连接，在独立短只读事务内读 schema 与全部表
+// （含 sqlite_ 内部表），finally 关闭；不把 db 当连接、不跨重启持有、不吞 BEGIN/ROLLBACK 错误；
+// 固定行按列名严格绑定（userId/workflowKey/profileVersion/isActive，id 唯一非空），不做跨字段字符串匹配；
+// updatedAt 只认整数毫秒或严格 ISO，前后同单位、严格递增且落在 [t0,t1] 内，不做整秒放宽；
+// 拒绝时先打仅字段与阶段的诊断再抛错，不吞错。
+function e48DbWindows(deps) {
+  const DatabaseSync = deps.DatabaseSync
+  const APP_DB = deps.APP_DB
+  const createHash = deps.createHash
+  const NL = String.fromCharCode(10)
+  const US = String.fromCharCode(31)
+  const TARGET_TABLE = 'AnalysisWorkflowProfile'
+  const TARGET_COLUMN = 'updatedAt'
+  const ID_COLUMN = 'id'
+  const ACTIVE_COLUMN = 'isActive'
+  const KEY_COLUMNS = ['userId', 'workflowKey', 'profileVersion']
+  const KEY_VALUES = ['default', 'alipay_complete_research', '1.6.0']
+  const REQUIRED = [ID_COLUMN, KEY_COLUMNS[0], KEY_COLUMNS[1], KEY_COLUMNS[2], ACTIVE_COLUMN, TARGET_COLUMN]
+  const MS_FLOOR = 100000000000
+  const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/
+  const snaps = new Map()
+  const refuse = (segment, stage, field) => {
+    console.log('E48_DB_WINDOW_DIAG ' + JSON.stringify({ segment: segment, stage: stage, field: field }))
+    throw new Error('E48_DB_WINDOW_REFUSED: ' + segment + ':' + stage + ':' + field)
+  }
+  if (typeof DatabaseSync !== 'function') refuse('init', 'deps', 'DatabaseSync')
+  if (typeof APP_DB !== 'string' || APP_DB.length === 0) refuse('init', 'deps', 'APP_DB')
+  if (typeof createHash !== 'function') refuse('init', 'deps', 'createHash')
+  const quote = (id) => '"' + String(id).split('"').join('""') + '"'
+  const code = (segment, table, column, v) => {
+    if (v === null) return 'null'
+    const t = typeof v
+    if (t === 'number') {
+      if (!Number.isFinite(v)) refuse(segment, 'value', table + '.' + column)
+      return 'n:' + String(v)
+    }
+    if (t === 'bigint') return 'b:' + v.toString()
+    if (t === 'string') return 's:' + JSON.stringify(v)
+    if (v instanceof Uint8Array) {
+      let h = ''
+      for (let i = 0; i < v.length; i += 1) h += (v[i] < 16 ? '0' : '') + v[i].toString(16)
+      return 'x:' + h
+    }
+    refuse(segment, 'value', table + '.' + column)
+    return ''
+  }
+  const capture = (label) => {
+    if (typeof label !== 'string' || label.length === 0) refuse(String(label), 'capture', 'label')
+    if (snaps.has(label)) refuse(label, 'capture', 'duplicate')
+    const conn = new DatabaseSync(APP_DB, { readOnly: true })
+    let master = null
+    const tables = []
+    try {
+      conn.exec('BEGIN')
+      let inner = null
+      try {
+        master = conn.prepare('SELECT type, name, tbl_name, sql FROM sqlite_master').all()
+          .map((m) => ({ type: String(m.type), name: String(m.name), tbl_name: String(m.tbl_name), sql: m.sql === null ? null : String(m.sql) }))
+          .sort((x, y) => { const a = x.type + US + x.name; const b = y.type + US + y.name; return a < b ? -1 : (a > b ? 1 : 0) })
+        for (const m of master) {
+          if (m.type !== 'table') continue
+          const cols = conn.prepare('PRAGMA table_info(' + quote(m.name) + ')').all()
+            .map((c) => ({ cid: Number(c.cid), name: String(c.name), type: String(c.type), notnull: Number(c.notnull), dflt: c.dflt_value === null ? null : String(c.dflt_value), pk: Number(c.pk) }))
+            .sort((x, y) => x.cid - y.cid)
+          if (cols.length === 0) refuse(label, 'columns', m.name)
+          let order = 'rowid'
+          if (/WITHOUT\s+ROWID/i.test(String(m.sql === null ? '' : m.sql))) {
+            const pk = cols.filter((c) => c.pk > 0).sort((x, y) => x.pk - y.pk).map((c) => quote(c.name))
+            if (pk.length === 0) refuse(label, 'order', m.name)
+            order = pk.join(', ')
+          }
+          const rows = conn.prepare('SELECT * FROM ' + quote(m.name) + ' ORDER BY ' + order).all()
+          const raw = []
+          const coded = []
+          for (const row of rows) {
+            const r = []
+            const c = []
+            for (const col of cols) {
+              if (!Object.prototype.hasOwnProperty.call(row, col.name)) refuse(label, 'value', m.name + '.' + col.name)
+              const v = row[col.name]
+              r.push(v)
+              c.push(code(label, m.name, col.name, v))
+            }
+            raw.push(r)
+            coded.push(c)
+          }
+          tables.push({ name: m.name, cols: cols, raw: raw, coded: coded })
+        }
+      } catch (e) {
+        inner = e
+      }
+      try { conn.exec('ROLLBACK') } catch (e2) { if (!inner) throw e2 }
+      if (inner) throw inner
+    } finally {
+      conn.close()
+    }
+    const h = createHash('sha256')
+    for (const m of master) h.update('M' + JSON.stringify(m) + NL)
+    for (const t of tables) {
+      h.update('T' + t.name + NL + JSON.stringify(t.cols) + NL)
+      for (const r of t.coded) h.update('R' + r.join(US) + NL)
+    }
+    const digest = h.digest('hex')
+    snaps.set(label, { label: label, master: master, tables: tables, digest: digest })
+    return digest
+  }
+  const parseTs = (v) => {
+    if (typeof v === 'number') {
+      if (!Number.isSafeInteger(v) || v < MS_FLOOR) return null
+      return { unit: 'ms-int', ms: v }
+    }
+    if (typeof v === 'bigint') {
+      const n = Number(v)
+      if (!Number.isSafeInteger(n) || n < MS_FLOOR) return null
+      return { unit: 'ms-int', ms: n }
+    }
+    if (typeof v === 'string') {
+      if (!ISO.test(v)) return null
+      const t = Date.parse(v)
+      if (!Number.isFinite(t) || t < MS_FLOOR) return null
+      return { unit: 'iso', ms: t }
+    }
+    return null
+  }
+  const isOne = (v) => (typeof v === 'number' && v === 1) || (typeof v === 'bigint' && v === 1n)
+  const locate = (segment, snap) => {
+    const t = snap.tables.find((x) => x.name === TARGET_TABLE)
+    if (!t) refuse(segment, 'fixed-row', 'target-table-missing')
+    const at = new Map(t.cols.map((c, i) => [c.name, i]))
+    for (const name of REQUIRED) if (!at.has(name)) refuse(segment, 'fixed-row', name)
+    const hits = []
+    for (let i = 0; i < t.raw.length; i += 1) {
+      const row = t.raw[i]
+      let ok = isOne(row[at.get(ACTIVE_COLUMN)])
+      for (let k = 0; k < KEY_COLUMNS.length && ok; k += 1) {
+        if (row[at.get(KEY_COLUMNS[k])] !== KEY_VALUES[k]) ok = false
+      }
+      if (ok) hits.push(i)
+    }
+    if (hits.length !== 1) refuse(segment, 'fixed-row', hits.length === 0 ? 'missing' : 'ambiguous')
+    const index = hits[0]
+    const idv = t.raw[index][at.get(ID_COLUMN)]
+    if (idv === null || idv === undefined || (typeof idv === 'string' && idv.length === 0)) {
+      refuse(segment, 'fixed-row', 'id-empty')
+    }
+    const idCode = t.coded[index][at.get(ID_COLUMN)]
+    let same = 0
+    for (let i = 0; i < t.coded.length; i += 1) if (t.coded[i][at.get(ID_COLUMN)] === idCode) same += 1
+    if (same !== 1) refuse(segment, 'fixed-row', 'id-duplicate')
+    return { index: index, idCode: idCode }
+  }
+  const verify = (segment, mode, beforeLabel, afterLabel, window) => {
+    if (typeof segment !== 'string' || segment.length === 0) refuse(String(segment), 'verify', 'segment')
+    if (mode !== 'strict' && mode !== 'maintenance') refuse(segment, 'verify', 'mode')
+    if (beforeLabel === afterLabel) refuse(segment, 'verify', 'self-compare')
+    const a = snaps.get(beforeLabel)
+    const b = snaps.get(afterLabel)
+    if (!a) refuse(segment, 'verify', 'before-missing')
+    if (!b) refuse(segment, 'verify', 'after-missing')
+    const mapA = new Map(a.tables.map((t) => [t.name, t]))
+    const mapB = new Map(b.tables.map((t) => [t.name, t]))
+    const namesA = a.tables.map((t) => t.name)
+    const namesB = b.tables.map((t) => t.name)
+    const diffTables = []
+    if (JSON.stringify(namesA) !== JSON.stringify(namesB)) {
+      for (const n of namesA.filter((x) => !mapB.has(x)).concat(namesB.filter((x) => !mapA.has(x)))) {
+        diffTables.push({ table: n, columns: ['(table-set)'] })
+      }
+    }
+    if (JSON.stringify(a.master) !== JSON.stringify(b.master)) {
+      const n = Math.min(a.master.length, b.master.length)
+      let hit = false
+      for (let i = 0; i < n; i += 1) {
+        if (JSON.stringify(a.master[i]) !== JSON.stringify(b.master[i])) {
+          diffTables.push({ table: a.master[i].type + ':' + a.master[i].name, columns: ['(structure)'] })
+          hit = true
+        }
+      }
+      if (!hit) diffTables.push({ table: 'sqlite_master', columns: ['(structure)'] })
+    }
+    const cells = []
+    for (const name of namesA) {
+      const ta = mapA.get(name)
+      const tb = mapB.get(name)
+      if (!tb) continue
+      if (JSON.stringify(ta.cols) !== JSON.stringify(tb.cols)) { diffTables.push({ table: name, columns: ['(structure)'] }); continue }
+      if (ta.coded.length !== tb.coded.length) { diffTables.push({ table: name, columns: ['(rowcount)'] }); continue }
+      const changed = new Set()
+      for (let i = 0; i < ta.coded.length; i += 1) {
+        for (let j = 0; j < ta.cols.length; j += 1) {
+          if (ta.coded[i][j] !== tb.coded[i][j]) {
+            changed.add(ta.cols[j].name)
+            cells.push({ table: name, row: i, col: j, column: ta.cols[j].name, before: ta.raw[i][j], after: tb.raw[i][j] })
+          }
+        }
+      }
+      if (changed.size > 0) diffTables.push({ table: name, columns: Array.from(changed).sort() })
+    }
+    const changedAny = diffTables.length > 0
+    if (mode === 'strict') {
+      if (changedAny) refuse(segment, 'strict', diffTables[0].table + '.' + diffTables[0].columns[0])
+    } else {
+      const la = locate(segment, a)
+      const lb = locate(segment, b)
+      if (la.idCode !== lb.idCode || la.index !== lb.index) refuse(segment, 'fixed-row', 'identity-changed')
+      if (changedAny) {
+        if (diffTables.length !== 1) refuse(segment, 'maintenance', 'multi-table')
+        const only = diffTables[0]
+        if (only.table !== TARGET_TABLE) refuse(segment, 'maintenance', only.table)
+        if (only.columns.length !== 1 || only.columns[0] !== TARGET_COLUMN) refuse(segment, 'maintenance', TARGET_TABLE + '.' + only.columns[0])
+        if (cells.length !== 1) refuse(segment, 'maintenance', 'multi-cell')
+        const cell = cells[0]
+        if (cell.table !== TARGET_TABLE || cell.column !== TARGET_COLUMN || cell.row !== la.index) {
+          refuse(segment, 'maintenance', TARGET_TABLE + '.' + cell.column)
+        }
+        const t0 = Number(window && window.t0)
+        const t1 = Number(window && window.t1)
+        if (!Number.isFinite(t0) || !Number.isFinite(t1) || t1 < t0) refuse(segment, 'window', 'bounds')
+        const pb = parseTs(cell.before)
+        const pa = parseTs(cell.after)
+        if (!pb || !pa) refuse(segment, 'timestamp', TARGET_TABLE + '.' + TARGET_COLUMN)
+        if (pb.unit !== pa.unit) refuse(segment, 'unit', TARGET_TABLE + '.' + TARGET_COLUMN)
+        if (!(pa.ms > pb.ms)) refuse(segment, 'order', TARGET_TABLE + '.' + TARGET_COLUMN)
+        if (!(pa.ms >= t0 && pa.ms <= t1)) refuse(segment, 'window', TARGET_TABLE + '.' + TARGET_COLUMN)
+      }
+    }
+    return {
+      segment: segment,
+      mode: mode,
+      tables: a.tables.length,
+      diffTables: diffTables.map((d) => ({ table: d.table, columns: d.columns })),
+      digests: { before: a.digest, after: b.digest },
+      changed: changedAny,
+      allowed: true
+    }
+  }
+  return { capture: capture, verify: verify }
+}
+
 export function withReturnDriver(text, budget) {
   assert.equal(typeof text, 'string')
   assert.deepEqual(budget, BUDGET, 'RETURN_BUDGET')
@@ -59,6 +299,7 @@ export function withReturnDriver(text, budget) {
     ...body,
     "const digestOf = (v) => createHash('sha256').update(JSON.stringify(v)).digest('hex')",
     beginReturnWindow.toString(),
+    e48DbWindows.toString(),
     "const assertReviewContract = (review, id) => {",
     "  assert.ok(review && typeof review === 'object', 'REVIEW_MISSING')",
     "  assert.equal(review.id, review.reviewId, 'REVIEW_ID')",
@@ -115,6 +356,7 @@ export function withReturnDriver(text, budget) {
     'let returnWindowClose = null',
     'let returnBefore = null',
     'let restoredConsumed = 0',
+    'let e48DbWindowsLog = []',
   ])
   out = after(out, 'async function diagnose() {', block)
   out = once(out, 'function mountDist(version) {', 'function mountDist(version, restored = null) {')
@@ -136,11 +378,18 @@ export function withReturnDriver(text, budget) {
     "    assertReviewContract(history[1], 'vol')",
   ])
   out = once(out, "    const nStop = await stopVersion(cookie, 'N-before-C')",
+    '    const e48DbWin = e48DbWindows({ DatabaseSync: DatabaseSync, APP_DB: APP_DB, createHash: createHash })' + NL +
+    "    e48DbWin.capture('n-before-stop')" + NL +
+    '    const e48StopWin0 = Date.now()' + NL +
     '    const returnT0 = mark()' + NL +
     "    assert.equal(effects(), nBefore, 'EFFECTS_BEFORE_STOP')" + NL +
-    "    const nStop = await stopVersion(cookie, 'N-before-C')")
+    "    const nStop = await stopVersion(cookie, 'N-before-C')" + NL +
+    '    const e48StopWin1 = Date.now()')
   out = after(out, 'earlyPrior = { nStart: nStart, nStop: nStop }', [
-    '    returnBefore = { effects: nBefore, buy: history[0], vol: history[1] }',
+    "    e48DbWin.capture('n-after-stop')",
+    "    e48DbWindowsLog.push(e48DbWin.verify('n-stop', 'maintenance', 'n-before-stop', 'n-after-stop', { t0: e48StopWin0, t1: e48StopWin1 }))",
+    '    const e48EffectsAfterStop = effects()',
+    '    returnBefore = { buy: history[0], vol: history[1] }',
     '    returnWindowClose = await beginReturnWindow(nStart, nStop, receipt.boot.controllerPid)',
     "    assert.equal(typeof returnWindowClose, 'function', 'NO_WINDOW')",
   ])
@@ -175,12 +424,17 @@ export function withReturnDriver(text, budget) {
     "    assert.deepEqual(evidence.ledger0, evidence.ledger, 'LEDGER_ANCHOR')",
     "    assert.equal(evidence.observer.ledgerEvents, 0, 'LEDGER_EVENTS')",
     '    const effectsTicket = effects()',
-    "    assert.equal(effectsTicket, nBefore, 'EFFECTS_BEFORE_TICKET')",
+    "    assert.equal(effectsTicket, e48EffectsAfterStop, 'EFFECTS_C_WINDOW')",
+    "    e48DbWin.capture('c-decision')",
+    "    e48DbWindowsLog.push(e48DbWin.verify('c-window-stop-to-decision', 'strict', 'n-after-stop', 'c-decision'))",
     '    const world = stagedWorld()',
     '    const prepared = await livePrepared(world)',
     '    const manifest = { budget: ' + JSON.stringify(BUDGET) + ', kib: ' + BUDGET.kib + ' }',
-    '    const signal = bindReturnSignal(evidence, nStart, digestOf([nBefore, effectsTicket]))',
+    '    const signal = bindReturnSignal(evidence, nStart, digestOf([e48EffectsAfterStop, effectsTicket]))',
     '    const ticket = returnTicket(world, { manifest: manifest, prepared: prepared, signal: signal })',
+    "    e48DbWin.capture('before-return')",
+    "    e48DbWindowsLog.push(e48DbWin.verify('c-window-decision-to-return', 'strict', 'c-decision', 'before-return'))",
+    "    assert.equal(effects(), effectsTicket, 'EFFECTS_BEFORE_RETURN')",
     '    const first = returnToN(world, { manifest: manifest, prepared: prepared, signal: signal, ticket: ticket })',
     "    assert.equal(first.moved, 575, 'MOVED')",
     "    assert.equal(first.preimage, first.postimage, 'PREIMAGE')",
@@ -189,6 +443,10 @@ export function withReturnDriver(text, budget) {
     "    assert.equal(again.moved, 0, 'NOT_IDEMPOTENT')",
     "    assert.equal(again.restored, first.restored, 'RESTORED')",
     "    assert.deepEqual(stoppedLedger(), evidence.ledger, 'LEDGER_BEFORE_N')",
+    "    e48DbWin.capture('n-before-restart')",
+    "    e48DbWindowsLog.push(e48DbWin.verify('c-window-return-to-restart', 'strict', 'before-return', 'n-before-restart'))",
+    "    assert.equal(effects(), effectsTicket, 'EFFECTS_BEFORE_RESTART')",
+    '    const e48RestartWin0 = Date.now()',
     "    const nAgain = await startVersion(cookie, 'N', 'C-failed-return-N', world.active + '/backend/dist')",
     '    backendUp = true',
     '    receipt.lifecycle.push(nAgain)',
@@ -201,18 +459,25 @@ export function withReturnDriver(text, budget) {
     "    assert.notEqual(nAgain.writerLock.nonce, nStart.writerLock.nonce, 'NONCE_REPLAY')",
     "    assert.equal(nAgain.loaded.digest, nStart.loaded.digest, 'N_DIGEST')",
     "    await web.online('N')",
+    "    e48DbWin.capture('n-after-restart')",
+    '    const e48RestartWin1 = Date.now()',
+    "    e48DbWindowsLog.push(e48DbWin.verify('n-restart', 'maintenance', 'n-before-restart', 'n-after-restart', { t0: e48RestartWin0, t1: e48RestartWin1 }))",
+    '    const e48EffectsAfterRestart = effects()',
     '    const returnAfter = {',
-    '      effects: effects(),',
     "      buy: assertReviewContract(await readReview(BACKEND, 'buy'), 'buy'),",
     "      vol: assertReviewContract(await readReview(BACKEND, 'vol'), 'vol'),",
     '    }',
+    "    e48DbWin.capture('after-reads')",
+    "    e48DbWindowsLog.push(e48DbWin.verify('n-readback', 'strict', 'n-after-restart', 'after-reads'))",
+    "    assert.equal(effects(), e48EffectsAfterRestart, 'EFFECTS_AFTER_RESTART_READS')",
     "    assert.deepEqual(returnAfter, returnBefore, 'REVIEW_DRIFT')",
     '    const returnElapsed = mark() - returnT0',
     "    assert.ok(returnElapsed <= 300000, 'ELAPSED')",
     '    receipt.returnN = { evidence: evidence, ticket: ticket, moved: first.moved,',
     '      batch: first.batch, preimage: first.preimage, postimage: first.postimage,',
     '      restored: first.restored, againRestored: again.restored, againMoved: again.moved,',
-    '      before: returnBefore, after: returnAfter, elapsed: returnElapsed }',
+    '      before: returnBefore, after: returnAfter, dbWindows: e48DbWindowsLog,',
+    '      elapsed: returnElapsed }',
   ]
   out = [...lines.slice(0, iC + 1), ...segment, ...lines.slice(iT + 1)].join(NL)
   out = once(out, '  } finally {' + NL + '    if (backendUp && cookie) {',
@@ -235,3 +500,5 @@ export function withReturnDriver(text, budget) {
     "console.log('E48_RETURN_N ' + JSON.stringify(receipt))")
   return out
 }
+
+export { e48DbWindows }

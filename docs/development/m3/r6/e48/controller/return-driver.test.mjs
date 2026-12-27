@@ -4,7 +4,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { withReturnDriver } from '../controller/return-driver.mjs'
+import { createHash } from 'node:crypto'
+import { mkdtempSync, rmSync, rmdirSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { withReturnDriver, e48DbWindows } from '../controller/return-driver.mjs'
 
 const NL = String.fromCharCode(10)
 const BUDGET = { kib: 62264, consolidated: 575, retained: 43, moves: [575, 652, 618] }
@@ -252,4 +257,277 @@ test('预算错误严格拒绝（且先于补丁读取与锚点）', () => {
   assert.throws(() => generate(DRIVER, { ...BUDGET, moves: [575] }), /RETURN_BUDGET/)
   assert.throws(() => withReturnDriver(DRIVER, undefined), /RETURN_BUDGET/)
   assert.throws(() => generate('// 无锚点', { kib: 1 }), /RETURN_BUDGET/)
+})
+
+const T0 = Date.parse('2026-02-01T00:00:00.000Z') + 500
+const T1 = T0 + 5000
+const iso = (ms) => new Date(ms).toISOString()
+// 合成库落真实文件：每次 capture 独立只读短事务（与注入代码同路径）；AUTOINCREMENT 带出 sqlite_sequence
+const SCHEMA = [
+  'CREATE TABLE AnalysisWorkflowProfile (id TEXT, userId TEXT, workflowKey TEXT, profileVersion TEXT, isActive INTEGER, updatedAt, amount INTEGER, note TEXT)',
+  "INSERT INTO AnalysisWorkflowProfile VALUES ('p1','default','alipay_complete_research','1.6.0',1,'2026-01-01T00:00:00.000Z',100,'keep')",
+  "INSERT INTO AnalysisWorkflowProfile VALUES ('p2','other','other_profile','1.0.0',1,'2026-01-01T00:00:00.000Z',5,'other')",
+  'CREATE TABLE Trade (id TEXT PRIMARY KEY, amount INTEGER, updatedAt TEXT)',
+  "INSERT INTO Trade VALUES ('t1',42,'2026-01-01T00:00:00.000Z')",
+  'CREATE INDEX Trade_amount ON Trade (amount)',
+  'CREATE TABLE Log (id INTEGER PRIMARY KEY AUTOINCREMENT, msg TEXT)',
+  "INSERT INTO Log (msg) VALUES ('boot')",
+]
+const mkDb = () => {
+  const dir = mkdtempSync(join(tmpdir(), 'e48-dbwin-'))
+  const path = join(dir, 'test.db')
+  const db = new DatabaseSync(path)
+  for (const sql of SCHEMA) db.exec(sql)
+  return { dir: dir, path: path, db: db }
+}
+const closeDb = (h) => {
+  h.db.close()
+  rmSync(h.path)
+  rmdirSync(h.dir)
+}
+const mkWin = (path) => e48DbWindows({ DatabaseSync: DatabaseSync, APP_DB: path, createHash: createHash })
+const withLog = (fn) => {
+  const orig = console.log
+  const lines = []
+  console.log = (...args) => { lines.push(args.join(' ')) }
+  try {
+    return { ok: true, value: fn(), lines: lines }
+  } catch (e) {
+    return { ok: false, error: e, lines: lines }
+  } finally {
+    console.log = orig
+  }
+}
+const runWin = (mutate, mode, window, setup) => {
+  const h = mkDb()
+  try {
+    if (setup) setup(h.db)
+    const w = mkWin(h.path)
+    w.capture('a')
+    mutate(h.db)
+    w.capture('b')
+    return withLog(() => w.verify('seg', mode, 'a', 'b', window))
+  } finally {
+    closeDb(h)
+  }
+}
+
+test('分段核对：跨启动 effects 误断言已移除，DB 只读窗口与独立回执就位', () => {
+  const out = generate()
+  assert.equal(count(out, 'EFFECTS_BEFORE_TICKET'), 0)
+  assert.equal(count(out, "assert.equal(effectsTicket, e48EffectsAfterStop, 'EFFECTS_C_WINDOW')"), 1)
+  assert.equal(count(out, "assert.equal(effects(), effectsTicket, 'EFFECTS_BEFORE_RETURN')"), 1)
+  assert.equal(count(out, "assert.equal(effects(), e48EffectsAfterRestart, 'EFFECTS_AFTER_RESTART_READS')"), 1)
+  assert.equal(count(out, "assert.equal(effects(), nBefore, 'EFFECTS_BEFORE_STOP')"), 1)
+  for (const label of ['n-before-stop', 'n-after-stop', 'c-decision', 'before-return',
+    'n-before-restart', 'n-after-restart', 'after-reads']) {
+    assert.equal(count(out, "e48DbWin.capture('" + label + "')"), 1, 'CAPTURE: ' + label)
+  }
+  for (const seg of ["e48DbWin.verify('n-stop', 'maintenance'",
+    "e48DbWin.verify('n-restart', 'maintenance'",
+    "e48DbWin.verify('c-window-stop-to-decision', 'strict'",
+    "e48DbWin.verify('c-window-decision-to-return', 'strict'",
+    "e48DbWin.verify('c-window-return-to-restart', 'strict'",
+    "e48DbWin.verify('n-readback', 'strict'"]) {
+    assert.equal(count(out, seg), 1, 'VERIFY: ' + seg)
+  }
+  assert.equal(count(out, 'function e48DbWindows(deps)'), 1)
+  assert.equal(count(out, 'E48_DB_WINDOW_DIAG'), 1)
+  assert.equal(count(out, 'SELECT * FROM '), 1)
+  assert.equal(count(out, "'(table-set)'"), 1)
+  assert.equal(count(out, "'self-compare'"), 1)
+  assert.equal(count(out, 'effects: nBefore'), 0)
+  assert.equal(count(out, 'effects: effects()'), 0)
+  assert.equal(count(out, 'digestOf([nBefore, effectsTicket])'), 0)
+  assert.equal(count(out, 'digestOf([e48EffectsAfterStop, effectsTicket])'), 1)
+  assert.equal(count(out, 'dbWindows: e48DbWindowsLog'), 1)
+  assert.equal(count(out, 'e48DbWindowsLog.push('), 6)
+  assert.equal(count(out, 'e48DbWindows({ DatabaseSync: DatabaseSync, APP_DB: APP_DB, createHash: createHash })'), 1)
+  assert.equal(count(out, 'e48DbWindows({ db: db'), 0)
+  assert.equal(count(out, 'const conn = new DatabaseSync(APP_DB, { readOnly: true })'), 1)
+  assert.equal(count(out, 'conn.close()'), 1)
+  assert.equal(count(out, "assert.equal(effects(), effectsTicket, 'EFFECTS_BEFORE_RESTART')"), 1)
+  assert.equal(count(out, 'Math.floor(t0 / 1000)'), 0)
+})
+
+test('助手：严格模式无差异接受，回执只含段名/表数/差异表列/摘要（含 sqlite_ 内部表）', () => {
+  const h = mkDb()
+  try {
+    const w = mkWin(h.path)
+    w.capture('a')
+    w.capture('b')
+    const r = w.verify('c-window', 'strict', 'a', 'b')
+    assert.equal(r.segment, 'c-window')
+    assert.equal(r.mode, 'strict')
+    assert.equal(r.tables, 4)
+    assert.equal(r.changed, false)
+    assert.deepEqual(r.diffTables, [])
+    assert.equal(r.allowed, true)
+    assert.equal(r.digests.before, r.digests.after)
+    assert.match(r.digests.before, /^[0-9a-f]{64}$/)
+    const s = JSON.stringify(r)
+    for (const v of ['default', 'alipay_complete_research', '1.6.0', 'keep', 'p1', 't1', 'boot']) {
+      assert.ok(!s.includes(v), 'ROW_VALUE_IN_RECEIPT: ' + v)
+    }
+  } finally {
+    closeDb(h)
+  }
+})
+
+test('助手：N 维护窗口只接受固定行 updatedAt 同单位严格递增且落在 [t0,t1]（含精确边界，不整秒放宽）', () => {
+  const win = { t0: T0, t1: T1 }
+  const setTs = (v) => (db) => db.prepare('UPDATE AnalysisWorkflowProfile SET updatedAt = ? WHERE id = ?').run(v, 'p1')
+  const mid = runWin(setTs(iso(T0 + 1000)), 'maintenance', win)
+  assert.equal(mid.ok, true)
+  assert.equal(mid.value.changed, true)
+  assert.deepEqual(mid.value.diffTables, [{ table: 'AnalysisWorkflowProfile', columns: ['updatedAt'] }])
+  assert.equal(mid.value.allowed, true)
+  assert.equal(runWin(setTs(iso(T0)), 'maintenance', win).ok, true)
+  assert.equal(runWin(setTs(iso(T1)), 'maintenance', win).ok, true)
+  // 前后都是整数毫秒（Prisma 整数毫秒形态）时，向前且落窗内才接受
+  const msSetup = (db) => db.exec('UPDATE AnalysisWorkflowProfile SET updatedAt = ' + (T0 - 1000) + " WHERE id = 'p1'")
+  assert.equal(runWin(setTs(T0 + 1000), 'maintenance', win, msSetup).ok, true)
+  // 原值原样写回＝本段零差异，按设计接受
+  const same = runWin(setTs('2026-01-01T00:00:00.000Z'), 'maintenance', win)
+  assert.equal(same.ok, true)
+  assert.equal(same.value.changed, false)
+  assert.deepEqual(same.value.diffTables, [])
+  const secSetup = (db) => db.exec("UPDATE AnalysisWorkflowProfile SET updatedAt = 1767225600 WHERE id = 'p1'")
+  const lateSetup = (db) => db.exec("UPDATE AnalysisWorkflowProfile SET updatedAt = '" + iso(T1 + 1000) + "' WHERE id = 'p1'")
+  const cases = [
+    ['window', setTs(iso(T0 - 1)), undefined],
+    ['window', setTs(iso(T0 - 500)), undefined],
+    ['window', setTs(iso(T1 + 1)), undefined],
+    ['unit', setTs(T0 + 1000), undefined],
+    ['unit', setTs(1767225600000), undefined],
+    ['timestamp', setTs('2026-02-01 00:00:01'), undefined],
+    ['timestamp', setTs(T0 + 0.5), undefined],
+    ['timestamp', setTs(1767225599000), secSetup],
+    ['order', setTs(iso(T0 + 1000)), lateSetup],
+  ]
+  for (const [stage, mutate, setup] of cases) {
+    const r = runWin(mutate, 'maintenance', win, setup)
+    assert.equal(r.ok, false, 'SHOULD_REFUSE: ' + stage)
+    assert.equal(String(r.error.message),
+      'E48_DB_WINDOW_REFUSED: seg:' + stage + ':AnalysisWorkflowProfile.updatedAt')
+  }
+})
+
+test('助手：同键异参、固定行身份（前后歧义/缺失/串换/非激活/空 id/重复 id）与多单元差异一律拒绝', () => {
+  const win = { t0: T0, t1: T1 }
+  const bump = (id) => (db) => db.prepare('UPDATE AnalysisWorkflowProfile SET updatedAt = ? WHERE id = ?').run(iso(T0 + 1000), id)
+  const addDup = (db) => db.exec("INSERT INTO AnalysisWorkflowProfile VALUES ('p3','default','alipay_complete_research','1.6.0',1,'2026-01-01T00:00:00.000Z',1,'dup')")
+  const expect = (r, msg) => {
+    assert.equal(r.ok, false, 'SHOULD_REFUSE: ' + msg)
+    assert.equal(String(r.error.message), msg)
+  }
+  // 同键异参：固定行上改非 updatedAt 列
+  expect(runWin((db) => db.prepare('UPDATE AnalysisWorkflowProfile SET note = ? WHERE id = ?').run('changed', 'p1'), 'maintenance', win),
+    'E48_DB_WINDOW_REFUSED: seg:maintenance:AnalysisWorkflowProfile.note')
+  // 固定行上同时改两列
+  expect(runWin((db) => db.prepare('UPDATE AnalysisWorkflowProfile SET updatedAt = ?, note = ? WHERE id = ?').run(iso(T0 + 1000), 'x', 'p1'), 'maintenance', win),
+    'E48_DB_WINDOW_REFUSED: seg:maintenance:AnalysisWorkflowProfile.note')
+  // 其它行的同名列
+  expect(runWin(bump('p2'), 'maintenance', win),
+    'E48_DB_WINDOW_REFUSED: seg:maintenance:AnalysisWorkflowProfile.updatedAt')
+  // 同列两行
+  expect(runWin((db) => { bump('p1')(db); bump('p2')(db) }, 'maintenance', win),
+    'E48_DB_WINDOW_REFUSED: seg:maintenance:multi-cell')
+  // 段内新增同身份行：前后均核身份 → 歧义（不再按 rowcount 放行到别处）
+  expect(runWin(addDup, 'maintenance', win), 'E48_DB_WINDOW_REFUSED: seg:fixed-row:ambiguous')
+  // 段内把固定行停用：后快照身份缺失
+  expect(runWin((db) => db.exec("UPDATE AnalysisWorkflowProfile SET isActive = 0 WHERE id = 'p1'"), 'maintenance', win),
+    'E48_DB_WINDOW_REFUSED: seg:fixed-row:missing')
+  // 段前已存在同身份行：改与不改都拒绝
+  expect(runWin(bump('p1'), 'maintenance', win, addDup), 'E48_DB_WINDOW_REFUSED: seg:fixed-row:ambiguous')
+  expect(runWin(() => {}, 'maintenance', win, addDup), 'E48_DB_WINDOW_REFUSED: seg:fixed-row:ambiguous')
+  // 段前串换 userId / profileVersion（跨字段字符串匹配会误放行）
+  expect(runWin(bump('p1'), 'maintenance', win, (db) => db.exec("UPDATE AnalysisWorkflowProfile SET userId = '1.6.0', profileVersion = 'default' WHERE id = 'p1'")),
+    'E48_DB_WINDOW_REFUSED: seg:fixed-row:missing')
+  // 段前非激活
+  expect(runWin(bump('p1'), 'maintenance', win, (db) => db.exec("UPDATE AnalysisWorkflowProfile SET isActive = 0 WHERE id = 'p1'")),
+    'E48_DB_WINDOW_REFUSED: seg:fixed-row:missing')
+  // 段前 id 为空
+  expect(runWin(bump('p1'), 'maintenance', win, (db) => db.exec("UPDATE AnalysisWorkflowProfile SET id = '' WHERE id = 'p1'")),
+    'E48_DB_WINDOW_REFUSED: seg:fixed-row:id-empty')
+  // 段前 id 重复
+  expect(runWin(bump('p1'), 'maintenance', win, (db) => db.exec("INSERT INTO AnalysisWorkflowProfile VALUES ('p1','other','other_profile','1.0.0',1,'2026-01-01T00:00:00.000Z',7,'dup')")),
+    'E48_DB_WINDOW_REFUSED: seg:fixed-row:id-duplicate')
+  // 段前就没有固定行
+  expect(runWin(() => {}, 'maintenance', win, (db) => db.exec("DELETE FROM AnalysisWorkflowProfile WHERE id = 'p1'")),
+    'E48_DB_WINDOW_REFUSED: seg:fixed-row:missing')
+})
+
+test('助手：行数、金额、其它字段、结构与表集合变化一律拒绝', () => {
+  const cases = [
+    ['rowcount', (db) => db.exec("INSERT INTO Trade VALUES ('t2',7,'2026-01-01T00:00:00.000Z')")],
+    ['amount', (db) => db.exec("UPDATE Trade SET amount = 43 WHERE id = 't1'")],
+    ['structure', (db) => db.exec('ALTER TABLE Trade ADD COLUMN extra TEXT')],
+    ['table-set', (db) => db.exec('CREATE TABLE Extra (id TEXT PRIMARY KEY)')],
+    ['sqlite-sequence', (db) => db.exec("UPDATE sqlite_sequence SET seq = seq + 1 WHERE name = 'Log'")],
+  ]
+  for (const [name, mutate] of cases) {
+    for (const mode of ['strict', 'maintenance']) {
+      const r = runWin(mutate, mode, { t0: T0, t1: T1 })
+      assert.equal(r.ok, false, name + ':' + mode)
+      assert.match(String(r.error.message), /E48_DB_WINDOW_REFUSED/)
+    }
+  }
+})
+
+test('助手：C 窗口严格模式连允许的维护单元也拒绝', () => {
+  const r = runWin((db) => db.prepare('UPDATE AnalysisWorkflowProfile SET updatedAt = ? WHERE id = ?').run(iso(T0 + 1000), 'p1'), 'strict', undefined)
+  assert.equal(r.ok, false)
+  assert.match(String(r.error.message), /E48_DB_WINDOW_REFUSED: seg:strict:AnalysisWorkflowProfile.updatedAt/)
+})
+
+test('助手：自比、重复标签、缺快照与未知模式拒绝', () => {
+  const h = mkDb()
+  try {
+    const w = mkWin(h.path)
+    w.capture('a')
+    assert.throws(() => w.verify('seg', 'strict', 'a', 'a'), /self-compare/)
+    assert.throws(() => w.capture('a'), /duplicate/)
+    assert.throws(() => w.verify('seg', 'strict', 'a', 'nope'), /after-missing/)
+    assert.throws(() => w.verify('seg', 'weird', 'a', 'a'), /verify:mode/)
+  } finally {
+    closeDb(h)
+  }
+})
+
+test('助手：拒绝先打仅字段与阶段诊断且不吞错', () => {
+  const r = runWin((db) => db.exec("INSERT INTO Trade VALUES ('t2',7,'2026-01-01T00:00:00.000Z')"), 'strict', undefined)
+  assert.equal(r.ok, false)
+  assert.equal(r.lines.length, 1)
+  const diag = JSON.parse(r.lines[0].slice('E48_DB_WINDOW_DIAG '.length))
+  assert.deepEqual(Object.keys(diag).sort(), ['field', 'segment', 'stage'])
+  assert.equal(diag.segment, 'seg')
+  assert.equal(diag.stage, 'strict')
+  assert.equal(diag.field, 'Trade.(rowcount)')
+  assert.ok(!r.lines[0].includes('t2'))
+  assert.ok(!r.lines[0].includes('alipay_complete_research'))
+})
+
+test('助手：依赖必须齐全，路径字符串不得当连接传入（每条拒绝先打仅字段与阶段诊断）', () => {
+  const h = mkDb()
+  try {
+    const cases = [
+      [{ db: h.path, createHash: createHash }, 'E48_DB_WINDOW_REFUSED: init:deps:DatabaseSync'],
+      [{ DatabaseSync: DatabaseSync, createHash: createHash }, 'E48_DB_WINDOW_REFUSED: init:deps:APP_DB'],
+      [{ DatabaseSync: DatabaseSync, APP_DB: h.path }, 'E48_DB_WINDOW_REFUSED: init:deps:createHash'],
+      [{ DatabaseSync: DatabaseSync, APP_DB: '', createHash: createHash }, 'E48_DB_WINDOW_REFUSED: init:deps:APP_DB'],
+    ]
+    for (const [deps, msg] of cases) {
+      const got = withLog(() => e48DbWindows(deps))
+      assert.equal(got.ok, false, 'SHOULD_REFUSE: ' + msg)
+      assert.equal(String(got.error.message), msg)
+      assert.equal(got.lines.length, 1)
+      const diag = JSON.parse(got.lines[0].slice('E48_DB_WINDOW_DIAG '.length))
+      assert.deepEqual(Object.keys(diag).sort(), ['field', 'segment', 'stage'])
+      assert.equal(diag.segment, 'init')
+      assert.equal(diag.stage, 'deps')
+    }
+  } finally {
+    closeDb(h)
+  }
 })
