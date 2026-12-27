@@ -402,12 +402,12 @@ class History(unittest.TestCase):
             'archiveSha256': 'd9eff413a1027665dd7a5c651f78326a3ed24af282f285414eb30d1fe622948e'})
         self.assertEqual(b.H_SCHEMA, 'fams.s1.history.sources.v1')
         self.assertEqual(b.H_PATCH, 'history-guard.patch')
-        self.assertEqual(b.H['patchBytes'], 18604)
-        self.assertEqual(b.H['patchSha'], '2726be8f52078258f5c03b8fa3b3553dcc93b3b618f79dd6a0b8f307e680beb6')
+        self.assertEqual(b.H['patchBytes'], 21404)
+        self.assertEqual(b.H['patchSha'], '26bd3447c80b64850bc590f36ee3978383d59234acb5d16f97eb8b7529de11f4')
         self.assertEqual((b.H['prior'], b.H['files'], b.H['support']),
                          (626, 626, 22))
-        self.assertEqual(b.H['sourceBytes'], 13835682)
-        self.assertEqual(b.H['scope'], 'b0fb84720844ce6d80988375a78d54a3100f633d3a35f58acc42b6f64c71bcc6')
+        self.assertEqual(b.H['sourceBytes'], 13837370)
+        self.assertEqual(b.H['scope'], '127726a3004ac7952adca5dece9017b62675344abd3db4fc4420492e103419e3')
         self.assertEqual([row[0] for row in b.H['targets']],
                          ['backend/src/services/review/alipayTransitionAnalysis.ts',
                           'backend/src/services/review/alipayTransitionSource.ts',
@@ -417,16 +417,16 @@ class History(unittest.TestCase):
                           'f792859b2724feefd63d8bb34cef3f807a207bf7549f28a4b783bb3a3c5c580d'))
         self.assertEqual(b.H['targets'][1][1:],
                          ('7b71b05654464667de28506c9c54f1df1585d29f85889b19f3b9a7d0f6f9fb34',
-                          'ab2322dd62cedb41ea4edefe8b11f356b8ad42028866544bf53cf6cf0386a9bc'))
+                          'a8a21f47dd642276c6ea10b042bd515a344f7a0dc74c00ad3cec5fbf196aba42'))
         self.assertEqual(b.H['targets'][2][1:],
                          ('266384c7a01b2b85bfd62634e37c92beaabf7315c8094761073e565021d3bcc9',
-                          'c8e8e5f520dac508c0919ce71a24616dccb3bec26b7c55aee6edf75d27d3cce0'))
+                          'b96522e3a291a6b8845a82e276a29c1043d0b9d3228efd2ebabce18c9439376f'))
         self.assertNotIn('manifestSha256', b.H)
         self.assertNotIn('archiveSha256', b.H)
         self.assertEqual(b.H_OUT, {
             'archiveBytes': 15790080,
-            'manifestSha256': '79ed82fbf40eb32bd48b941ecdd1d1ef9c5f9498c2328204409d8dd6477ff4fa',
-            'archiveSha256': '415671b990302c1d31c5cec7d2d8afef6a3244cfd0f69413ad1dcbdf8e11c696'})
+            'manifestSha256': '51ecb8c2986c7980449608df56c36fdef9842ab45153bafbb429eb2e1199fb8f',
+            'archiveSha256': '0063dc7893b7f2bd558477f030603fd40641eb42d9f68148ced187c0671018f1'})
 
     def test_out_pins(self):
         # 归档三钉最小负例：包长、清单摘要、包摘要各自偏离或缺项即拒绝，且闸门已接入归档路径。

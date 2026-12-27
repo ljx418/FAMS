@@ -54,9 +54,9 @@ test('三源钉：路径、摘要与已核 126 前身关系', () => {
   assert.equal(HISTORY_FILES, S1_SEALED_FILES)
   assert.equal(HISTORY_FILES, 626)
   assert.equal(HISTORY_OVERLAY_KEYS, 19)
-  assert.equal(HISTORY_SCOPE, 'b0fb84720844ce6d80988375a78d54a3100f633d3a35f58acc42b6f64c71bcc6')
-  assert.equal(HISTORY_SOURCE_BYTES, 13835682)
-  assert.equal(HISTORY_PATCH_BYTES, 18604)
+  assert.equal(HISTORY_SCOPE, '127726a3004ac7952adca5dece9017b62675344abd3db4fc4420492e103419e3')
+  assert.equal(HISTORY_SOURCE_BYTES, 13837370)
+  assert.equal(HISTORY_PATCH_BYTES, 21404)
   assert.equal(HISTORY_DIR, 'backend/src/services/review')
 })
 

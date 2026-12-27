@@ -44,7 +44,7 @@ diff --git a/backend/src/services/review/alipayTransitionAnalysis.ts b/backend/s
 diff --git a/backend/src/services/review/alipayTransitionSource.ts b/backend/src/services/review/alipayTransitionSource.ts
 --- a/backend/src/services/review/alipayTransitionSource.ts
 +++ b/backend/src/services/review/alipayTransitionSource.ts
-@@ -14,6 +14,12 @@
+@@ -14,15 +14,89 @@
  const REPORT_SCHEMA = 'fams.alipay-transition-analysis.v1'
  const EVIDENCE_SOURCE = 'existing_alipay_transition_v1'
  const EVIDENCE_STATUS = 'existing_evidence_checked'
@@ -52,39 +52,124 @@ diff --git a/backend/src/services/review/alipayTransitionSource.ts b/backend/src
 +const EVIDENCE_FIELDS = ['source', 'status', 'executionEligible', 'orderCreateAllowed',
 +  'stageId', 'ledgerDigest'] as const
 +// 历史展示保留的最小旧报表（原 bp1 L166）：整份键集精确匹配，不允许扩展或混搭。
-+const LEGACY_REPORT_KEYS = ['allocation', 'evidence', 'executionEligible', 'manualOrderDrafts',
-+  'orderCreateAllowed', 'priorPlanRole', 'reviewId', 'schemaVersion', 'status'] as const
++// 键名按原顺序写成一串再 split，避免字符串字面量数组提前登记映射类型键。
++const LEGACY_REPORT_KEYS = 'allocation evidence executionEligible manualOrderDrafts orderCreateAllowed priorPlanRole reviewId schemaVersion status'.split(' ')
 
++// 本模块经点取读取的原始 JSON 键：全部可选 unknown，只有既有运行期校验通过后才收窄；
++// 不引入任何可信类型，也不再用字符串索引（Record）隐式查键。
++type RawJsonObject = {
++  // 到账来源与流水行
++  ledgerId?: unknown
++  ledgerSha256?: unknown
++  rows?: unknown
++  sourceImportKey?: unknown
++  day?: unknown
++  index?: unknown
++  // 操作行与复盘行
++  id?: unknown
++  userId?: unknown
++  type?: unknown
++  status?: unknown
++  dailyReviewRun?: unknown
++  inputJson?: unknown
++  resultJson?: unknown
++  operationId?: unknown
++  sessionType?: unknown
++  reportJson?: unknown
++  portfolioExposureSnapshotId?: unknown
++  // 操作输入与结果
++  portfolioId?: unknown
++  reviewId?: unknown
++  analysisOnly?: unknown
++  executionEligible?: unknown
++  // 报告外层与草案
++  schemaVersion?: unknown
++  priorPlanRole?: unknown
++  orderCreateAllowed?: unknown
++  oneClickWorkflow?: unknown
++  executionBoundary?: unknown
++  manualOrderDrafts?: unknown
++  actionableOrders?: unknown
++  assets?: unknown
++  evidence?: unknown
++  allocation?: unknown
++  // 证据
++  source?: unknown
++  stageId?: unknown
++  ledgerDigest?: unknown
++  planId?: unknown
++  planVersion?: unknown
++  planHash?: unknown
++  exposureSnapshotId?: unknown
++  exposureInputHash?: unknown
++  decisionHash?: unknown
++  evidenceDigest?: unknown
++  // 计划与回撤门
++  plan?: unknown
++  implementationTarget?: unknown
++  priceAwareExecutionPolicy?: unknown
++  decisionKernel?: unknown
++  decisionKernelHash?: unknown
++  portfolioDrawdownGate?: unknown
++  state?: unknown
++  multiplier?: unknown
++  sourceHash?: unknown
++}
  function fail(code: string): never {
    throw Error(code)
-@@ -23,6 +29,14 @@
+ }
+
+-function isRecord(value: unknown): value is Record<string, unknown> {
++function isRecord(value: unknown): value is RawJsonObject {
    return value !== null && typeof value === 'object' && !Array.isArray(value)
  }
 
-+function hasOwn(value: Record<string, unknown>, key: string): boolean {
++function hasOwn(value: RawJsonObject, key: string): boolean {
 +  return Object.prototype.hasOwnProperty.call(value, key)
 +}
 +
-+function exactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
++function exactKeys(value: RawJsonObject, keys: readonly string[]): boolean {
 +  return Object.keys(value).length === keys.length && keys.every(key => hasOwn(value, key))
 +}
 +
  function isRealDay(day: string): boolean {
    if (!DAY.test(day)) return false
    const parts = day.split('-').map(Number)
-@@ -123,11 +137,91 @@
+@@ -107,15 +181,16 @@
+       fail('ALIPAY_NET_RECEIPT_CANDIDATE_INVALID')
+     items.push({ index: requireIndex(item.index), day: item.day })
+   }
+-  const { receipts, netReceipts } = canonicalize(digest, items)
+-  return {
++  const normalized = canonicalize(digest, items)
++  const result = {
+     source: { ledgerId: id, ledgerSha256: digest,
+-      rows: receipts.map(row => ({ sourceImportKey: canonicalKey(digest, row.index), day: row.day })) },
+-    receipts, netReceipts,
++      rows: normalized.receipts.map(row => ({ sourceImportKey: canonicalKey(digest, row.index), day: row.day })) },
++    receipts: normalized.receipts, netReceipts: normalized.netReceipts,
+   }
++  return result
+ }
+
+-function parseJsonObject(value: unknown, code: string): Record<string, unknown> {
++function parseJsonObject(value: unknown, code: string): RawJsonObject {
+   if (typeof value !== 'string') fail(code)
+   let parsed: unknown
+   try { parsed = JSON.parse(value) } catch { fail(code) }
+@@ -123,11 +198,91 @@
    return parsed
  }
 
 +export type FrozenHistoricalReport = {
 +  stageId: string
 +  ledgerDigest: string | null
-+  evidence: Record<string, unknown>
-+  plan: Record<string, unknown>
++  evidence: RawJsonObject
++  plan: RawJsonObject
 +}
 +
 +// 冻结决定判据的外层信封：只读回本服务自己的已完成历史报告，且绝不携带一键流程或执行边界。
-+function frozenEnvelope(report: Record<string, unknown>): boolean {
++function frozenEnvelope(report: RawJsonObject): boolean {
 +  const drafts = isRecord(report.manualOrderDrafts) ? report.manualOrderDrafts.actionableOrders : undefined
 +  return report.schemaVersion === REPORT_SCHEMA && report.status === 'completed'
 +    && typeof report.reviewId === 'string' && report.reviewId.length > 0
@@ -95,7 +180,7 @@ diff --git a/backend/src/services/review/alipayTransitionSource.ts b/backend/src
 +}
 +
 +// 完整合同（原历史读取宽度）：资产、完整证据、目标与冻结回撤门全部齐备且互相一致。
-+function frozenStrictReport(report: Record<string, unknown>): FrozenHistoricalReport | null {
++function frozenStrictReport(report: RawJsonObject): FrozenHistoricalReport | null {
 +  const assets = report.assets
 +  if (!Array.isArray(assets) || assets.length !== 0) return null
 +  const evidence = report.evidence
@@ -116,7 +201,7 @@ diff --git a/backend/src/services/review/alipayTransitionSource.ts b/backend/src
 +}
 +
 +// 最小旧报表：整份键集逐层精确匹配，多一键、混搭或目标为空一律拒绝，只作冻结展示。
-+function frozenLegacyReport(report: Record<string, unknown>): FrozenHistoricalReport | null {
++function frozenLegacyReport(report: RawJsonObject): FrozenHistoricalReport | null {
 +  if (!exactKeys(report, LEGACY_REPORT_KEYS)) return null
 +  const evidence = report.evidence
 +  if (!isRecord(evidence) || !exactKeys(evidence, ['stageId'])) return null
@@ -151,8 +236,8 @@ diff --git a/backend/src/services/review/alipayTransitionSource.ts b/backend/src
 +type HistoricalRecord = {
 +  history: HistoricalAnalysis
 +  reviewId: string
-+  evidence: Record<string, unknown>
-+  plan: Record<string, unknown>
++  evidence: RawJsonObject
++  plan: RawJsonObject
 +  runExposureSnapshotId: unknown
 +}
 +
@@ -166,7 +251,7 @@ diff --git a/backend/src/services/review/alipayTransitionSource.ts b/backend/src
    if (typeof expected.operationId !== 'string' || expected.operationId.length === 0
      || typeof expected.userId !== 'string' || expected.userId.length === 0
      || typeof expected.type !== 'string' || expected.type.length === 0) fail('ALIPAY_HISTORY_SCOPE_INVALID')
-@@ -147,22 +241,88 @@
+@@ -147,22 +302,89 @@
    if (Object.keys(result).length !== 3 || result.reviewId !== run.id || result.analysisOnly !== true
      || result.executionEligible !== false) fail('ALIPAY_HISTORY_RESULT_INVALID')
    const report = parseJsonObject(run.reportJson, 'ALIPAY_HISTORY_REPORT_INVALID')
@@ -271,7 +356,8 @@ diff --git a/backend/src/services/review/alipayTransitionSource.ts b/backend/src
 +    && sameText(kernel, currentPlan.decisionKernelHash)
 +    && sameText(policyEvidence, currentPlan.priceAwareExecutionSourceHash)
 +  if (!matches) return null
-+  return { operationId: expected.operationId, reviewId: record.reviewId }
++  const match = { operationId: expected.operationId, reviewId: record.reviewId }
++  return match
  }
 diff --git a/backend/src/services/review/r4PositionProjection.ts b/backend/src/services/review/r4PositionProjection.ts
 --- a/backend/src/services/review/r4PositionProjection.ts
@@ -303,7 +389,7 @@ diff --git a/backend/src/services/review/r4PositionProjection.ts b/backend/src/s
 -    } } }
 -    manualOrderDrafts?: { actionableOrders?: unknown }
 -  } : {}
-+  const data = (typeof report === 'object' && report !== null ? report : {}) as Record<string, unknown>
++  const data = (typeof report === 'object' && report !== null ? report : {}) as { schemaVersion?: unknown; reviewId?: unknown }
    const session = review.sessionType === 'alipay_transition_analysis'
    const schema = data.schemaVersion === 'fams.alipay-transition-analysis.v1'
    if (!session && !schema) return null

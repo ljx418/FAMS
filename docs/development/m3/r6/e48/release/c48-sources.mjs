@@ -142,11 +142,11 @@ async function review(root, show) {
           assert.equal(summary.schema, 'fams.s1.history.sources.v1')
           assert.equal(summary.sourceCount, 626)
           assert.equal(summary.supportCount, 22)
-          assert.equal(summary.sourceBytes, 13835682)
-          assert.equal(summary.sourceSha256, 'b0fb84720844ce6d80988375a78d54a3100f633d3a35f58acc42b6f64c71bcc6')
+          assert.equal(summary.sourceBytes, 13837370)
+          assert.equal(summary.sourceSha256, '127726a3004ac7952adca5dece9017b62675344abd3db4fc4420492e103419e3')
           assert.equal(summary.archiveBytes, 15790080)
-          assert.equal(summary.manifestSha256, '79ed82fbf40eb32bd48b941ecdd1d1ef9c5f9498c2328204409d8dd6477ff4fa')
-          assert.equal(summary.archiveSha256, '415671b990302c1d31c5cec7d2d8afef6a3244cfd0f69413ad1dcbdf8e11c696')
+          assert.equal(summary.manifestSha256, '51ecb8c2986c7980449608df56c36fdef9842ab45153bafbb429eb2e1199fb8f')
+          assert.equal(summary.archiveSha256, '0063dc7893b7f2bd558477f030603fd40641eb42d9f68148ced187c0671018f1')
           return JSON.stringify(summary) + '\n'
         }
         if (bundleS1) {

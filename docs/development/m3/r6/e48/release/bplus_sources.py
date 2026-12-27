@@ -331,31 +331,31 @@ H_SCHEMA = 'fams.s1.history.sources.v1'
 H_PATCH = 'history-guard.patch'
 H = {
     'dir': 'backend/src/services/review',
-    'patchSha': '2726be8f52078258f5c03b8fa3b3553dcc93b3b618f79dd6a0b8f307e680beb6',
-    'patchBytes': 18604,
+    'patchSha': '26bd3447c80b64850bc590f36ee3978383d59234acb5d16f97eb8b7529de11f4',
+    'patchBytes': 21404,
     'targets': (
         ('backend/src/services/review/alipayTransitionAnalysis.ts',
          '8d5b1a8a95374610805c1f64e974271f587cb50129d198c16a323efaad790ddb',
          'f792859b2724feefd63d8bb34cef3f807a207bf7549f28a4b783bb3a3c5c580d'),
         ('backend/src/services/review/alipayTransitionSource.ts',
          '7b71b05654464667de28506c9c54f1df1585d29f85889b19f3b9a7d0f6f9fb34',
-         'ab2322dd62cedb41ea4edefe8b11f356b8ad42028866544bf53cf6cf0386a9bc'),
+         'a8a21f47dd642276c6ea10b042bd515a344f7a0dc74c00ad3cec5fbf196aba42'),
         ('backend/src/services/review/r4PositionProjection.ts',
          '266384c7a01b2b85bfd62634e37c92beaabf7315c8094761073e565021d3bcc9',
-         'c8e8e5f520dac508c0919ce71a24616dccb3bec26b7c55aee6edf75d27d3cce0'),
+         'b96522e3a291a6b8845a82e276a29c1043d0b9d3228efd2ebabce18c9439376f'),
     ),
     'prior': 626,
     'files': 626,
     'support': 22,
-    'scope': 'b0fb84720844ce6d80988375a78d54a3100f633d3a35f58acc42b6f64c71bcc6',
-    'sourceBytes': 13835682,
+    'scope': '127726a3004ac7952adca5dece9017b62675344abd3db4fc4420492e103419e3',
+    'sourceBytes': 13837370,
 }
 # 历史修订归档三钉（总控隔离复建独验实测值）：包长、清单摘要与包摘要逐项锁定；
 # 只在真实写出并 _audit 读回之后核对实算结果，不跳过原始 tar 重算，也不改任何旧版分支。
 H_OUT = {
     'archiveBytes': 15790080,
-    'manifestSha256': '79ed82fbf40eb32bd48b941ecdd1d1ef9c5f9498c2328204409d8dd6477ff4fa',
-    'archiveSha256': '415671b990302c1d31c5cec7d2d8afef6a3244cfd0f69413ad1dcbdf8e11c696',
+    'manifestSha256': '51ecb8c2986c7980449608df56c36fdef9842ab45153bafbb429eb2e1199fb8f',
+    'archiveSha256': '0063dc7893b7f2bd558477f030603fd40641eb42d9f68148ced187c0671018f1',
 }
 # 126 既有产物旧钉：历史修订之前必须先真实复算并逐项核对这些值，不放开、不改写。
 S1_OUT = {

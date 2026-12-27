@@ -16,14 +16,14 @@ const NL = String.fromCharCode(10)
 
 // 相对 bplus-check.mjs 所在 release 目录的取件路径；按固定摘要读入，不复制依赖树。
 export const HISTORY_PATCH_FILE = '../regression/position/s1-history/history-guard.patch'
-export const HISTORY_PATCH_SHA = '2726be8f52078258f5c03b8fa3b3553dcc93b3b618f79dd6a0b8f307e680beb6'
-export const HISTORY_PATCH_BYTES = 18604
+export const HISTORY_PATCH_SHA = '26bd3447c80b64850bc590f36ee3978383d59234acb5d16f97eb8b7529de11f4'
+export const HISTORY_PATCH_BYTES = 21404
 export const HISTORY_DIR = 'backend/src/services/review'
 // 126 是唯一前身：修订前后件数不变，只改固定三源。
 export const HISTORY_FILES = 626
 export const HISTORY_OVERLAY_KEYS = 19
-export const HISTORY_SCOPE = 'b0fb84720844ce6d80988375a78d54a3100f633d3a35f58acc42b6f64c71bcc6'
-export const HISTORY_SOURCE_BYTES = 13835682
+export const HISTORY_SCOPE = '127726a3004ac7952adca5dece9017b62675344abd3db4fc4420492e103419e3'
+export const HISTORY_SOURCE_BYTES = 13837370
 
 // 固定三源：前像必须正是已核 126 的后像（来源模块与投影件），后像是修订后像。
 export const HISTORY_TARGETS = Object.freeze([
@@ -32,10 +32,10 @@ export const HISTORY_TARGETS = Object.freeze([
     postimage: 'f792859b2724feefd63d8bb34cef3f807a207bf7549f28a4b783bb3a3c5c580d' }),
   Object.freeze({ name: 'backend/src/services/review/alipayTransitionSource.ts',
     preimage: '7b71b05654464667de28506c9c54f1df1585d29f85889b19f3b9a7d0f6f9fb34',
-    postimage: 'ab2322dd62cedb41ea4edefe8b11f356b8ad42028866544bf53cf6cf0386a9bc' }),
+    postimage: 'a8a21f47dd642276c6ea10b042bd515a344f7a0dc74c00ad3cec5fbf196aba42' }),
   Object.freeze({ name: 'backend/src/services/review/r4PositionProjection.ts',
     preimage: '266384c7a01b2b85bfd62634e37c92beaabf7315c8094761073e565021d3bcc9',
-    postimage: 'c8e8e5f520dac508c0919ce71a24616dccb3bec26b7c55aee6edf75d27d3cce0' }),
+    postimage: 'b96522e3a291a6b8845a82e276a29c1043d0b9d3228efd2ebabce18c9439376f' }),
 ])
 
 // 三源钉的形状与 126 前身关系：路径安全、摘要成对、且前像必须等于 S1 的两件后像。

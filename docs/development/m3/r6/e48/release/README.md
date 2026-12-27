@@ -23,7 +23,8 @@
 12 月 28 日，G1 原窗交付 `550fd757`，在 [126 的原件](#source126-review)上应用一份[历史判断补丁](../regression/position/S1.md#history-consistency)。仍在隔离、无网、持有串行锁的既有封装环境中运行 `node c48-sources.mjs --bundle-history "$WORK"`，内存重建，标准输出仅一行 JSON 摘要，不写回 WORK。重算清单还要保留[原装配所用依赖](#planner-inputs)。
 
 - [源码生成](bplus_sources.py)、[命令入口](c48-sources.mjs)与[测试](bplus_sources_test.py)三件核回。首稿两个同名测试相互遮蔽，已拆开。作者自测与项目布局分开计；总控使用真实目录关系独验 42/42、5 种错误参数拒绝。集成后复核四条归档入口，原 S1、B107、C84 分别仍是 `d9eff413`、`5685e5af`、`05bfc969`。
-- 新包 626 件源码、22 件辅助，源码 13,835,682 B，范围 `b0fb8472`。清单 SHA-256 `79ed82fbf40eb32bd48b941ecdd1d1ef9c5f9498c2328204409d8dd6477ff4fa`；归档 15,790,080 B，SHA-256 `415671b990302c1d31c5cec7d2d8afef6a3244cfd0f69413ad1dcbdf8e11c696`。内存比对，不保留第二份归档。见[三段预演](bplus/README.md#history-source)，不是新版本发布许可。
+- 首稿（已被下条取代）626 件源码、22 件辅助，源码 13,835,682 B，范围 `b0fb8472`。清单 SHA-256 `79ed82fbf40eb32bd48b941ecdd1d1ef9c5f9498c2328204409d8dd6477ff4fa`；归档 15,790,080 B，SHA-256 `415671b990302c1d31c5cec7d2d8afef6a3244cfd0f69413ad1dcbdf8e11c696`。内存比对，不保留第二份归档。见[三段预演](bplus/README.md#history-source)，不是新版本发布许可。
+- **当前修订 `127726a3`**：35 件底料，626 件源码（13,837,370 B）、22 件辅助。正式 `bplus_sources.py --bundle-history` 与独立往返复算相符。清单 SHA-256 `51ecb8c2986c7980449608df56c36fdef9842ab45153bafbb429eb2e1199fb8f`，归档 15,790,080 B，SHA-256 `0063dc7893b7f2bd558477f030603fd40641eb42d9f68148ced187c0671018f1`。不再使用首稿预演差分；[全量编译及接管](bplus/README.md#history-source)待验。
 
 <a id="planner-inputs"></a>
 ### 复建依赖：重算清单仍用旧材料，另核启动依赖

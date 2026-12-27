@@ -91,6 +91,9 @@
 
 - 04:44 · G1 历史预演的 4 份交件副本（44 KiB）仅用作开发对照，后续读主树。恢复：从 `c5a1e6e76069c28349989f765db9c75d193aa3d7` 的 `docs/development/m3/r6/e48/release/` 按 `bplus/` 起的相对路径取原字节，恢复至 `review/` 内下列对应空路径，模式 0644，核字节和 SHA-256 前缀：`history-plan-final/bplus/candidate-plan.history.test.mjs`（5268 B，`5633e3da6c10`）；`history-plan-final/bplus/candidate-plan.mjs`（17249 B，`da6db64930c5`）；`history-slot/bplus/slot-assembly.history.test.mjs`（2085 B，`731d714eeab6`）；`history-slot/bplus/slot-assembly.mjs`（12231 B，`28c6ad35cfad`）。保留原目录及两份 RETURN，其他在用文件不动。 04:50 已回收，锁内 15,760 + 122,420 + 7,044 = 145,224 KiB，工具余 288 KiB。
 
+- 06:01 至 06:05 · 135 分钟观察期最高可用内存 6,157,136 KiB，未到 6 GiB，退出 76；这不是编译失败。单独核[修订源码](../release/README.md#history-archive)，原件往返和正式归档峰值分别为 295,661,568 / 169,549,824 B，交换 0，无资源事件或新增转储。仅在资源恢复后接续整编，不重开已经验过的源码路径。
+- 06:05 · G1 单窗已交还驱动修订。原始开发输入 `review/rd-source/return-driver.mjs`（27,521 B，28 KiB）可由 Git `542345729951cdb81a2b210c0cbf9cb0536552e2` 的 `docs/development/m3/r6/e48/controller/return-driver.mjs` 按原字节恢复到对应空路径，模式 0644，SHA-256 `2a7be8f7724cd09aaf26f5386f26bb7a7d5cff16728fb1956a13d7e07b0d1d9d`。仅处理这个副本，保留作者交件与测试。 锁内核完 Git 对象、无占用及文件身份后已回收，三根实占 15,760 + 122,420 + 7,136 = **145,316 KiB**。工具余 196 KiB，不从 6,072 KiB 安全余量借用。
+
 <a id="vol-archive"></a>
 ### 同花顺：先认原报告和父腿，再看能否出草案
 
