@@ -2,6 +2,42 @@
 
 **2026-12-27，定向验证，不能安装。** [任务与边界](../../../../R6.md#r6-fast) · [验收定义](../../../../ROLLOUT.md#r6-bplus) · [基线](../README.md#inputs84)
 
+<a id="s1-reuse-build"></a>
+## 原过渡复盘候选增量 · 12 月 27 日
+
+**只用于独立复核，不是新版 107 或发布指令。** 先按[原 27 件输入](#sources107)还原 B107，再按[复盘接线](../../regression/position/S1.md#reuse-route)核服务差分与来源模块。原 625 件清单不就地改动。总控在空内存卷逐件比对新表，按原 `c84_bundle._line/_write/_audit` 的顺序、格式和权限生成、回读，再恢复差分前像。原卷完整 15,759,360 B 字节相等，未保存第二套载荷。
+
+| 对象 | 数量 / 长度 | SHA-256 |
+|---|---|---|
+| C 源码 | 626 件，13,827,592 B | `0d345571960a7c5ce2cc561b9c6985e7c78480c8acefec041f931478bd858a97` |
+| `s1-reuse-manifest.sha256` | 626 + 原 22 辅助，78,759 B | `daf47636c7aa954d319f4abdb7f693c080820eb0c848177c5cd73df974648f8b` |
+| 含清单的源码卷 | 15,779,840 B | `d9eff413a1027665dd7a5c651f78326a3ed24af282f285414eb30d1fe622948e` |
+| 后端产物（`sideSummary`） | 2,058 件，25,142,916 B | `e141dd3568a14231d4a1b97d0e77499370271d1a09cbc52dd1c01736f160e1f5` |
+| 三段行清单 | 3,139 行，1,117,444 B | `fd4db025207a6dd2c55701c0275f54b6cb0bb0c253583121f76b1487accc364e` |
+
+**编译与清单重算。** 隔离、无网、只读依赖；空 `dist` 下调用 107 原 `bplus-verify.mjs backend`。TypeScript 5.9.3、408 个根、原清单显式核 11 份变更、诊断 0。另核两个增量模块的全套产物。实编译 1,716 件，另按原 340 件历史保留文件及内核、阶段清单的前像和摘要补齐 342 件；拒绝覆盖已编译文件。相对 [B107 清单](#inventory107)，其余 2,050 件后端产物逐字节摘要及长度未变，增量净增 35,176 B。下表相对于 `backend/dist/services/review/`。由基准同路径读取前像，正逆应用均逐项相等。
+
+| 路径 | 原 B | 新 B | 新 SHA-256 |
+|---|---:|---:|---|
+| `alipayTransitionAnalysis.d.ts` | 194 | 552 | `767dfe371f2515fc66acc65bea1c9e215a51678c8447521e3ee4ea8364e10ba3` |
+| `alipayTransitionAnalysis.d.ts.map` | 213 | 364 | `814a3dbb2bd8c588bdf23b396d4fbbc084c040755238c45aae8c59b07442553f` |
+| `alipayTransitionAnalysis.js` | 6129 | 14799 | `49f815ffd379df1cef3def37c6b266ef521efe7efa983502630ed6e674d879ab` |
+| `alipayTransitionAnalysis.js.map` | 5851 | 12352 | `0cbc20ab1b964382b1d51aed7647df4b992c0adfa3f6d901ead6ca8643852443` |
+| `alipayTransitionSource.d.ts` | 无 | 1024 | `4117216979aec314fb8568cd0a1ca67100af9f41d8bc38f0f5a5d07d6ec04f25` |
+| `alipayTransitionSource.d.ts.map` | 无 | 1137 | `ae0a5842d2d8ef83b2e056251993f404678b9c64eb000bec71c123a0450178f5` |
+| `alipayTransitionSource.js` | 无 | 8657 | `7b2c6617483dd3a2e6c6d57f13983324ba60d974399038d84d5c66fa4db34c21` |
+| `alipayTransitionSource.js.map` | 无 | 8678 | `398764b1ab25e41f74899b8db2f159d7f0c107ef8806bb4e5fd6fb914c5ae261` |
+
+复用 `candidate-plan.buildPlan` 的原 N/C/R 表，仅替换 C 的上述 8 项，经 `reviewInputs` 取原规划器重算，再用 `candidate48.rebuild` 复核。后端层摘要 N `396f09e3`、C `a754c6363530d04dffa99773a60634c04779d4739a4f2b63c6aade5c0c05caa7`、R `c9c73b4e`（层与按全路径计算的产物摘要不同）。紧凑槽位 62,320 KiB，较 107 多 56 KiB。三段最后一个动作均为 `frontend/dist/index.html`。
+
+| 路径 | 新建 | 替换 | 移除 | 保留 | 复用 | 槽间移动 | 段摘要 |
+|---|---:|---:|---:|---:|---:|---:|---|
+| N → C | 379 | 637 | 978 | 39 | 0 | 574 | `24e83b0c21b4bb3266a6a155b011e4c548abc1ebf99ee86209c43c698074588a` |
+| C → R | 979 | 637 | 335 | 43 | 39 | 651 | `85bea14592cf107642b7a48bbf56d8172187a5be5da40d990837b67da4677a4d` |
+| R → C | 335 | 637 | 979 | 39 | 43 | 617 | `f02fdcbdcafec228300ce35c7ef8122576bcef93182716f650b8b9eb5338a632` |
+
+这是本机后端编译与变更计划。前端沿用 107 原清单，未进行实物切换；未把新增模块写进原封存驱动。正式冻结需由原装配入口明确接入本增量、依赖和回归件，核对实际部署文件与整套资源、异机复建、双路及 C 写后退 R 续办。禁止直接执行旧 107 命令并宣称含有此改动。
+
 <a id="inventory107"></a>
 ## B107 文件变更清单 · 12 月 27 日
 

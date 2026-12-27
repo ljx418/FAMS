@@ -1,0 +1,51 @@
+diff --git a/docs/development/m3/r6/e48/regression/position/r6alipayAnalysis.test.ts b/docs/development/m3/r6/e48/regression/position/r6alipayAnalysis.test.ts
+--- a/docs/development/m3/r6/e48/regression/position/r6alipayAnalysis.test.ts
++++ b/docs/development/m3/r6/e48/regression/position/r6alipayAnalysis.test.ts
+@@ -335,6 +335,47 @@
+   assert.match(crossAccount.body, /POSITION_LOCAL_PRINCIPAL_REQUIRED/)
+   assert.deepEqual(await effects(), after)
+
++  // 复用分支：凭原 created 操作与原 body 的当前双钉、receipts 走真实路由。
++  const reuseBody = {
++    reuseFromOperationId: created.operationId, portfolioId: body.portfolioId, portfolioSha256: body.portfolioSha256,
++    receipts: body.receipts, unchanged: true, analysisOnly: true,
++  }
++  const reuse = await post(reuseBody)
++  assert.equal(reuse.statusCode, 200, reuse.body)
++  const reuseJson = reuse.json() as { operationId: string; reviewId: string; reused: boolean }
++  assert.equal(reuseJson.reused, true)
++  assert.equal(reuseJson.operationId, created.operationId)
++  assert.equal(reuseJson.reviewId, created.reviewId)
++  for (const secret of [body.ledgerId, body.ledgerSha256, body.portfolioSha256, body.receipts[0].day]) {
++    assert.equal(reuse.body.includes(secret), false, 'REUSE_ECHOED_PRIVATE_FACT')
++  }
++  assert.deepEqual(await effects(), after)
++
++  // 错钉、历史不存在、错到账：稳定 409，且不新增任何行。
++  const reuseWrongPin = await post({ ...reuseBody, portfolioSha256: sha('other-portfolio-capture') })
++  assert.equal(reuseWrongPin.statusCode, 409, reuseWrongPin.body)
++  assert.match(reuseWrongPin.body, /ALIPAY_ANALYSIS_CAPTURE_CHANGED/)
++  const reuseMissingHistory = await post({ ...reuseBody, reuseFromOperationId: randomUUID() })
++  assert.equal(reuseMissingHistory.statusCode, 409, reuseMissingHistory.body)
++  assert.match(reuseMissingHistory.body, /ALIPAY_HISTORY_OPERATION_NOT_FOUND/)
++  const reuseWrongArrival = await post({ ...reuseBody, receipts: [{ index: 0, day: '2000-01-01' }] })
++  assert.equal(reuseWrongArrival.statusCode, 409, reuseWrongArrival.body)
++  assert.match(reuseWrongArrival.body, /ALIPAY_NET_RECEIPT_REQUIRED/)
++  assert.deepEqual(await effects(), after)
++
++  // 自选 ledger、声明 false、多余字段：固定 400，不回显原值。
++  const reuseSelfLedger = await post({ ...reuseBody, ledgerId: body.ledgerId })
++  assert.equal(reuseSelfLedger.statusCode, 400, reuseSelfLedger.body)
++  assert.match(reuseSelfLedger.body, /ALIPAY_REUSE_REQUEST_INVALID/)
++  assert.equal(reuseSelfLedger.body.includes(body.ledgerId), false)
++  const reuseDeclaredFalse = await post({ ...reuseBody, unchanged: false })
++  assert.equal(reuseDeclaredFalse.statusCode, 400, reuseDeclaredFalse.body)
++  assert.match(reuseDeclaredFalse.body, /ALIPAY_REUSE_REQUEST_INVALID/)
++  const reuseExtraField = await post({ ...reuseBody, ledgerSha256: body.ledgerSha256 })
++  assert.equal(reuseExtraField.statusCode, 400, reuseExtraField.body)
++  assert.match(reuseExtraField.body, /ALIPAY_REUSE_REQUEST_INVALID/)
++  assert.deepEqual(await effects(), after)
++
+   t.diagnostic(JSON.stringify({
+     reviewId: created.reviewId, operationId: created.operationId,
+     blockers: view.blockers, gate: { state: gate.state, multiplier: gate.multiplier },
