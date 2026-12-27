@@ -7,7 +7,9 @@ import { isAbsolute, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
-const bundle107 = process.argv[2] === '--bundle-b107'
+// --bundle-s1 reuses the --bundle-b107 raw materials, argument checks and summary-only output.
+const bundleS1 = process.argv[2] === '--bundle-s1'
+const bundle107 = bundleS1 || process.argv[2] === '--bundle-b107'
 const bundle84 = bundle107 || process.argv[2] === '--bundle-c84'
 const c84 = bundle84 || process.argv[2] === '--c84'
 const current = c84 || process.argv[2] === '--c60'
@@ -117,7 +119,8 @@ async function review(root, show) {
     if (bundle84) {
       const py = bundle107 ? 'bplus_sources.py' : 'c84_bundle.py'
       const script = fileURLToPath(new URL('./' + py, import.meta.url))
-      const summary = JSON.parse(execFileSync('/usr/bin/python3', ['-ISB', script], {
+      const summary = JSON.parse(execFileSync('/usr/bin/python3',
+        bundleS1 ? ['-ISB', script, '--bundle-s1'] : ['-ISB', script], {
         ...options, input: Buffer.concat([archive, Buffer.from(JSON.stringify(replacements))]),
         maxBuffer: 131072,
       }))
@@ -127,6 +130,21 @@ async function review(root, show) {
         const okInt = (v) => Number.isSafeInteger(v) && v > 0
         const hex64 = (v) => typeof v === 'string' && v.length === 64
           && !/[^0-9a-f]/.test(v)
+        if (bundleS1) {
+          // 摘要输出白名单：只接受 Python 实算的八个键，数值与摘要逐项精确核对。
+          assert.deepEqual(Object.keys(summary).sort(), ['archiveBytes', 'archiveSha256',
+            'manifestSha256', 'schema', 'sourceBytes', 'sourceCount', 'sourceSha256',
+            'supportCount'], 'S1 summary keys')
+          assert.equal(summary.schema, 'fams.s1.sources.v1')
+          assert.equal(summary.sourceCount, 626)
+          assert.equal(summary.supportCount, 22)
+          assert.equal(summary.sourceBytes, 13827592)
+          assert.equal(summary.archiveBytes, 15779840)
+          assert.equal(summary.sourceSha256, '0d345571960a7c5ce2cc561b9c6985e7c78480c8acefec041f931478bd858a97')
+          assert.equal(summary.manifestSha256, 'daf47636c7aa954d319f4abdb7f693c080820eb0c848177c5cd73df974648f8b')
+          assert.equal(summary.archiveSha256, 'd9eff413a1027665dd7a5c651f78326a3ed24af282f285414eb30d1fe622948e')
+          return JSON.stringify(summary) + '\n'
+        }
         assert.equal(summary.schema, 'fams.b107.sources.v1')
         assert.equal(summary.sourceCount, 625)
         assert.equal(summary.supportCount, 22)
@@ -157,6 +175,6 @@ const [root, show] = args
 const choices = ['assignment', 'position', ...(current ? Object.keys(targets) : [])]
 assert(args.length === 1 || (!c84 && args.length === 2 && choices.includes(show)),
       'usage: node c48-sources.mjs [--c60] ABSOLUTE_PRIVATE_ROOT ['
-        + choices.join('|') + '] or (--c84|--bundle-c84|--bundle-b107)'
+        + choices.join('|') + '] or (--c84|--bundle-c84|--bundle-b107|--bundle-s1)'
         + ' ABSOLUTE_PRIVATE_ROOT')
 process.stdout.write(await review(root, show))

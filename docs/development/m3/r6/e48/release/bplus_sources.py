@@ -144,12 +144,192 @@ def build(raw, replacements):
         manifestSha256=old._sha(manifest), archiveSha256=old._sha(out))
 
 
+# S1 增量（唯一显式 --bundle-s1）：在原 build 完整复核 B107 之后，只把分析服务从固定前像
+# 改成固定后像，并只新增来源模块一件；其余 624+22 件逐字节不变。
+# 两件 S1 原料只从固定相对位置读：先验父级与文件非链接、普通单链接、长度与全 SHA，再用；
+# 缺件、错件与路径替代一律拒绝，没有内嵌副本也没有回退。
+B107 = '5685e5af89ff89307f1ce84f835ed0ddc221634333118d1e80c312df314660b2'
+S1_MAN = 's1-reuse-manifest.sha256'
+S1_SCHEMA = 'fams.s1.sources.v1'
+S1 = {
+    'analysis': 'backend/src/services/review/alipayTransitionAnalysis.ts',
+    'preimage': '820543f30a2a40247d3dda37a0c4dd38eb7e92817b27269b7527701196790e91',
+    'postimage': '8d5b1a8a95374610805c1f64e974271f587cb50129d198c16a323efaad790ddb',
+    'postBytes': 14572,
+    'module': 'backend/src/services/review/alipayTransitionSource.ts',
+    'moduleSha': '7b71b05654464667de28506c9c54f1df1585d29f85889b19f3b9a7d0f6f9fb34',
+    'moduleBytes': 9101,
+    'patchSha': '52c79ae9c3a688f3d8bdaf6455561c294c36aae58f878fc9ca6382666f69ad67',
+    'patchBytes': 12368,
+    'prior': 625,
+    'files': 626,
+    'support': 22,
+    'scope': '0d345571960a7c5ce2cc561b9c6985e7c78480c8acefec041f931478bd858a97',
+}
+S1_DIR = ('regression', 'position', 's1-history')
+S1_INPUTS = (('alipayTransitionAnalysis.patch', 'patchSha', 'patchBytes'),
+             ('alipayTransitionSource.ts', 'moduleSha', 'moduleBytes'))
+
+
+def _s1_chain(name):
+    # 以本文件预期位置 release/ 为根，只走固定三级目录；不解析任何链接，也不接受外部路径。
+    root = Path(os.path.abspath(__file__)).parent
+    chain = [root.parent]
+    for part in S1_DIR + (name,):
+        chain.append(chain[-1] / part)
+    return chain
+
+
+def _s1_read(name, want_sha, want_bytes):
+    chain = _s1_chain(name)
+    try:
+        for p in chain[:-1]:
+            st = os.lstat(p)
+            if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+                raise old.Refused('path')
+        st = os.lstat(chain[-1])
+    except OSError:
+        raise old.Refused('missing') from None
+    if (stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode)
+            or st.st_nlink != 1):
+        raise old.Refused('file')
+    if st.st_size != want_bytes:
+        raise old.Refused('bytes')
+    try:
+        with os.fdopen(os.open(str(chain[-1]), os.O_RDONLY | os.O_NOFOLLOW),
+                       'rb') as handle:
+            data = handle.read()
+    except OSError:
+        raise old.Refused('file') from None
+    if len(data) != want_bytes:
+        raise old.Refused('bytes')
+    if old._sha(data) != want_sha:
+        raise old.Refused('sha')
+    return data
+
+
+def s1_inputs():
+    """S1 两件原料：只读固定相对位置，先验后用；无内嵌副本、无回退。"""
+    patch = _s1_read(S1_INPUTS[0][0], S1[S1_INPUTS[0][1]],
+        S1[S1_INPUTS[0][2]])
+    module = _s1_read(S1_INPUTS[1][0], S1[S1_INPUTS[1][1]],
+        S1[S1_INPUTS[1][2]])
+    return patch, module
+
+
+def s1_check(files, before, spec):
+    """S1 全量核验：只改分析服务一件、只新增来源模块一件，其余逐字节不变；返回实算 scope。"""
+    akey = 'C/' + spec.get('analysis', '')
+    mkey = 'C/' + spec.get('module', '')
+    if akey not in files or mkey not in files:
+        raise old.Refused('missing')
+    if len(files) != len(before) + 1:
+        raise old.Refused('count')
+    if (old._sha(files[akey]) != spec.get('postimage') or
+            len(files[akey]) != spec.get('postBytes')):
+        raise old.Refused('postimage')
+    if (old._sha(files[mkey]) != spec.get('moduleSha') or
+            len(files[mkey]) != spec.get('moduleBytes')):
+        raise old.Refused('module')
+    for name, digest in before.items():
+        if name == akey:
+            continue
+        if name not in files:
+            raise old.Refused('missing')
+        if old._sha(files[name]) != digest:
+            raise old.Refused('drift')
+    keys = sorted(n for n in files if n.startswith('C/'))
+    seal = ''.join(old._line(old._sha(files[n]), n[2:]) for n in keys)
+    scope = old._sha(seal.encode())
+    if len(keys) != spec.get('files') or scope != spec.get('scope'):
+        raise old.Refused('scope')
+    return scope
+
+
+def apply_s1(files, spec, patch, module):
+    """S1 增量：复用原最小临时区、git 补丁与 _collect 全量核验；临时区之前先过纯闸门。"""
+    if (type(spec) is not dict or not patch or type(patch) is not bytes
+            or not module or type(module) is not bytes):
+        raise old.Refused('doc')
+    analysis = spec.get('analysis')
+    mod = spec.get('module')
+    for name in (analysis, mod):
+        if (not old._safe_name(name) or '.git' in name or
+                any(c in name for c in '*?[')):
+            raise old.Refused('name')
+    if analysis == mod:
+        raise old.Refused('name')
+    akey = 'C/' + analysis
+    mkey = 'C/' + mod
+    if akey not in files:
+        raise old.Refused('missing')
+    if mkey in files:
+        raise old.Refused('duplicate')
+    if old._sha(files[akey]) != spec.get('preimage'):
+        raise old.Refused('preimage')
+    if (old._sha(module) != spec.get('moduleSha') or
+            len(module) != spec.get('moduleBytes')):
+        raise old.Refused('module')
+    if sum(1 for n in files if n.startswith('C/')) != spec.get('prior'):
+        raise old.Refused('count')
+    if (patch.count(b'diff --git ') != 1 or
+            patch.count(b'+++ b/' + analysis.encode()) != 1):
+        raise old.Refused('patch')
+    before = {n: old._sha(files[n]) for n in files}
+    inputs = {analysis: spec.get('postimage'), mod: spec.get('moduleSha')}
+    args = [GIT, 'apply', '--no-index', '-p1', '--include=' + akey,
+        '--directory=C', '--whitespace=error']
+    _guard_tmp()
+    with tempfile.TemporaryDirectory(dir='/tmp') as root:
+        (Path(root) / akey).parent.mkdir(parents=True, exist_ok=True)
+        (Path(root) / akey).write_bytes(files[akey])
+        for extra in (['--check'], []):
+            try:
+                r = subprocess.run(args + extra, input=patch, cwd=root,
+                    env=ENV, capture_output=True, timeout=3)
+            except Exception:
+                raise old.Refused('git') from None
+            if r.returncode:
+                raise old.Refused('git')
+        (Path(root) / mkey).parent.mkdir(parents=True, exist_ok=True)
+        (Path(root) / mkey).write_bytes(module)
+        _collect(root, files, inputs)
+    return s1_check(files, before, spec)
+
+
+def build_s1(raw, replacements):
+    out107, _ = build(raw, replacements)
+    if old._sha(out107) != B107:
+        raise old.Refused('b107')
+    with tarfile.open(fileobj=io.BytesIO(out107), mode='r') as tf:
+        files = old._collect(tf)
+    if MAN not in files:
+        raise old.Refused('b107')
+    files.pop(MAN)
+    patch, module = s1_inputs()
+    scope = apply_s1(files, S1, patch, module)
+    src = [n for n in files if n.startswith('C/')]
+    if len(src) != S1['files'] or len(files) - len(src) != S1['support']:
+        raise old.Refused('count')
+    manifest = ''.join(old._line(old._sha(files[n]), n)
+        for n in sorted(files)).encode()
+    out = old._write({**files, S1_MAN: manifest})
+    old._audit(out, files, manifest, S1_MAN)
+    return out, dict(schema=S1_SCHEMA, sourceCount=len(src),
+        supportCount=len(files) - len(src),
+        sourceBytes=sum(len(files[n]) for n in src), sourceSha256=scope,
+        archiveBytes=len(out), manifestSha256=old._sha(manifest),
+        archiveSha256=old._sha(out))
+
+
 def main():
-    if len(sys.argv) != 1:
+    mode = sys.argv[1:]
+    if mode not in ([], ['--bundle-s1']):
         raise old.Refused('args')
     blob = sys.stdin.buffer.read(old.RAW_BYTES + old.LIMIT + 1)
-    out, summary = build(blob[:old.RAW_BYTES],
-        old._parse_payload(blob[old.RAW_BYTES:]))
+    raw = blob[:old.RAW_BYTES]
+    payload = old._parse_payload(blob[old.RAW_BYTES:])
+    out, summary = build_s1(raw, payload) if mode else build(raw, payload)
     sys.stdout.write(json.dumps(summary))
 
 
