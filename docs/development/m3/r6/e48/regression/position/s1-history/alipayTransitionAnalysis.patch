@@ -1,0 +1,99 @@
+diff --git a/backend/src/services/review/alipayTransitionAnalysis.ts b/backend/src/services/review/alipayTransitionAnalysis.ts
+--- a/backend/src/services/review/alipayTransitionAnalysis.ts
++++ b/backend/src/services/review/alipayTransitionAnalysis.ts
+@@ -5,6 +5,8 @@
+ import { assertTaskExecutionAllowed } from '../../db/taskRecoveryMode.js'
+ import { hash } from '../../platform/account-context/contracts.js'
+ import { existingReviewPin, inspectExistingTransition } from '../allocation/alipayExistingReview.js'
++import { readExistingAlipayLedger } from '../allocation/alipayExistingLedger.js'
++import { netReceiptSourceFromCandidates, parseNetReceiptSource, verifyHistoricalAnalysis } from './alipayTransitionSource.js'
+ import { ALIPAY_CONSERVATIVE_TRANSITION_POLICY as policy } from '../allocation/alipayAllocationStrategy.js'
+ import { resolvePortfolioDecisionStage } from '../allocation/portfolioDecisionKernel.js'
+ import { portfolioAllocationPlanService } from '../allocation/portfolioAllocationPlanService.js'
+@@ -18,14 +20,21 @@
+ const userId = 'default'
+ const type = 'alipay_transition_analysis'
+
+-async function inspect(tx: Prisma.TransactionClient, request: z.infer<typeof input>) {
+-  const now = new Date()
++// One server-side reading of the latest confirmed captures, shared by the strict
++// request path and by the read-only preparation below.
++async function readLatestConfirmedCaptures(tx: Prisma.TransactionClient) {
+   const latest = (documentType: string) => tx.screenshotCapture.findFirst({
+     where: { userId, accountSource: 'alipay', documentType, status: 'confirmed' },
+     orderBy: [{ confirmedAt: 'desc' }, { id: 'desc' }], select: { id: true, sha256: true, capturedAt: true },
+   })
+   const portfolio = await latest('fund_portfolio')
+   const ledger = await latest('fund_transaction')
++  return { portfolio, ledger }
++}
++
++async function inspect(tx: Prisma.TransactionClient, request: z.infer<typeof input>) {
++  const now = new Date()
++  const { portfolio, ledger } = await readLatestConfirmedCaptures(tx)
+   if (!portfolio?.capturedAt || portfolio.id !== request.portfolioId || portfolio.sha256 !== request.portfolioSha256 ||
+       ledger?.id !== request.ledgerId || ledger.sha256 !== request.ledgerSha256)
+     throw Error('ALIPAY_ANALYSIS_CAPTURE_CHANGED')
+@@ -47,6 +56,62 @@
+   return { evidence, targetHash: target.configHash }
+ }
+
++const localDay = (at: Date) => new Date(at.getTime() + 28800000).toISOString().slice(0, 10)
++
++// The only exported preparation entry for the existing transition. Inside one read
++// transaction it first verifies the named historical analysis and recomputes its ledger
++// digest, then re-reads today's latest captures and lets the original ledger reader
++// re-check the receipts against the new portfolio. It never takes an untrusted source,
++// never writes, never answers unchanged and never grants eligibility.
++export async function prepareExistingTransitionRequest(tx: Prisma.TransactionClient, operationId: string, candidates: unknown) {
++  if (typeof operationId !== 'string' || operationId.length === 0) throw Error('ALIPAY_HISTORY_OPERATION_ID_REQUIRED')
++  const source = await readTrustedNetReceiptSource(tx, operationId, candidates)
++  const now = new Date()
++  const { portfolio, ledger } = await readLatestConfirmedCaptures(tx)
++  if (!portfolio?.capturedAt || !ledger) throw Error('ALIPAY_ANALYSIS_CAPTURE_CHANGED')
++  if (portfolio.capturedAt > now || localDay(portfolio.capturedAt) !== localDay(now))
++    throw Error('ALIPAY_EXISTING_CAPTURE_EXPIRED')
++  const { receipts, netReceipts } = parseNetReceiptSource(source, { ledgerId: ledger.id, ledgerSha256: ledger.sha256 })
++  await readExistingAlipayLedger(tx, {
++    userId, accountId: 'alipay',
++    portfolioCaptureId: portfolio.id, portfolioSha256: portfolio.sha256,
++    ledgerCaptureId: ledger.id, ledgerSha256: ledger.sha256,
++    from: new Date(policy.controls.lastKnownRiskBucketIncreaseDate.gold + 'T00:00:00+08:00'),
++    asOf: portfolio.capturedAt, netReceipts,
++  })
++  return { portfolioId: portfolio.id, portfolioSha256: portfolio.sha256,
++    ledgerId: ledger.id, ledgerSha256: ledger.sha256, receipts }
++}
++
++// Internal, read-only recovery of a trusted net-receipt source from one completed
++// historical analysis of this service. It never writes, never calls inspect, never
++// answers unchanged and never grants eligibility. The recomputed ledger digest must
++// equal the stored one, so an old position is never taken for today's.
++async function readTrustedNetReceiptSource(tx: Prisma.TransactionClient, operationId: string, candidates: unknown) {
++  const operation = await tx.operation.findFirst({
++    where: { id: operationId, userId, type, status: 'completed' },
++    include: { dailyReviewRun: true },
++  })
++  const history = verifyHistoricalAnalysis(operation, { operationId, userId, type })
++  const capture = (id: string, documentType: string) => tx.screenshotCapture.findFirst({
++    where: { id, userId, accountSource: 'alipay', documentType, status: 'confirmed' },
++    select: { id: true, sha256: true, capturedAt: true },
++  })
++  const portfolio = await capture(history.portfolioId, 'fund_portfolio')
++  const ledger = await capture(history.ledgerId, 'fund_transaction')
++  if (!portfolio?.capturedAt || !ledger) throw Error('ALIPAY_HISTORY_CAPTURE_UNAVAILABLE')
++  const { source, netReceipts } = netReceiptSourceFromCandidates(ledger.id, ledger.sha256, candidates)
++  const replay = await readExistingAlipayLedger(tx, {
++    userId, accountId: 'alipay',
++    portfolioCaptureId: portfolio.id, portfolioSha256: portfolio.sha256,
++    ledgerCaptureId: ledger.id, ledgerSha256: ledger.sha256,
++    from: new Date(policy.controls.lastKnownRiskBucketIncreaseDate.gold + 'T00:00:00+08:00'),
++    asOf: portfolio.capturedAt, netReceipts,
++  })
++  if (replay.digest !== history.ledgerDigest) throw Error('ALIPAY_HISTORY_LEDGER_DIGEST_CHANGED')
++  return source
++}
++
+ // A normal, non-executing report, never an alternative grant for the trade-plan reader.
+ export async function analyzeTransition(body: unknown) {
+   assertTaskExecutionAllowed()
