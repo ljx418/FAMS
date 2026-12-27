@@ -6,6 +6,7 @@ import { sha } from '../integration/plan.mjs'
 import { usedKiB, withStageLock } from './stage-k11.mjs'
 import { assertBatchAllowed, assertStagedNameAllowed } from './sealed-candidate.mjs'
 import { k11LimitKiB } from './matrix.mjs'
+import { BPLUS_LIMIT_KIB, bplusFullCharge } from './bplus-limit-152.mjs'
 
 // A new entry may promote the parent directory from one block to an index.
 // Account for its measured growth separately; never extend the child budget.
@@ -36,7 +37,7 @@ export async function stageTools(work, space, batch, mode, prepare, driver) {
       files: Object.fromEntries(files.map(name => [name, sha(inputs[name])])) }
     if (mode !== '--verify') {
       assert.equal(fs.lstatSync(dir, { throwIfNoEntry: false }), undefined)
-      assert(used + size + parentReserveKiB + 192 < k11LimitKiB, 'insufficient reserve for controller and receipts')
+      assert(used + size + parentReserveKiB + 192 < (bplusFullCharge(batch, driver) ? BPLUS_LIMIT_KIB : k11LimitKiB), 'insufficient reserve for controller and receipts')
       if (mode === '--check') return console.log(JSON.stringify(info))
       const disk = fs.statfsSync(root)
       assert(disk.bavail * disk.bsize > 1024 ** 3)

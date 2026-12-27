@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { read, sha } from '../integration/plan.mjs'
 import { parentReserveKiB, stageTools } from './stage-tools.mjs'
+import { BPLUS_DRIVER, BPLUS_LIMIT_KIB, bplusFullCharge } from './bplus-limit-152.mjs'
 import { REVIEW_LIMITS_KIB, checkBplusCapacity, SEALED_JSON, SEALED_JSON_SHA, SEALED_PATCH, SEALED_PATCH_SHA, SEALED_PATCH_BYTES, SEALED_STAGED_NAME, SEALED_107_RECEIPT, SEALED_107_RECEIPT_SHA, SEALED_ASSEMBLY_BATCH, assemblyBindCommands, assemblyMode, assertSealedDocument, parsePins, relocatedRootGuards, relocatedSourceCommands, relocatedToolGuards, relocatedToolsPin, sealScope, sealedOverlay } from './sealed-candidate.mjs'
 import { clientsCopyCommands, diagnosticLine } from './bplus-clients.mjs'
 import { usedKiB } from './stage-k11.mjs'
@@ -250,7 +251,7 @@ async function prepare(work, space, pkg, mode) {
   const sizes = Object.fromEntries(Object.keys(REVIEW_LIMITS_KIB).map(name => [name, size(path.join(root, name))]))
   const used = usedKiB(work, space) + size(root)
   const charge = Object.values(files).reduce((n, b) => n + Math.ceil(b.length / 4096) * 4, 4)
-  const peak = checkBplusCapacity(used, sizes, mode === '--verify' ? 0 : charge + parentReserveKiB, k11LimitKiB)
+  const peak = checkBplusCapacity(used, sizes, mode === '--verify' ? 0 : charge + parentReserveKiB, bplusFullCharge('source-' + id, BPLUS_DRIVER) ? BPLUS_LIMIT_KIB : k11LimitKiB)
   console.log(JSON.stringify({ scope: plan.scope, changed: Object.keys(plan.overlay).length, peakKiB: peak }))
   return files
 }
