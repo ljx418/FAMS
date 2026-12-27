@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { deflateRawSync } from 'node:zlib'
 import { read, sha } from '../../integration/plan.mjs'
 import { buildPlan } from './candidate-plan.mjs'
+import { S1_DELTA_SHA, S1_EXPECTED, S1_SEALED_FILES, s1DeltaDigest } from './s1-assembly.mjs'
 
 const prior = 'fa5d3fee62e592750c0f06afe4b346a96f45854e6cf047334c6e8fac1c18480d'
 const target = 'be2eb13cec18b0a630376b90bc13d6256ef5dd9ffb3d8d5f582c7ddfcba82858'
@@ -62,15 +63,24 @@ function once(script, from, to) {
   return parts.join(to)
 }
 
-export async function assembly(work, scope, inputHash) {
-  const { priorBytes, rows, artifacts, manifest } = await buildPlan(work)
+// control 缺省即旧 107：取件、常量与生成文本逐字节不变；S1 只经 control 受控传入计划与行。
+export async function assembly(work, scope, inputHash, control) {
+  const s1 = control !== undefined
+  const plan = s1 ? control.plan : await buildPlan(work)
+  const { priorBytes, rows, artifacts, manifest } = plan
   assert.equal(scope, manifest.source)
+  if (s1) {
+    assert(plan.baseManifest && typeof control.priorScope === 'string', 'S1 control must carry the sealed 107 base')
+    assert.equal(plan.baseManifest.source, control.priorScope, 'S1 must start from the sealed 107 source')
+  }
   assert.match(inputHash, /^[0-9a-f]{64}$/)
   assert.equal(sha(priorBytes), prior)
-  assert.equal(manifest.contract.rows.sha256, target)
+  const rowsTarget = s1 ? S1_EXPECTED.rows.sha256 : target
+  assert.equal(manifest.contract.rows.sha256, rowsTarget)
   const base = JSON.parse(priorBytes)
   const delta = deltaOf(base, rows)
-  assert.deepEqual([delta.remove.length, delta.replace.length], [24, 89])
+  assert.deepEqual([delta.remove.length, delta.replace.length], s1 ? [24, 97] : [24, 89])
+  if (s1) assert.equal(s1DeltaDigest(delta), S1_DELTA_SHA, 'S1 delta digest')
   assert.deepEqual(reconstruct(base, delta, manifest.contract.rows), rows)
   const rollback = manifest.rollback.map(({ path, before, after }) => {
     const original = base.find(r => r.path === path)
@@ -87,6 +97,10 @@ export async function assembly(work, scope, inputHash) {
   const payload = Buffer.from(JSON.stringify({ delta, rollback, slots: manifest.slots }))
   assert(payload.length < 128 * 1024)
   const compressed = deflateRawSync(payload).toString('base64')
+  // S1 才把 deltaOf 与已提交的 delta 摘要带进隔离侧复核；旧 107 的生成文本不加任何字节。
+  const deltaCheck = s1
+    ? `\n${deltaOf}\nassert.equal(sha(JSON.stringify(deltaOf(JSON.parse(original), rows))), '${S1_DELTA_SHA}', 'S1 delta digest')`
+    : ''
   const source = fileURLToPath(new URL('../source-assemble.mjs', import.meta.url))
   let script = read(source, '2b1e3260137f8bc22dd8cca6d97162fc456de88e5ba6a50b551f4a833c9573e3').toString()
   script = once(script, 'file:///work/source-assemble.mjs', 'file:///work/bp/bplus-assemble.mjs')
@@ -101,7 +115,7 @@ const packed = inflateRawSync(Buffer.from('${compressed}', 'base64'), { maxOutpu
 assert.equal(sha(packed), '${sha(payload)}')
 const slots = JSON.parse(packed)
 const original = read(root+'ledger.json','${prior}')
-const rows = reconstruct(JSON.parse(original), slots.delta, ${JSON.stringify(manifest.contract.rows)})
+const rows = reconstruct(JSON.parse(original), slots.delta, ${JSON.stringify(manifest.contract.rows)})${deltaCheck}
 const patches = new Map(slots.rollback.map(item => [item.path, item]))
 assert.equal(patches.size, 2)
 const plan = JSON.parse(read('/work/bp/phase-read-manifest.json','${inputHash}'))
@@ -131,10 +145,10 @@ for (const [key,p] of Object.entries(JSON.parse(fs.readFileSync('inventory.json'
 }
 assert.equal(files.size,621)
 for (const name of Object.keys(plan.overlay)) files.add(name)
-assert.equal(files.size,625)
+assert.equal(files.size,${s1 ? S1_SEALED_FILES : 625})
 const lines = [...files].sort().map(name => sha(fs.readFileSync('C/'+name))+'  '+name+'\\n')
 assert.equal(sha(lines.join('')),plan.scope)
-console.log('E48_BPLUS_ASSEMBLED '+JSON.stringify({ ledger:'${target}', rows:rows.length, source:plan.scope, rollback:slots.rollback.length }))`)
+console.log('E48_BPLUS_ASSEMBLED '+JSON.stringify({ ledger:'${rowsTarget}', rows:rows.length, source:plan.scope, rollback:slots.rollback.length }))`)
   const bytes = Buffer.from(script)
   execFileSync(process.execPath, ['--input-type=module', '--check'], { input: bytes })
   return bytes

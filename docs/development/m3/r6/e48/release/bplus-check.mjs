@@ -9,6 +9,11 @@ import { parentReserveKiB, stageTools } from './stage-tools.mjs'
 import { BPLUS_DRIVER, BPLUS_LIMIT_KIB, bplusFullCharge } from './bplus-limit-152.mjs'
 import { REVIEW_LIMITS_KIB, checkBplusCapacity, SEALED_JSON, SEALED_JSON_SHA, SEALED_PATCH, SEALED_PATCH_SHA, SEALED_PATCH_BYTES, SEALED_STAGED_NAME, SEALED_107_RECEIPT, SEALED_107_RECEIPT_SHA, SEALED_ASSEMBLY_BATCH, assemblyBindCommands, assemblyMode, assertSealedDocument, parsePins, relocatedRootGuards, relocatedSourceCommands, relocatedToolGuards, relocatedToolsPin, sealScope, sealedOverlay } from './sealed-candidate.mjs'
 import { clientsCopyCommands, diagnosticLine } from './bplus-clients.mjs'
+import {
+  S1_ANALYSIS_POSTIMAGE, S1_ANALYSIS_SOURCE, S1_ASSEMBLY_OPTION, S1_MODULE_FILE, S1_MODULE_SHA,
+  S1_PATCH_FILE, S1_PATCH_SHA, S1_SOURCE_MODULE, assertS1Scope, s1AssemblyMode, s1Overlay,
+  s1PlanInputs, s1VerifyVariant, sealS1Scope,
+} from './bplus/s1-assembly.mjs'
 import { usedKiB } from './stage-k11.mjs'
 import { k11LimitKiB } from './matrix.mjs'
 
@@ -136,6 +141,34 @@ function businessProbes(driver) {
 }
 
 
+// --sealed-s1-assembly：先按 107 复算 625 整树作用域，再单独绑定 626 作用域与叠加输入；
+// 差分与来源模块按固定摘要从 s1-history 读入并以 base64 随清单下发，暂存名闸门不放 .patch/.ts。
+async function captureS1(work, plan, checks) {
+  assert.equal(sha(checks), 'e2d491e9670f707860ad34d2979ed68570ce99ae0be1567cde915eee40b5aff7',
+    'sealed bplus-verify.mjs')
+  const pins = parsePins(read(local('c84-source-scope.sha256'), baseline).toString())
+  const inputs = { ...plan.source.inputs, ...plan.display.inputs }
+  const prior = sealScope({ pins, inputs, additions })
+  assert.equal(prior.scope, plan.scope, 'sealed 107 scope must be reproduced before S1')
+  const patch = read(local(S1_PATCH_FILE), S1_PATCH_SHA)
+  const module = read(local(S1_MODULE_FILE), S1_MODULE_SHA)
+  const sealed = sealS1Scope({
+    pins,
+    inputs: { ...inputs, [S1_ANALYSIS_SOURCE]: S1_ANALYSIS_POSTIMAGE, [S1_SOURCE_MODULE]: S1_MODULE_SHA },
+    additions: new Set([...additions, S1_SOURCE_MODULE]),
+    prior: prior.names,
+  })
+  assertS1Scope(sealed)
+  const { buildS1Plan } = await import('./bplus/candidate-plan.mjs')
+  const s1Plan = await buildS1Plan(work, sealed.scope)
+  Object.assign(plan, {
+    scope: sealed.scope,
+    overlay: s1Overlay(plan.overlay),
+    s1: s1PlanInputs({ patch, module, priorScope: prior.scope }),
+  })
+  return { verify: s1VerifyVariant(checks), control: { priorScope: prior.scope, plan: s1Plan } }
+}
+
 async function prepare(work, space, pkg, mode) {
   const old = work + '/e48/plan-a-integration/source-86/'
   const driver = read(old + 'detached-build.sh', 'a613a4319434a907b9f0a43a7bc02a882914dbf12ee2162ee3d9ae1ebd5c7b52').toString()
@@ -144,12 +177,19 @@ async function prepare(work, space, pkg, mode) {
     ? captureSealed(pkg, sealedClients ? { probes: true, bundle: false } : {}) : null
   const plan = sealed ? sealed.plan : { ...capture(pkg), probes, positionOnly, bundle }
   const checks = read(local('bplus-verify.mjs'))
+  // S1 只在独立选项下接线：107 的封存清单、display 与 binding 全部照旧，这里叠加 626 作用域、
+  // 19 键 overlay、S1 输入与新模式专用 verify 增量；旧 --sealed-assembly 与旧 107 不受影响。
+  const s1 = sealedS1Assembly ? await captureS1(work, plan, checks) : null
   const inputs = Buffer.from(JSON.stringify(plan))
-  const extra = { 'bplus-verify.mjs': checks, 'phase-read-manifest.json': inputs }
+  const extra = { 'bplus-verify.mjs': s1 ? s1.verify : checks, 'phase-read-manifest.json': inputs }
   if (sealedAssembly) {
     assert.equal(sha(checks), 'e2d491e9670f707860ad34d2979ed68570ce99ae0be1567cde915eee40b5aff7')
     const { assembly } = await import('./bplus/slot-assembly.mjs')
     extra['bplus-assemble.mjs'] = await assembly(work, plan.scope, sha(inputs))
+  }
+  if (s1) {
+    const { assembly } = await import('./bplus/slot-assembly.mjs')
+    extra['bplus-assemble.mjs'] = await assembly(work, plan.scope, sha(inputs), s1.control)
   }
   if (probes) extra['bplus-release.mjs'] = read(local('bplus-release.mjs'))
   if (bundle || (sealedBundle && !sealedBinding)) extra['bplus-bundle.mjs'] = read(local('bplus-bundle.mjs'))
@@ -211,7 +251,7 @@ async function prepare(work, space, pkg, mode) {
     '[[ $(df -k --output=avail /tmp | tail -1) -gt 65536 ]]\n' +
     (bundle || sealedBundle ? '[[ $(df -k --output=avail /tmp | tail -1) -gt 102400 ]]\n' : '') +
     'timeout 260 node --max-old-space-size=256 /work/bp/bplus-verify.mjs\n' +
-    (sealedAssembly ? 'timeout 25 node --max-old-space-size=192 /work/bp/bplus-assemble.mjs\n' : '') +
+    (sealedAssembly || sealedS1Assembly ? 'timeout 25 node --max-old-space-size=192 /work/bp/bplus-assemble.mjs\n' : '') +
     (probes && !positionOnly ? 'timeout 15 node --max-old-space-size=128 /work/bp/bplus-release.mjs C\n' : '') +
     "'\n[[ ! -e \"$r/work/C/test.db\" ]]\n" + (probes ? businessProbes(driver) : '')
   if (relocated) {
@@ -275,9 +315,11 @@ if (sealedPrestart) {
   assert.ok(!pageMode)
 }
 const sealedAssembly = option === '--sealed-assembly' || sealedHandoff
+// 独立选项：S1 增量装配只走同一 F1 新根；旧 --sealed-assembly 与旧 107 不受任何影响。
+const sealedS1Assembly = option === S1_ASSEMBLY_OPTION
 // 换根只给新批次的纯 --sealed-assembly；旧 107、两位批号与其它模式保持原模式。
-const relocated = assemblyMode(id, option) === 'relocated'
-const sealedBinding = option === '--sealed-binding' || sealedAssembly
+const relocated = assemblyMode(id, option) === 'relocated' || s1AssemblyMode(id, option) === 'relocated'
+const sealedBinding = option === '--sealed-binding' || sealedAssembly || sealedS1Assembly
 const sealedDisplay = option === '--sealed-display' || sealedBinding
 const sealedBundle = option === '--sealed-bundle' || sealedDisplay
 const sealedClients = option === '--sealed-clients'
@@ -287,11 +329,11 @@ assert(pageMode || [undefined, '--probes', '--position',
   '--bundle', '--sealed-bundle', '--sealed-clients',
   '--sealed-display', '--sealed-binding', '--sealed-assembly',
   '--sealed-handoff', '--sealed-receipts', '--sealed-prestart',
-  '--sealed-start-fault', '--sealed-return-n']
+  '--sealed-start-fault', '--sealed-return-n', S1_ASSEMBLY_OPTION]
   .includes(option),
   'unknown option: ' + option)
 assert.equal(process.argv.length, probes || bundle || sealedBundle || sealedClients ? 8 : 7)
 // 三位批号只在封存模式放开（100–999，禁止前导零）；其它模式维持两位。
-assert(sealedClients || sealedDisplay ? /^[1-9]\d{2}$/.test(id) : sealedBundle ? /^(?:\d{2}|[1-9]\d{2})$/.test(id) : /^\d{2}$/.test(id),
+assert(sealedS1Assembly || sealedClients || sealedDisplay ? /^[1-9]\d{2}$/.test(id) : sealedBundle ? /^(?:\d{2}|[1-9]\d{2})$/.test(id) : /^\d{2}$/.test(id),
   'unexpected batch id: ' + id)
 await stageTools(work, space, 'source-' + id, mode, () => prepare(work, space, pkg, mode), 'bplus-check.sh')

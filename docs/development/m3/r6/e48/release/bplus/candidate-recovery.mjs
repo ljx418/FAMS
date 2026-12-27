@@ -4,12 +4,17 @@ import assert from 'node:assert/strict'
 import { pin } from '../../integration/plan.mjs'
 import { inventory, resumeAt } from '../compact.mjs'
 import { reviewInputs } from '../candidate-review.mjs'
-import { buildPlan } from './candidate-plan.mjs'
+import { buildPlan, buildS1Plan } from './candidate-plan.mjs'
+import { S1_EXPECTED, s1CliArgs } from './s1-assembly.mjs'
 
-assert.equal(process.argv.length, 3)
-const work = process.argv[2]
-const { rows, artifacts, manifest } = await buildPlan(work)
-const { steps, layout, compact } = await reviewInputs(work)
+// node candidate-recovery.mjs WORK | node candidate-recovery.mjs --s1 WORK
+const s1 = s1CliArgs(process.argv, { changes: false })
+if (!s1) assert.equal(process.argv.length, 3, 'node candidate-recovery.mjs [--s1] WORK')
+const work = s1 ? s1.work : process.argv[2]
+const base = s1 ? await buildS1Plan(work, S1_EXPECTED.scope) : await buildPlan(work)
+const { rows, artifacts, manifest } = base
+// S1 复用 buildS1Plan 已取件的 deps（steps / layout / compact），不再重复读私有根；旧命令仍按原样再取一次。
+const { steps, layout, compact } = s1 ? base.deps : await reviewInputs(work)
 const plan = layout(rows, steps)
 assert.deepEqual(plan.summary, manifest.slots)
 const { trees, moves, budget } = compact(plan)

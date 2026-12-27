@@ -9,6 +9,7 @@ import {
   patchRollbackReview, beforeReview, reviewPath, patchRollbackRoute, beforeRoute, routePath,
 } from './rollback-review.mjs'
 import { changeInventory, parseArgs } from './change-inventory.mjs'
+import { S1_EXPECTED, S1_TARGETS, applyS1Images, s1CliArgs, s1Images, s1RowsDigest, verifyS1Plan } from './s1-assembly.mjs'
 
 const local = (file, hash) => read(fileURLToPath(new URL(file, import.meta.url)), hash)
 const displayHash = 'e212eb7c20539608570efb4a2aa52ad78907d05dd706f862d503052b3da1b0b5'
@@ -92,13 +93,62 @@ export async function buildPlan(work) {
   return { rows, artifacts, manifest, priorBytes }
 }
 
+// S1 增量（--sealed-s1-assembly）：复用同一 buildPlan / reviewInputs / rebuild 三段，只把已提交的
+// 8 项 C 后像套到已封存 107 行表上，再重算行表、槽、腿与预算；derive 的既有行为逐字节不变。
+// 真实 dist 字节由隔离侧构建与安装逐件核验；本函数只复算表与槽，不生成任何产物。
+const treesOf = rows => Object.fromEntries(['N', 'C', 'R'].map(role =>
+  [role, new Map(rows.filter(row => row[role]).map(row => [row.path, row[role]]))]))
+
+export async function buildS1Plan(work, scope) {
+  const base = await derive(work)
+  assert.equal(s1RowsDigest(base.rows).sha256, S1_EXPECTED.priorRows, 'sealed 107 rows identity')
+  const images = s1Images(base.rows)
+  const rows = applyS1Images(base.rows, images)
+  const next = await base.deps.plan(base.deps.tools, treesOf(rows))
+  // 逆向：用同一 plan 对还原树再算一遍，逐行比对 107 的全部原行；派生列由原 compare 重算，
+  // 不硬拷旧值、不跳过任何一行，也不接受稀疏腿或缺项。
+  const priorByPath = new Map(base.rows.map(row => [row.path, row]))
+  const replaced = new Set(S1_TARGETS.filter(t => t.before !== null).map(t => t.path))
+  const added = new Set(S1_TARGETS.filter(t => t.before === null).map(t => t.path))
+  const reverse = next.rows.filter(row => !added.has(row.path)).map(row => {
+    const from = priorByPath.get(row.path)
+    assert(from, 'reverse needs a sealed 107 row: ' + row.path)
+    return replaced.has(row.path) ? { ...row, C: from.C } : row
+  })
+  const back = await base.deps.plan(base.deps.tools, treesOf(reverse))
+  assert.equal(back.legs.length, 3, 'the reverse plan must keep all three legs')
+  assert.deepEqual(back.rows, base.rows, 'the reverse plan must restore every sealed 107 row')
+  const { layers, summary, slots, budget } = await rebuild(base.deps, next.rows)
+  assert(summary && summary.trees && summary.legs, 'S1 summary must carry trees and legs')
+  const checked = verifyS1Plan({
+    ledger: JSON.parse(base.priorBytes), prior: base.rows, rows: next.rows, scope,
+    trees: summary.trees, legs: summary.legs, layers, slots, budget,
+  })
+  return {
+    rows: next.rows, prior: base.rows, priorBytes: base.priorBytes, deps: base.deps,
+    artifacts: base.artifacts, baseManifest: base.manifest,
+    legs: next.legs, layers, summary, slots, budget, checked,
+    manifest: { ...base.manifest, source: scope, contract: summary, slots, budget,
+      N: layers.N, C: layers.C, R: layers.R },
+  }
+}
+
+// node candidate-plan.mjs WORK | --changes WORK | --s1 WORK | --s1 --changes WORK
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
-  const { changes, work } = parseArgs(process.argv)
-  if (changes) {
-    const plan = await derive(work)
-    console.log(JSON.stringify(changeInventory(plan, { pin, sha })))
+  const s1 = s1CliArgs(process.argv)
+  if (s1) {
+    // 显式 --s1：计划与 --s1 --changes 的真实 changeInventory 都来自 buildS1Plan，不写死成功。
+    const plan = await buildS1Plan(s1.work, S1_EXPECTED.scope)
+    if (s1.changes) console.log(JSON.stringify(changeInventory(plan, { pin, sha })))
+    else console.log(JSON.stringify(plan.manifest, null, 2))
   } else {
-    const { manifest } = await buildPlan(work)
-    console.log(JSON.stringify(manifest, null, 2))
+    const { changes, work } = parseArgs(process.argv)
+    if (changes) {
+      const plan = await derive(work)
+      console.log(JSON.stringify(changeInventory(plan, { pin, sha })))
+    } else {
+      const { manifest } = await buildPlan(work)
+      console.log(JSON.stringify(manifest, null, 2))
+    }
   }
 }
