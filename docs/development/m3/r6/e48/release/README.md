@@ -17,6 +17,16 @@
 
 **编译产物复核。** [126 定向 10/10](bplus/README.md#dist126)，另验旧端读回及缺件保护各 1/1。业务夹具仍从封存输入还原；只读复用的是经过来源复查的依赖，不是旧产物或旧数据库。源码封装已核回，下一步核持久交付和控制器。
 
+<a id="planner-inputs"></a>
+### 复建依赖：重算清单仍用旧材料，另核启动依赖
+
+12 月 27 日至 28 日，Codex 在私有只读挂载、禁外网和串行锁内核对。上面的 35 件支持封存源码恢复，**不能单独搬到空目录重算三段计划**。保留原卷与相对路径，不复制完整旧工程，不把私有管道入库。
+
+- 从 [buildS1Plan](bplus/candidate-plan.mjs) 调到 [reviewInputs](candidate-review.mjs)、[derive](rollback-plan.mjs) 和 [prestage](prestage.mjs)。只统计该调用对 WORK 内的同步文件读取，原样返回字节并核重复读取一致：13,074 次，去重 7,585 路径，93,421,100 B。相对路径升序，逐行 `SHA256  相对路径\n`（双空格，末行含 LF），摘要 `f626b1d0e82d6152f6f56fdd865dfd6ac8460df0606c2e85ea1c34e9ab85051b`。仅取 prestage 的 7,574 路径会漏掉回退目录核对、清单及原回执等输入。此数不含 Node 自身加载、宿主工具、开发树或其他调用。
+- 按 [source-kit](source-kit.py) 校验 C、ui6、两份 K11 增量，还原 644 件源包和 2,777 件原件/回退表。比对代码、映射、清单和静态资源的内容摘要，尚未匹配 968 个路径（16,301,391 B）：build.ready 899、check13 1、increment 13、k11-run-01 29、source-result-48 2、stage-01 24。未匹配表同格式 `481cdc1201e8b975d5bdad7a788982581b82db6ebdd739f70333c15eee3f594c`。
+- 再对照私有 bundle.json（`c6d10f55`）所钉 N、frozen、candidate、entries、overlay，余 58 路径、57 种内容（去重 2,957,445 B），摘要 `deeb9dd359756dcde8f5f2e6e5c17376f8de5b2243d40ff759ef4509a027e496`。保留 increment 3、k11-run-01 29、stage-01 24、第 48 批原管道和退出状态 2。旧卷可有多处硬链接，核只读、卷摘要和读前后文件身份；不得据此释放其他链接。
+- **复核与退出**：原位复用时以原 `node bplus/candidate-plan.mjs --s1 "$WORK"` 和逐件装配检查为准。上述差额不是丢件或拷贝清单；相同内容不证明原路径、权限、入口和本机工具齐备。异机交付前还须在私有空根还原路径并实测，旧件仅作工程核对，不能代替当前候选安装或授权生产切换。
+
 <a id="source126-review"></a>
 ### 126 源码交付：原机封装可复现，20 项通过
 

@@ -2,10 +2,18 @@ import assert from 'node:assert/strict'
 import { decode, verify } from '../controller/verify.mjs'
 import { checkPages } from './bplus-audit.mjs'
 
-export function checkIntentDetails(bytes, kind) {
-  const baseline = checkPages(bytes, kind)
-  const { receipt } = decode(bytes,'B107')
-  assert.equal(verify(receipt,'B107').checks,54)
+const OLD_EXPECT = Object.freeze({ checks: 54, history: 3, lookupLegs: 3 })
+
+// 目标与期望值参数化：缺省逐字保持旧 B107 行为；新批次必须显式传入自己的目标与期望。
+export function checkIntentDetails(bytes, kind, target = 'B107', expect = OLD_EXPECT) {
+  // 期望数固定为原始 54 项、3 份历史与 3 段按键查回：不得由调用方调低或改写。
+  assert.deepEqual(expect, OLD_EXPECT, 'intent 期望数必须保持原始 54 项、3 份历史与 3 段按键查回')
+  // 页面读面只接受双字段期望：把已核的三项期望严格投影成页面口径再传入。
+  // 上行三项门槛与 bplus-audit 内的两项门槛一律不放宽；投影只取 checks 与 history，不新增、不改写任何值。
+  const pageExpect = Object.freeze({ checks: expect.checks, history: expect.history })
+  const baseline = checkPages(bytes, kind, target, pageExpect)
+  const { receipt } = decode(bytes, target)
+  assert.equal(verify(receipt, target).checks, expect.checks)
   const entries = tag => bytes.toString().split(/\r?\n/).filter(l=>l.startsWith(tag+' '))
     .map(l=>JSON.parse(l.slice(tag.length+1)))
   const { reviewId, operationId } = receipt.projectionExpectation
@@ -28,7 +36,7 @@ export function checkIntentDetails(bytes, kind) {
   const events = entries('E48_PENDING')
   if (kind==='pre') assert.deepEqual(events,[])
   else assert.equal(kind,'live')
-  return { ...baseline, identities:matches.length, lookupLegs:3,
+  return { ...baseline, identities:matches.length, lookupLegs:expect.lookupLegs,
     ...(kind==='live' && checkPending(events,matches)) }
 }
 

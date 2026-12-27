@@ -14,7 +14,9 @@ import {
   S1_PATCH_FILE, S1_PATCH_SHA, S1_SOURCE_MODULE, assertS1Scope, s1AssemblyMode, s1Overlay,
   s1PlanInputs, s1VerifyVariant, sealS1Scope,
 } from './bplus/s1-assembly.mjs'
-import { S1_HANDOFF_OPTION, S1_RECEIPTS_OPTION, assertS1HandoffBatch } from '../controller/s1-target.mjs'
+import {
+  S1_HANDOFF_OPTION, S1_RECEIPTS_OPTION, assertS1HandoffBatch,
+} from '../controller/s1-target.mjs'
 import { usedKiB } from './stage-k11.mjs'
 import { k11LimitKiB } from './matrix.mjs'
 
@@ -170,6 +172,19 @@ async function captureS1(work, plan, checks) {
   return { verify: s1VerifyVariant(checks), control: { priorScope: prior.scope, plan: s1Plan } }
 }
 
+// --sealed-s1-page-check / --sealed-s1-intent-check：在同一受信函数内取 joinS1Handoff(..., true)
+// 的结果与真实目标（回执驱动必须存在，bindControls 依赖），核完本批十一件后现场生成
+// 含页面与意图脚本的预检工具集。预检由本批工具生成，不消费任何旧预检回执，
+// 绝不读 source-109/114/116/119、browser-35 与 bpcheck116/119，也不借用旧预检摘要。
+async function withS1Pages(work, space, files, option) {
+  const gate = await import('../navigation/s1-page-target.mjs')
+  const { joinS1Handoff } = await import('../controller/bplus-handoff.mjs')
+  await joinS1Handoff(work, space, files, true)
+  // 只接收工具字节：目标、哈希与期望数一律由受信入口自取。
+  gate.assertS126Tools(files)
+  const { withS126Pages } = await import('../navigation/bplus-pages.mjs')
+  withS126Pages(work, files, { intents: option === gate.S1_INTENT_CHECK_OPTION })
+}
 async function prepare(work, space, pkg, mode) {
   const old = work + '/e48/plan-a-integration/source-86/'
   const driver = read(old + 'detached-build.sh', 'a613a4319434a907b9f0a43a7bc02a882914dbf12ee2162ee3d9ae1ebd5c7b52').toString()
@@ -275,10 +290,12 @@ async function prepare(work, space, pkg, mode) {
     await mod.joinHandoff(work, space, files, sealedReceipts,
       sealedPrestart, sealedFault, sealedReturnN)
   }
-  if (sealedS1Handoff) {
+  if (sealedS1Handoff && !s1Page) {
     const mod = await import('../controller/bplus-handoff.mjs')
     await mod.joinS1Handoff(work, space, files, sealedS1Receipts)
   }
+  // 本批页面预检在自己的受信入口内取交接结果与目标。
+  if (s1Page) await withS1Pages(work, space, files, option)
   if (pageMode) (await import('../navigation/bplus-pages.mjs')).withPages(work, files, pageMode, intents)
   if (positionSession) (await import('../navigation/bplus-position.mjs')).withPositionSession(work, files)
   const { bindDriverPath } = await import('./sealed-candidate.mjs')
@@ -321,8 +338,23 @@ if (sealedPrestart) {
 }
 const sealedAssembly = option === '--sealed-assembly' || sealedHandoff
 // 新分支：S1 交接与回执只走同一装配/交接/解码内核，自行装配 S1 五件，不触发旧 107 分支、不重复组装。
-const sealedS1Receipts = option === S1_RECEIPTS_OPTION
-const sealedS1Handoff = option === S1_HANDOFF_OPTION || sealedS1Receipts
+// 本批页面预检只走本批交接：目标由 s1-page-target 解析，旧页面模式与旧交接一律不触发。
+const s1PageGate = option && option.startsWith('--sealed-s1-')
+  && option !== S1_ASSEMBLY_OPTION && option !== S1_HANDOFF_OPTION && option !== S1_RECEIPTS_OPTION
+  ? await import('../navigation/s1-page-target.mjs') : null
+const s1PageFlags = s1PageGate ? s1PageGate.resolvePageOptions(option, {
+  assembly: S1_ASSEMBLY_OPTION, handoff: S1_HANDOFF_OPTION, receipts: S1_RECEIPTS_OPTION,
+}) : null
+const s1PageCheck = !!s1PageFlags && s1PageFlags.s1PageCheck
+const s1IntentCheck = !!s1PageFlags && s1PageFlags.s1IntentCheck
+const s1Page = !!s1PageFlags && s1PageFlags.s1Page
+const s1Live = !!s1PageFlags && s1PageFlags.s1Live
+assert(!(s1PageCheck && s1IntentCheck), '本批页面入口互斥')
+// 未具实物前任何 live 入口明确拒绝并列出缺件。
+if (s1Live) s1PageGate.refuseS1Live(option)
+// 本批页面预检必须带本批回执驱动：joinS1Handoff(..., true)。
+const sealedS1Receipts = option === S1_RECEIPTS_OPTION || s1Page
+const sealedS1Handoff = option === S1_HANDOFF_OPTION || sealedS1Receipts || s1Page
 // 独立选项：S1 增量装配只走同一 F1 新根；旧 --sealed-assembly 与旧 107 不受任何影响。
 const sealedS1Assembly = option === S1_ASSEMBLY_OPTION || sealedS1Handoff
 if (sealedS1Handoff) assertS1HandoffBatch(id)
@@ -335,7 +367,7 @@ const sealedBundle = option === '--sealed-bundle' || sealedDisplay
 const sealedClients = option === '--sealed-clients'
 const probes = positionOnly || option === '--probes' || sealedClients
 const bundle = option === '--bundle'
-assert(pageMode || [undefined, '--probes', '--position',
+assert(pageMode || s1Page || [undefined, '--probes', '--position',
   '--bundle', '--sealed-bundle', '--sealed-clients',
   '--sealed-display', '--sealed-binding', '--sealed-assembly',
   '--sealed-handoff', '--sealed-receipts', '--sealed-prestart',

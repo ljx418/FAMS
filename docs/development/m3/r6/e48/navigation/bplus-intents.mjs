@@ -28,27 +28,54 @@ function bindControls(original, once) {
   return { 'e48-control-k11.mjs': driver, 'e48-h2.mjs': h2 }
 }
 
-export function addIntents({ work, sources, files, live, once, pins }) {
+// 计划参数化：缺省逐字保持旧行为（bpcheck119 预检、source-114 原件、source-119 运行期件）。
+// 新批次必须显式传入自己的预检钉、原件目录、运行期目录与期望值，不得沿用旧预检摘要。
+const OLD_PLAN = Object.freeze({
+  preflight: Object.freeze({ tag: 'bpcheck119-',
+    sha: '8993d1b74989b70585cb10d8737f592bd71fb1f5cae1836230d0970dcc42321b', lookupLegs: 3 }),
+  originals: 'source-114',
+  live: 'source-119',
+  expect: Object.freeze({ checks: 54, history: 3, lookupLegs: 3 }),
+})
+
+export function addIntents({ work, sources, files, live, once, pins,
+  target = 'B107', plan = OLD_PLAN, originals = null, stage = null }) {
+  // 本批内存原件只用于预检生成：不读任何版本目录，不消费旧预检回执，也不进 live。
+  if (originals !== null) {
+    assert.equal(live, false, '本批内存原件只用于预检生成')
+    for (const name of ['e48-control-k11.mjs', 'e48-h2.mjs']) {
+      const value = originals[name]
+      assert(Buffer.isBuffer(value) && value.length > 0, '本批控制件缺失或为空: ' + name)
+    }
+  }
   if (live) {
     const dir = work + '/e48/'
-    const logs = readdirSync(dir).filter(n=>n.includes('bpcheck119-') && n.endsWith('.log.pipe'))
+    const logs = readdirSync(dir).filter(n=>n.includes(plan.preflight.tag) && n.endsWith('.log.pipe'))
     assert.equal(logs.length,1)
-    const bytes = read(dir+logs[0],'8993d1b74989b70585cb10d8737f592bd71fb1f5cae1836230d0970dcc42321b')
-    assert.equal(checkIntentDetails(bytes,'pre').lookupLegs,3)
+    const bytes = read(dir+logs[0], plan.preflight.sha)
+    assert.equal(checkIntentDetails(bytes,'pre',target,plan.expect).lookupLegs, plan.preflight.lookupLegs)
   }
   const root = work + '/e48/plan-a-integration/'
   const original = {}
   for (const name of ['e48-control-k11.mjs','e48-h2.mjs']) {
-    original[name] = read(root + 'source-114/' + name, pins[name]).toString()
+    original[name] = originals !== null
+      ? originals[name].toString()
+      : read(root + plan.originals + '/' + name, pins[name]).toString()
   }
   const lines = []
   const controls = bindControls(original, once)
   for (const [name,script] of Object.entries(controls)) {
     execFileSync(process.execPath, ['--input-type=module','--check'],{input:script})
-    if (live) read(root+'source-119/'+name,sha(script))
-    else files[name] = Buffer.from(script)
+    // 派生控制副本按限定名暂存：本批原工具不得被同名覆盖，copy 到临时 tools 原名时再验摘要。
+    const staged = stage !== null && Object.hasOwn(stage, name) ? stage[name] : name
+    if (live) read(root + plan.live + '/' + name, sha(script))
+    else {
+      assert(!Object.hasOwn(files, staged), '派生控制副本不得覆盖本批原工具: ' + staged)
+      files[staged] = Buffer.from(script)
+    }
     lines.push(
-      'src="' + (live?'$(dirname "$E48_PROBE")/source-119':'$E48_PAGES') + '/' + name + '"',
+      'src="' + (live ? '$(dirname "$E48_PROBE")/' + plan.live + '/' + name
+        : '$E48_PAGES/' + staged) + '"',
       '[[ -f "$src" && ! -L "$src" && "$(realpath -e "$src")" = "$src" ]]',
       'cp "$src" "$tools/' + name + '"',
       '[[ "$(sha256sum "$tools/' + name + '" | cut -d" " -f1)" = "' + sha(script) + '" ]]')
