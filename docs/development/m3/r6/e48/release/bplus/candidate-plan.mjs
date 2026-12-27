@@ -8,6 +8,7 @@ import { applyChanges, inScope, sideSummary } from '../bplus-bundle.mjs'
 import {
   patchRollbackReview, beforeReview, reviewPath, patchRollbackRoute, beforeRoute, routePath,
 } from './rollback-review.mjs'
+import { changeInventory, parseArgs } from './change-inventory.mjs'
 
 const local = (file, hash) => read(fileURLToPath(new URL(file, import.meta.url)), hash)
 const displayHash = 'e212eb7c20539608570efb4a2aa52ad78907d05dd706f862d503052b3da1b0b5'
@@ -25,7 +26,7 @@ function applyCandidate(trees, receipt) {
   for (const [path, entry] of changed) trees.C.set(path, entry)
 }
 
-export async function buildPlan(work) {
+async function derive(work) {
   const display = JSON.parse(local('display-104.json', displayHash))
   const base = JSON.parse(local('candidate-99.json', display.base.candidate99))
   const backend = JSON.parse(local('../candidate-84.json', base.base.candidate84))
@@ -83,11 +84,21 @@ export async function buildPlan(work) {
     source: display.source.scope, rollback,
     ...layers, contract: summary, slots, budget,
   }
-  return { rows: next.rows, artifacts, manifest, priorBytes: deps.priorBytes }
+  return { rows: next.rows, artifacts, manifest, priorBytes: deps.priorBytes, deps, legs: next.legs }
+}
+
+export async function buildPlan(work) {
+  const { rows, artifacts, manifest, priorBytes } = await derive(work)
+  return { rows, artifacts, manifest, priorBytes }
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
-  assert.equal(process.argv.length, 3)
-  const { manifest } = await buildPlan(process.argv[2])
-  console.log(JSON.stringify(manifest, null, 2))
+  const { changes, work } = parseArgs(process.argv)
+  if (changes) {
+    const plan = await derive(work)
+    console.log(JSON.stringify(changeInventory(plan, { pin, sha })))
+  } else {
+    const { manifest } = await buildPlan(work)
+    console.log(JSON.stringify(manifest, null, 2))
+  }
 }
