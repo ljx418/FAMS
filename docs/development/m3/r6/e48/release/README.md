@@ -46,6 +46,17 @@
 - 加 `N`、`frozen`、`candidate`、`entries`、`overlay` 五卷补 910 条，剩余 `deeb9dd3` 的 58 个路径仍需保存 57 份原内容。7 卷和 2 份增量合计 40,174,540 B，另需 2,957,445 B 补件、索引、清单和工具。保留原相对位置，禁止按压缩成员路径直接落盘。
 - 复核 7,585 件后只读挂载，独立进程无权读原根或写文件。输出 3,139 行、3 段，行摘要 `fd4db025`、结果 `061a4c44`，临时盘 110,915,584 B，峰值 325,513,216 B、交换 0、无资源事件。只证明输入可复建；未持久导出、删除输入或执行切换。
 
+<a id="portable-plan"></a>
+### 离线交付：换根复算不再读取原展开目录
+
+**范围**：为上面的 7 卷、清单和 2 份增量配套一份私有补件。[打包与还原](planner_support.py)和[用例](planner_support_test.py)与 `source-kit.py` 同目录，使用 Python 3 标准库。没有新服务、数据库或部署权限。补件、索引与业务材料均不提交 Git。
+
+1. **制作端**：在隔离只读原根按[复建依赖](#planner-inputs)记录 `buildS1Plan` 实际读取的 WORK 文件，按相对路径去重（同路径字节变化即停），按 JS 默认升序生成 `SHA256  路径\n` 的 UTF-8 字节，长度 1,160,624，摘要 `f626b1d0`。传给 `pack(work, index)`，其中 work 是绝对 Path。记录头和长度，按索引首次出现顺序保存 57 段，每段为长度、摘要及原文。总共 **4,120,389 B**，SHA-256 `0e4e70933d5285a9fe0541aa11a014041369e8703756c95aed8710de3d8b2587`，两次独立进程输出一致。
+2. **接收端**：新只读根只放 `d47/bundle/manifest/bundle.json`、`d47/bundle/payload/{C,ui6,N,frozen,candidate,entries,overlay}.tar.xz`、`e48/plan-a-integration/k11-{source,rollback}.delta.xz`。先核补件摘要，再以 `restore(new_root, blob)` 取得路径到字节的映射。返回前已核原卷、增量、补件次序与内容，函数不解包落盘。仅在隔离空目录按核过的索引逐件排他写入，私有目录 0700、文件 0400，封只读后重算原计划。不得用旧批结果签收变更版。
+3. **核验**：原 G1 窗口自测 11/11。总控在独立临时目录复核 11/11，真实封存包另验截头、截尾、附尾、坏标识、内容变化和索引变化，6/6 拒绝。屏蔽原 WORK 后，返回 7,585 路径、93,421,100 B，索引全匹配。随后在仅可读新树及交付代码的进程重算 126：三段、3,139 行 `fd4db025`，完整输出 `061a4c44`。临时盘 110,985,216 B，进程组峰值 328,622,080 B。退出不保留私有副本。这是本机独立换根，未做异机发行、控制器接管或生产安装。
+
+**保留首错**：自测在脚本旁创建临时目录，首轮只读目录返回 EROFS，改用独立的一次性自测副本。首版验收挂载先绑定文件再覆盖父目录，使清单读到空文件，程序拒绝。5 字节控制复现 0 字节，改先绑定父目录，再绑定十件输入、原位重挂只读，屏蔽旧根前后核文件身份、长度及摘要，未放宽校验。
+
 <a id="source126-review"></a>
 ### 126 源码交付：原机封装可复现，20 项通过
 
@@ -70,7 +81,13 @@
 
 - N、R 绑定后端与生命周期 2,705 / 2,707 件，解析脚本 723 / 725 件。首次 R 比对 `routes/tradeLedger.js` 仍按旧前像，拒绝。按[原交易流水修订](rollback-ledger.mjs)从 `b75d6e1f` 重取，7,505 B 的 `4c8e6a14` 与原封存回退增量中唯一对应内容一致。再叠加[既有两件兼容修订](bplus/rollback-review.mjs)后匹配；N、R 合集外部入口 24 件，核回摘要 `f78372b8`。
 - C 的 72 个变动产物中，按实际配置用 TypeScript 5.9.3 逐件转译 18 件 JS，全部精确命中清单后才建图；另 54 件声明和映射以[原实构](bplus/README.md#assembly126)为准，不计作新增静态证据。脚本 779 件，外部入口 27 件，核回摘要 `f1c765a1`，正常服务图 `296efd8f`。未运行模型或业务。
-- 三版均保留旧研究工具缺件 `elg-d1-codex-facts-checks.js`，C 另有五条测试用源码引用，不在这五个入口的静态可达集合。动态维护路径、原生依赖、浏览器和实际切换仍须在最终版核实。不得将 K11 的运行记录转签给 126。
+- 三版均保留旧研究工具缺件 `elg-d1-codex-facts-checks.js`，C 另有五条测试用源码引用，不在这五个入口的静态可达集合。动态入口的装载检查见下，原生依赖、维护动作、浏览器和实际切换仍须在最终版核实。不得将 K11 的运行记录转签给 126。
+
+<a id="dynamic-entry"></a>
+**12 月 28 日 03:55 · 三版动态入口均能加载，未执行维护。** 首轮取件时，Node 22.22.1 未启用第二参数，`import.meta.resolve` 没有使用指定父路径，报 `@earendil-works/pi-agent-core` 缺失。用同一相对模块和两个不同父路径复现，按[原命令](#k11-dependency-reference)启用 `--experimental-import-meta-resolve` 后从封存依赖核回，不补装包。
+
+- 在原解析结果中定位到 `backend/dist/routes/taskRecoveryVolatilityDeployment.js`。按 126 三段计划 `fd4db025` 逐件核实文件长度与摘要，N、R 均为 `879f559c`，C 为 `d120178a`。动态表达式只在给定根下取 `scripts/fams-lifecycle-coordination.mjs`（`bd09f46d`）。不把旧图的可达数套用到新候选。
+- 按[九件维护脚本](#entry-scripts)的原件和版本增量，在私有内存盘分别布置 N、C、R 三个根，只读加载；进程仅能读取本版根，未授权写文件或派生进程。N、R 脚本组 `06108872`，C 组 `43a1547f`。实际动态导入均返回 `fams.lifecycle.coordination.v1`，逐项核对 `bootIdentity / lifeBlock / lockLifecycle / normalRuntime / portRows` 为函数、`maintenanceLease` 为字符串。峰值 93,675,520 B，零交换、无资源事件。没有调用上述函数、连接生产、修改账本或测试服务切换。
 
 <a id="inputs84"></a>
 
@@ -144,6 +161,7 @@ env -i PATH=/usr/bin:/bin LANG=C node --max-old-space-size=256 c48-sources.mjs -
 - 另三件：从 [读取模块](../performance/reads/backend/src/db/detailReads.ts) 按[数值兼容修订](../performance/compat/source.mjs)还原 `detailReads.ts`；从[准入模块](../performance/history/backend/src/services/runtime/serverAdmission.ts)按[准入修订](../performance/compat/admission.mjs)还原 `serverAdmission.ts`。仓位投影 `r4PositionProjection.ts` 先经 R4、R6 至 `f0488c2d…`，再按[构建器](readback-build.mjs)先对转换工具作类型修订（工具 `8cce63c1…`），再转换源码至 `046218fb…`。未作类型修订会得到 `6e203cb8…`，不能使用。
 - 这项核对只回答源码是否有可追溯副本。按 [R2 的基线边界](../../../r2/README.md)，不得将检出目录、暂存区或拼出的局部源码替代原封存卷；不得将整批未提交内容推到远端。
 
+<a id="entry-scripts"></a>
 ### 九件维护脚本：先核来源，再核实际启动
 
 12 月 22 日离线复核。**621 项清单记的是修订后的 C，不是第 88 批控制器的输入前像。** 两种取件方式不可叠加。
@@ -556,6 +574,7 @@ node --experimental-import-meta-resolve handoff.mjs "$W" "$M" --tests
 
 这是可重建的增量源码交付路径，不是常驻的二进制分发包。依赖原只读 N 的 340 件、既有编译及运行依赖；后续新编号须先核容量和隔离锁，再用 `source-NN --check`、`--stage`、`--verify`，仅原 D47f 启动器绑定工具集执行 `--candidate -- node /work/e48-tools/source-driver.mjs`。27 的临时 tar 已随挂载释放；不复制整树，不占用失败目录。复核测试：`E48_WORK="$W" node --experimental-import-meta-resolve --test *.test.mjs ../business/replay-audit.test.mjs` 49/49，原 `node image-negative.mjs "$W"` 20/20。不能替代当期业务、同类卷或浏览器。
 
+<a id="k11-dependency-reference"></a>
 ### K11 入口依赖
 
 2026-12-21 · [只读工具](dependencies.mjs)在本目录使用原工程隔离根 W 和 Node 22.22.1；不安装依赖、不加载应用。先按上节核对整树，再解析编译后的 JS、维护脚本和配置引用。要求解析器 Acorn 8.16.0 匹配封存摘要。第二条生成逐入口的相对路径、完整 SHA 和依赖边到标准输出，不写工作区：

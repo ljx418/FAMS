@@ -9,6 +9,7 @@
 - **[107 空根装配](bplus/README.md#assembly107)**：上列同一清单由 625 项封存源码实构并读回三个目录。未触达应用与业务接口，不能据此签收回退续办。 [12 月 27 日源码交接](bplus/README.md#sources107)独立核回 625 件源码、22 件辅助文件，包摘要 `5685e5af`。不含离线依赖、部署或异机复建结论。 [三段精确清单](bplus/README.md#inventory107)已核路径、摘要及 16 份撤销前像；仅隔离计划，不签发生产变更。
 - **107 同清单的后续定向证据**：[111 真实控制器](bplus/README.md#handoff108) 54/54、[114 支付宝历史](bplus/README.md#receipts113) 两入口、[117 页面](../navigation/README.md#b107) 19/19、[120 原键恢复](../navigation/README.md#pending)、[122 持仓](../navigation/README.md#session107)及 [125 启动前失败退 N](../controller/README.md#return-n-125)。均为隔离合成数据，不能相加为最终同轮，也不构成当期 S1、生产或全量 PRD 通过。
 - **[126 增量](bplus/README.md#assembly126)**：`fd4db025` 空根依赖、后端及前端实编译、N/C/R 读回通过；另在同一源码基线验证[换持仓及两种专账变化](../regression/position/S1.md#reuse-route)。仅限隔离合成数据，旧控制器、旧页面和旧性能不转签。 [编译后独验](bplus/README.md#dist126) 073、359、支付宝过渡共 10/10。 另核 658 三端读回、458 缺计划拒绝各 1/1，非新计划正例。
+- **复建与依赖**：[126 离线补件](README.md#portable-plan)在屏蔽旧根后核回 7,585 路径和三段；[动态脚本入口](README.md#dynamic-entry)三版均能独立加载。非最终冻结件的安装、服务启停或异机复验。
 - **交付时**：以最终清单绑定同一候选、场景、结果与摘要，保留失败和未验项。工程、研究资格、运营、人验分别判；按 [R6 人工验收单](../../../ROLLOUT.md#r6-human) 统一交付。此表不授权发布。
 
 | 需求 | 原映射 | 已知依据及范围 | 本候选缺口 | 最终核验要点 |
