@@ -1,7 +1,7 @@
 diff --git a/docs/development/m3/r6/e48/regression/position/r6alipayAnalysis.test.ts b/docs/development/m3/r6/e48/regression/position/r6alipayAnalysis.test.ts
 --- a/docs/development/m3/r6/e48/regression/position/r6alipayAnalysis.test.ts
 +++ b/docs/development/m3/r6/e48/regression/position/r6alipayAnalysis.test.ts
-@@ -335,6 +335,47 @@
+@@ -335,6 +335,217 @@
    assert.match(crossAccount.body, /POSITION_LOCAL_PRINCIPAL_REQUIRED/)
    assert.deepEqual(await effects(), after)
 
@@ -46,6 +46,176 @@ diff --git a/docs/development/m3/r6/e48/regression/position/r6alipayAnalysis.tes
 +  assert.match(reuseExtraField.body, /ALIPAY_REUSE_REQUEST_INVALID/)
 +  assert.deepEqual(await effects(), after)
 +
++  // 追加隔离场景：先只换持仓（旧穿透），再配对合成穿透，最后两个独立专账反例。
++  const nextPortfolioId = randomUUID()
++  const nextPortfolioSha = sha('synthetic-portfolio-capture-next')
++  const nextCapturedAt = new Date(Math.min(exposureAsOf.getTime(), capturedAt.getTime() + 1000))
++  assert.ok(nextCapturedAt > capturedAt && nextCapturedAt <= exposureAsOf
++    && shanghaiDay(nextCapturedAt) === today, 'NEXT_CAPTURE_WINDOW_INVALID')
++  await prisma.screenshotCapture.create({ data: {
++    id: nextPortfolioId, userId, accountSource: 'alipay', documentType: 'fund_portfolio', mimeType: 'image/png',
++    storagePath: '/work/C/synthetic-portfolio-next.png', sha256: nextPortfolioSha, sizeBytes: 1024,
++    capturedAt: nextCapturedAt, status: 'confirmed', confirmedAt: nextCapturedAt, confirmedBy: 'synthetic-test-only',
++  } })
++  await prisma.screenshotCaptureRow.create({ data: {
++    id: randomUUID(), captureId: nextPortfolioId, assetId, rowType: 'holding', rowIndex: 0, status: 'confirmed',
++    fieldsJson: JSON.stringify({ symbol }), importKey: 'holding:0', confirmedAt: nextCapturedAt,
++  } })
++  const nextBody = {
++    reuseFromOperationId: created.operationId, portfolioId: nextPortfolioId, portfolioSha256: nextPortfolioSha,
++    receipts: body.receipts, unchanged: true, analysisOnly: true,
++  }
++
++  // 反例一：只换持仓、沿用旧穿透，必须精确拒绝且不新增任何行。
++  const holdingsOnly = await effects()
++  assert.equal(holdingsOnly.runs.length, after.runs.length)
++  assert.equal(holdingsOnly.operations.length, after.operations.length)
++  const stalePins = await post(reuseBody)
++  assert.equal(stalePins.statusCode, 409, stalePins.body)
++  assert.match(stalePins.body, /ALIPAY_ANALYSIS_CAPTURE_CHANGED/)
++  assert.deepEqual(await effects(), holdingsOnly)
++  const oldLookthrough = await post(nextBody)
++  assert.equal(oldLookthrough.statusCode, 409, oldLookthrough.body)
++  assert.match(oldLookthrough.body, /ALIPAY_EXISTING_EXPOSURE_CHANGED/)
++  assert.deepEqual(await effects(), holdingsOnly)
++
++  // 正例：配对新 positionSnapshotRef、时点与摘要的合成穿透。
++  const nextExposureId = randomUUID()
++  const nextExposureAsOf = new Date(Math.min(now.getTime(), exposureAsOf.getTime() + 1000))
++  assert.ok(nextExposureAsOf >= nextCapturedAt && nextExposureAsOf <= now, 'NEXT_EXPOSURE_WINDOW_INVALID')
++  assert.ok(nextExposureAsOf > exposureAsOf, 'NEXT_EXPOSURE_NOT_LATEST')
++  const nextExposureMaterial = {
++    positionSnapshotRef: 'screenshot-capture:' + nextPortfolioId,
++    accountTotal,
++    policyHash: exposureMaterial.policyHash,
++    effectiveExposureJson: exposureMaterial.effectiveExposureJson,
++    positionContributionsJson: exposureMaterial.positionContributionsJson,
++    fundExposureInputsJson: exposureMaterial.fundExposureInputsJson,
++    dataQualityJson: exposureMaterial.dataQualityJson,
++  }
++  await prisma.portfolioExposureSnapshot.create({ data: {
++    id: nextExposureId, userId, operationId: null, positionSnapshotRef: nextExposureMaterial.positionSnapshotRef,
++    accountTotal, positionMarketValueTotal: 7000, unreconciledAccountValue: 0,
++    calculationMode: 'economic_exposure_lookthrough', policyVersion: 'synthetic-v1',
++    policyHash: nextExposureMaterial.policyHash, asOf: nextExposureAsOf,
++    directAllocationJson: '{}', effectiveExposureJson: nextExposureMaterial.effectiveExposureJson,
++    positionContributionsJson: nextExposureMaterial.positionContributionsJson,
++    fundExposureInputsJson: nextExposureMaterial.fundExposureInputsJson,
++    dataQualityJson: nextExposureMaterial.dataQualityJson, blockerCodesJson: '[]', warningCodesJson: '[]',
++    inputHash: 'sha256:' + sha(JSON.stringify(nextExposureMaterial)),
++    schemaVersion: 'fams.portfolio-exposure-snapshot.v1',
++  } })
++  const pairedBefore = await effects()
++  const nextResponse = await post(nextBody)
++  assert.equal(nextResponse.statusCode, 200, nextResponse.body)
++  const next = nextResponse.json() as { operationId: string; reviewId: string; reused: boolean }
++  assert.equal(next.reused, false)
++  assert.notEqual(next.operationId, created.operationId)
++  assert.notEqual(next.reviewId, created.reviewId)
++
++  // 同 ID 回查：仍是非交易、冻结、零单。
++  const nextRun = await prisma.dailyReviewRun.findUniqueOrThrow({ where: { id: next.reviewId } })
++  assert.equal(nextRun.operationId, next.operationId)
++  assert.equal(nextRun.sessionType, 'alipay_transition_analysis')
++  assert.equal(nextRun.status, 'completed')
++  assert.equal(nextRun.adviceId, null)
++  const nextHistory = await readWorkflow(userId, 'position', '1', { reviewId: next.reviewId }, new Set(['alipay']))
++  const nextView = nextHistory.result as Record<string, any>
++  assert.equal(nextView.reviewId, next.reviewId)
++  assert.equal(nextView.operationId, next.operationId)
++  assert.equal(nextView.status, 'completed')
++  assert.equal(nextView.historyOnly, true)
++  assert.equal(nextView.executionAllowed, false)
++  assert.deepEqual(nextView.drafts, [])
++  assert.ok(nextView.blockers.includes('RISK_FROZEN'))
++  assert.ok(nextView.blockers.includes('REVIEW_NOT_RELEASED'))
++  assert.equal(nextView.analysis.gate.state, 'frozen')
++  assert.equal(nextView.analysis.gate.multiplier, 0)
++
++  // 只新增一份操作与一份报告；计划、暴露、流水、截图、版本与持仓行不变。
++  const pairedAfter = await effects()
++  assert.equal(pairedAfter.runs.length, pairedBefore.runs.length + 1)
++  assert.equal(pairedAfter.operations.length, pairedBefore.operations.length + 1)
++  assert.ok(pairedAfter.runs.some(row => row.id === next.reviewId))
++  assert.ok(pairedAfter.operations.some(row => row.id === next.operationId))
++  assert.deepEqual(pairedAfter.plan, pairedBefore.plan)
++  assert.deepEqual(pairedAfter.exposure, pairedBefore.exposure)
++  assert.deepEqual(pairedAfter.ledger, pairedBefore.ledger)
++  assert.deepEqual(pairedAfter.captures, pairedBefore.captures)
++  assert.deepEqual(pairedAfter.versions, pairedBefore.versions)
++  assert.deepEqual(pairedAfter.holdings, pairedBefore.holdings)
++  assert.deepEqual(pairedAfter.operations.filter(row => row.id !== next.operationId), pairedBefore.operations)
++  assert.equal(pairedAfter.positions + pairedAfter.advice + pairedAfter.actions + pairedAfter.executions, 0)
++
++  // 重入：同一新钉只复用同一组 ID，不再新增。
++  const nextAgain = await post(nextBody)
++  assert.equal(nextAgain.statusCode, 200, nextAgain.body)
++  const nextReused = nextAgain.json() as { operationId: string; reviewId: string; reused: boolean }
++  assert.equal(nextReused.reused, true)
++  assert.equal(nextReused.operationId, next.operationId)
++  assert.equal(nextReused.reviewId, next.reviewId)
++  assert.deepEqual(await effects(), pairedAfter)
++
++  // 反例二：窗口覆盖仍为 1:1、只换最新确认专账（第二批只有窗口以前的记录），不得沿用旧分析的到账来源。
++  const nextLedgerId = randomUUID()
++  const nextLedgerSha = sha('synthetic-ledger-capture-next')
++  const nextLedgerAt = new Date(Math.min(now.getTime(), nextCapturedAt.getTime() + 1000))
++  assert.ok(nextLedgerAt > capturedAt, 'NEXT_LEDGER_WINDOW_INVALID')
++  const preWindowAt = new Date(from.getTime() - 86400000)
++  assert.ok(preWindowAt < from, 'PRE_WINDOW_RECORD_INVALID')
++  const nextTradeKey = nextLedgerSha + ':0:trade'
++  const nextTradeRowId = randomUUID()
++  const nextTradeFields = { ...tradeFields, executedAt: preWindowAt.toISOString() }
++  await prisma.screenshotCapture.create({ data: {
++    id: nextLedgerId, userId, accountSource: 'alipay', documentType: 'fund_transaction', mimeType: 'image/png',
++    storagePath: '/work/C/synthetic-ledger-next.png', sha256: nextLedgerSha, sizeBytes: 1024,
++    capturedAt: nextLedgerAt, status: 'confirmed', confirmedAt: nextLedgerAt, confirmedBy: 'synthetic-test-only',
++  } })
++  await prisma.screenshotCaptureRow.create({ data: {
++    id: nextTradeRowId, captureId: nextLedgerId, assetId, rowType: 'trade', rowIndex: 0, status: 'confirmed',
++    fieldsJson: JSON.stringify(nextTradeFields), importKey: nextTradeKey, confirmedAt: nextLedgerAt,
++  } })
++  await prisma.externalFundLedgerEntry.create({ data: {
++    id: randomUUID(), userId, accountId: 'alipay', assetId, sourceCaptureRowId: nextTradeRowId,
++    sourceImportKey: nextTradeKey, entryType: 'sell', amount: 495, shares: 250, status: 'confirmed', executedAt: preWindowAt,
++  } })
++  const originalLedgerRows = await prisma.screenshotCaptureRow.count({ where: { captureId: ledgerId, rowType: 'trade' } })
++  const windowEntries = await prisma.externalFundLedgerEntry.count({
++    where: { userId, accountId: 'alipay', executedAt: { gte: from } },
++  })
++  assert.equal(originalLedgerRows, 1, 'ORIGINAL_BATCH_ROWS')
++  assert.equal(windowEntries, originalLedgerRows, 'WINDOW_COVERAGE_MUST_STAY_1:1')
++  const swappedBefore = await effects()
++  const ledgerSwapped = await post(nextBody)
++  assert.equal(ledgerSwapped.statusCode, 409, ledgerSwapped.body)
++  assert.match(ledgerSwapped.body, /ALIPAY_NET_RECEIPT_SOURCE_LEDGER_CHANGED/)
++  assert.deepEqual(await effects(), swappedBefore)
++
++  // 反例三：第二批另增一笔窗口内流水（不改原批行数），旧 1 行对窗口 2 笔，必须先报覆盖变化。
++  const extraTradeKey = nextLedgerSha + ':1:trade'
++  const extraTradeRowId = randomUUID()
++  const extraExecutedAt = new Date(Math.max(from.getTime() + 60000, executedAt.getTime() - 60000))
++  assert.ok(extraExecutedAt >= from && extraExecutedAt <= capturedAt, 'EXTRA_LEDGER_WINDOW_INVALID')
++  await prisma.screenshotCaptureRow.create({ data: {
++    id: extraTradeRowId, captureId: nextLedgerId, assetId, rowType: 'trade', rowIndex: 1, status: 'confirmed',
++    fieldsJson: JSON.stringify({ ...tradeFields, amount: 300, shares: 150, executedAt: extraExecutedAt.toISOString() }),
++    importKey: extraTradeKey, confirmedAt: nextLedgerAt,
++  } })
++  await prisma.externalFundLedgerEntry.create({ data: {
++    id: randomUUID(), userId, accountId: 'alipay', assetId, sourceCaptureRowId: extraTradeRowId,
++    sourceImportKey: extraTradeKey, entryType: 'sell', amount: 300, shares: 150, status: 'confirmed', executedAt: extraExecutedAt,
++  } })
++  const originalRowsAfter = await prisma.screenshotCaptureRow.count({ where: { captureId: ledgerId, rowType: 'trade' } })
++  const windowEntriesAfter = await prisma.externalFundLedgerEntry.count({
++    where: { userId, accountId: 'alipay', executedAt: { gte: from } },
++  })
++  assert.equal(originalRowsAfter, originalLedgerRows, 'ORIGINAL_BATCH_ROWS_UNCHANGED')
++  assert.equal(windowEntriesAfter, originalRowsAfter + 1, 'WINDOW_COVERAGE_MUST_BE_2:1')
++  const coverageBefore = await effects()
++  const coverageChanged = await post(nextBody)
++  assert.equal(coverageChanged.statusCode, 409, coverageChanged.body)
++  assert.match(coverageChanged.body, /ALIPAY_LEDGER_COVERAGE_CHANGED/)
++  assert.deepEqual(await effects(), coverageBefore)
    t.diagnostic(JSON.stringify({
      reviewId: created.reviewId, operationId: created.operationId,
      blockers: view.blockers, gate: { state: gate.state, multiplier: gate.multiplier },

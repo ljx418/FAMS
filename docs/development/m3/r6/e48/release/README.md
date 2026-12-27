@@ -554,6 +554,8 @@ E48_WORK="$W" node --experimental-import-meta-resolve --test dependencies.test.m
 
 ### 同 ID 离线核验
 
+**先按用途选读器。** 下述 `readback.mjs` 核普通每日复盘，不能代验原过渡分析。`checkProjection` 对 `alipay_transition_analysis` 返回 `EXPECTATION`（已用无账户数据的类型对照核验）。禁止改报 `manual` 或补造 `portfolioActionSummary`。这类原报告走[过渡专用读回](../regression/position/transition-readback.mjs)及[原三路校验](../regression/position/published-analysis.mjs)：同一操作、复盘和 S1 证据，风险冻结且倍率为零、零可执行单、错用户拒绝、读前后无新增。首份报告的三路 HTTP 核验和[换持仓后新 ID 的持久化及工作流读回](../regression/position/S1.md#reuse-route)分列，不能相互替代，也不是新计划首办。
+
 本目录执行 `node --test readback.test.mjs`；核验私有材料时用 `node readback.mjs PINS.json < RESPONSES.json`。脚本不联网、不读取服务配置、不输出原文。文件及响应必须留在受控私有区，不含凭据。摘要比对不是签名验证；版本和身份必须来自独立可信回执，不能从待验响应反填。
 
 - 两个 JSON 顶层都含 `ledger`、`backend`（装配清单及后端的 64 位小写 SHA-256）、`alipay`、`tonghuashun`。期望文件 ≤16 KiB，每路含 `account`（同路名）、`userId`（default）、`sessionType`（manual/open/pre_close）、`reviewId`、`operationId`。两路各自唯一，禁用 latest。
