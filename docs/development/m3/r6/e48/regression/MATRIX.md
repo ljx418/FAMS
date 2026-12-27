@@ -96,6 +96,15 @@
 
 - 06:33 · G1 开发输入恢复映射：按 Git `26fdc91f14e956a5599c6fad924e8681d853dd6c` 的 `docs/development/m3/r6/e48/` 目录取 `release/readback.mjs`（5583 B，`876e040dad62`）、`release/readback.test.mjs`（4848 B，`59dc821ed919`）、`regression/position/transition-readback.mjs`（5427 B，`cf602b699827`），逐件以文件原名恢复至 `review/readback-input/` 空路径，模式 0644，核全字节及 SHA-256。仅原始输入 24 KiB，保留两稿、测试、交付差分与回执。
 - 06:37 至 06:39 · 核实原 G1 写权释放、无占用、Git 对象、字节和元数据一致，锁内只收回上述三份输入，G1 从 7,300 降至 7,276 KiB。S/E/G1 实占 15,760 / 122,420 / 7,276，共 145,456 KiB，原工具桶余 56 KiB；含预留仍计 149,544 KiB，不占用 6,072 KiB 安全余量。[读回工具](../release/README.md#release-readback)合并后，15 项与独立原件对照串行退出 0，峰值分别 66,916,352 / 106,934,272 B，交换 0，无资源事件，前后转储元数据一致。
+- 06:52 · 项目 Skill 合并输入：只从 Git `cf1aae4bb2baf7874c97e67b215ec0f5be6f496d` 中取 `skills/fams-daily-portfolio-review/SKILL.md`（4,024 B，`680912b09264`）、`docs/development/m3/r4/skill.patch`（5,473 B，`b3d50bf3512f`），按原字节分别恢复到 G1 `review/skill-input/` 的 `SKILL.base`、`skill.patch` 空路径，0644。两份共 12 KiB，不含本地未提交说明；保留作者结果及回执。
+- 原 G1 写位释放，锁内确认无占用、元数据及 Git 字节相等后，仅回收已列输入。G1 从 7,308 降至 7,296 KiB。S/E/G1 共 145,476 KiB，工具余 36 KiB；含预留仍为 149,544 KiB。
+
+<a id="review-id-scope"></a>
+### 已指定的复盘不用“最新”代替
+
+12 月 28 日 06:52，从 `127726a3` 的 `publicPortfolioServer.ts`、`portfolioWorkflowFacade.ts` 和 `dailyReviewService.ts` 追到未指定合同版本的旧 MCP 资源 `fams://portfolio/reviews/latest`。原方法配内存行对照：同户仓位在前、券商在后，另有异户和退役行；过滤异户与退役行后选中券商。这里的“最新”不保证渠道，这不是跨用户泄露证据，也不能用显示标签修正。
+
+项目 Skill 只按原任务结果中的复盘 ID 取回，并核双向关联；断线仍按原流程、版本及 ID。比较分左右，歧义只选日期候选，不能改用最新或启动新单。支付宝过渡分析仍用自身原 ID 读回。对照 `r4Contract.ts`（`2f874718`）、`r4WorkflowTools.ts`（`53397542`）和另封 `workflow-client.ts`（`14b9d37e`），三种 v1 工具名与三条条件式 CLI 参数相符；CLI 不在 626 件产品源码中。未在本轮发起真实 MCP、CLI 或 HTTP 调用，未修改通用查询和旧报告。
 
 <a id="vol-archive"></a>
 ### 同花顺：先认原报告和父腿，再看能否出草案
