@@ -89,6 +89,19 @@
 - 03:59 · [换根补件](../release/README.md#portable-plan) G1 输入 20 KiB、交件 40 KiB，已释放写位。串行锁内 15,760 + 122,420 + 7,072 = 145,252 KiB；工具余 260 KiB，原安全余量不变。两次独立封装字节一致，屏蔽原根后复算通过；峰值 328,622,080 B、22 任务，交换、资源事件、新转储均无。[动态入口](../release/README.md#dynamic-entry)装载峰值 93,675,520 B，未触发维护。前一窗口内存最高 6,276,888 KiB，不足 6 GiB，未启动整编。
 - 04:09 · G1 的 5 份已交开发副本（96 KiB）不再作输入，验收改用远端同字节的主树文件。恢复：从 `aa08907e5ffc751fb33ff1bcc1b5487871dcffe1` 的 `docs/development/m3/r6/e48/release/` 按同名文件原字节恢复至下列 `review/` 下空路径，模式 0644，核字节及 SHA-256 前缀：`sources-guard-final/bplus_sources.py`（26863 B，`52b24b8429c7`）；`sources-guard-final/bplus_sources_test.py`（26866 B，`9889906f3f45`）；`sources-guard-final/c48-sources.mjs`（11249 B，`c3c09dcf777d`）；`transport-kit/planner_support.py`（12080 B，`650e1e8db41a`）；`transport-kit/planner_support_test.py`（12622 B，`0ff62e71645c`）。保留作者回执、封存件、失败记录和全部在用输入。 逐件核全字节、引用、单链接及占用后回收，04:10 串行锁内 15,760 + 122,420 + 6,976 = 145,156 KiB，工具余 356 KiB。
 
+- 04:44 · G1 历史预演的 4 份交件副本（44 KiB）仅用作开发对照，后续读主树。恢复：从 `c5a1e6e76069c28349989f765db9c75d193aa3d7` 的 `docs/development/m3/r6/e48/release/` 按 `bplus/` 起的相对路径取原字节，恢复至 `review/` 内下列对应空路径，模式 0644，核字节和 SHA-256 前缀：`history-plan-final/bplus/candidate-plan.history.test.mjs`（5268 B，`5633e3da6c10`）；`history-plan-final/bplus/candidate-plan.mjs`（17249 B，`da6db64930c5`）；`history-slot/bplus/slot-assembly.history.test.mjs`（2085 B，`731d714eeab6`）；`history-slot/bplus/slot-assembly.mjs`（12231 B，`28c6ad35cfad`）。保留原目录及两份 RETURN，其他在用文件不动。 04:50 已回收，锁内 15,760 + 122,420 + 7,044 = 145,224 KiB，工具余 288 KiB。
+
+<a id="vol-archive"></a>
+### 同花顺：先认原报告和父腿，再看能否出草案
+
+12 月 28 日 04:20，私有区两次 12 月 16 日读回的报告逐字节一致。同一用户、操作、报告和操作结果相互指向。用归档时的基准摘要核对后，在离线内存单独复核以下关系；不重新执行 359，不把归档写回系统。
+
+| 范围 | 结果 | 不代表什么 |
+|---|---|---|
+| 原策略与父腿 | 4 组按标的核策略版本、锚价、截至日和重锚条件；30 档按唯一引用与提案核方向、价量、角色和状态。14 档等父成交，同组原引用可找回方向相反的父腿，未超过父腿份额。 | 父腿存在不等于成交。其余 15 档未批准、1 档等可卖；30 档都不是可执行单。 |
+| 历史成交 | 原未配对列表中有成交实体的 8 项，来自 4 批；关联用户和成交 ID 一致，均仅记流水、未挂草案。另 2 个存量配对的剩余量未超原卖出量。 | 不能按价量猜配对，也不能把已含在持仓的成交再记一次。9 个内存反例（版本、锚、数量、跨组父腿、缺父腿、重复成交、误配、重放、交易开关）均由独立核对拦下，不冒称产品拒绝。 |
+| 候选读取 | 从已核 626 件源码中取未变的 `r4VolReport.ts`（`0d7497314610`），独立调用原 `projectVolatilityDrafts` 函数与所需纯函数。两份原件都标为精度受限，均返回 `VOL_PRECISION_WITHHELD`、空草案、无有效期，输入未改。 | 旧报告可解释，不是新一轮正式对账、精确草案或当期验收。原[跨批合成正例](volatile/r6joinedVol.test.ts)和最终同版实测分别认定。 |
+
 <a id="s1-readback"></a>
 **12 月 27 日 · 存量复盘来源回查，独立于 P28。** [交件与证据](position/S1.md#confirmed-review)。未复制生产库，不启用服务。只核历史原件与候选读侧。125 未重跑，B107 不变。交件 `c1737c49` 同步后，仅清理 G1 六份逐件核实的重复输入和交件，减 84 KiB；原件、回执和私有索引保留。S / E / G1 为 15,760 / 122,248 / 4,156 KiB，加原预留 468 KiB 和私有索引 8 KiB，共 142,640 KiB。加 2,756 + 796 + 3,296 预计 149,488 KiB；距严格上界 149,576 KiB 尚差 88 KiB，额外可用整块最多 84 KiB。未计新包的编译产物，不能据此放行整套。
 
