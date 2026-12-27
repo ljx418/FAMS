@@ -11,6 +11,12 @@ const prior = 'fa5d3fee62e592750c0f06afe4b346a96f45854e6cf047334c6e8fac1c18480d'
 const target = 'be2eb13cec18b0a630376b90bc13d6256ef5dd9ffb3d8d5f582c7ddfcba82858'
 const order = (a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0
 
+// 历史修订（已核 126 → 修订后）的预演实值：来自窄编译，尚未经全编译验证；
+// 只作模块内私有钉，不导出、也不接受调用方覆盖（阈值、摘要与路径一律不外传）。
+const historyPriorScope = 'ed196c93043c011d553efd311ee685267f5dc7ce9f81a032cd9888484b2584b9'
+const historyRows = Object.freeze({ sha256: '86a89f247eeb23497a2e49ffc266dc26be5fbf45e4732c778359e8c8cd55c4d6', bytes: 1117446, count: 3139 })
+const historyDelta = Object.freeze({ remove: 24, replace: 97 })
+const historyDeltaSha = '0c77dc091ed13ffafcd1905ba657697e1a1541613fb4075240bc2cee7cab0924'
 // Only the changed rows leave the host-side planner. The kit contains the base.
 export function deltaOf(original, rows) {
   const base = new Map(original.map(row => [row.path, row]))
@@ -63,9 +69,27 @@ function once(script, from, to) {
   return parts.join(to)
 }
 
+// 历史修订槽位的唯一入口判定：只有显式 control.history === true，且控制对象恰好携带
+// history / plan / priorScope 三项时才算选中；未知取值、未知键与任何外传的阈值、摘要或路径一律拒绝。
+export function selectHistory(control) {
+  assert(control !== null && typeof control === 'object' && !Array.isArray(control),
+    'history control must be an object')
+  assert.deepEqual(Object.keys(control).sort(), ['history', 'plan', 'priorScope'],
+    'history control must carry exactly history, plan and priorScope')
+  assert.equal(control.history, true, 'history assembly must be selected by control.history === true')
+  assert(control.plan !== null && typeof control.plan === 'object' && !Array.isArray(control.plan),
+    'history control must carry a plan object')
+  assert(typeof control.priorScope === 'string', 'history control must carry a priorScope string')
+  return true
+}
+
 // control 缺省即旧 107：取件、常量与生成文本逐字节不变；S1 只经 control 受控传入计划与行。
 export async function assembly(work, scope, inputHash, control) {
   const s1 = control !== undefined
+  // 历史修订槽位只认显式 control.history === true；未知取值与多余键由 selectHistory 拒绝。
+  const history = s1 && control !== null && typeof control === 'object'
+    && Object.prototype.hasOwnProperty.call(control, 'history')
+  if (history) selectHistory(control)
   const plan = s1 ? control.plan : await buildPlan(work)
   const { priorBytes, rows, artifacts, manifest } = plan
   assert.equal(scope, manifest.source)
@@ -75,13 +99,43 @@ export async function assembly(work, scope, inputHash, control) {
   }
   assert.match(inputHash, /^[0-9a-f]{64}$/)
   assert.equal(sha(priorBytes), prior)
-  const rowsTarget = s1 ? S1_EXPECTED.rows.sha256 : target
+  const rowsTarget = history ? historyRows.sha256 : s1 ? S1_EXPECTED.rows.sha256 : target
   assert.equal(manifest.contract.rows.sha256, rowsTarget)
   const base = JSON.parse(priorBytes)
   const delta = deltaOf(base, rows)
   assert.deepEqual([delta.remove.length, delta.replace.length], s1 ? [24, 97] : [24, 89])
-  if (s1) assert.equal(s1DeltaDigest(delta), S1_DELTA_SHA, 'S1 delta digest')
+  if (s1) assert.equal(s1DeltaDigest(delta), history ? historyDeltaSha : S1_DELTA_SHA,
+    history ? 'history delta digest' : 'S1 delta digest')
   assert.deepEqual(reconstruct(base, delta, manifest.contract.rows), rows)
+  // 历史修订的宿主侧回执核准：626 槽位、107 前身、126 前像、目标行表、delta 计数与 N/R 逐行全等。
+  let sealedFiles = s1 ? S1_SEALED_FILES : 625
+  if (history) {
+    const { s1RowsDigest } = await import('./s1-assembly.mjs')
+    const { HISTORY_FILES, HISTORY_SCOPE } = await import('./history-assembly.mjs')
+    assert.equal(scope, HISTORY_SCOPE, 'history scope must be the pinned HISTORY_SCOPE')
+    assert.equal(plan.baseManifest.source, historyPriorScope, 'history must start from the sealed 107 source')
+    assert.equal(control.priorScope, historyPriorScope, 'history priorScope must be the sealed 107 source')
+    assert(Array.isArray(plan.prior), 'history plan must carry the sealed 126 rows')
+    assert.deepEqual(s1RowsDigest(plan.prior),
+      { sha256: S1_EXPECTED.rows.sha256, bytes: S1_EXPECTED.rows.bytes, count: S1_EXPECTED.rows.count },
+      'history prior must be the sealed 126 rows')
+    assert.deepEqual(s1RowsDigest(rows),
+      { sha256: historyRows.sha256, bytes: historyRows.bytes, count: historyRows.count },
+      'history rows identity')
+    assert.equal(manifest.contract.rows.bytes, historyRows.bytes, 'history rows bytes')
+    assert.deepEqual([delta.remove.length, delta.replace.length],
+      [historyDelta.remove, historyDelta.replace], 'history delta counts')
+    const priorByPath = new Map(plan.prior.map(row => [row.path, row]))
+    assert.equal(rows.length, plan.prior.length, 'history must not add or remove rows')
+    for (const row of rows) {
+      const from = priorByPath.get(row.path)
+      assert(from, 'history row must exist in the sealed 126 table: ' + row.path)
+      assert.deepEqual(row.N, from.N, 'history must not change N: ' + row.path)
+      assert.deepEqual(row.R, from.R, 'history must not change R: ' + row.path)
+    }
+    assert.equal(HISTORY_FILES, S1_SEALED_FILES, 'history must not add or remove sealed files')
+    sealedFiles = HISTORY_FILES
+  }
   const rollback = manifest.rollback.map(({ path, before, after }) => {
     const original = base.find(r => r.path === path)
     assert.deepEqual(original.R, before)
@@ -98,7 +152,13 @@ export async function assembly(work, scope, inputHash, control) {
   assert(payload.length < 128 * 1024)
   const compressed = deflateRawSync(payload).toString('base64')
   // S1 才把 deltaOf 与已提交的 delta 摘要带进隔离侧复核；旧 107 的生成文本不加任何字节。
-  const deltaCheck = s1
+  const deltaCheck = history
+    ? `\n${deltaOf}\nassert.equal(sha(JSON.stringify(deltaOf(JSON.parse(original), rows))), '${historyDeltaSha}', 'history delta digest')
+const historyLedger = Buffer.from(JSON.stringify(rows))
+assert.equal(rows.length, ${historyRows.count}, 'history rows count')
+assert.equal(historyLedger.length, ${historyRows.bytes}, 'history rows bytes')
+assert.equal(sha(historyLedger), '${historyRows.sha256}', 'history rows digest')`
+    : s1
     ? `\n${deltaOf}\nassert.equal(sha(JSON.stringify(deltaOf(JSON.parse(original), rows))), '${S1_DELTA_SHA}', 'S1 delta digest')`
     : ''
   const source = fileURLToPath(new URL('../source-assemble.mjs', import.meta.url))
@@ -145,7 +205,7 @@ for (const [key,p] of Object.entries(JSON.parse(fs.readFileSync('inventory.json'
 }
 assert.equal(files.size,621)
 for (const name of Object.keys(plan.overlay)) files.add(name)
-assert.equal(files.size,${s1 ? S1_SEALED_FILES : 625})
+assert.equal(files.size,${sealedFiles})
 const lines = [...files].sort().map(name => sha(fs.readFileSync('C/'+name))+'  '+name+'\\n')
 assert.equal(sha(lines.join('')),plan.scope)
 console.log('E48_BPLUS_ASSEMBLED '+JSON.stringify({ ledger:'${rowsTarget}', rows:rows.length, source:plan.scope, rollback:slots.rollback.length }))`)

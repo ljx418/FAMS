@@ -1,0 +1,277 @@
+diff --git a/docs/development/m3/r6/e48/regression/position/r6alipayAnalysis.test.ts b/docs/development/m3/r6/e48/regression/position/r6alipayAnalysis.test.ts
+--- a/docs/development/m3/r6/e48/regression/position/r6alipayAnalysis.test.ts
++++ b/docs/development/m3/r6/e48/regression/position/r6alipayAnalysis.test.ts
+@@ -20,6 +20,47 @@
+ const sha = (value: string | Buffer) => createHash('sha256').update(value).digest('hex')
+ const shanghaiDay = (at: Date) => new Date(at.getTime() + 28800000).toISOString().slice(0, 10)
+
++// 本人操作行：允许出现的两个 ID 只能来自这一行，归属与两键输入逐项核。
++const assertOwnOperationRow = async (operationId: string, own: { portfolioId: string; ledgerId: string }, label: string) => {
++  const row = await prisma.operation.findUniqueOrThrow({ where: { id: operationId } })
++  assert.equal(row.id, operationId, label + '_OWN_OPERATION_ID')
++  assert.equal(row.userId, userId, label + '_OWN_OPERATION_USER')
++  assert.equal(row.type, 'alipay_transition_analysis', label + '_OWN_OPERATION_TYPE')
++  assert.deepEqual(JSON.parse(row.inputJson), { portfolioId: own.portfolioId, ledgerId: own.ledgerId },
++    label + '_OWN_OPERATION_INPUT_MUST_BE_EXACTLY_TWO_KEYS')
++}
++
++// 只有本人 operation.input 与 review.operation.inputJson 可带两个 ID 且必须恰两键；其余字段与原两个摘要一律禁止。
++const assertOwnInputOnly = (
++  raw: string,
++  detail: Record<string, any>,
++  carrier: string[],
++  own: { portfolioId: string; ledgerId: string },
++  digests: string[],
++  label: string,
++) => {
++  let node: any = detail
++  for (const key of carrier) {
++    assert.ok(node !== null && typeof node === 'object' && key in node, label + '_CARRIER_MISSING:' + carrier.join('.'))
++    node = node[key]
++  }
++  const parsed = typeof node === 'string' ? JSON.parse(node) : node
++  assert.deepEqual(parsed, { portfolioId: own.portfolioId, ledgerId: own.ledgerId },
++    label + '_INPUT_MUST_BE_EXACTLY_TWO_KEYS')
++  const masked = JSON.parse(JSON.stringify(detail))
++  let cursor: any = masked
++  for (const key of carrier.slice(0, -1)) cursor = cursor[key]
++  cursor[carrier[carrier.length - 1]] = '__OWN_INPUT__'
++  const rest = JSON.stringify(masked)
++  const ownText = JSON.stringify(node)
++  for (const id of [own.portfolioId, own.ledgerId]) {
++    assert.equal(rest.includes(id), false, label + '_ECHOED_PRIVATE_FACT')
++    assert.equal(raw.split(id).length - 1, ownText.split(id).length - 1, label + '_RAW_OCCURRENCE_MISMATCH')
++  }
++  for (const digest of digests) {
++    assert.equal(raw.includes(digest), false, label + '_ECHOED_PRIVATE_DIGEST')
++  }
++}
+ // 缺表按 Prisma.dmmf 补建，与 r6positionDb 的建表口径一致；不建 PortfolioExecutionBatch，
+ // 使执行事实对账走真实的 no_execution_facts 分支。
+ async function ensureTable(model: string) {
+@@ -351,6 +392,127 @@
+   }
+   assert.deepEqual(await effects(), after)
+
++  // 调用方链路（新增段，只插入不改原行）：另建受测 Fastify 走真实客户端路由，
++  // 从截图预览返回值构造复用请求，再双 ID 读回；原 app 已 ready，不再向它注册。
++  const { captureRoutes: callerCaptureRoutes } = await import('../src/routes/capture.js')
++  const { operationRoutes: callerOperationRoutes } = await import('../src/routes/operation.js')
++  const { dailyReviewRoutes: callerDailyReviewRoutes } = await import('../src/routes/dailyReview.js')
++  await ensureTable('OperationTask')
++  const client = Fastify()
++  t.after(async () => { await client.close() })
++  await client.register(callerCaptureRoutes, { prefix: '/api/v1/captures' })
++  await client.register(positionRoutes, { prefix: '/api/v1/positions' })
++  await client.register(callerOperationRoutes, { prefix: '/api/v1/operations' })
++  await client.register(callerDailyReviewRoutes, { prefix: '/api/v1/daily-reviews' })
++  const clientPost = (payload: unknown) => client.inject({
++    method: 'POST', remoteAddress: '127.0.0.1',
++    url: '/api/v1/positions/allocation-plan/default/review', payload,
++  })
++  const clientGet = (url: string) => client.inject({ method: 'GET', remoteAddress: '127.0.0.1', url })
++  // 复用请求只用预览返回的 capture.id 与 capture.sha256；缺实际净到账回执就没有请求可发。
++  const reuseRequestOf = (capture: { id: string; sha256: string }, receipts: Array<{ index: number; day: string }>) =>
++    receipts.length === 0 ? null : {
++      reuseFromOperationId: created.operationId, portfolioId: capture.id, portfolioSha256: capture.sha256,
++      receipts, unchanged: true, analysisOnly: true,
++    }
++
++  // 同持仓：先调真实截图预览，核同户已确认截图与对应穿透快照，预览本身零写入。
++  const previewResponse = await clientGet('/api/v1/captures/screenshots/' + portfolioId + '/preview')
++  assert.equal(previewResponse.statusCode, 200, previewResponse.body)
++  const preview = previewResponse.json() as {
++    schemaVersion: string
++    capture: { id: string; sha256: string; status: string; accountSource: string }
++    previewHash: string
++  }
++  assert.equal(preview.schemaVersion, 'fams.screenshot-capture-preview.v1')
++  assert.equal(preview.capture.id, portfolioId)
++  assert.equal(preview.capture.status, 'confirmed')
++  assert.equal(preview.capture.accountSource, 'alipay')
++  assert.match(preview.capture.sha256, /^[0-9a-f]{64}$/)
++  assert.match(preview.previewHash, /^[0-9a-f]{64}$/)
++  assert.notEqual(preview.previewHash, preview.capture.sha256, 'PREVIEW_HASH_IS_NOT_THE_CAPTURE_PIN')
++  const previewCaptureRow = await prisma.screenshotCapture.findUniqueOrThrow({ where: { id: preview.capture.id } })
++  assert.equal(previewCaptureRow.userId, userId)
++  assert.equal(previewCaptureRow.sha256, preview.capture.sha256)
++  assert.equal(previewCaptureRow.status, 'confirmed')
++  assert.equal(previewCaptureRow.accountSource, 'alipay')
++  const previewSnapshot = await prisma.portfolioExposureSnapshot.findFirstOrThrow({
++    where: { userId, positionSnapshotRef: 'screenshot-capture:' + preview.capture.id },
++  })
++  assert.equal(previewSnapshot.id, exposureId)
++  assert.deepEqual(await effects(), after)
++
++  // 缺回执不发 POST；拿错 previewHash、同一性不符都先拒绝且 effects 全等。
++  assert.equal(reuseRequestOf(preview.capture, []), null, 'MISSING_RECEIPT_MUST_NOT_SEND_POST')
++  const reuseRequest = reuseRequestOf(preview.capture, body.receipts)
++  assert.notEqual(reuseRequest, null, 'REUSE_REQUEST_MISSING')
++  const pinnedRequest = reuseRequest as Record<string, unknown>
++  const wrongPreviewPin = await clientPost({ ...pinnedRequest, portfolioSha256: preview.previewHash })
++  assert.equal(wrongPreviewPin.statusCode, 409, wrongPreviewPin.body)
++  assert.match(wrongPreviewPin.body, /ALIPAY_ANALYSIS_CAPTURE_CHANGED/)
++  assert.deepEqual(await effects(), after)
++  const wrongIdentity = await clientPost({ ...pinnedRequest, portfolioId: randomUUID() })
++  assert.equal(wrongIdentity.statusCode, 409, wrongIdentity.body)
++  assert.match(wrongIdentity.body, /ALIPAY_ANALYSIS_CAPTURE_CHANGED/)
++  assert.deepEqual(await effects(), after)
++
++  // 实际新客户端路由执行复用 POST 与同键重试：同 ID、零新增、不回显原件。
++  const clientReuse = await clientPost(pinnedRequest)
++  assert.equal(clientReuse.statusCode, 200, clientReuse.body)
++  const clientReuseJson = clientReuse.json() as { operationId: string; reviewId: string; reused: boolean }
++  assert.equal(clientReuseJson.reused, true)
++  assert.equal(clientReuseJson.operationId, created.operationId)
++  assert.equal(clientReuseJson.reviewId, created.reviewId)
++  for (const secret of [body.ledgerId, body.ledgerSha256, body.portfolioSha256, body.receipts[0].day]) {
++    assert.equal(clientReuse.body.includes(secret), false, 'CLIENT_REUSE_ECHOED_PRIVATE_FACT')
++  }
++  assert.deepEqual(await effects(), after)
++  const clientReplay = await clientPost(pinnedRequest)
++  assert.equal(clientReplay.statusCode, 200, clientReplay.body)
++  const clientReplayJson = clientReplay.json() as { operationId: string; reviewId: string; reused: boolean }
++  assert.equal(clientReplayJson.reused, true)
++  assert.equal(clientReplayJson.operationId, created.operationId)
++  assert.equal(clientReplayJson.reviewId, created.reviewId)
++  assert.deepEqual(await effects(), after)
++
++  // 双 ID 读回：互指、同账户、非交易类型、不可执行、零新增，且不泄露原件。
++  const operationRead = await clientGet('/api/v1/operations/' + created.operationId)
++  assert.equal(operationRead.statusCode, 200, operationRead.body)
++  const operationJson = operationRead.json() as Record<string, any>
++  assert.equal(operationJson.id, created.operationId)
++  assert.equal(operationJson.operationId, created.operationId)
++  assert.equal(operationJson.userId, userId)
++  assert.equal(operationJson.type, 'alipay_transition_analysis')
++  assert.equal(operationJson.status, 'completed')
++  assert.ok('lifecycleStatus' in operationJson, 'OPERATION_LIFECYCLE_STATUS_MISSING')
++  assert.ok('terminal' in operationJson, 'OPERATION_TERMINAL_MISSING')
++  assert.equal(operationJson.result.reviewId, created.reviewId)
++  assert.equal(operationJson.result.analysisOnly, true)
++  assert.equal(operationJson.result.executionEligible, false)
++  await assertOwnOperationRow(created.operationId, { portfolioId: body.portfolioId, ledgerId: body.ledgerId }, 'OPERATION_READ')
++  assertOwnInputOnly(operationRead.body, operationJson, ['input'],
++    { portfolioId: body.portfolioId, ledgerId: body.ledgerId }, [body.ledgerSha256, body.portfolioSha256], 'OPERATION_READ')
++  const reviewRead = await clientGet('/api/v1/daily-reviews/' + created.reviewId)
++  assert.equal(reviewRead.statusCode, 200, reviewRead.body)
++  const reviewJson = reviewRead.json() as Record<string, any>
++  assert.equal(reviewJson.id, created.reviewId)
++  assert.equal(reviewJson.operationId, created.operationId)
++  assert.equal(reviewJson.userId, userId)
++  assert.equal(reviewJson.sessionType, 'alipay_transition_analysis')
++  assert.equal(reviewJson.status, 'completed')
++  assert.equal(reviewJson.report.schemaVersion, 'fams.alipay-transition-analysis.v1')
++  assert.equal(reviewJson.report.reviewId, created.reviewId)
++  assert.equal(reviewJson.report.executionEligible, false)
++  assert.equal(reviewJson.report.orderCreateAllowed, false)
++  assert.equal(operationJson.result.reviewId, reviewJson.id)
++  assert.equal(reviewJson.operationId, operationJson.id)
++  await assertOwnOperationRow(created.operationId, { portfolioId: body.portfolioId, ledgerId: body.ledgerId }, 'REVIEW_READ')
++  assert.equal(reviewJson.operation.id, created.operationId, 'REVIEW_READ_OWN_OPERATION_ID')
++  assert.equal(reviewJson.operation.userId, userId, 'REVIEW_READ_OWN_OPERATION_USER')
++  assertOwnInputOnly(reviewRead.body, reviewJson, ['operation', 'inputJson'],
++    { portfolioId: body.portfolioId, ledgerId: body.ledgerId }, [body.ledgerSha256, body.portfolioSha256], 'REVIEW_READ')
++  assert.deepEqual(await effects(), after)
++
+   // 错钉、历史不存在、错到账：稳定 409，且不新增任何行。
+   const reuseWrongPin = await post({ ...reuseBody, portfolioSha256: sha('other-portfolio-capture') })
+   assert.equal(reuseWrongPin.statusCode, 409, reuseWrongPin.body)
+@@ -486,6 +648,97 @@
+   assert.equal(nextReused.reviewId, next.reviewId)
+   assert.deepEqual(await effects(), pairedAfter)
+
++  // 换持仓调用方链路（新增段，只插入不改原行）：同一预览取值口径，双 ID 读回后零新增。
++  const nextPreviewResponse = await clientGet('/api/v1/captures/screenshots/' + nextPortfolioId + '/preview')
++  assert.equal(nextPreviewResponse.statusCode, 200, nextPreviewResponse.body)
++  const nextPreview = nextPreviewResponse.json() as {
++    schemaVersion: string
++    capture: { id: string; sha256: string; status: string; accountSource: string }
++    previewHash: string
++  }
++  assert.equal(nextPreview.schemaVersion, 'fams.screenshot-capture-preview.v1')
++  assert.equal(nextPreview.capture.id, nextPortfolioId)
++  assert.equal(nextPreview.capture.status, 'confirmed')
++  assert.equal(nextPreview.capture.accountSource, 'alipay')
++  assert.match(nextPreview.capture.sha256, /^[0-9a-f]{64}$/)
++  assert.match(nextPreview.previewHash, /^[0-9a-f]{64}$/)
++  assert.notEqual(nextPreview.previewHash, nextPreview.capture.sha256, 'NEXT_PREVIEW_HASH_IS_NOT_THE_CAPTURE_PIN')
++  const nextPreviewCaptureRow = await prisma.screenshotCapture.findUniqueOrThrow({ where: { id: nextPreview.capture.id } })
++  assert.equal(nextPreviewCaptureRow.userId, userId)
++  assert.equal(nextPreviewCaptureRow.sha256, nextPreview.capture.sha256)
++  assert.equal(nextPreviewCaptureRow.status, 'confirmed')
++  assert.equal(nextPreviewCaptureRow.accountSource, 'alipay')
++  const nextPreviewSnapshot = await prisma.portfolioExposureSnapshot.findFirstOrThrow({
++    where: { userId, positionSnapshotRef: 'screenshot-capture:' + nextPreview.capture.id },
++  })
++  assert.equal(nextPreviewSnapshot.id, nextExposureId)
++  assert.deepEqual(await effects(), pairedAfter)
++  assert.equal(reuseRequestOf(nextPreview.capture, []), null, 'NEXT_MISSING_RECEIPT_MUST_NOT_SEND_POST')
++  const nextReuseRequest = reuseRequestOf(nextPreview.capture, body.receipts)
++  assert.notEqual(nextReuseRequest, null, 'NEXT_REUSE_REQUEST_MISSING')
++  const nextPinnedRequest = nextReuseRequest as Record<string, unknown>
++  const nextWrongPreviewPin = await clientPost({ ...nextPinnedRequest, portfolioSha256: nextPreview.previewHash })
++  assert.equal(nextWrongPreviewPin.statusCode, 409, nextWrongPreviewPin.body)
++  assert.match(nextWrongPreviewPin.body, /ALIPAY_ANALYSIS_CAPTURE_CHANGED/)
++  assert.deepEqual(await effects(), pairedAfter)
++  const nextWrongIdentity = await clientPost({ ...nextPinnedRequest, portfolioId: randomUUID() })
++  assert.equal(nextWrongIdentity.statusCode, 409, nextWrongIdentity.body)
++  assert.match(nextWrongIdentity.body, /ALIPAY_ANALYSIS_CAPTURE_CHANGED/)
++  assert.deepEqual(await effects(), pairedAfter)
++  const nextClientReuse = await clientPost(nextPinnedRequest)
++  assert.equal(nextClientReuse.statusCode, 200, nextClientReuse.body)
++  const nextClientJson = nextClientReuse.json() as { operationId: string; reviewId: string; reused: boolean }
++  assert.equal(nextClientJson.reused, true)
++  assert.equal(nextClientJson.operationId, next.operationId)
++  assert.equal(nextClientJson.reviewId, next.reviewId)
++  for (const secret of [body.ledgerId, body.ledgerSha256, nextPortfolioSha, body.receipts[0].day]) {
++    assert.equal(nextClientReuse.body.includes(secret), false, 'NEXT_CLIENT_REUSE_ECHOED_PRIVATE_FACT')
++  }
++  assert.deepEqual(await effects(), pairedAfter)
++  const nextClientReplay = await clientPost(nextPinnedRequest)
++  assert.equal(nextClientReplay.statusCode, 200, nextClientReplay.body)
++  const nextClientReplayJson = nextClientReplay.json() as { operationId: string; reviewId: string; reused: boolean }
++  assert.equal(nextClientReplayJson.reused, true)
++  assert.equal(nextClientReplayJson.operationId, next.operationId)
++  assert.equal(nextClientReplayJson.reviewId, next.reviewId)
++  assert.deepEqual(await effects(), pairedAfter)
++  const nextOperationRead = await clientGet('/api/v1/operations/' + next.operationId)
++  assert.equal(nextOperationRead.statusCode, 200, nextOperationRead.body)
++  const nextOperationJson = nextOperationRead.json() as Record<string, any>
++  assert.equal(nextOperationJson.id, next.operationId)
++  assert.equal(nextOperationJson.operationId, next.operationId)
++  assert.equal(nextOperationJson.userId, userId)
++  assert.equal(nextOperationJson.type, 'alipay_transition_analysis')
++  assert.equal(nextOperationJson.status, 'completed')
++  assert.ok('lifecycleStatus' in nextOperationJson, 'NEXT_OPERATION_LIFECYCLE_STATUS_MISSING')
++  assert.ok('terminal' in nextOperationJson, 'NEXT_OPERATION_TERMINAL_MISSING')
++  assert.equal(nextOperationJson.result.reviewId, next.reviewId)
++  assert.equal(nextOperationJson.result.analysisOnly, true)
++  assert.equal(nextOperationJson.result.executionEligible, false)
++  await assertOwnOperationRow(next.operationId, { portfolioId: nextPortfolioId, ledgerId: body.ledgerId }, 'NEXT_OPERATION_READ')
++  assertOwnInputOnly(nextOperationRead.body, nextOperationJson, ['input'],
++    { portfolioId: nextPortfolioId, ledgerId: body.ledgerId }, [body.ledgerSha256, nextPortfolioSha], 'NEXT_OPERATION_READ')
++  const nextReviewRead = await clientGet('/api/v1/daily-reviews/' + next.reviewId)
++  assert.equal(nextReviewRead.statusCode, 200, nextReviewRead.body)
++  const nextReviewJson = nextReviewRead.json() as Record<string, any>
++  assert.equal(nextReviewJson.id, next.reviewId)
++  assert.equal(nextReviewJson.operationId, next.operationId)
++  assert.equal(nextReviewJson.userId, userId)
++  assert.equal(nextReviewJson.sessionType, 'alipay_transition_analysis')
++  assert.equal(nextReviewJson.status, 'completed')
++  assert.equal(nextReviewJson.report.schemaVersion, 'fams.alipay-transition-analysis.v1')
++  assert.equal(nextReviewJson.report.reviewId, next.reviewId)
++  assert.equal(nextReviewJson.report.executionEligible, false)
++  assert.equal(nextReviewJson.report.orderCreateAllowed, false)
++  assert.equal(nextOperationJson.result.reviewId, nextReviewJson.id)
++  assert.equal(nextReviewJson.operationId, nextOperationJson.id)
++  await assertOwnOperationRow(next.operationId, { portfolioId: nextPortfolioId, ledgerId: body.ledgerId }, 'NEXT_REVIEW_READ')
++  assert.equal(nextReviewJson.operation.id, next.operationId, 'NEXT_REVIEW_READ_OWN_OPERATION_ID')
++  assert.equal(nextReviewJson.operation.userId, userId, 'NEXT_REVIEW_READ_OWN_OPERATION_USER')
++  assertOwnInputOnly(nextReviewRead.body, nextReviewJson, ['operation', 'inputJson'],
++    { portfolioId: nextPortfolioId, ledgerId: body.ledgerId }, [body.ledgerSha256, nextPortfolioSha], 'NEXT_REVIEW_READ')
++  assert.deepEqual(await effects(), pairedAfter)
++
+   // 反例二：窗口覆盖仍为 1:1、只换最新确认专账（第二批只有窗口以前的记录），不得沿用旧分析的到账来源。
+   const nextLedgerId = randomUUID()
+   const nextLedgerSha = sha('synthetic-ledger-capture-next')
