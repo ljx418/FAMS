@@ -232,7 +232,7 @@ async function prepare(work, space, pkg, mode) {
   if (sealedHandoff) {
     const mod = await import('../controller/bplus-handoff.mjs')
     await mod.joinHandoff(work, space, files, sealedReceipts,
-      sealedPrestart, sealedFault)
+      sealedPrestart, sealedFault, sealedReturnN)
   }
   if (pageMode) (await import('../navigation/bplus-pages.mjs')).withPages(work, files, pageMode, intents)
   if (positionSession) (await import('../navigation/bplus-position.mjs')).withPositionSession(work, files)
@@ -262,7 +262,8 @@ const positionSession = option === '--sealed-position-session'
 const intents = option === '--sealed-intent-check' || option === '--sealed-intents'
 const pageMode = option === '--sealed-page-check' || option === '--sealed-intent-check' ? 'pre'
   : option === '--sealed-pages' || option === '--sealed-intents' || positionSession ? 'live' : undefined
-const sealedFault = option === '--sealed-start-fault'
+const sealedReturnN = option === '--sealed-return-n'
+const sealedFault = option === '--sealed-start-fault' || sealedReturnN
 const sealedPrestart = option === '--sealed-prestart' || sealedFault
 const sealedReceipts = option === '--sealed-receipts' ||
   sealedPrestart || !!pageMode
@@ -286,7 +287,7 @@ assert(pageMode || [undefined, '--probes', '--position',
   '--bundle', '--sealed-bundle', '--sealed-clients',
   '--sealed-display', '--sealed-binding', '--sealed-assembly',
   '--sealed-handoff', '--sealed-receipts', '--sealed-prestart',
-  '--sealed-start-fault']
+  '--sealed-start-fault', '--sealed-return-n']
   .includes(option),
   'unknown option: ' + option)
 assert.equal(process.argv.length, probes || bundle || sealedBundle || sealedClients ? 8 : 7)

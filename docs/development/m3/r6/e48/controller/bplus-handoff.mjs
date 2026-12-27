@@ -185,7 +185,9 @@ function shareTools(files, dir, withReceipts) {
 }
 
 export async function joinHandoff(work, space, files,
-  withReceipts = false, withPrestart = false, fault = false) {
+  withReceipts = false, withPrestart = false, fault = false,
+  returnN = false) {
+  if (returnN) assert.equal(fault, true)
   const receipt = JSON.parse(read(fileURLToPath(new URL('../release/bplus/assembly-107.json', import.meta.url)),
     'e771eac7d39425666207635348fc9898f99f8c7829aa6f982329de5559af6418'))
   assert.deepEqual(Object.fromEntries(Object.entries(files).map(([k,v])=>[k,sha(v)])),receipt.tools)
@@ -214,13 +216,57 @@ export async function joinHandoff(work, space, files,
     const mod = await import('./prestart-driver.mjs')
     const key = 'e48-control-k11.mjs'
     const ev = await import('./prestart-evidence.mjs')
-    const text = ev.withPrestartEvidence(
+    const base = ev.withPrestartEvidence(
       mod.prestartDriver(updates[key].toString('utf8')), fault)
+    const text = returnN
+      ? (await import('./return-driver.mjs')).withReturnDriver(base, target.budget)
+      : base
     execFileSync(process.execPath, ['--input-type=module',
       '--check'], { input: text })
     updates[key] = Buffer.from(text, 'utf8')
   }
-  const controller = entry(old,updates,h2,withReceipts)
+  let controller = entry(old,updates,h2,withReceipts)
+  let returnProxy = null
+  if (returnN) {
+    let fixed = sub(controller.toString('utf8'),
+      'mount --rbind "$src" "$dst"' + String.fromCharCode(10),
+      'mount --rbind "$src" "$dst"' + String.fromCharCode(10) +
+      'if [[ $src = /usr ]]; then mount -o remount,bind,ro,nosuid,nodev "$dst"; fi' + String.fromCharCode(10))
+    let returnProxySource = read(root + '/continuation-36/proxy-scope.mjs',
+      '3383ba7a0a9488165bfd587a3f1db2ad8dd37597da35eb7aece3949fab5cd41f').toString('utf8')
+    returnProxySource = sub(returnProxySource,
+      "    assert.equal(role, ['N', 'C', 'R', 'C'][seq])",
+      "    assert.ok(seq === 0 || seq === 1, 'return-n seq')" + String.fromCharCode(10) +
+      "    assert.equal(role, 'N')")
+    returnProxySource = sub(returnProxySource,
+      '    assert.equal(Boolean(expected), seq !== 0)',
+      '    assert.equal(expected, undefined)')
+    returnProxySource = sub(returnProxySource,
+      "    if (seq) assert.equal(last, 'offline')",
+      "    if (seq) assert.equal(last, 'offline')")
+    returnProxySource = sub(returnProxySource,
+      '    const keep = seq ? steps(manifest, stages.at(-1), role).retain : []',
+      '    const keep = []')
+    returnProxySource = sub(returnProxySource,
+      '    const files = selectWeb(manifest, role, keep)',
+      '    const files = selectWeb(manifest, role, keep)')
+    returnProxySource = sub(returnProxySource,
+      '    const reused = switchWeb(files, seq)',
+      '    const reused = switchWeb(files, seq)' + String.fromCharCode(10) +
+      '    if (seq === 1) assert.equal(reused, files.length)')
+    returnProxySource = sub(returnProxySource,
+      '    if (!server) {',
+      "    if (seq === 1) assert.ok(server, 'return-n same server')" + String.fromCharCode(10) +
+      '    if (!server) {')
+    execFileSync(process.execPath, ['--input-type=module', '--check'], { input: returnProxySource })
+    returnProxy = Buffer.from(returnProxySource, 'utf8')
+    fixed = sub(fixed, '"$prev/proxy-scope.mjs"', '"$E48_PROBE/proxy-scope.mjs"', 3)
+    fixed = sub(fixed,
+      '3383ba7a0a9488165bfd587a3f1db2ad8dd37597da35eb7aece3949fab5cd41f',
+      sha(returnProxy))
+    execFileSync('/bin/bash', ['-n'], { input: fixed })
+    controller = Buffer.from(fixed, 'utf8')
+  }
   const assemble = files['bplus-assemble.mjs']
   const exported = Buffer.from(assemble.toString() + `
 fs.writeFileSync('/work/bp/rows.json', JSON.stringify(rows), { mode:0o400, flag:'wx' })
@@ -250,4 +296,5 @@ fs.writeFileSync('/work/bp/drain.ts', Buffer.from('${Buffer.from(wire.next).toSt
   Object.assign(files,updates,{ 'handoff.sh':controller, 'e48-h2.mjs':h2,
     'bplus-assemble.mjs':exported, 'bplus-check.sh':Buffer.from(script) })
   shareTools(files,root + '/source-109',withReceipts)
+  if(returnN) files['proxy-scope.mjs']=returnProxy
 }
