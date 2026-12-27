@@ -95,7 +95,7 @@
 - 06:05 · G1 单窗已交还驱动修订。原始开发输入 `review/rd-source/return-driver.mjs`（27,521 B，28 KiB）可由 Git `542345729951cdb81a2b210c0cbf9cb0536552e2` 的 `docs/development/m3/r6/e48/controller/return-driver.mjs` 按原字节恢复到对应空路径，模式 0644，SHA-256 `2a7be8f7724cd09aaf26f5386f26bb7a7d5cff16728fb1956a13d7e07b0d1d9d`。仅处理这个副本，保留作者交件与测试。 锁内核完 Git 对象、无占用及文件身份后已回收，三根实占 15,760 + 122,420 + 7,136 = **145,316 KiB**。工具余 196 KiB，不从 6,072 KiB 安全余量借用。
 
 - 06:33 · G1 开发输入恢复映射：按 Git `26fdc91f14e956a5599c6fad924e8681d853dd6c` 的 `docs/development/m3/r6/e48/` 目录取 `release/readback.mjs`（5583 B，`876e040dad62`）、`release/readback.test.mjs`（4848 B，`59dc821ed919`）、`regression/position/transition-readback.mjs`（5427 B，`cf602b699827`），逐件以文件原名恢复至 `review/readback-input/` 空路径，模式 0644，核全字节及 SHA-256。仅原始输入 24 KiB，保留两稿、测试、交付差分与回执。
-- 06:37 至 06:39 · 核实原 G1 写权释放、无占用、Git 对象、字节和元数据一致，锁内只收回上述三份输入，G1 从 7,300 降至 7,276 KiB。S/E/G1 实占 15,760 / 122,420 / 7,276，共 145,456 KiB，原工具桶余 56 KiB；含预留仍计 149,544 KiB，不占用 6,072 KiB 安全余量。[读回工具](../release/README.md#同-id-离线核验)合并后，15 项与独立原件对照串行退出 0，峰值分别 66,916,352 / 106,934,272 B，交换 0，无资源事件，前后转储元数据一致。
+- 06:37 至 06:39 · 核实原 G1 写权释放、无占用、Git 对象、字节和元数据一致，锁内只收回上述三份输入，G1 从 7,300 降至 7,276 KiB。S/E/G1 实占 15,760 / 122,420 / 7,276，共 145,456 KiB，原工具桶余 56 KiB；含预留仍计 149,544 KiB，不占用 6,072 KiB 安全余量。[读回工具](../release/README.md#release-readback)合并后，15 项与独立原件对照串行退出 0，峰值分别 66,916,352 / 106,934,272 B，交换 0，无资源事件，前后转储元数据一致。
 
 <a id="vol-archive"></a>
 ### 同花顺：先认原报告和父腿，再看能否出草案

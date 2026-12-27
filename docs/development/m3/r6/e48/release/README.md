@@ -629,6 +629,7 @@ E48_WORK="$W" node --experimental-import-meta-resolve --test dependencies.test.m
 2. 使用独立回执锁定版本与原 ID，只消费已准许的真实只读结果。不得为补齐字段重新导入、确认、代发或重跑。现场还须独立验证实际加载包、静态资源、写集合、队列、权限和业务规则。任何一项不符按原连续性合同处理。
 3. 未写且确认可无损接回时退 N；已提交且兼容时仅 R 在原账按同键续办，回 C 再读回；持锁、写入边界或兼容性不明时停写留证。先证前任退出，逆序恢复自有代码配置，不还库。意图无回执不等于没做过。保留 N/R、读器和发布日志至少一个业务周期；首轮双路、正常再启动、历史复核后再评估退役。
 
+<a id="release-readback"></a>
 ### 同 ID 离线核验
 
 **先按用途选读器。** `readback.mjs` 的 `inspect` 和命令行按独立期望分流：普通每日复盘核渠道，支付宝原过渡分析核 S1 冻结证据。只有简化投影时，`checkProjection` 对 `alipay_transition_analysis` 仍返回 `EXPECTATION`。禁止改报 `manual`、补造 `portfolioActionSummary` 或重写存档。真实业务仍需[过渡专用读回](../regression/position/transition-readback.mjs)及[原三路校验](../regression/position/published-analysis.mjs)：同一操作、复盘和 S1 证据，风险冻结且倍率为零、零可执行单、错用户拒绝、读前后无新增。首份报告的三路 HTTP 核验和[换持仓后新 ID 的持久化及工作流读回](../regression/position/S1.md#reuse-route)分列，不能相互替代，也不是新计划首办。
