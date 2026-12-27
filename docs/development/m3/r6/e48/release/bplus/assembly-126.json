@@ -1,0 +1,65 @@
+{
+  "scope": "OFFLINE_ASSEMBLY_ONLY",
+  "batch": 126,
+  "driver": "5101045e5a7f97762adb1030ba59edc9e8506907e8a512dafbc37be911bdcf3f",
+  "tools": {
+    "bplus-verify.mjs": "bea21a526c1aa2604525762e04e29a7f74267dad2251276d2faedd919af24ae1",
+    "phase-read-manifest.json": "c7eea2ea3da5cbcc93ab22c854927417d2d378b4f7a12fa4af10bf7356eee405",
+    "bplus-assemble.mjs": "55228af13fcdd1aef049a3eb1a0d86d00f7b9923c61ee4e54a66ff0bea68509f",
+    "d47f-linkaudit.mjs": "53889607cae7b2950e43ec5ffc375112638ea8f8d138db24f3df539e6c7e6c70",
+    "bplus-check.sh": "5101045e5a7f97762adb1030ba59edc9e8506907e8a512dafbc37be911bdcf3f"
+  },
+  "capacity": {
+    "limitKiB": 149576,
+    "reserveKiB": 6072,
+    "usedKiB": 143520,
+    "reviewKiB": 52,
+    "samplesKiB": 416,
+    "toolsKiB": 132,
+    "parentKiB": 8,
+    "receiptsKiB": 192,
+    "estimateKiB": 144320,
+    "afterKiB": 143692
+  },
+  "pipe": "e575143999c064c182c4793c4792ba2f33c307a5495855a5244e329ef99ab43d",
+  "bundle": "2066610b6b107fc89a41b02137f3424b4ba1de92e12332e5f0474af32654a4fc",
+  "runtime": "1min 14.950s",
+  "peak": 3492020224,
+  "slots": [
+    {
+      "role": "N",
+      "files": 2759,
+      "hash": "916293da656a46cb94e36733da0cdb3eed6a8e8292ec8ae14ff04123a283b5d2",
+      "kib4": 38528,
+      "free": 834191360
+    },
+    {
+      "role": "C",
+      "files": 2160,
+      "hash": "34e62eb09ac1736892d7d6189855fae2a03e9aba6d47a950b54e3ee79ae0ed1b",
+      "kib4": 38652,
+      "free": 794611712
+    },
+    {
+      "role": "R",
+      "files": 2804,
+      "hash": "a1b9df940d569bd3635ed31a4e4efbfed5f5ece8220e8cd1141c4387db8b9fde",
+      "kib4": 41980,
+      "free": 751624192
+    }
+  ],
+  "result": {
+    "ledger": "fd4db025207a6dd2c55701c0275f54b6cb0bb0c253583121f76b1487accc364e",
+    "rows": 3139,
+    "source": "0d345571960a7c5ce2cc561b9c6985e7c78480c8acefec041f931478bd858a97",
+    "rollback": 2
+  },
+  "bytes": 30251,
+  "unit": {
+    "exit": 0,
+    "outer": 0,
+    "swapPeakBytes": 0
+  },
+  "serviceStarted": false,
+  "switchTested": false
+}
