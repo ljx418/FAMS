@@ -14,6 +14,7 @@ import {
   S1_PATCH_FILE, S1_PATCH_SHA, S1_SOURCE_MODULE, assertS1Scope, s1AssemblyMode, s1Overlay,
   s1PlanInputs, s1VerifyVariant, sealS1Scope,
 } from './bplus/s1-assembly.mjs'
+import { S1_HANDOFF_OPTION, S1_RECEIPTS_OPTION, assertS1HandoffBatch } from '../controller/s1-target.mjs'
 import { usedKiB } from './stage-k11.mjs'
 import { k11LimitKiB } from './matrix.mjs'
 
@@ -274,11 +275,15 @@ async function prepare(work, space, pkg, mode) {
     await mod.joinHandoff(work, space, files, sealedReceipts,
       sealedPrestart, sealedFault, sealedReturnN)
   }
+  if (sealedS1Handoff) {
+    const mod = await import('../controller/bplus-handoff.mjs')
+    await mod.joinS1Handoff(work, space, files, sealedS1Receipts)
+  }
   if (pageMode) (await import('../navigation/bplus-pages.mjs')).withPages(work, files, pageMode, intents)
   if (positionSession) (await import('../navigation/bplus-position.mjs')).withPositionSession(work, files)
   const { bindDriverPath } = await import('./sealed-candidate.mjs')
   files['bplus-check.sh'] = bindDriverPath(files['bplus-check.sh'],
-    id, work, sealedHandoff)
+    id, work, sealedHandoff || sealedS1Handoff)
   const root = path.dirname(pkg)
   const size = file => {
     assert.equal(fs.realpathSync(file), file)
@@ -315,10 +320,15 @@ if (sealedPrestart) {
   assert.ok(!pageMode)
 }
 const sealedAssembly = option === '--sealed-assembly' || sealedHandoff
+// 新分支：S1 交接与回执只走同一装配/交接/解码内核，自行装配 S1 五件，不触发旧 107 分支、不重复组装。
+const sealedS1Receipts = option === S1_RECEIPTS_OPTION
+const sealedS1Handoff = option === S1_HANDOFF_OPTION || sealedS1Receipts
 // 独立选项：S1 增量装配只走同一 F1 新根；旧 --sealed-assembly 与旧 107 不受任何影响。
-const sealedS1Assembly = option === S1_ASSEMBLY_OPTION
+const sealedS1Assembly = option === S1_ASSEMBLY_OPTION || sealedS1Handoff
+if (sealedS1Handoff) assertS1HandoffBatch(id)
 // 换根只给新批次的纯 --sealed-assembly；旧 107、两位批号与其它模式保持原模式。
 const relocated = assemblyMode(id, option) === 'relocated' || s1AssemblyMode(id, option) === 'relocated'
+  || sealedS1Handoff
 const sealedBinding = option === '--sealed-binding' || sealedAssembly || sealedS1Assembly
 const sealedDisplay = option === '--sealed-display' || sealedBinding
 const sealedBundle = option === '--sealed-bundle' || sealedDisplay
@@ -329,7 +339,8 @@ assert(pageMode || [undefined, '--probes', '--position',
   '--bundle', '--sealed-bundle', '--sealed-clients',
   '--sealed-display', '--sealed-binding', '--sealed-assembly',
   '--sealed-handoff', '--sealed-receipts', '--sealed-prestart',
-  '--sealed-start-fault', '--sealed-return-n', S1_ASSEMBLY_OPTION]
+  '--sealed-start-fault', '--sealed-return-n', S1_ASSEMBLY_OPTION,
+  S1_HANDOFF_OPTION, S1_RECEIPTS_OPTION]
   .includes(option),
   'unknown option: ' + option)
 assert.equal(process.argv.length, probes || bundle || sealedBundle || sealedClients ? 8 : 7)

@@ -8,6 +8,11 @@ import { profile } from './profile.mjs'
 import { buildPlan } from '../release/bplus/candidate-plan.mjs'
 import { observedInputs } from './observe-prepare.mjs'
 import { controlManifest } from './verify.mjs'
+import {
+  S1_ASSEMBLY_RECEIPT, S1_ASSEMBLY_RECEIPT_SHA, S1_CONTROL_TARGET,
+  assertS1Label, assertS1Receipt, assertS1TableMatches, assertS1ToolDigests,
+  s1ControlTarget, s1LayerLabel,
+} from './s1-target.mjs'
 
 // Reuse the sealed build and the real N/C/R/C controller. No stored installation,
 // no application in the host namespace and no writable bridge between the two.
@@ -15,13 +20,24 @@ const drain = 'e96731c6fe8bf604cae738f915a28cb00bf5698fe594ab25fe9b278d70fbe322'
 const retention = 'acdfbacbcc943ad855ab776b16434de6b34d3b67f21479b1bd7957df66a09162'
 const original = controlManifest('C84')
 const target = controlManifest('B107')
+// 旧 107 链路逐字节保持原样；S1 只经 context 传入已核目标参数，不复制控制器、不新建维护流程。
+const B107_CONTEXT = Object.freeze({
+  identity: 'B107', target,
+  receiptPath: '../release/bplus/assembly-107.json',
+  receiptSha: 'e771eac7d39425666207635348fc9898f99f8c7829aa6f982329de5559af6418',
+  plan: work => buildPlan(work),
+  shareToolsDir: '/source-109',
+  allowPrestart: true, allowReturnN: true,
+  verifyReceipt: null, checkController: null,
+})
 function sub(text, from, to, times = 1) {
   const segments = text.split(from)
   assert.equal(segments.length, times + 1, 'unexpected controller anchor: ' + from)
   return segments.join(to)
 }
 
-function toolsForTarget(files) {
+function toolsForTarget(files, context = B107_CONTEXT) {
+  const target = context.target
   const before = original.contract.rows, after = target.contract.rows
   const layer = v => "digest: '" + v.digest + "', files: " + v.files + ', bytes: ' + v.bytes
   const title = row => row.sha256.slice(0,8) + ' / ' + row.bytes + ' B'
@@ -36,10 +52,10 @@ function toolsForTarget(files) {
       [before.sha256, after.sha256], [title(before), title(after)],
       ['const V4_ROWS_BYTES = ' + before.bytes,'const V4_ROWS_BYTES = ' + after.bytes],
       [layer(original.C), layer(target.C)], [layer(original.R), layer(target.R)],
-      ['e48-c84-control-ncrc','e48-b107-control-ncrc'],
+      ['e48-c84-control-ncrc','e48-' + context.identity.toLowerCase() + '-control-ncrc'],
       ['//   * 候选 C 必须等于 C84 钉死层 ef8b2b5e…（2046 / 24,993,161）；R 必须等于 b647a21e…（2706 / 28,046,807）。',
-        '//   * B107: see EXPECTED_C and DIST.R for the exact rebuilt layers.'],
-      ['C84','B107',8]
+        '//   * ' + context.identity + ': see EXPECTED_C and DIST.R for the exact rebuilt layers.'],
+      ['C84', context.identity, 8]
     ]),
     adapt('runtime-k11.mjs', [[before.sha256, after.sha256], [retention, target.retainHash]]),
     adapt('slots.mjs', [
@@ -71,7 +87,8 @@ cd /tmp
 [[ -d /tmp/built107/work/kit && ! -w /tmp/built107/work/kit ]]
 [[ $(stat -f -c "%b" /tmp) = 65536 ]]`
 
-function overlay() {
+function overlay(context = B107_CONTEXT) {
+  const target = context.target
   const lines = [
     'kit=/tmp/built107/work/kit',
     'roots=(/tmp/built107/tmp/k11-kit-??????/restored)',
@@ -91,7 +108,7 @@ function overlay() {
     for (const dir of dirs) {
       lines.push('umount "$r/work/' + dir + '"', 'mount_ro "' + source + '" ' + dir)
       if (!role) continue
-      const label = 'b107-' + (role === 'R' ? 'rollback-' : '') + (dir.startsWith('inputs/') ? 'input' : 'runtime')
+      const label = context.identity.toLowerCase() + '-' + (role === 'R' ? 'rollback-' : '') + (dir.startsWith('inputs/') ? 'input' : 'runtime')
       const { digest, bytes, files } = target[role]
       lines.push('node "$tools/e48-layer-cli.mjs" "$r/work/' + dir + '" --label ' + label +
         ' --expect ' + digest + ' --files ' + files + ' --bytes ' + bytes)
@@ -121,7 +138,7 @@ function h2Probe(source) {
   return body
 }
 
-function entry(old, updates, h2, withReceipts) {
+function entry(old, updates, h2, withReceipts, context = B107_CONTEXT) {
   let body = old['entry.sh'].toString()
   assert.equal(sha(old['entry.sh']), '245b7890177310647bef0a45ccca467c1c43c00fa6f1445e9fef25a6fc213be4')
   body = sub(body,'E48_D47="$E48_D47"', 'E48_JOIN="$E48_JOIN" E48_PROBE="$E48_PROBE" E48_D47="$E48_D47"')
@@ -137,7 +154,7 @@ function entry(old, updates, h2, withReceipts) {
   const start = body.indexOf('timeout 135 /usr/sbin/chroot "$r"')
   const end = body.indexOf('\nset +e\n',start)
   assert(start > body.indexOf('bind_post(){') && end > start)
-  const script = body.slice(0,start) + overlay() + body.slice(end)
+  const script = body.slice(0,start) + overlay(context) + body.slice(end)
   execFileSync('/bin/bash',['-n'],{ input:script })
   return Buffer.from(script)
 }
@@ -184,14 +201,19 @@ function shareTools(files, dir, withReceipts) {
   files['bplus-check.sh'] = Buffer.from(script)
 }
 
-export async function joinHandoff(work, space, files,
-  withReceipts = false, withPrestart = false, fault = false,
-  returnN = false) {
+// 装配/交接/解码共用内核：目标、回执、计划来源与工具共享目录全部由 context 给出。
+// 旧 107 的 context 逐字节保持原行为；S1 只换已核参数，不复制控制器。
+async function joinKernel(context, work, space, files, withReceipts, withPrestart, fault, returnN) {
   if (returnN) assert.equal(fault, true)
-  const receipt = JSON.parse(read(fileURLToPath(new URL('../release/bplus/assembly-107.json', import.meta.url)),
-    'e771eac7d39425666207635348fc9898f99f8c7829aa6f982329de5559af6418'))
-  assert.deepEqual(Object.fromEntries(Object.entries(files).map(([k,v])=>[k,sha(v)])),receipt.tools)
-  const { manifest, priorBytes } = await buildPlan(work)
+  assert.equal(context.allowReturnN || !returnN, true, 'this target does not support the return-n driver')
+  assert.equal(context.allowPrestart || (!withPrestart && !fault), true,
+    'this target does not support the prestart driver')
+  const target = context.target
+  const receipt = JSON.parse(read(fileURLToPath(new URL(context.receiptPath, import.meta.url)), context.receiptSha))
+  const digests = Object.fromEntries(Object.entries(files).map(([k,v])=>[k,sha(v)]))
+  if (context.verifyReceipt) context.verifyReceipt(receipt, digests)
+  assert.deepEqual(digests, receipt.tools)
+  const { manifest, priorBytes } = await context.plan(work)
   const { ledgerBefore, retainHash, web, ...spec } = target
   assert.deepEqual(JSON.parse(JSON.stringify(manifest)),spec)
   assert.equal(sha(priorBytes),ledgerBefore)
@@ -202,7 +224,7 @@ export async function joinHandoff(work, space, files,
   const serialized = old['control-inputs.mjs'].toString()
   const { wire } = JSON.parse(serialized.slice(serialized.indexOf(' = ') + 3))
   assert.equal(sha(wire.next),drain)
-  const updates = toolsForTarget(old)
+  const updates = toolsForTarget(old, context)
   const h2 = h2Probe(read(root + '/continuation-36/e48-h2.mjs',
     '371c7231fcd1ac527a407cf124b5c0dc8716e50d65db6abee1b482411ca3a534'))
   if (withReceipts) {
@@ -225,7 +247,8 @@ export async function joinHandoff(work, space, files,
       '--check'], { input: text })
     updates[key] = Buffer.from(text, 'utf8')
   }
-  let controller = entry(old,updates,h2,withReceipts)
+  let controller = entry(old,updates,h2,withReceipts,context)
+  if (context.checkController) context.checkController(controller.toString('utf8'))
   let returnProxy = null
   if (returnN) {
     let fixed = sub(controller.toString('utf8'),
@@ -319,6 +342,45 @@ fs.writeFileSync('/work/bp/drain.ts', Buffer.from('${Buffer.from(wire.next).toSt
   execFileSync('/bin/bash',['-n'],{ input:script })
   Object.assign(files,updates,{ 'handoff.sh':controller, 'e48-h2.mjs':h2,
     'bplus-assemble.mjs':exported, 'bplus-check.sh':Buffer.from(script) })
-  shareTools(files,root + '/source-109',withReceipts)
+  if (context.shareToolsDir) shareTools(files, root + context.shareToolsDir, withReceipts)
   if(returnN) files['proxy-scope.mjs']=returnProxy
+}
+
+export async function joinHandoff(work, space, files,
+  withReceipts = false, withPrestart = false, fault = false,
+  returnN = false) {
+  return joinKernel(B107_CONTEXT, work, space, files, withReceipts, withPrestart, fault, returnN)
+}
+
+// S1（已核 126）交接与回执：走同一个内核，只换已核目标参数与回执，不新建维护流程、不跑旧批。
+export async function joinS1Handoff(work, space, files, withReceipts = false) {
+  const { S1_EXPECTED } = await import('../release/bplus/s1-assembly.mjs')
+  assertS1TableMatches(S1_EXPECTED)
+  const context = {
+    identity: S1_CONTROL_TARGET,
+    target: s1ControlTarget(),
+    receiptPath: S1_ASSEMBLY_RECEIPT,
+    receiptSha: S1_ASSEMBLY_RECEIPT_SHA,
+    plan: async root => {
+      const { buildS1Plan } = await import('../release/bplus/candidate-plan.mjs')
+      const plan = await buildS1Plan(root, S1_EXPECTED.scope)
+      return { manifest: plan.manifest, priorBytes: plan.priorBytes }
+    },
+    // 新分支禁止 shareTools 到 source-109：保留本批全部工具，逐件核摘要。
+    shareToolsDir: null,
+    allowPrestart: false, allowReturnN: false,
+    verifyReceipt: (receipt, digests) => {
+      assertS1Receipt(receipt)
+      assertS1ToolDigests(digests, receipt.tools)
+    },
+    checkController: text => {
+      assert(!text.includes('b107-'), 'the S1 controller must not carry an old 107 label')
+      for (const role of ['C', 'R']) for (const side of ['input', 'runtime']) {
+        const label = s1LayerLabel(role, side)
+        assertS1Label(label)
+        assert(text.includes('--label ' + label), 'the S1 controller must label ' + label)
+      }
+    },
+  }
+  return joinKernel(context, work, space, files, withReceipts, false, false, false)
 }
