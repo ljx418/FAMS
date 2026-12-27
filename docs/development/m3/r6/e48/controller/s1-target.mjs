@@ -160,6 +160,21 @@ export function s1LayerLabel(role, side) {
   return S1_CONTROL_TARGET.toLowerCase() + '-' + (role === 'R' ? 'rollback-' : '') + side
 }
 
+// 非层标签事件（真实日志里正常存在）：四行之前的三个基础装配标签与两个账户标签；
+// 正常保留、不计入层行，也不得被当成层行签收；核实新目标后只在此处扩充。
+export const S1_NON_LAYER_LABELS = Object.freeze([
+  'e48-assembled-C', 'e48-assembled-R', 'e48-g5-C',
+  'account-scope-before', 'account-scope-after',
+])
+
+// 实际生成顺序（交接侧 overlay 逐个挂载点各发一次层探针）：C runtime → C input → R runtime → R input。
+export const S1_LAYER_SEQUENCE = Object.freeze([
+  Object.freeze({ role: 'C', side: 'runtime' }),
+  Object.freeze({ role: 'C', side: 'input' }),
+  Object.freeze({ role: 'R', side: 'runtime' }),
+  Object.freeze({ role: 'R', side: 'input' }),
+])
+
 // 首段必须逐字节等于已核摘要；再核形状与结果，仿造行一律拒绝。
 export function assertS1StreamCheck(line) {
   assert(typeof line === 'string' && line.length > 0, 'S1 stream-check line must be a non-empty string')
@@ -183,8 +198,10 @@ export function assertS1AssemblyEvidence(receipt, observed) {
     assert(Number.isSafeInteger(free) && free > 16 * 1024 ** 2, 'S1 slot free space: ' + role)
     assert.deepEqual(slot, S1_TABLE.slots[role], 'S1 slot must be this batch: ' + role)
   }
-  assert(Array.isArray(observed.labels) && observed.labels.length === 4, 'S1 layer labels')
-  for (const label of observed.labels) assertS1Label(label)
+  // 层证据只认真实行：本地生成的四个期望标签不得再冒充实测。
+  assert(!Object.hasOwn(observed, 'labels'),
+    'S1 evidence must carry real layer rows, not locally generated labels')
+  assertS1LayerRows(observed.layers)
   return observed
 }
 
@@ -195,4 +212,61 @@ export function assertS1Label(label) {
     if (label === s1LayerLabel(role, side)) return label
   }
   assert(false, 'unknown S1 layer label: ' + label)
+}
+
+// 一份读取逻辑：按出现顺序从真实日志行里只提取顶层层事件，不改写、不去重、不排序、不补行。
+// 判定只看解析后的顶层结构，不看原文是否命中 label：
+//   * 以 { 开头的行（允许前导空白与键后空白）必须是可解析的 JSON 对象，坏行立即拒绝；
+//   * 带顶层 phase 的行是正常阶段事件（可带 label 或嵌套 label），不算层事件；
+//   * 只有顶层 label 的行才是层事件候选，嵌套 label 不算；
+//   * 基础装配标签与账户标签是正常非层事件，不计入层行。
+export function readS1LayerRows(lines) {
+  assert(Array.isArray(lines), 'S1 pipe lines must be an array')
+  const rows = []
+  for (const [index, raw] of lines.entries()) {
+    if (typeof raw !== 'string') continue
+    const text = raw.trim()
+    if (!text.startsWith('{')) continue
+    let row
+    try {
+      row = JSON.parse(text)
+    } catch {
+      assert.fail('unparsable S1 event line at line ' + index + ': ' + text.slice(0, 64))
+    }
+    assert(row !== null && typeof row === 'object' && !Array.isArray(row),
+      'S1 event line must be a JSON object at line ' + index)
+    if (Object.hasOwn(row, 'phase')) {
+      assert(typeof row.phase === 'string' && row.phase.length > 0,
+        'S1 phase event must carry a non-empty phase at line ' + index)
+      continue
+    }
+    if (!Object.hasOwn(row, 'label')) continue
+    assert(typeof row.label === 'string' && row.label.length > 0,
+      'S1 top-level label must be a non-empty string at line ' + index)
+    if (S1_NON_LAYER_LABELS.includes(row.label)) continue
+    rows.push(row)
+  }
+  return rows
+}
+
+// 严格核本批层行：每行都必须是本批四种标签之一，各一次、按实际生成顺序，
+// 层数据逐字段等于本批实算（links 0、ok true、problems 空）。
+// 重复、缺失、错序、混入其它版本层行、未知标签、坏值与空行冒充一律拒绝。
+export function assertS1LayerRows(rows) {
+  assert(Array.isArray(rows), 'S1 layer rows must be an array')
+  for (const row of rows) {
+    assert(row !== null && typeof row === 'object' && !Array.isArray(row), 'S1 layer row must be an object')
+    assert(typeof row.label === 'string' && row.label.length > 0, 'S1 layer row must carry a non-empty label')
+    assert(!Object.hasOwn(row, 'phase'), 'S1 layer row must not carry a phase: ' + row.label)
+    assertS1Label(row.label)
+  }
+  assert.deepEqual(rows.map(row => row.label), S1_LAYER_SEQUENCE.map(({ role, side }) => s1LayerLabel(role, side)),
+    'S1 layer rows must be exactly this batch four labels once each in generation order')
+  for (const { role, side } of S1_LAYER_SEQUENCE) {
+    const label = s1LayerLabel(role, side)
+    assert.deepEqual(rows.find(row => row.label === label),
+      { label, ...S1_TABLE[role], links: 0, ok: true, problems: [] },
+      'S1 layer row must carry this batch layer data: ' + label)
+  }
+  return rows
 }

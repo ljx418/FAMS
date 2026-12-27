@@ -1,12 +1,15 @@
-// 纯测试（非实跑）：只核已核 126 的目标参数表与闸门。
+// 纯测试（非实跑）：只核已核 126 的目标参数表与闸门，并对真实层行做解析与正反核。
 // 不模拟任何真实装配、交接或解码成功；实物 --check 与控制器接管验收由总控负责。
+// 第二稿：按总控已核的 111/114 技术日志真实布局补齐合成对照（四行之前三个基础装配标签、
+// 两个账户标签，四行之后带 phase 的非层事件，含顶层 label 与嵌套 label 两种形态）。
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  S1_ASSEMBLY_BATCH, S1_CONTROL_TARGET, S1_HANDOFF_MIN_BATCH, S1_RECEIPT_RESULT,
-  S1_STREAM_CHECK_SHA, S1_TABLE, S1_TOOL_NAMES,
-  assertS1AssemblyEvidence, assertS1HandoffBatch, assertS1Label, assertS1Receipt, assertS1StreamCheck,
-  assertS1TableMatches, assertS1ToolDigests, isS1ControlTarget, s1ControlTarget, s1LayerLabel,
+  S1_ASSEMBLY_BATCH, S1_CONTROL_TARGET, S1_HANDOFF_MIN_BATCH, S1_LAYER_SEQUENCE, S1_NON_LAYER_LABELS,
+  S1_RECEIPT_RESULT, S1_STREAM_CHECK_SHA, S1_TABLE, S1_TOOL_NAMES,
+  assertS1AssemblyEvidence, assertS1HandoffBatch, assertS1Label, assertS1LayerRows, assertS1Receipt,
+  assertS1StreamCheck, assertS1TableMatches, assertS1ToolDigests, isS1ControlTarget, readS1LayerRows,
+  s1ControlTarget, s1LayerLabel,
 } from './s1-target.mjs'
 
 const B107 = Object.freeze({
@@ -46,6 +49,40 @@ const expectedFrom = table => ({
   slots: table.slots,
   budget: table.budget,
 })
+
+// 真实层行：与 e48-layer-cli.mjs 的输出口径一致，label 在首键，随后是层数据与 links/ok/problems。
+const layerRow = (role, side, patch = {}) => ({
+  label: s1LayerLabel(role, side), ...S1_TABLE[role], links: 0, ok: true, problems: [], ...patch,
+})
+const layerRows = () => S1_LAYER_SEQUENCE.map(({ role, side }) => layerRow(role, side))
+const baseRow = (label, layer) => ({ label, ...layer, links: 0, ok: true, problems: [] })
+const accountRow = label => baseRow(label, { files: 2704, bytes: 27999649, digest: 'f'.repeat(64) })
+
+// 完整真实布局的合成 pipe（顺序按总控已核的 111/114 技术日志）：
+// 四行之前有三个顶级基础装配标签，四行之后有两个账户标签与四个带 phase 的非层事件
+// （stop-C、continuation-R、stop-R-start-C、stop-final，分别带顶层 label 或嵌套 label）。
+const realPipe = (rows = layerRows()) => [
+  '{"phase":"e48-cgroup-probe","available":true,"memoryPeakBytes":1048576}',
+  '{"phase":"stream-check","ok":true,"links":3}',
+  '{"phase":"audit","ok":true,"links":5,"escaping":0}',
+  '{"phase":"audit","ok":true,"links":5,"escaping":0}',
+  'BPLUS_BUNDLE ' + 'b'.repeat(64),
+  ...['N', 'C', 'R'].map(role => 'E48_SOURCE_SLOT ' + JSON.stringify({ role, free: 800 * 1024 ** 2, ...S1_TABLE.slots[role] })),
+  'E48_BPLUS_ASSEMBLED ' + JSON.stringify(S1_RECEIPT_RESULT),
+  JSON.stringify(baseRow('e48-assembled-C', S1_TABLE.C)),
+  JSON.stringify(baseRow('e48-assembled-R', S1_TABLE.R)),
+  JSON.stringify(baseRow('e48-g5-C', S1_TABLE.C)),
+  ...rows.map(row => JSON.stringify(row)),
+  JSON.stringify(accountRow('account-scope-before')),
+  JSON.stringify(accountRow('account-scope-after')),
+  '{"phase":"stop-C","label":"C-before-R","ok":true}',
+  '{"phase":"continuation-R","payload":{"label":"s126-input","links":0}}',
+  '{"phase":"stop-R-start-C","label":"R-before-C","ok":true}',
+  '{"phase":"stop-final","controller":{"label":"C-final"},"ok":true}',
+  '{"dir":"/tmp/root/work/C/frontend/dist","digest":"' + 'a'.repeat(64) + '"}',
+  'C_UNIT_MEMORY_PEAK_BYTES=1048576',
+  '',
+]
 
 test('已核目标表自洽：键序、摘要形状与独立身份', () => {
   assert.deepEqual(Object.keys(S1_TABLE.slots), ['N', 'C', 'R', 'add', 'save'])
@@ -174,13 +211,128 @@ test('首段 stream-check 按已核无换行摘要锁定：仿造的 phase/ok �
   }
 })
 
-test('每批证据锁定：混串批次、缺批与错批回执一律拒', () => {
+test('真实布局采集：只提取顶层层事件，基础装配标签、账户标签与 phase 事件一律不算层', () => {
+  assert.deepEqual(S1_NON_LAYER_LABELS, ['e48-assembled-C', 'e48-assembled-R', 'e48-g5-C',
+    'account-scope-before', 'account-scope-after'])
+  const rows = readS1LayerRows(realPipe())
+  assert.deepEqual(rows.map(row => row.label),
+    ['s126-runtime', 's126-input', 's126-rollback-runtime', 's126-rollback-input'])
+  // 实际生成顺序：C runtime → C input → R runtime → R input。
+  assert.deepEqual(S1_LAYER_SEQUENCE.map(({ role, side }) => s1LayerLabel(role, side)),
+    ['s126-runtime', 's126-input', 's126-rollback-runtime', 's126-rollback-input'])
+  // 嵌套 label 与带 phase 的行不得凭原文命中就被判成层行。
+  assert.deepEqual(readS1LayerRows([
+    '{"phase":"stop-C","label":"C-before-R","ok":true}',
+    '{"phase":"continuation-R","payload":{"label":"s126-input","links":0}}',
+    '{"phase":"stop-final","controller":{"label":"C-final"},"ok":true}',
+    '{"payload":{"label":"s126-input","links":0}}',
+    JSON.stringify(baseRow('e48-assembled-C', S1_TABLE.C)),
+    JSON.stringify(accountRow('account-scope-before')),
+    '{"dir":"/tmp/root/work/C/frontend/dist","digest":"aa"}',
+    'E48_SOURCE_SLOT {"role":"C","files":2160}',
+    'C_UNIT_MEMORY_PEAK_BYTES=1048576',
+    '',
+    '   ',
+  ]), [])
+  // 改写形态（前导空白、键后空白、标签不在首键）仍须被读出，不得成为隐藏层行。
+  assert.deepEqual(readS1LayerRows([
+    '  {"label":"b107-input","links":0}',
+    '{"label" : "s126-input","links":0}',
+    '{"links":0,"label":"s126-runtime"}',
+  ]).map(row => row.label), ['b107-input', 's126-input', 's126-runtime'])
+  // 坏行与坏值立即拒绝：不可解析、非对象、标签或 phase 非字符串/为空。
+  for (const line of [
+    '{"label":"s126-input",',
+    '{"label":"s126-input"}{"label":"s126-runtime"}',
+    '{"label":123,"links":0}',
+    '{"label":"","links":0}',
+    '{"label":null,"links":0}',
+    '{"phase":"","label":"s126-input"}',
+    '{"phase":123,"label":"s126-input"}',
+    '{"phase":null,"label":"b107-input"}',
+  ]) {
+    assert.throws(() => readS1LayerRows([line]), line)
+  }
+  assert.throws(() => readS1LayerRows('{"label":"s126-input"}'))
+  assert.throws(() => readS1LayerRows(null))
+})
+
+test('本批层行正例：完整真实布局下四种标签各一次、实际生成顺序、层数据为本批实算', () => {
+  const rows = readS1LayerRows(realPipe())
+  const layer = assertS1LayerRows(rows)
+  assert.equal(layer.length, 4)
+  assert.deepEqual(layer.map(row => row.label),
+    ['s126-runtime', 's126-input', 's126-rollback-runtime', 's126-rollback-input'])
+  for (const { role, side } of S1_LAYER_SEQUENCE) {
+    assert.deepEqual(layer.find(row => row.label === s1LayerLabel(role, side)),
+      { label: s1LayerLabel(role, side), ...S1_TABLE[role], links: 0, ok: true, problems: [] })
+  }
+})
+
+test('层行反例：重复、缺失、错序、混版多余行、未知、坏值与空行冒充一律拒', () => {
+  const rows = layerRows()
+  const at = (index, patch) => rows.map((row, i) => i === index ? patch({ ...row }) : row)
+  const bare = () => ({ ...S1_TABLE.C, links: 0, ok: true, problems: [] })
+  for (const bad of [
+    // 复现的旧缺口：四次相同 s126-input 不得再被接受。
+    Array.from({ length: 4 }, () => layerRow('C', 'input')),
+    [layerRow('C', 'runtime'), layerRow('C', 'runtime'), layerRow('R', 'runtime'), layerRow('R', 'input')],
+    [layerRow('C', 'runtime'), layerRow('C', 'input'), layerRow('R', 'runtime')],
+    [...rows, layerRow('C', 'input')],
+    [...rows, layerRow('C', 'runtime')],
+    // 正确四行之外追加的混版多余记录。
+    [...rows, { ...layerRow('C', 'input'), label: 'b107-input' }],
+    [...rows, { ...layerRow('R', 'input'), label: 'c84-rollback-input' }],
+    [...rows, { ...layerRow('C', 'runtime'), label: 's126-missing' }],
+    // 错序：C input 先于 C runtime、R 先于 C。
+    [layerRow('C', 'input'), layerRow('C', 'runtime'), layerRow('R', 'runtime'), layerRow('R', 'input')],
+    [layerRow('R', 'runtime'), layerRow('R', 'input'), layerRow('C', 'runtime'), layerRow('C', 'input')],
+    // 混入 B107 与其它版本的层行。
+    rows.map(row => ({ ...row, label: row.label.replace('s126', 'b107') })),
+    at(1, row => ({ ...row, label: 'b107-input' })),
+    at(2, row => ({ ...row, label: 'c84-runtime' })),
+    at(3, row => ({ ...row, label: 's126-rollback-runtime ' })),
+    // 未知标签。
+    at(0, row => ({ ...row, label: 's126-missing' })),
+    at(0, row => ({ ...row, label: 'web-C' })),
+    at(0, row => ({ ...row, label: 'e48-assembled-C' })),
+    // 坏值：层数据、links、ok、problems、键集与错层数据。
+    at(0, row => ({ ...row, links: 1 })),
+    at(0, row => ({ ...row, ok: false })),
+    at(0, row => ({ ...row, problems: ['escaping'] })),
+    at(0, row => ({ ...row, problems: null })),
+    at(0, row => ({ ...row, digest: B107.C.digest })),
+    at(0, row => ({ ...row, files: B107.C.files })),
+    at(0, row => ({ ...row, bytes: B107.C.bytes })),
+    at(0, row => ({ ...row, extra: 1 })),
+    at(0, row => { delete row.problems; return row }),
+    at(2, row => ({ ...row, ...S1_TABLE.C })),
+    at(3, row => ({ ...row, digest: S1_TABLE.C.digest })),
+    // 直接传入的层行不得带 phase（带 phase 的是正常阶段事件，不是层行）。
+    at(0, row => ({ ...row, phase: 'stop-C' })),
+    // 空行冒充：只有标签没有层数据、空对象、非对象行、空标签。
+    at(0, () => ({ label: 's126-runtime' })),
+    at(0, () => ({})),
+    at(0, () => null),
+    at(0, () => 's126-runtime'),
+    at(0, () => ({ ...bare(), label: '' })),
+    // 只有非层事件、没有任何层行。
+    [accountRow('account-scope-before'), accountRow('account-scope-after')],
+    [],
+  ]) {
+    assert.throws(() => assertS1LayerRows(bad), JSON.stringify(bad.map(row => row && row.label)))
+  }
+  assert.throws(() => assertS1LayerRows(null))
+  assert.throws(() => assertS1LayerRows('rows'))
+})
+
+test('每批证据锁定：真实层行签收，本地标签与混版记录一律拒', () => {
   const receipt = receipt126()
   const observed = {
     bundle: receipt.bundle,
     assembled: { ...S1_RECEIPT_RESULT },
     slots: ['N', 'C', 'R'].map(role => ({ role, free: 800 * 1024 ** 2, ...S1_TABLE.slots[role] })),
-    labels: ['C', 'R'].flatMap(role => ['input', 'runtime'].map(side => s1LayerLabel(role, side))),
+    layers: readS1LayerRows(realPipe()),
   }
   assert.equal(assertS1AssemblyEvidence(receipt, observed), observed)
   const oldBundle = 'e4fbb11d40eb4e5b06eae1c5b482ae425275a3af8edaa3cead7f5fb4b7836bfa'
@@ -197,13 +349,26 @@ test('每批证据锁定：混串批次、缺批与错批回执一律拒', () =>
     { slots: [...observed.slots, observed.slots[0]] },
     { slots: observed.slots.map(slot => ({ ...slot, free: 1024 })) },
     { slots: observed.slots.map(slot => ({ ...slot, extra: 1 })) },
-    { labels: ['b107-input', 'b107-runtime', 'b107-rollback-input', 'b107-rollback-runtime'] },
-    { labels: ['s126-input', 's126-runtime'] },
+    // 层证据只认真实行：本地生成的四个期望标签（含旧缺口里的四次相同标签）一律拒。
+    { labels: ['s126-input', 's126-runtime', 's126-rollback-input', 's126-rollback-runtime'] },
+    { labels: ['s126-input', 's126-input', 's126-input', 's126-input'] },
     { labels: [] },
     { labels: null },
+    // 真实行里的混版、重复、缺失与坏值同样被拒（含前导空白与键后空白的改写行）。
+    { layers: readS1LayerRows(realPipe(Array.from({ length: 4 }, () => layerRow('C', 'input')))) },
+    { layers: readS1LayerRows(realPipe(layerRows().map(row => ({ ...row, label: row.label.replace('s126', 'b107') })))) },
+    { layers: readS1LayerRows(realPipe(layerRows().slice(0, 3))) },
+    { layers: readS1LayerRows(realPipe(layerRows().map((row, i) => i === 0 ? { ...row, digest: B107.C.digest } : row))) },
+    { layers: readS1LayerRows(realPipe().concat(['  ' + JSON.stringify({ ...layerRow('C', 'input'), label: 'b107-input' })])) },
+    { layers: readS1LayerRows(realPipe().concat([JSON.stringify(layerRow('C', 'input')).replace('{"label":', '{"label" :')])) },
+    { layers: [] },
+    { layers: null },
   ]) {
     assert.throws(() => assertS1AssemblyEvidence(receipt, { ...observed, ...patch }))
   }
+  const noLayers = { ...observed }
+  delete noLayers.layers
+  assert.throws(() => assertS1AssemblyEvidence(receipt, noLayers))
   for (const patch of [
     r => { r.batch = 107 },
     r => { r.batch = 127 },

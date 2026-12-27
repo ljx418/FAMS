@@ -12,7 +12,7 @@ import { S1_EXPECTED } from '../release/bplus/s1-assembly.mjs'
 import {
   S1_ASSEMBLY_RECEIPT, S1_ASSEMBLY_RECEIPT_SHA, S1_CONTROL_TARGET,
   assertS1AssemblyEvidence, assertS1Receipt, assertS1StreamCheck,
-  assertS1TableMatches, s1ControlTarget, s1LayerLabel,
+  assertS1TableMatches, readS1LayerRows, s1ControlTarget, s1LayerLabel,
 } from './s1-target.mjs'
 
 const sha = b => createHash('sha256').update(b).digest('hex')
@@ -158,12 +158,15 @@ export function decodeAssembly(bytes, target, entry = 'boot') {
         return []
       })
       assert.deepEqual(order.slice(0,9),[...buildPhases(target),'bundle','N','C','R','assembled',entry])
-      // 每批以自己的 bundle、result、三段槽与四个标签锁定；混串批次在这里被拒。
+      // 每批以自己的 bundle、result、三段槽与真实层行锁定；混串批次在这里被拒。
+      // 层证据改用真实行采集：只提取顶层层事件（基础装配标签、账户标签与带 phase 的正常事件不算层），
+      // 四种标签各一次、按实际生成顺序并核本批层数据；不再用本地生成的四个期望标签冒充实测，
+      // 混入的旧批次层行、重复、缺失、未知与坏值一律被拒。
       assertS1AssemblyEvidence(evidence, {
         bundle: sha(line(lines, 'BPLUS_BUNDLE ')),
         assembled: JSON.parse(line(lines, 'E48_BPLUS_ASSEMBLED ')),
         slots: lines.filter(s=>s.startsWith('E48_SOURCE_SLOT ')).map(s=>JSON.parse(s.slice(16))),
-        labels: ['C','R'].flatMap(role => ['input','runtime'].map(side => s1LayerLabel(role, side))),
+        layers: readS1LayerRows(lines),
       })
       for (const side of ['input','runtime']) {
         const label = s1LayerLabel('R', side)
