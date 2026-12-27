@@ -298,7 +298,12 @@ MiniMax M4 原窗提供[脚本差分](prestart-delta.json)、[隔离驱动](pres
 
 ## 计时核验（独立离线）
 
-[windows.mjs](windows.mjs) 执行 [连续性合同 §4–5](../../../CONTINUITY.md)，仅校验计时和回执的一致性，不做切换或授权。运行 `node --test windows.test.mjs`：4 组通过，含 28 个错误序列和 tmpfs、未知、临界值。没有采集正式样本，不提供假通过文件。
+<a id="window-progress"></a>
+[windows.mjs](windows.mjs) 只核[连续性合同 §4–5](../../../CONTINUITY.md)的计时与回执一致性。12 月 27 日，单窗 M4 交付、Codex 集成 `d3a255db`，未改变候选、启动服务或采集正式样本。当前正式校准 **0/2**，演练 **0/6**。
+
+- **每场后**：在本目录执行 `node windows.mjs --progress reviewed-binding.json receipts.json`。先有两路合格校准，再交从首场起的全部回执（0–6 场）。输出 `progress-timing-only`、已核场数、下一场、最慢回退和截止值。遇到更慢的回退，重新检查所有在前场次。超窗、跳场、混版、未知写入结果或外部效果不为零，立即报错，监督者停止后续场次。工具只检查传入的序列，须对原始日志核实无遗漏，不自动停服或回退。
+- **最终**：不带 `--progress` 的原入口仍须完整六场，只返回 `timing-only`。进度与完整计时均不是发布或交易许可。观察器分段不代替从首次限制接单到双路核实的实测时间。
+- **验证范围**：原版对正常场未知结果和非零或空外部效果未拒绝，且只在六场齐备后判断超时。现有 [10 项用例](windows.test.mjs)含原 4 项，作者自测和总控独立复核各 10/10，不叠加。总控在私有临时盘另核 7 种进度与旧完整数值一致、196 个拒绝对照和 36 个边界点，两种 CLI 接受 8 例、拒绝 19 例，均为数值对照，临时文件无残留。复现：`node --test --test-concurrency=1 windows.test.mjs`。
 
 - 旧 [34 批](../../retirement/transaction/chain-results.json) 已测 Windows 9p 新建隔离根、原生 ACL、4,948 文件级别和后端三轮，实际复用一账。旧单元最长 330 秒超时仍保留。旧 `host.mjs` 使用 transaction34、固定文件数和旧清单，不是 E48 启动器。现有隔离工作区是 ext4，G6 装配与服务检查用不同私有临时卷。缺同版 N/C/R 含 UI6 的完整持久发布器、调度闸门、同类隔离卷和实际浏览器联验。新工具未执行 Windows。
 - `node windows.mjs reviewed-binding.json receipts.json`：第一个参数由独立复核的原材料给出。内容为 ledger、config、inputs、controller、clients、installation、environment 七项 SHA-256 及 volume=isolated-deployment-equivalent。分别钉住三段清单、配置、源码和依赖、控制器与工具、客户端、装后产物、同机同卷及负载档。第二个参数含 calibration 和 runs 两数组。每次独立回执携带同一 binding，原始回执 receipt 和唯一合成账本身份摘要 syntheticLedger，回退留在同账 recoveryLedger。摘要只可作索引；验收人另须验证原件内容、真实卷类型、执行者和资源回收，不接受仅填写字段的结果。
