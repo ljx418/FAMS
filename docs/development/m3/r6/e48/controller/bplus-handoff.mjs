@@ -232,6 +232,30 @@ export async function joinHandoff(work, space, files,
       'mount --rbind "$src" "$dst"' + String.fromCharCode(10),
       'mount --rbind "$src" "$dst"' + String.fromCharCode(10) +
       'if [[ $src = /usr ]]; then mount -o remount,bind,ro,nosuid,nodev "$dst"; fi' + String.fromCharCode(10))
+    fixed = sub(fixed,
+      'mkdir -p "$r"/{dev,proc,tmp,etc} "$r/work/candidate/backend"' + String.fromCharCode(10),
+      'mkdir -p "$r"/{dev,proc,tmp,etc} "$r/work/candidate/backend"' + String.fromCharCode(10) +
+      '# E48 returnN: bind root onto itself and make it private so mountinfo covers plain ledger parents after chroot' + String.fromCharCode(10) +
+      '[[ -d "$r" && ! -L "$r" ]] || { echo E48_ROOT_NOT_DIR >&2; exit 1; }' + String.fromCharCode(10) +
+      '[[ "$(cd "$r" && pwd -P)" == "$r" ]] || { echo E48_ROOT_AMBIGUOUS >&2; exit 1; }' + String.fromCharCode(10) +
+      'e48dev=; e48pre=0' + String.fromCharCode(10) +
+      'while read -r e48a e48b e48c e48d e48e e48f e48g; do' + String.fromCharCode(10) +
+      '  e48g=" $e48g"' + String.fromCharCode(10) +
+      '  if [[ $e48e == /tmp && $e48g == *" - tmpfs "* && $e48g != *shared:* && $e48g != *master:* && $e48g != *unbindable:* ]]; then e48dev=$e48c; fi' + String.fromCharCode(10) +
+      '  if [[ $e48e == "$r" ]]; then e48pre=1; fi' + String.fromCharCode(10) +
+      'done < /proc/self/mountinfo' + String.fromCharCode(10) +
+      '[[ -n $e48dev ]] || { echo E48_TMPFS_NOT_PRIVATE >&2; exit 1; }' + String.fromCharCode(10) +
+      '[[ $e48pre == 0 ]] || { echo E48_ROOT_ALREADY_MOUNTED >&2; exit 1; }' + String.fromCharCode(10) +
+      'mount --bind "$r" "$r" || { echo E48_ROOT_BIND_FAILED >&2; exit 1; }' + String.fromCharCode(10) +
+      'mount --make-private "$r" || { echo E48_ROOT_PRIVATE_FAILED >&2; exit 1; }' + String.fromCharCode(10) +
+      'e48n=0; e48bad=0' + String.fromCharCode(10) +
+      'while read -r e48a e48b e48c e48d e48e e48f e48g; do' + String.fromCharCode(10) +
+      '  e48g=" $e48g"' + String.fromCharCode(10) +
+      '  [[ $e48e == "$r" ]] || continue' + String.fromCharCode(10) +
+      '  e48n=$((e48n+1))' + String.fromCharCode(10) +
+      '  [[ $e48c == "$e48dev" && $e48d == "${r#/tmp}" && $e48g == *" - tmpfs "* && $e48g != *shared:* && $e48g != *master:* && $e48g != *unbindable:* ]] || e48bad=1' + String.fromCharCode(10) +
+      'done < /proc/self/mountinfo' + String.fromCharCode(10) +
+      '[[ $e48n == 1 && $e48bad == 0 ]] || { echo E48_ROOT_MOUNT_WRONG >&2; exit 1; }' + String.fromCharCode(10))
     let returnProxySource = read(root + '/continuation-36/proxy-scope.mjs',
       '3383ba7a0a9488165bfd587a3f1db2ad8dd37597da35eb7aece3949fab5cd41f').toString('utf8')
     returnProxySource = sub(returnProxySource,
