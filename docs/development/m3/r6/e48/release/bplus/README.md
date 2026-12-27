@@ -94,6 +94,13 @@ node bplus/candidate-recovery.mjs --s1 "$WORK"
 
 最初 658 在业务前因基础夹具 `6e4608d3` 和带历史断言的 `453e2f0c` 不同而中止。按[原扩展](../readback-install.mjs)恢复 `publishedAnalysis` 和 `readbackControls`，同时核基础、扩展源码 `7981aff7` 与最终导入，不修改测试预期。两案各用独立空库、均无跳过或请求；服务和底料复核通过。
 
+<a id="history-source"></a>
+### 历史读回修订：只签收源码装配
+
+从 `release/` 运行 `node --test bplus/history-assembly.test.mjs`。G1 原窗交件 `d96f7434`，集成时将补丁路径改为相对调用入口，测试原料改为仓内原路径。主仓 9/9。原 `bplus-verify.mjs` 不动；[装配器](history-assembly.mjs)在内存生成原 126 校验器 `bea21a52` 和追加历史步骤的 `994a123b`。
+
+独验使用 35 件原件还原 107，在临时目录运行生成脚本中的叠加检查及两段实际补丁代码。源码依次为 625 件 `ed196c93`、626 件 `0d345571`、626 件 `b0fb8472`（13,835,682 B）。比 126 只改[三条历史判据所在文件](../../regression/position/S1.md#history-consistency)，其余 623 件摘要完全一致；19 件终像不与中间态混用。错前身、旧叠加表、总长差 1 B 均拒绝。此处未执行完整驱动、未写新槽位，编译、接管、页面和当期正例不可继承 126 的结论。
+
 <a id="control126"></a>
 **装配到控制器的交接：原 126 离线接线已验，实接管未验。** 原 G1 窗二稿 `214abfb5`，沿用同一内核；[S126 目标](../../controller/s1-target.mjs)只代表 [126 原装配](assembly-126.json)。历史修订后的源码范围 `b0fb8472` 不继承该目标的装配、业务或计时结论。
 
