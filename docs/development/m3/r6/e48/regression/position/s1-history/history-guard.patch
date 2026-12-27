@@ -1,0 +1,327 @@
+diff --git a/backend/src/services/review/alipayTransitionAnalysis.ts b/backend/src/services/review/alipayTransitionAnalysis.ts
+--- a/backend/src/services/review/alipayTransitionAnalysis.ts
++++ b/backend/src/services/review/alipayTransitionAnalysis.ts
+@@ -7,7 +7,7 @@
+ import { hash } from '../../platform/account-context/contracts.js'
+ import { existingReviewPin, inspectExistingTransition } from '../allocation/alipayExistingReview.js'
+ import { readExistingAlipayLedger } from '../allocation/alipayExistingLedger.js'
+-import { netReceiptSourceFromCandidates, parseNetReceiptSource, verifyHistoricalAnalysis } from './alipayTransitionSource.js'
++import { netReceiptSourceFromCandidates, parseNetReceiptSource, verifyHistoricalAnalysis, verifySameKeyPrior } from './alipayTransitionSource.js'
+ import { ALIPAY_CONSERVATIVE_TRANSITION_POLICY as policy } from '../allocation/alipayAllocationStrategy.js'
+ import { resolvePortfolioDecisionStage } from '../allocation/portfolioDecisionKernel.js'
+ import { portfolioAllocationPlanService } from '../allocation/portfolioAllocationPlanService.js'
+@@ -214,7 +214,29 @@
+     if (prior) {
+       if (prior.userId !== userId || !prior.dailyReviewRun || prior.status !== 'completed')
+         throw Error('ALIPAY_ANALYSIS_CONFLICT')
+-      return { operationId: prior.id, reviewId: prior.dailyReviewRun.id, reused: true }
++      // 同键命中不新写：复用原核验确认这条 prior 自身归属、报告仍冻结，再把 prior 持久化的关键值与本次同名值逐项比对；
++      // 任何不符或缺关键值按原冲突合同拒绝。合法同键同 ID 仍直接复用，换持仓由幂等键自然落到首办。
++      const hit = verifySameKeyPrior(prior, { operationId: prior.id, userId, type }, {
++        portfolioId: request.portfolioId,
++        ledgerId: request.ledgerId,
++        evidence: {
++          stageId: evidence.stageId,
++          planId: evidence.planId,
++          planVersion: evidence.planVersion,
++          planHash: evidence.planHash,
++          exposureSnapshotId: evidence.exposureSnapshotId,
++          exposureInputHash: evidence.exposureInputHash,
++          decisionHash: evidence.decisionHash,
++          ledgerDigest: evidence.ledgerDigest,
++          evidenceDigest: evidence.evidenceDigest,
++        },
++        plan: {
++          decisionKernelHash: plan.decisionKernel.decisionKernelHash,
++          priceAwareExecutionSourceHash: plan.priceAwareExecutionPolicy.evidence.sourceHash,
++        },
++      })
++      if (!hit) throw Error('ALIPAY_ANALYSIS_CONFLICT')
++      return { operationId: hit.operationId, reviewId: hit.reviewId, reused: true }
+     }
+     const now = new Date()
+     const op = await tx.operation.create({ data: { userId, type, idempotencyKey, createdBy: 'user',
+diff --git a/backend/src/services/review/alipayTransitionSource.ts b/backend/src/services/review/alipayTransitionSource.ts
+--- a/backend/src/services/review/alipayTransitionSource.ts
++++ b/backend/src/services/review/alipayTransitionSource.ts
+@@ -14,6 +14,12 @@
+ const REPORT_SCHEMA = 'fams.alipay-transition-analysis.v1'
+ const EVIDENCE_SOURCE = 'existing_alipay_transition_v1'
+ const EVIDENCE_STATUS = 'existing_evidence_checked'
++const STAGE = /^S[0-9]+_[A-Z0-9_]{1,64}$/
++const EVIDENCE_FIELDS = ['source', 'status', 'executionEligible', 'orderCreateAllowed',
++  'stageId', 'ledgerDigest'] as const
++// 历史展示保留的最小旧报表（原 bp1 L166）：整份键集精确匹配，不允许扩展或混搭。
++const LEGACY_REPORT_KEYS = ['allocation', 'evidence', 'executionEligible', 'manualOrderDrafts',
++  'orderCreateAllowed', 'priorPlanRole', 'reviewId', 'schemaVersion', 'status'] as const
+
+ function fail(code: string): never {
+   throw Error(code)
+@@ -23,6 +29,14 @@
+   return value !== null && typeof value === 'object' && !Array.isArray(value)
+ }
+
++function hasOwn(value: Record<string, unknown>, key: string): boolean {
++  return Object.prototype.hasOwnProperty.call(value, key)
++}
++
++function exactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
++  return Object.keys(value).length === keys.length && keys.every(key => hasOwn(value, key))
++}
++
+ function isRealDay(day: string): boolean {
+   if (!DAY.test(day)) return false
+   const parts = day.split('-').map(Number)
+@@ -123,11 +137,91 @@
+   return parsed
+ }
+
++export type FrozenHistoricalReport = {
++  stageId: string
++  ledgerDigest: string | null
++  evidence: Record<string, unknown>
++  plan: Record<string, unknown>
++}
++
++// 冻结决定判据的外层信封：只读回本服务自己的已完成历史报告，且绝不携带一键流程或执行边界。
++function frozenEnvelope(report: Record<string, unknown>): boolean {
++  const drafts = isRecord(report.manualOrderDrafts) ? report.manualOrderDrafts.actionableOrders : undefined
++  return report.schemaVersion === REPORT_SCHEMA && report.status === 'completed'
++    && typeof report.reviewId === 'string' && report.reviewId.length > 0
++    && report.priorPlanRole === 'history_only'
++    && report.executionEligible === false && report.orderCreateAllowed === false
++    && report.oneClickWorkflow === undefined && report.executionBoundary === undefined
++    && Array.isArray(drafts) && drafts.length === 0
++}
++
++// 完整合同（原历史读取宽度）：资产、完整证据、目标与冻结回撤门全部齐备且互相一致。
++function frozenStrictReport(report: Record<string, unknown>): FrozenHistoricalReport | null {
++  const assets = report.assets
++  if (!Array.isArray(assets) || assets.length !== 0) return null
++  const evidence = report.evidence
++  if (!isRecord(evidence) || typeof evidence.stageId !== 'string' || !STAGE.test(evidence.stageId)) return null
++  if (!EVIDENCE_FIELDS.every(field => hasOwn(evidence, field))) return null
++  if (evidence.source !== EVIDENCE_SOURCE || evidence.status !== EVIDENCE_STATUS
++    || evidence.executionEligible !== false || evidence.orderCreateAllowed !== false
++    || typeof evidence.ledgerDigest !== 'string' || !DIGEST.test(evidence.ledgerDigest)) return null
++  const allocation = report.allocation
++  const plan = isRecord(allocation) ? allocation.plan : undefined
++  if (!isRecord(plan)) return null
++  const target = plan.implementationTarget
++  if (!isRecord(target) || target.stageId !== evidence.stageId) return null
++  const policy = plan.priceAwareExecutionPolicy
++  const gate = isRecord(policy) ? policy.portfolioDrawdownGate : undefined
++  if (!isRecord(gate) || gate.state !== 'frozen' || gate.multiplier !== 0) return null
++  return { stageId: evidence.stageId, ledgerDigest: evidence.ledgerDigest, evidence, plan }
++}
++
++// 最小旧报表：整份键集逐层精确匹配，多一键、混搭或目标为空一律拒绝，只作冻结展示。
++function frozenLegacyReport(report: Record<string, unknown>): FrozenHistoricalReport | null {
++  if (!exactKeys(report, LEGACY_REPORT_KEYS)) return null
++  const evidence = report.evidence
++  if (!isRecord(evidence) || !exactKeys(evidence, ['stageId'])) return null
++  const stageId = evidence.stageId
++  if (typeof stageId !== 'string' || !STAGE.test(stageId)) return null
++  const drafts = report.manualOrderDrafts
++  if (!isRecord(drafts) || !exactKeys(drafts, ['actionableOrders'])) return null
++  const orders = drafts.actionableOrders
++  if (!Array.isArray(orders) || orders.length !== 0) return null
++  const allocation = report.allocation
++  if (!isRecord(allocation) || !exactKeys(allocation, ['plan'])) return null
++  const plan = allocation.plan
++  if (!isRecord(plan) || !exactKeys(plan, ['priceAwareExecutionPolicy'])) return null
++  const policy = plan.priceAwareExecutionPolicy
++  if (!isRecord(policy) || !exactKeys(policy, ['portfolioDrawdownGate'])) return null
++  const gate = policy.portfolioDrawdownGate
++  if (!isRecord(gate) || !exactKeys(gate, ['state', 'multiplier'])) return null
++  if (gate.state !== 'frozen' || gate.multiplier !== 0) return null
++  return { stageId, ledgerDigest: null, evidence, plan }
++}
++
++// 冻结决定判据（纯判断）：历史展示与复用共用同一套。完整报告按原合同；
++// legacy 仅在整份报告精确等于最小旧报表时才放行展示，复用一律走完整合同。
++export function frozenHistoricalReport(report: unknown,
++  options: { legacy?: boolean } = {}): FrozenHistoricalReport | null {
++  if (!isRecord(report) || !frozenEnvelope(report)) return null
++  const strict = frozenStrictReport(report)
++  if (strict) return strict
++  return options.legacy === true ? frozenLegacyReport(report) : null
++}
++
++type HistoricalRecord = {
++  history: HistoricalAnalysis
++  reviewId: string
++  evidence: Record<string, unknown>
++  plan: Record<string, unknown>
++  runExposureSnapshotId: unknown
++}
++
+ // Strict check of one completed historical analysis of this service against the real
+ // stored contract. It only proves the operation, review, report and evidence belong
+ // together and stay non-executing; it never re-issues anything.
+-export function verifyHistoricalAnalysis(operation: unknown,
+-  expected: { operationId: string; userId: string; type: string }): HistoricalAnalysis {
++function verifyHistoricalRecord(operation: unknown,
++  expected: { operationId: string; userId: string; type: string }): HistoricalRecord {
+   if (typeof expected.operationId !== 'string' || expected.operationId.length === 0
+     || typeof expected.userId !== 'string' || expected.userId.length === 0
+     || typeof expected.type !== 'string' || expected.type.length === 0) fail('ALIPAY_HISTORY_SCOPE_INVALID')
+@@ -147,22 +241,88 @@
+   if (Object.keys(result).length !== 3 || result.reviewId !== run.id || result.analysisOnly !== true
+     || result.executionEligible !== false) fail('ALIPAY_HISTORY_RESULT_INVALID')
+   const report = parseJsonObject(run.reportJson, 'ALIPAY_HISTORY_REPORT_INVALID')
+-  const drafts = isRecord(report.manualOrderDrafts) ? report.manualOrderDrafts.actionableOrders : undefined
+-  if (report.schemaVersion !== REPORT_SCHEMA || report.status !== 'completed' || report.reviewId !== run.id
+-    || report.executionEligible !== false || report.orderCreateAllowed !== false
+-    || report.priorPlanRole !== 'history_only'
+-    || !Array.isArray(report.assets) || report.assets.length !== 0
+-    || !Array.isArray(drafts) || drafts.length !== 0) fail('ALIPAY_HISTORY_REPORT_INVALID')
+-  const evidence = report.evidence
+-  const plan = isRecord(report.allocation) ? report.allocation.plan : undefined
+-  const target = isRecord(plan) ? plan.implementationTarget : undefined
+-  const policy = isRecord(plan) ? plan.priceAwareExecutionPolicy : undefined
+-  const gate = isRecord(policy) ? policy.portfolioDrawdownGate : undefined
+-  if (!isRecord(evidence) || evidence.source !== EVIDENCE_SOURCE || evidence.status !== EVIDENCE_STATUS
+-    || evidence.executionEligible !== false || evidence.orderCreateAllowed !== false
+-    || typeof evidence.stageId !== 'string' || evidence.stageId.length === 0
+-    || typeof evidence.ledgerDigest !== 'string' || !DIGEST.test(evidence.ledgerDigest)
+-    || !isRecord(target) || target.stageId !== evidence.stageId
+-    || !isRecord(gate) || gate.state !== 'frozen' || gate.multiplier !== 0) fail('ALIPAY_HISTORY_REPORT_INVALID')
+-  return { portfolioId: input.portfolioId, ledgerId: input.ledgerId, ledgerDigest: evidence.ledgerDigest }
++  if (report.reviewId !== run.id) fail('ALIPAY_HISTORY_REPORT_INVALID')
++  const frozen = frozenHistoricalReport(report)
++  if (!frozen || frozen.ledgerDigest === null) fail('ALIPAY_HISTORY_REPORT_INVALID')
++  return { history: { portfolioId: input.portfolioId, ledgerId: input.ledgerId, ledgerDigest: frozen.ledgerDigest },
++    reviewId: run.id, evidence: frozen.evidence, plan: frozen.plan,
++    runExposureSnapshotId: run.portfolioExposureSnapshotId }
++}
++
++export function verifyHistoricalAnalysis(operation: unknown,
++  expected: { operationId: string; userId: string; type: string }): HistoricalAnalysis {
++  return verifyHistoricalRecord(operation, expected).history
++}
++
++// 同键命中所要比对的本次关键值（窄类型，逐项传值，不作整对象深比较）。
++export type SameKeyEvidence = {
++  stageId: string
++  planId: string
++  planVersion: number
++  planHash: string
++  exposureSnapshotId: string
++  exposureInputHash: string
++  decisionHash: string
++  ledgerDigest: string
++  evidenceDigest: string
++}
++export type SameKeyPlan = {
++  decisionKernelHash: string
++  priceAwareExecutionSourceHash: string
++}
++export type SameKeyCurrent = {
++  portfolioId: string
++  ledgerId: string
++  evidence: SameKeyEvidence
++  plan: SameKeyPlan
++}
++
++function sameText(priorValue: unknown, currentValue: unknown): boolean {
++  return typeof priorValue === 'string' && priorValue.length > 0
++    && typeof currentValue === 'string' && currentValue.length > 0
++    && priorValue === currentValue
++}
++
++function sameCount(priorValue: unknown, currentValue: unknown): boolean {
++  return typeof priorValue === 'number' && Number.isSafeInteger(priorValue)
++    && typeof currentValue === 'number' && Number.isSafeInteger(currentValue)
++    && priorValue === currentValue
++}
++
++// 同键命中：先复用原核验确认 prior 自身归属与报告仍冻结，再把 prior 持久化的关键值与本次同名值逐项比对；
++// 缺关键值一律不接受（不出现 undefined===undefined），任何不符都返回 null，由调用方按原冲突合同拒绝、不新写。
++export function verifySameKeyPrior(prior: unknown,
++  expected: { operationId: string; userId: string; type: string },
++  current: SameKeyCurrent): { operationId: string; reviewId: string } | null {
++  let record: HistoricalRecord
++  try {
++    record = verifyHistoricalRecord(prior, expected)
++  } catch {
++    return null
++  }
++  const currentEvidence = current.evidence
++  const currentPlan = current.plan
++  const evidence = record.evidence
++  const plan = record.plan
++  const target = isRecord(plan.implementationTarget) ? plan.implementationTarget.stageId : undefined
++  const kernel = isRecord(plan.decisionKernel) ? plan.decisionKernel.decisionKernelHash : undefined
++  const policy = plan.priceAwareExecutionPolicy
++  const policyEvidence = isRecord(policy) && isRecord(policy.evidence) ? policy.evidence.sourceHash : undefined
++  const matches = sameText(record.history.portfolioId, current.portfolioId)
++    && sameText(record.history.ledgerId, current.ledgerId)
++    && sameText(evidence.stageId, currentEvidence.stageId)
++    && sameText(target, currentEvidence.stageId)
++    && sameText(evidence.planId, currentEvidence.planId)
++    && sameCount(evidence.planVersion, currentEvidence.planVersion)
++    && sameText(evidence.planHash, currentEvidence.planHash)
++    && sameText(evidence.exposureSnapshotId, currentEvidence.exposureSnapshotId)
++    && sameText(record.runExposureSnapshotId, currentEvidence.exposureSnapshotId)
++    && sameText(evidence.exposureInputHash, currentEvidence.exposureInputHash)
++    && sameText(evidence.decisionHash, currentEvidence.decisionHash)
++    && sameText(evidence.ledgerDigest, currentEvidence.ledgerDigest)
++    && sameText(evidence.evidenceDigest, currentEvidence.evidenceDigest)
++    && sameText(kernel, currentPlan.decisionKernelHash)
++    && sameText(policyEvidence, currentPlan.priceAwareExecutionSourceHash)
++  if (!matches) return null
++  return { operationId: expected.operationId, reviewId: record.reviewId }
+ }
+diff --git a/backend/src/services/review/r4PositionProjection.ts b/backend/src/services/review/r4PositionProjection.ts
+--- a/backend/src/services/review/r4PositionProjection.ts
++++ b/backend/src/services/review/r4PositionProjection.ts
+@@ -4,6 +4,7 @@
+ import type { VerifiedPpStage } from '../../platform/account-context/ppStageEvidence.js'
+ import type { CurrentAdviceReview } from '../../platform/account-context/currentAdviceConsumer.js'
+ import { historyPrecisionRequiresModelSuccess, historyReleaseBlockers, readReviewKernelState, readStageReviewFreeze } from './reviewKernel.js'
++import { frozenHistoricalReport } from './alipayTransitionSource.js'
+
+ // Called by a scoped current-advice reader after verification, never on client JSON.
+ export function bindPositionReview(advice: CurrentAdviceReview, pp: VerifiedPpStage,
+@@ -94,35 +95,16 @@
+
+ // Only display evidence saved by the transition writer, never today's thresholds.
+ export function transitionReadback(review: { id: string; status: string; sessionType: string }, report: unknown) {
+-  const data = typeof report === 'object' && report !== null ? report as {
+-    schemaVersion?: unknown
+-    reviewId?: unknown
+-    status?: unknown
+-    priorPlanRole?: unknown
+-    executionEligible?: unknown
+-    orderCreateAllowed?: unknown
+-    oneClickWorkflow?: unknown
+-    executionBoundary?: unknown
+-    evidence?: { stageId?: unknown }
+-    allocation?: { plan?: { priceAwareExecutionPolicy?: {
+-      portfolioDrawdownGate?: { state?: unknown; multiplier?: unknown }
+-    } } }
+-    manualOrderDrafts?: { actionableOrders?: unknown }
+-  } : {}
++  const data = (typeof report === 'object' && report !== null ? report : {}) as Record<string, unknown>
+   const session = review.sessionType === 'alipay_transition_analysis'
+   const schema = data.schemaVersion === 'fams.alipay-transition-analysis.v1'
+   if (!session && !schema) return null
+-  const stage = data.evidence?.stageId
+-  const gate = data.allocation?.plan?.priceAwareExecutionPolicy?.portfolioDrawdownGate
++  // 冻结决定判据与复用共用同一套纯判断；legacy 只在整份报告精确等于最小旧报表时放行展示，绝不用于复用。
++  const frozen = frozenHistoricalReport(data, { legacy: true })
+   const valid = session && schema && review.id === data.reviewId
+-    && review.status === 'completed' && data.status === 'completed'
+-    && data.priorPlanRole === 'history_only' && data.executionEligible === false
+-    && data.orderCreateAllowed === false && !data.oneClickWorkflow && !data.executionBoundary
+-    && Array.isArray(data.manualOrderDrafts?.actionableOrders) && !data.manualOrderDrafts.actionableOrders.length
+-    && typeof stage === 'string' && /^S[0-9]+_[A-Z0-9_]{1,64}$/.test(stage)
+-    && gate?.state === 'frozen' && gate.multiplier === 0
++    && review.status === 'completed' && frozen !== null
+   return {
+-    stage: valid ? stage as string : '无法核实',
++    stage: valid && frozen ? frozen.stageId : '无法核实',
+     risk: valid ? '新增风险仓位冻结，倍率 0' : '记录不完整或不一致，无法核实风控结论',
+     blocker: valid ? 'RISK_FROZEN' : 'TRANSITION_EVIDENCE_MISMATCH',
+     valid,

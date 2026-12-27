@@ -1,0 +1,360 @@
+diff --git a/tests/bp1-position-history.test.mjs b/tests/bp1-position-history.test.mjs
+--- a/tests/bp1-position-history.test.mjs
++++ b/tests/bp1-position-history.test.mjs
+@@ -210,3 +210,106 @@
+ test('推理计数：历史投影零模型调用', () => {
+   assert.equal(modelCalls, 0)
+ })
++
++test('过渡分析历史：完整冻结报告可读回，两侧同为后段阶段也可读回', () => {
++  const review = { id: 'rev-1', status: 'completed', sessionType: 'alipay_transition_analysis' }
++  const full = {
++    schemaVersion: 'fams.alipay-transition-analysis.v1', reviewId: 'rev-1', status: 'completed',
++    priorPlanRole: 'history_only', executionEligible: false, orderCreateAllowed: false,
++    assets: [], manualOrderDrafts: { actionableOrders: [] },
++    evidence: { source: 'existing_alipay_transition_v1', status: 'existing_evidence_checked',
++      stageId: 'S1_TEST_STAGE', executionEligible: false, orderCreateAllowed: false, ledgerDigest: 'a'.repeat(64) },
++    allocation: { plan: { implementationTarget: { stageId: 'S1_TEST_STAGE' },
++      priceAwareExecutionPolicy: { portfolioDrawdownGate: { state: 'frozen', multiplier: 0 } } } },
++  }
++  const ok = projection.transitionReadback(review, full)
++  assert.equal(ok.valid, true)
++  assert.equal(ok.stage, 'S1_TEST_STAGE')
++  assert.equal(ok.blocker, 'RISK_FROZEN')
++  const later = structuredClone(full)
++  later.evidence.stageId = 'S9_LATER_STAGE'
++  later.allocation.plan.implementationTarget.stageId = 'S9_LATER_STAGE'
++  assert.equal(projection.transitionReadback(review, later).valid, true)
++})
++
++test('过渡分析历史：冻结判据的每一项违例都只显示无法核实', () => {
++  const review = { id: 'rev-1', status: 'completed', sessionType: 'alipay_transition_analysis' }
++  const full = {
++    schemaVersion: 'fams.alipay-transition-analysis.v1', reviewId: 'rev-1', status: 'completed',
++    priorPlanRole: 'history_only', executionEligible: false, orderCreateAllowed: false,
++    assets: [], manualOrderDrafts: { actionableOrders: [] },
++    evidence: { source: 'existing_alipay_transition_v1', status: 'existing_evidence_checked',
++      stageId: 'S1_TEST_STAGE', executionEligible: false, orderCreateAllowed: false, ledgerDigest: 'a'.repeat(64) },
++    allocation: { plan: { implementationTarget: { stageId: 'S1_TEST_STAGE' },
++      priceAwareExecutionPolicy: { portfolioDrawdownGate: { state: 'frozen', multiplier: 0 } } } },
++  }
++  for (const mutate of [
++    r => { r.allocation.plan.priceAwareExecutionPolicy.portfolioDrawdownGate.state = 'open' },
++    r => { r.allocation.plan.priceAwareExecutionPolicy.portfolioDrawdownGate.multiplier = 1 },
++    r => { r.executionEligible = true },
++    r => { r.orderCreateAllowed = true },
++    r => { r.evidence.executionEligible = true },
++    r => { r.evidence.orderCreateAllowed = true },
++    r => { r.manualOrderDrafts.actionableOrders = [{}] },
++    r => { r.assets = [{ symbol: 'x' }] },
++    r => { r.oneClickWorkflow = { currentAdvice: {} } },
++    r => { r.executionBoundary = { allowed: true } },
++    r => { r.evidence.stageId = ''; r.allocation.plan.implementationTarget.stageId = '' },
++    r => { r.evidence.stageId = 's9_later_stage'; r.allocation.plan.implementationTarget.stageId = 's9_later_stage' },
++    r => { r.evidence.stageId = 'S9_' + 'A'.repeat(65); r.allocation.plan.implementationTarget.stageId = 'S9_' + 'A'.repeat(65) },
++    r => { r.allocation.plan.implementationTarget.stageId = 'S9_LATER_STAGE' },
++    r => { delete r.evidence.source },
++    r => { delete r.evidence.status },
++    r => { delete r.evidence.executionEligible },
++    r => { delete r.evidence.orderCreateAllowed },
++    r => { delete r.evidence.ledgerDigest },
++  ]) {
++    const copy = structuredClone(full)
++    mutate(copy)
++    const out = projection.transitionReadback(review, copy)
++    assert.equal(out.valid, false)
++    assert.equal(out.stage, '无法核实')
++    assert.equal(out.blocker, 'TRANSITION_EVIDENCE_MISMATCH')
++  }
++})
++
++test('过渡分析历史：最小旧形状只认整份精确匹配，缺件、混搭、扩展与非对象目标都只显示无法核实', () => {
++  const review = { id: 'rev-1', status: 'completed', sessionType: 'alipay_transition_analysis' }
++  const full = {
++    schemaVersion: 'fams.alipay-transition-analysis.v1', reviewId: 'rev-1', status: 'completed',
++    priorPlanRole: 'history_only', executionEligible: false, orderCreateAllowed: false,
++    assets: [], manualOrderDrafts: { actionableOrders: [] },
++    evidence: { source: 'existing_alipay_transition_v1', status: 'existing_evidence_checked',
++      stageId: 'S1_TEST_STAGE', executionEligible: false, orderCreateAllowed: false, ledgerDigest: 'a'.repeat(64) },
++    allocation: { plan: { implementationTarget: { stageId: 'S1_TEST_STAGE' },
++      priceAwareExecutionPolicy: { portfolioDrawdownGate: { state: 'frozen', multiplier: 0 } } } },
++  }
++  const minimal = {
++    schemaVersion: 'fams.alipay-transition-analysis.v1', reviewId: 'rev-1', status: 'completed',
++    priorPlanRole: 'history_only', executionEligible: false, orderCreateAllowed: false,
++    manualOrderDrafts: { actionableOrders: [] }, evidence: { stageId: 'S1_TEST_STAGE' },
++    allocation: { plan: { priceAwareExecutionPolicy: { portfolioDrawdownGate: { state: 'frozen', multiplier: 0 } } } },
++  }
++  const stillFrozen = projection.transitionReadback(review, minimal)
++  assert.equal(stillFrozen.valid, true)
++  assert.equal(stillFrozen.stage, 'S1_TEST_STAGE')
++  const withoutAssets = structuredClone(full)
++  delete withoutAssets.assets
++  const withoutTarget = structuredClone(full)
++  delete withoutTarget.allocation.plan.implementationTarget
++  const nullTarget = structuredClone(full)
++  nullTarget.allocation.plan.implementationTarget = null
++  const textTarget = structuredClone(full)
++  textTarget.allocation.plan.implementationTarget = 'S1_TEST_STAGE'
++  const mixedEvidence = structuredClone(full)
++  mixedEvidence.evidence = { stageId: 'S1_TEST_STAGE' }
++  const extended = { ...structuredClone(minimal), newField: true }
++  const nestedExtension = structuredClone(minimal)
++  nestedExtension.allocation.plan.priceAwareExecutionPolicy.portfolioDrawdownGate.note = 'x'
++  for (const candidate of [withoutAssets, withoutTarget, nullTarget, textTarget, mixedEvidence, extended, nestedExtension]) {
++    const out = projection.transitionReadback(review, candidate)
++    assert.equal(out.valid, false)
++    assert.equal(out.stage, '无法核实')
++    assert.equal(out.blocker, 'TRANSITION_EVIDENCE_MISMATCH')
++  }
++})
+diff --git a/s1-history/s1-source.test.mjs b/s1-history/s1-source.test.mjs
+--- a/s1-history/s1-source.test.mjs
++++ b/s1-history/s1-source.test.mjs
+@@ -1,6 +1,6 @@
+ import assert from 'node:assert/strict'
+ import { test } from 'node:test'
+-import { netReceiptSourceFromCandidates, parseNetReceiptSource, verifyHistoricalAnalysis } from './alipayTransitionSource.ts'
++import { frozenHistoricalReport, netReceiptSourceFromCandidates, parseNetReceiptSource, verifyHistoricalAnalysis, verifySameKeyPrior } from './alipayTransitionSource.ts'
+
+ // In-memory vectors for the pure parsing and the historical check only.
+ // No ledger, no service, no run log; nothing here is a real run.
+@@ -84,10 +84,14 @@
+   schemaVersion: 'fams.alipay-transition-analysis.v1', reviewId: 'review-1', status: 'completed',
+   executionEligible: false, orderCreateAllowed: false, priorPlanRole: 'history_only',
+   evidence: { source: 'existing_alipay_transition_v1', status: 'existing_evidence_checked',
+-    stageId: 'S1_CONSERVATIVE_REBUILD', executionEligible: false, orderCreateAllowed: false, ledgerDigest: sha },
++    stageId: 'S1_CONSERVATIVE_REBUILD', executionEligible: false, orderCreateAllowed: false, ledgerDigest: sha,
++    planId: 'plan-1', planVersion: 3, planHash: 'e'.repeat(64), exposureSnapshotId: 'snap-1',
++    exposureInputHash: 'sha256:' + 'f'.repeat(64), decisionHash: 'd'.repeat(64), evidenceDigest: 'c'.repeat(64) },
+   allocation: { plan: {
+     implementationTarget: { stageId: 'S1_CONSERVATIVE_REBUILD' },
+-    priceAwareExecutionPolicy: { portfolioDrawdownGate: { state: 'frozen', multiplier: 0 } },
++    decisionKernel: { decisionKernelHash: 'k'.repeat(64) },
++    priceAwareExecutionPolicy: { portfolioDrawdownGate: { state: 'frozen', multiplier: 0 },
++      evidence: { sourceHash: 's'.repeat(64) } },
+   } },
+   assets: [], manualOrderDrafts: { actionableOrders: [] },
+ }
+@@ -95,7 +99,7 @@
+   id: 'op-1', userId: 'default', type: 'alipay_transition_analysis', status: 'completed',
+   inputJson: JSON.stringify({ portfolioId: 'p-1', ledgerId: 'l-1' }),
+   resultJson: JSON.stringify({ reviewId: 'review-1', analysisOnly: true, executionEligible: false }),
+-  dailyReviewRun: { id: 'review-1', operationId: 'op-1', userId: 'default',
++  dailyReviewRun: { id: 'review-1', operationId: 'op-1', userId: 'default', portfolioExposureSnapshotId: 'snap-1',
+     sessionType: 'alipay_transition_analysis', status: 'completed', reportJson: JSON.stringify(report) },
+ }
+ const historyExpected = { operationId: 'op-1', userId: 'default', type: 'alipay_transition_analysis' }
+@@ -185,3 +189,212 @@
+     rejected(() => verifyHistoricalAnalysis(withReport(mutate), historyExpected), 'ALIPAY_HISTORY_REPORT_INVALID')
+   }
+ })
++
++const bothStages = value => {
++  const copy = structuredClone(report)
++  copy.evidence.stageId = value
++  copy.allocation.plan.implementationTarget.stageId = value
++  return copy
++}
++
++test('the same reportJson passes both entries when frozen and when both sides are S9_LATER_STAGE', () => {
++  assert.equal(frozenHistoricalReport(report).stageId, 'S1_CONSERVATIVE_REBUILD')
++  assert.equal(frozenHistoricalReport(report, { legacy: true }).stageId, 'S1_CONSERVATIVE_REBUILD')
++  const later = bothStages('S9_LATER_STAGE')
++  assert.equal(frozenHistoricalReport(later).stageId, 'S9_LATER_STAGE')
++  assert.equal(frozenHistoricalReport(later, { legacy: true }).stageId, 'S9_LATER_STAGE')
++  const laterHistory = structuredClone(history)
++  laterHistory.dailyReviewRun.reportJson = JSON.stringify(later)
++  assert.deepEqual(verifyHistoricalAnalysis(laterHistory, historyExpected),
++    { portfolioId: 'p-1', ledgerId: 'l-1', ledgerDigest: sha })
++})
++
++const frozenViolations = [
++  r => { r.allocation.plan.priceAwareExecutionPolicy.portfolioDrawdownGate.state = 'open' },
++  r => { r.allocation.plan.priceAwareExecutionPolicy.portfolioDrawdownGate.multiplier = 1 },
++  r => { r.executionEligible = true },
++  r => { r.orderCreateAllowed = true },
++  r => { r.evidence.executionEligible = true },
++  r => { r.evidence.orderCreateAllowed = true },
++  r => { r.manualOrderDrafts.actionableOrders = [{}] },
++  r => { r.assets = [{ symbol: 'x' }] },
++  r => { r.oneClickWorkflow = { currentAdvice: {} } },
++  r => { r.executionBoundary = { allowed: true } },
++  r => { r.evidence.stageId = ''; r.allocation.plan.implementationTarget.stageId = '' },
++  r => { r.evidence.stageId = 's9_later_stage'; r.allocation.plan.implementationTarget.stageId = 's9_later_stage' },
++  r => { r.evidence.stageId = 'S9_LATER-STAGE'; r.allocation.plan.implementationTarget.stageId = 'S9_LATER-STAGE' },
++  r => { r.evidence.stageId = 'S9_' + 'A'.repeat(65); r.allocation.plan.implementationTarget.stageId = 'S9_' + 'A'.repeat(65) },
++  r => { r.allocation.plan.implementationTarget.stageId = 'S9_LATER_STAGE' },
++  r => { delete r.evidence.source },
++  r => { delete r.evidence.status },
++  r => { delete r.evidence.executionEligible },
++  r => { delete r.evidence.orderCreateAllowed },
++  r => { delete r.evidence.ledgerDigest },
++]
++
++test('every frozen-decision violation is refused by both entries', () => {
++  for (const mutate of frozenViolations) {
++    const mutated = withReport(mutate)
++    const parsed = JSON.parse(mutated.dailyReviewRun.reportJson)
++    assert.equal(frozenHistoricalReport(parsed, { legacy: true }), null)
++    assert.equal(frozenHistoricalReport(parsed), null)
++    rejected(() => verifyHistoricalAnalysis(mutated, historyExpected), 'ALIPAY_HISTORY_REPORT_INVALID')
++  }
++})
++
++const minimalReport = {
++  schemaVersion: 'fams.alipay-transition-analysis.v1', reviewId: 'review-1', status: 'completed',
++  priorPlanRole: 'history_only', executionEligible: false, orderCreateAllowed: false,
++  manualOrderDrafts: { actionableOrders: [] }, evidence: { stageId: 'S1_TEST_STAGE' },
++  allocation: { plan: { priceAwareExecutionPolicy: { portfolioDrawdownGate: { state: 'frozen', multiplier: 0 } } } },
++}
++
++test('the historical minimal shape stays a frozen display and is never reusable', () => {
++  assert.equal(frozenHistoricalReport(minimalReport, { legacy: true }).stageId, 'S1_TEST_STAGE')
++  assert.equal(frozenHistoricalReport(minimalReport), null)
++  const minimalHistory = structuredClone(history)
++  minimalHistory.dailyReviewRun.reportJson = JSON.stringify(minimalReport)
++  rejected(() => verifyHistoricalAnalysis(minimalHistory, historyExpected), 'ALIPAY_HISTORY_REPORT_INVALID')
++})
++
++test('a legacy display is the exact minimal shape only: no extension, no mixing, no non-object target', () => {
++  const withoutAssets = structuredClone(report)
++  delete withoutAssets.assets
++  const withoutTarget = structuredClone(report)
++  delete withoutTarget.allocation.plan.implementationTarget
++  const nullTarget = structuredClone(report)
++  nullTarget.allocation.plan.implementationTarget = null
++  const textTarget = structuredClone(report)
++  textTarget.allocation.plan.implementationTarget = 'S1_CONSERVATIVE_REBUILD'
++  const mixedEvidence = structuredClone(report)
++  mixedEvidence.evidence = { stageId: 'S1_CONSERVATIVE_REBUILD' }
++  const extended = { ...structuredClone(minimalReport), newField: true }
++  const nestedExtension = structuredClone(minimalReport)
++  nestedExtension.allocation.plan.priceAwareExecutionPolicy.portfolioDrawdownGate.note = 'x'
++  for (const candidate of [withoutAssets, withoutTarget, nullTarget, textTarget, mixedEvidence, extended, nestedExtension]) {
++    assert.equal(frozenHistoricalReport(candidate, { legacy: true }), null)
++    assert.equal(frozenHistoricalReport(candidate), null)
++    const record = structuredClone(history)
++    record.dailyReviewRun.reportJson = JSON.stringify(candidate)
++    rejected(() => verifyHistoricalAnalysis(record, historyExpected), 'ALIPAY_HISTORY_REPORT_INVALID')
++  }
++})
++
++const prior = structuredClone(history)
++const current = {
++  portfolioId: 'p-1', ledgerId: 'l-1',
++  evidence: { stageId: 'S1_CONSERVATIVE_REBUILD', planId: 'plan-1', planVersion: 3, planHash: 'e'.repeat(64),
++    exposureSnapshotId: 'snap-1', exposureInputHash: 'sha256:' + 'f'.repeat(64), decisionHash: 'd'.repeat(64),
++    ledgerDigest: sha, evidenceDigest: 'c'.repeat(64) },
++  plan: { decisionKernelHash: 'k'.repeat(64), priceAwareExecutionSourceHash: 's'.repeat(64) },
++}
++
++test('a same-key prior is reused only when it still matches this run', () => {
++  assert.deepEqual(verifySameKeyPrior(prior, historyExpected, current), { operationId: 'op-1', reviewId: 'review-1' })
++  const record = mutate => { const copy = structuredClone(prior); mutate(copy); return copy }
++  for (const mutate of [
++    o => { o.id = 'op-2' },
++    o => { o.userId = 'other' },
++    o => { o.type = 'alipay_current_advice_refresh' },
++    o => { o.status = 'running' },
++    o => { o.dailyReviewRun = null },
++    o => { o.dailyReviewRun.operationId = 'op-9' },
++    o => { o.dailyReviewRun.sessionType = 'other' },
++    o => { o.dailyReviewRun.status = 'failed' },
++    o => { o.inputJson = JSON.stringify({ portfolioId: 'p-2', ledgerId: 'l-1' }) },
++    o => { o.inputJson = JSON.stringify({ portfolioId: 'p-1', ledgerId: 'l-2' }) },
++    o => { o.resultJson = JSON.stringify({ reviewId: 'review-2', analysisOnly: true, executionEligible: false }) },
++  ]) {
++    assert.equal(verifySameKeyPrior(record(mutate), historyExpected, current), null)
++  }
++  const reportOf = mutate => {
++    const copy = structuredClone(prior)
++    const parsed = JSON.parse(copy.dailyReviewRun.reportJson)
++    mutate(parsed)
++    copy.dailyReviewRun.reportJson = JSON.stringify(parsed)
++    return copy
++  }
++  for (const mutate of [
++    r => { r.evidence.ledgerDigest = other },
++    r => { r.evidence.evidenceDigest = 'd'.repeat(64) },
++    r => { r.allocation.plan.priceAwareExecutionPolicy.portfolioDrawdownGate.state = 'open' },
++    r => { r.allocation.plan.priceAwareExecutionPolicy.portfolioDrawdownGate.multiplier = 1 },
++    r => { r.executionEligible = true },
++    r => { r.orderCreateAllowed = true },
++    r => { r.oneClickWorkflow = { currentAdvice: {} } },
++    r => { r.executionBoundary = { allowed: true } },
++    r => { r.assets = [{ symbol: 'x' }] },
++    r => { r.manualOrderDrafts.actionableOrders = [{}] },
++    r => { r.evidence = { stageId: 'S1_CONSERVATIVE_REBUILD' } },
++  ]) {
++    assert.equal(verifySameKeyPrior(reportOf(mutate), historyExpected, current), null)
++  }
++  assert.equal(verifySameKeyPrior(prior, { ...historyExpected, operationId: 'op-9' }, current), null)
++  assert.equal(verifySameKeyPrior(prior, { ...historyExpected, userId: 'other' }, current), null)
++  assert.equal(verifySameKeyPrior(prior, { ...historyExpected, type: 'other' }, current), null)
++  assert.equal(verifySameKeyPrior(prior, historyExpected, { ...current, portfolioId: 'p-9' }), null)
++  assert.equal(verifySameKeyPrior(prior, historyExpected, { ...current, ledgerId: 'l-9' }), null)
++  assert.equal(verifySameKeyPrior(prior, historyExpected,
++    { ...current, evidence: { ledgerDigest: other, evidenceDigest: 'c'.repeat(64) } }), null)
++  assert.equal(verifySameKeyPrior(prior, historyExpected,
++    { ...current, evidence: { ledgerDigest: sha, evidenceDigest: 'd'.repeat(64) } }), null)
++  assert.equal(verifySameKeyPrior(undefined, historyExpected, current), null)
++  // prior 持久化的关键值逐项比对：任一漂移或缺失都不得复用。
++  for (const mutate of [
++    r => { r.evidence.stageId = 'S9_LATER_STAGE'; r.allocation.plan.implementationTarget.stageId = 'S9_LATER_STAGE' },
++    r => { r.evidence.planId = 'plan-2' },
++    r => { r.evidence.planVersion = 4 },
++    r => { r.evidence.planHash = other },
++    r => { r.evidence.exposureSnapshotId = 'snap-2' },
++    r => { r.evidence.exposureInputHash = 'sha256:' + other },
++    r => { r.evidence.decisionHash = other },
++    r => { r.allocation.plan.decisionKernel.decisionKernelHash = other },
++    r => { r.allocation.plan.priceAwareExecutionPolicy.evidence.sourceHash = other },
++    r => { delete r.evidence.planId },
++    r => { delete r.evidence.planVersion },
++    r => { delete r.evidence.planHash },
++    r => { delete r.evidence.exposureSnapshotId },
++    r => { delete r.evidence.exposureInputHash },
++    r => { delete r.evidence.decisionHash },
++    r => { delete r.evidence.evidenceDigest },
++    r => { delete r.allocation.plan.decisionKernel },
++    r => { delete r.allocation.plan.priceAwareExecutionPolicy.evidence },
++  ]) {
++    assert.equal(verifySameKeyPrior(reportOf(mutate), historyExpected, current), null)
++  }
++  // run 的敞口外键同样属于同键，漂移或缺失都不得复用。
++  for (const mutate of [
++    o => { o.dailyReviewRun.portfolioExposureSnapshotId = 'snap-2' },
++    o => { delete o.dailyReviewRun.portfolioExposureSnapshotId },
++  ]) {
++    assert.equal(verifySameKeyPrior(record(mutate), historyExpected, current), null)
++  }
++  // 本次一侧漂移或缺关键值同样不得复用（不接受 undefined===undefined）。
++  for (const next of [
++    { ...current, evidence: { ...current.evidence, stageId: 'S9_LATER_STAGE' } },
++    { ...current, evidence: { ...current.evidence, planId: 'plan-9' } },
++    { ...current, evidence: { ...current.evidence, planVersion: 9 } },
++    { ...current, evidence: { ...current.evidence, planHash: other } },
++    { ...current, evidence: { ...current.evidence, exposureSnapshotId: 'snap-9' } },
++    { ...current, evidence: { ...current.evidence, exposureInputHash: 'sha256:' + other } },
++    { ...current, evidence: { ...current.evidence, decisionHash: other } },
++    { ...current, evidence: { ...current.evidence, ledgerDigest: other } },
++    { ...current, evidence: { ...current.evidence, evidenceDigest: 'd'.repeat(64) } },
++    { ...current, plan: { ...current.plan, decisionKernelHash: other } },
++    { ...current, plan: { ...current.plan, priceAwareExecutionSourceHash: other } },
++    { ...current, evidence: { ...current.evidence, planHash: undefined } },
++    { ...current, evidence: { ...current.evidence, exposureSnapshotId: undefined } },
++    { ...current, plan: { decisionKernelHash: undefined, priceAwareExecutionSourceHash: current.plan.priceAwareExecutionSourceHash } },
++    { ...current, plan: { decisionKernelHash: current.plan.decisionKernelHash, priceAwareExecutionSourceHash: undefined } },
++  ]) {
++    assert.equal(verifySameKeyPrior(prior, historyExpected, next), null)
++  }
++  // 阶段按本次同名值比对，不锁死任何固定阶段：两侧同为后段阶段仍合法复用。
++  const later = reportOf(r => {
++    r.evidence.stageId = 'S9_LATER_STAGE'
++    r.allocation.plan.implementationTarget.stageId = 'S9_LATER_STAGE'
++  })
++  assert.deepEqual(verifySameKeyPrior(later, historyExpected,
++    { ...current, evidence: { ...current.evidence, stageId: 'S9_LATER_STAGE' } }),
++    { operationId: 'op-1', reviewId: 'review-1' })
++})
