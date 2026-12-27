@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createHash } from 'node:crypto'
-import { abortWindow, evaluate, sequence } from './windows.mjs'
+import { abortWindow, evaluate, evaluateProgress, sequence } from './windows.mjs'
 
 // Numeric test vectors, not run logs. No clocks, business data, or services.
 const h = s => createHash('sha256').update('control:' + s).digest('hex')
@@ -29,6 +29,20 @@ function series() {
     calibration:[sample(-2,'calibration','N'),sample(-1,'calibration','R')],
     runs:sequence.map((name,i)=>sample(i,name,['C','N','C','R','C','N'][i])),
   }
+}
+// A contiguous prefix of the same receipts. Later runs are simply absent, never invented.
+function prefix(n, mutate) {
+  const input = series()
+  input.runs = input.runs.slice(0,n)
+  if (mutate) mutate(input)
+  return input
+}
+// Move the verification steps with t1 so the handoff order stays checkable.
+function retime(run, t1) {
+  run.t1 = t1
+  run.positionReadyAt = t1 - 4000
+  run.volatilityReadyAt = t1 - 3000
+  run.verifiedAt = t1 - 2000
 }
 
 test('calibrate N and R separately and reserve 30 seconds before the 300 s limit', () => {
@@ -91,4 +105,141 @@ test('reject incomplete or mixed input, missing artifacts and unsafe handoffs', 
     assert.throws(()=>evaluate(input,binding),String(mutate))
   }
   assert.throws(()=>evaluate(series(),{...binding,volume:'tmpfs'}),/VOLUME_CLASS/)
+})
+
+test('progress over 0..6 contiguous runs agrees with the full review, prefix by prefix', () => {
+  const full = evaluate(series(), binding)
+  assert.deepEqual(Object.keys(full).sort(), ['initial','scope','timings','windows'])
+  assert.equal(full.scope, 'timing-only')
+  assert.deepEqual(full.initial, { slowestMs:80000, cutoffMs:120000 })
+  for (const w of full.windows) assert.deepEqual(w, { slowestMs:80000, cutoffMs:120000 })
+  for (let n = 0; n <= sequence.length; n += 1) {
+    const out = evaluateProgress(prefix(n), binding)
+    assert.deepEqual(Object.keys(out).sort(), ['completed','cutoffMs','next','scope','slowestMs','timings'])
+    assert.equal(out.scope, 'progress-timing-only')
+    assert.equal(out.completed, n)
+    assert.equal(out.next, n < sequence.length ? sequence[n] : null)
+    const latest = n === 0 ? full.initial : full.windows[n-1]
+    assert.equal(out.slowestMs, latest.slowestMs)
+    assert.equal(out.cutoffMs, latest.cutoffMs)
+    assert.deepEqual(out.timings, full.timings.slice(0,n))
+  }
+})
+
+test('progress never fills a future run, and the full entry still refuses any prefix', () => {
+  for (let n = 0; n < sequence.length; n += 1) {
+    assert.throws(()=>evaluate(prefix(n), binding), /INCOMPLETE_SERIES/)
+  }
+  const extra = series()
+  extra.runs.push(sample(6,'idle','C'))
+  assert.throws(()=>evaluateProgress(extra, binding), /EXTRA_RUNS/)
+  assert.throws(()=>evaluate(extra, binding), /INCOMPLETE_SERIES/)
+  const hole = prefix(4)
+  delete hole.runs[1]
+  assert.throws(()=>evaluateProgress(hole, binding), /GAP_IN_SERIES/)
+  const blank = prefix(4)
+  blank.runs[2] = undefined
+  assert.throws(()=>evaluateProgress(blank, binding), /GAP_IN_SERIES/)
+  const skipped = prefix(4)
+  skipped.runs.splice(1,1)
+  assert.throws(()=>evaluateProgress(skipped, binding), /GAP_IN_SERIES/)
+})
+
+test('any defect in an already collected run rejects at once and yields no next run', () => {
+  const cases = [
+    [s=>{s.runs[0].binding.controller=h('old')}, /MIXED_BUILD/],
+    [s=>{s.runs[0].binding.ledger=h('old')}, /MIXED_BUILD/],
+    [s=>{s.runs[1].receipt=s.runs[0].receipt}, /DUPLICATE_RUN/],
+    [s=>{s.runs[3].syntheticLedger=s.runs[1].syntheticLedger}, /DUPLICATE_RUN/],
+    [s=>{s.runs[1].t0=s.runs[0].t1-1}, /ORDER_OR_OVERLAP/],
+    [s=>{s.runs[1].decisionAt=NaN}, /INVALID_DECISION/],
+    [s=>{s.runs[0].drainedAt=Infinity}, /MISSING_STEP/],
+    [s=>{s.runs[2].seq=4}, /GAP_IN_SERIES/],
+    [s=>{s.runs[2].scenario='idle'}, /WRONG_SCENARIO/],
+    [s=>{s.runs[0].peakWriters=2}, /WRITER_COUNT/],
+    [s=>{s.runs[0].t1=s.runs[0].t0+120001}, /TOTAL_TIME:1/],
+    [s=>{s.runs[3].recovered='N'}, /WRONG_TARGET/],
+    [s=>{s.calibration.pop()}, /UNCALIBRATED/],
+  ]
+  for (const [mutate, code] of cases) {
+    let out = null
+    try { out = evaluateProgress(prefix(4, mutate), binding) } catch (e) { assert.match(e.message, code); continue }
+    assert.fail('expected rejection, got ' + JSON.stringify(out))
+  }
+})
+
+test('progress tightens unknown outcome and external effect but keeps normal internal writes', () => {
+  for (const [mutate, code] of [
+    [s=>{s.runs[0].externalEffects=1}, /EXTERNAL_EFFECT/],
+    [s=>{s.runs[0].externalEffects=null}, /EXTERNAL_EFFECT/],
+    [s=>{s.runs[0].externalEffects=NaN}, /EXTERNAL_EFFECT/],
+    [s=>{s.runs[2].externalEffects='0'}, /EXTERNAL_EFFECT/],
+    [s=>{s.runs[1].externalEffects=2}, /EXTERNAL_EFFECT/],
+    [s=>{s.runs[0].outcome='unknown'}, /UNKNOWN_OUTCOME/],
+    [s=>{s.runs[0].outcome='partial'}, /UNKNOWN_OUTCOME/],
+    [s=>{s.runs[0].outcome=undefined}, /UNKNOWN_OUTCOME/],
+    [s=>{s.runs[1].outcome='committed'}, /UNKNOWN_EFFECT/],
+    [s=>{s.runs[3].continuedOnce=false}, /UNKNOWN_EFFECT/],
+  ]) {
+    assert.throws(()=>evaluateProgress(prefix(4, mutate), binding), code)
+  }
+  const internal = prefix(4, s=>{s.runs[0].outcome='committed'})
+  const out = evaluateProgress(internal, binding)
+  assert.equal(out.completed, 4)
+  assert.equal(out.next, sequence[4])
+  assert.equal(out.timings[0].totalMs, 80000)
+  assert.equal(out.timings[0].requiredMs, 80000)
+  assert.equal(out.timings[0].rollbackMs, undefined)
+  assert.equal(out.cutoffMs, 120000)
+})
+
+test('a slow later rollback is looked back onto earlier normal and earlier failed runs', () => {
+  const earlier = prefix(4, s=>{s.runs[3].t1 = s.runs[3].decisionAt + 190000})
+  const out = evaluateProgress(earlier, binding)
+  assert.equal(out.completed, 4)
+  assert.equal(out.slowestMs, 190000)
+  assert.equal(out.cutoffMs, 80000)
+  assert.throws(()=>evaluateProgress(prefix(4, s=>{s.runs[3].t1 = s.runs[3].decisionAt + 190001}), binding),
+    /MISSED_CUTOFF:1/)
+  const judged = prefix(4, s=>{
+    retime(s.runs[0], s.runs[0].t0 + 70000)
+    s.runs[1].decisionAt = s.runs[1].t0 + 110000
+    s.runs[1].t1 = s.runs[1].decisionAt + 80000
+    s.runs[3].t1 = s.runs[3].decisionAt + 190000
+  })
+  assert.throws(()=>evaluateProgress(judged, binding), /MISSED_CUTOFF:2/)
+  const clean = prefix(4, s=>{
+    retime(s.runs[0], s.runs[0].t0 + 70000)
+    s.runs[1].decisionAt = s.runs[1].t0 + 110000
+    s.runs[1].t1 = s.runs[1].decisionAt + 80000
+  })
+  const ok = evaluateProgress(clean, binding)
+  assert.equal(ok.cutoffMs, 120000)
+  assert.equal(ok.timings[0].requiredMs, 70000)
+  assert.equal(ok.timings[1].requiredMs, 110000)
+})
+
+test('window boundaries hold to the millisecond and reject one microsecond past them', () => {
+  const normalAt = prefix(4, s=>{retime(s.runs[0], s.runs[0].t0 + 120000)})
+  const out = evaluateProgress(normalAt, binding)
+  assert.equal(out.timings[0].totalMs, 120000)
+  assert.equal(out.timings[0].requiredMs, 120000)
+  assert.throws(()=>evaluateProgress(prefix(4, s=>{retime(s.runs[0], s.runs[0].t0 + 120000.001)}), binding),
+    /TOTAL_TIME:1/)
+  const cutoffAt = prefix(4, s=>{
+    retime(s.runs[0], s.runs[0].t0 + 80000)
+    s.runs[3].t1 = s.runs[3].decisionAt + 190000
+  })
+  assert.equal(evaluateProgress(cutoffAt, binding).cutoffMs, 80000)
+  const cutoffOver = prefix(4, s=>{
+    retime(s.runs[0], s.runs[0].t0 + 80000.001)
+    s.runs[3].t1 = s.runs[3].decisionAt + 190000
+  })
+  assert.throws(()=>evaluateProgress(cutoffOver, binding), /MISSED_CUTOFF:1/)
+  // Past 300 s a failed run is refused on total time before its cutoff is compared.
+  const failedOver = prefix(2, s=>{
+    retime(s.runs[0], s.runs[0].t0 + 12000)
+    s.runs[1].t1 = s.runs[1].t0 + 300001
+  })
+  assert.throws(()=>evaluateProgress(failedOver, binding), /TOTAL_TIME:2/)
 })

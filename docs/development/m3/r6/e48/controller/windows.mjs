@@ -20,9 +20,17 @@ export const sequence = Object.freeze([
 
 const digest = value => assert(typeof value === 'string' && /^[a-f0-9]{64}$/.test(value), 'MISSING_DIGEST')
 const positive = n => Number.isFinite(n) && n > 0
+const isRun = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 function validateBinding(binding) {
   for (const key of ['ledger','config','inputs','controller','clients','installation','environment']) digest(binding[key])
   assert.equal(binding.volume, 'isolated-deployment-equivalent', 'VOLUME_CLASS')
+}
+
+// Every run, normal or failed, must show a known outcome and no external effect.
+// A normal run may still write internally; that is not a rollback requirement.
+function outcome(run) {
+  assert(run.outcome === 'no-write' || run.outcome === 'committed', 'UNKNOWN_OUTCOME')
+  assert(run.externalEffects === 0, 'EXTERNAL_EFFECT')
 }
 
 // Run only after verifying absence of writes or proving a known commit on the
@@ -62,22 +70,28 @@ function rollback(run) {
   return run.t1 - run.decisionAt
 }
 
+// One shared review: two calibrated paths, then a contiguous prefix of the series.
 // This only checks consistency/timing of independently collected receipts.
 // It cannot attest to evidence contents, launch a switch, or authorize release.
-export function evaluate(input, expectedBinding) {
+function review(input, expectedBinding, complete) {
   validateBinding(expectedBinding)
+  assert(isRun(input), 'MALFORMED_INPUT')
   const { calibration, runs } = input
   assert(Array.isArray(calibration) && calibration.length >= 2, 'UNCALIBRATED')
-  assert(Array.isArray(runs) && runs.length === sequence.length, 'INCOMPLETE_SERIES')
+  assert(Array.isArray(runs), 'INCOMPLETE_SERIES')
+  if (complete) assert(runs.length === sequence.length, 'INCOMPLETE_SERIES')
+  else assert(runs.length <= sequence.length, 'EXTRA_RUNS')
   const seen = new Set()
   let previousEnd = -1
   function take(run) {
+    assert(isRun(run), 'MALFORMED_RUN')
     assert.deepEqual(run.binding, expectedBinding, 'MIXED_BUILD')
     for (const key of ['receipt','syntheticLedger']) {
       digest(run[key])
       assert(!seen.has(run[key]), 'DUPLICATE_RUN')
       seen.add(run[key])
     }
+    outcome(run)
     const total = duration(run)
     assert(run.t0 >= previousEnd, 'ORDER_OR_OVERLAP')
     previousEnd = run.t1
@@ -93,7 +107,9 @@ export function evaluate(input, expectedBinding) {
   const initial = abortWindow(paths.N,paths.R)
   const windows = []
   const timings = []
-  for (const [i, run] of runs.entries()) {
+  for (let i = 0; i < runs.length; i += 1) {
+    const run = runs[i]
+    assert(isRun(run), 'GAP_IN_SERIES')
     assert.equal(run.seq, i+1, 'GAP_IN_SERIES')
     assert.equal(run.scenario, sequence[i], 'WRONG_SCENARIO')
     const totalMs = take(run)
@@ -117,11 +133,36 @@ export function evaluate(input, expectedBinding) {
       assert(sample.requiredMs <= window.cutoffMs, 'MISSED_CUTOFF:' + sample.seq)
     }
   }
+  return { initial, windows, timings }
+}
+
+export function evaluate(input, expectedBinding) {
+  const { initial, windows, timings } = review(input, expectedBinding, true)
   return { scope:'timing-only', initial, windows, timings }
 }
 
+// Explanatory progress over a contiguous prefix (0..6 runs) after two calibrated
+// paths. It revalidates from the first run, never fills a future run, and returns
+// no authorization, no go-live and no production pass.
+export function evaluateProgress(input, expectedBinding) {
+  const { initial, windows, timings } = review(input, expectedBinding, false)
+  const latest = windows.length ? windows[windows.length - 1] : initial
+  return {
+    scope:'progress-timing-only',
+    completed: timings.length,
+    next: timings.length < sequence.length ? sequence[timings.length] : null,
+    slowestMs: latest.slowestMs,
+    cutoffMs: latest.cutoffMs,
+    timings,
+  }
+}
+
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
-  assert.equal(process.argv.length, 4, 'node windows.mjs reviewed-binding.json receipts.json')
+  const progress = process.argv[2] === '--progress'
+  assert.equal(process.argv.length, progress ? 5 : 4, 'node windows.mjs [--progress] reviewed-binding.json receipts.json')
   const read = file => JSON.parse(readFileSync(file, 'utf8'))
-  console.log(JSON.stringify(evaluate(read(process.argv[3]),read(process.argv[2])), null, 2))
+  const out = progress
+    ? evaluateProgress(read(process.argv[4]), read(process.argv[3]))
+    : evaluate(read(process.argv[3]), read(process.argv[2]))
+  console.log(JSON.stringify(out, null, 2))
 }
