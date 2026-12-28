@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { inspect } from './readback.mjs'
+import { inspect, inspectOperations } from './readback.mjs'
 
 // Structural controls, never used as business or production evidence.
 function sample() {
@@ -207,6 +207,106 @@ function expectGap(code, mutate, options = {}) {
 
 const onFlow = mutate => (doc, pins, record) => change(record.alipay.workflow, w => mutate(w))
 const onHtml = mutate => (doc, pins, record) => { record.alipay.reportHtml.body = mutate(record.alipay.reportHtml.body) }
+
+function operationSample(source = sample()) {
+  const {pins, record} = source
+  for (const channel of ['alipay','tonghuashun']) {
+    const {reviewId, operationId, sessionType} = pins[channel]
+    const transition = sessionType === T_SESSION
+    const type = transition ? T_SESSION : 'daily_portfolio_review'
+    const input = transition ? {portfolioId:'capture-a', ledgerId:'capture-b'} :
+      channel === 'alipay' ? {sessionType, currentAdviceIdentity:'advice'} : {sessionType, brokerWorkflow:true}
+    const result = transition ? {reviewId, analysisOnly:true, executionEligible:false} : {reviewId, status:'completed'}
+    const op = {id:operationId, operationId, operation_id:operationId, type, userId:'default', input, result,
+      status:'completed', lifecycleStatus:'completed', completedAt:T_UTC, terminal:true, outcomeCategory:'completed',
+      cancelRequested:false, progressPct:100, resultAvailability:'available'}
+    const group = record[channel]
+    change(group.detail, d => Object.assign(d.operation, {type, completedAt:T_UTC, progressPct:100, cancelRequested:false,
+      inputJson:JSON.stringify(input), resultJson:JSON.stringify(result)}))
+    group.operation = {...group.detail, path:'/api/v1/operations/'+operationId+'?userId=default',
+      body:JSON.stringify(op)}
+  }
+  return source
+}
+
+test('both operation GETs must independently link back to the matching review and account', () => {
+  const valid = {scope:'review-operation-links-only',matched:true,gaps:[]}
+  for (const base of [sample, transitionSample]) {
+    const {pins, record} = operationSample(base())
+    assert.deepEqual(inspectOperations(pins, record), valid)
+    for (const channel of ['alipay','tonghuashun']) {
+      const task = JSON.parse(record[channel].operation.body)
+      for (const wrong of [
+        {path:'/api/v1/operations/latest?userId=default'}, {method:'POST'}, {redirected:true},
+        {status:403}, {contentType:'text/plain'}, {body:'never-log-this'}, {body:'null'},
+      ]) {
+        const copy = structuredClone(record)
+        Object.assign(copy[channel].operation, wrong)
+        assert.equal(inspectOperations(pins, copy).matched, false)
+      }
+      for (const bad of [
+        {id:'other'}, {operationId:'other'}, {operation_id:'other'}, {type:'alipay_restricted_current_advice_review'},
+        {userId:'other'}, {status:'failed'}, {lifecycleStatus:'running'}, {progressPct:99}, {terminal:false},
+        {outcomeCategory:'failed'}, {cancelRequested:true}, {resultAvailability:'none'}, {completedAt:T_OTHER_UTC}, {input:{}},
+        {input:{sessionType:'manual', brokerWorkflow:true, currentAdviceIdentity:'advice'}},
+        {input:{...task.input, currentAdviceIdentity:[]}},
+        {input:{...task.input, oneClickContext:{volatilityWorkflowSchemaVersion:1}}},
+        {result:{...task.result,reviewId:'other'}}, {result:{...task.result,status:'failed'}},
+      ]) {
+        const copy = structuredClone(record)
+        change(copy[channel].operation, op => Object.assign(op,bad))
+        assert.equal(inspectOperations(pins, copy).matched, false, channel+':'+Object.keys(bad)[0])
+      }
+      for (const bad of [{type:'other'}, {progressPct:80}, {cancelRequested:true},
+        {inputJson:'{}'}, {resultJson:'{}'}, {completedAt:T_OTHER_UTC}]) {
+        const copy = structuredClone(record)
+        change(copy[channel].detail, d => Object.assign(d.operation,bad))
+        assert.equal(inspectOperations(pins, copy).matched, false)
+      }
+      const copy = structuredClone(record)
+      delete copy[channel].operation
+      assert.equal(inspect(pins,copy).matched,true)
+      assert.equal(inspectOperations(pins,copy).matched,false)
+    }
+    change(record.tonghuashun.workflow, w => { w.reviewId = 'other' })
+    assert.equal(inspectOperations(pins,record).matched,false)
+  }
+})
+
+test('operation readback rejects conflicting or placeholder capture bindings, even on both sides', () => {
+  const {pins,record} = operationSample(transitionSample())
+  for (const [key,value] of [['ledgerId','capture-a'], ['portfolioId','LATEST'], ['brokerWorkflow',true]]) {
+    const copy = structuredClone(record)
+    change(copy.alipay.operation, op => { op.input[key] = value })
+    change(copy.alipay.detail, d => { d.operation.inputJson = JSON.stringify(JSON.parse(copy.alipay.operation.body).input) })
+    assert.deepEqual(inspectOperations(pins,copy).gaps, ['alipay:OPERATION_INPUT'])
+  }
+  change(record.alipay.operation, op => { op.result.orderCreateAllowed = true })
+  assert.deepEqual(inspectOperations(pins,record).gaps, ['alipay:OPERATION_RESULT'])
+})
+
+test('operations CLI refuses changed transition authority without exposing the task', t => {
+  const {pins, record} = operationSample(transitionSample())
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(),'readback-ops-'))
+  t.after(() => fs.rmSync(dir,{recursive:true,force:true}))
+  const filename = path.join(dir,'pins.json')
+  fs.writeFileSync(filename, JSON.stringify(pins), {flag:'wx',mode:0o600})
+  const run = input => {
+    const r = spawnSync(process.execPath, [fileURLToPath(new URL('readback.mjs', import.meta.url)), '--operations', filename],
+      {input,encoding:'utf8',timeout:5000})
+    assert.doesNotMatch(r.stdout+r.stderr, SILENT)
+    assert.doesNotMatch(r.stdout+r.stderr, /never-log-this|capture-a|o-tonghuashun/)
+    return r
+  }
+  const ok = run(JSON.stringify(record))
+  assert.equal(ok.status,0)
+  assert.equal(JSON.parse(ok.stdout).scope, 'review-operation-links-only')
+  change(record.alipay.operation, op => { op.result.executionEligible = true })
+  const refused = run(JSON.stringify(record))
+  assert.equal(refused.status,1)
+  assert.deepEqual(JSON.parse(refused.stdout).gaps, ['alipay:OPERATION_RESULT'])
+  assert.equal(run('never-log-this').status,2)
+})
 
 test('transition session accepts the frozen history report, its workflow body and the fixed template', () => {
   const { pins, record } = transitionSample()

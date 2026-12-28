@@ -491,11 +491,80 @@ export function inspectContinuity(pins, record) {
   return { scope:CONTINUITY_SCOPE, matched:gaps.length === 0, gaps }
 }
 
+// Task replies are separate GETs. The embedded operation alone cannot prove a reverse link.
+function checkOperation(pin, group) {
+  const r = group.operation
+  if (r?.method !== 'GET' || r.path !== '/api/v1/operations/' + pin.operationId + '?userId=default' ||
+      r.redirected !== false || r.status !== 200 || typeof r.body !== 'string' ||
+      typeof r.contentType !== 'string' || r.contentType.split(';')[0].trim().toLowerCase() !== 'application/json')
+    return 'OPERATION_RESPONSE'
+  const task = JSON.parse(r.body)
+  const embedded = JSON.parse(group.detail.body).operation
+  const transition = pin.sessionType === TRANSITION_SESSION
+  const type = transition ? TRANSITION_SESSION : 'daily_portfolio_review'
+  if (!isRecord(task) || task.id !== pin.operationId || task.operationId !== pin.operationId ||
+      task.operation_id !== pin.operationId || task.userId !== pin.userId ||
+      task.type !== type || embedded.type !== type) return 'OPERATION_IDENTITY'
+  if (task.status !== 'completed' || task.lifecycleStatus !== 'completed' || task.terminal !== true ||
+      task.cancelRequested !== false || task.progressPct !== 100 || task.resultAvailability !== 'available' ||
+      !['completed', 'core_result_available_enrichment_failed'].includes(task.outcomeCategory) ||
+      embedded.cancelRequested !== false || embedded.progressPct !== 100 ||
+      !canonicalUtc(task.completedAt) || task.completedAt !== embedded.completedAt) return 'OPERATION_INCOMPLETE'
+
+  // Public review storage may redact financial precision. Compare the routing and result bindings only.
+  for (const result of [task.result, JSON.parse(embedded.resultJson)]) {
+    if (transition) {
+      if (!isDeepStrictEqual(result, {reviewId:pin.reviewId, analysisOnly:true, executionEligible:false}))
+        return 'OPERATION_RESULT'
+    } else if (!isRecord(result) || result.reviewId !== pin.reviewId ||
+        result.status !== 'completed' || 'analysisOnly' in result) return 'OPERATION_RESULT'
+  }
+  const original = JSON.parse(embedded.inputJson)
+  if (!isRecord(task.input) || !isRecord(original)) return 'OPERATION_INPUT'
+  if (transition) {
+    const {portfolioId, ledgerId} = original
+    if (![portfolioId, ledgerId].every(v => id(v) && v.toLowerCase() !== 'latest') ||
+        portfolioId === ledgerId || !isDeepStrictEqual(original, {portfolioId, ledgerId}) ||
+        !isDeepStrictEqual(task.input, original)) return 'OPERATION_INPUT'
+    return
+  }
+  for (const input of [task.input, original]) {
+    const ctx = input.oneClickContext
+    if (input.sessionType !== pin.sessionType || (ctx != null && !isRecord(ctx))) return 'OPERATION_INPUT'
+    if (pin.account === 'tonghuashun') {
+      if (input.brokerWorkflow !== true || 'currentAdviceIdentity' in input || ctx?.currentAdvice != null ||
+          (ctx?.volatilityWorkflowSchemaVersion != null &&
+            ctx.volatilityWorkflowSchemaVersion !== 'fams.volatility-workflow.v1')) return 'OPERATION_INPUT'
+    } else if (typeof input.currentAdviceIdentity !== 'string' || !input.currentAdviceIdentity.trim() ||
+        input.currentAdviceIdentity !== original.currentAdviceIdentity || ctx?.volatilityWorkflowSchemaVersion != null ||
+        (input.brokerWorkflow != null && input.brokerWorkflow !== false)) return 'OPERATION_INPUT'
+  }
+  if (task.input.oneClickContext?.volatilityWorkflowSchemaVersion !==
+      original.oneClickContext?.volatilityWorkflowSchemaVersion) return 'OPERATION_INPUT'
+}
+
+export function inspectOperations(pins, record) {
+  const { gaps } = inspect(pins, record)
+  if (!gaps.length) {
+    for (const channel of channels) {
+      try {
+        const error = checkOperation(pins[channel], record[channel])
+        if (error) gaps.push(channel + ':' + error)
+      } catch {
+        gaps.push(channel + ':OPERATION_PAYLOAD')
+      }
+    }
+  }
+  return { scope:'review-operation-links-only', matched:gaps.length === 0, gaps }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const mode = process.argv[2]
+  const verify = mode === '--operations' ? inspectOperations : mode === '--continuity' ? inspectContinuity : inspect
+  const index = verify === inspect ? 2 : 3
   try {
-    const continuity = process.argv[2] === '--continuity'
-    if (process.argv.length !== (continuity ? 4 : 3) || process.stdin.isTTY) throw Error()
-    const path = process.argv[continuity ? 3 : 2]
+    if (process.argv.length !== index + 1 || process.stdin.isTTY || process.argv[index].startsWith('--')) throw Error()
+    const path = process.argv[index]
     if (!fs.lstatSync(path).isFile() || fs.statSync(path).size > 16384) throw Error()
     const pins = JSON.parse(fs.readFileSync(path, 'utf8'))
     let size = 0
@@ -506,13 +575,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       chunks.push(chunk)
     }
     const record = JSON.parse(Buffer.concat(chunks).toString('utf8'))
-    const result = continuity ? inspectContinuity(pins, record) : inspect(pins, record)
+    const result = verify(pins, record)
     console.log(JSON.stringify(result))
     if (!result.matched) process.exitCode = 1
   } catch {
-    console.error(process.argv[2] === '--continuity'
-      ? 'Invalid input. Usage: node readback.mjs --continuity PINS.json < RESPONSES.json'
-      : 'Invalid input. Usage: node readback.mjs PINS.json < RESPONSES.json')
+    console.error('Invalid input. Usage: node readback.mjs [--continuity|--operations] PINS.json < RESPONSES.json')
     process.exitCode = 2
   }
 }
