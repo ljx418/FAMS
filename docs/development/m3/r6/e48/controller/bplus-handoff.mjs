@@ -7,6 +7,7 @@ import { matrixInputs } from '../release/matrix.mjs'
 import { profile } from './profile.mjs'
 import { buildPlan } from '../release/bplus/candidate-plan.mjs'
 import { observedInputs } from './observe-prepare.mjs'
+import { historyGuardUpdates } from './observe.mjs'
 import { controlManifest } from './verify.mjs'
 import {
   S1_ASSEMBLY_RECEIPT, S1_ASSEMBLY_RECEIPT_SHA, S1_CONTROL_TARGET,
@@ -693,6 +694,8 @@ async function joinKernel(context, work, space, files, withReceipts, withPrestar
   // 同卷文件号精度：只在受限的两种装配下、entry 之前改 updates 里三件；旧路径一律不进这里。
   if (volume !== null) Object.assign(updates, volumeHandoffUpdates(updates, volume))
   if (mounted !== null) Object.assign(updates, mountedHandoffUpdates(updates, volume, mounted))
+  // 首次 C 接管前双路历史保全：仅 mounted 分支，在 mountedHandoffUpdates 之后、entry 之前接入，摘要由 entry 重算。
+  if (mounted !== null) Object.assign(updates, historyGuardUpdates(updates))
   let controller = entry(old,updates,h2,withReceipts,context)
   if (context.checkController) context.checkController(controller.toString('utf8'))
   let returnProxy = null

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { candidateIdentity } from '../release/candidate-review.mjs'
 import { verifyContinuation } from './continuation-audit.mjs'
 import { controlManifest } from './verify.mjs'
-import { switchClock, withClock } from './observe.mjs'
+import { HISTORY_GUARD_MARK, guardClock, historyGuard, historyGuardUpdates, switchClock, withClock } from './observe.mjs'
 import { read } from '../integration/plan.mjs'
 
 const saved = JSON.parse(readFileSync(new URL('observed-result.json',import.meta.url)))
@@ -105,3 +105,244 @@ if (process.env.E48_CONTROL_PIPE) {
     assert.throws(()=>check(lines.filter(l=>!l.startsWith('E48_C48_COMPILED ')).join('\n')))
   })
 }
+// 首次 C 接管前双路历史保全：正反例都实际运行内嵌体，不另造验证框架。
+const guardRow = (id, extra) => Object.assign({
+  http: 200, id, reviewId: id, reportReviewId: id, userId: 'default',
+  operationId: 'op-' + id, status: 'completed', operationStatus: 'completed',
+  hasOneClickWorkflow: true, error: null }, extra || {})
+const guardHistory = () => [guardRow('buy'), guardRow('vol')]
+const guardEnv = over => {
+  const calls = []
+  const state = { n: 0 }
+  const env = {
+    calls,
+    lines: [],
+    readReview: async (backend, id) => {
+      calls.push([backend, id])
+      return over && over.rows ? over.rows(id) : guardRow(id)
+    },
+    effects: () => (over && over.effects ? over.effects(state) : state),
+    history: over && over.history ? over.history : guardHistory(),
+  }
+  env.emit = guardClock(line => env.lines.push(JSON.parse(line.slice('E48_HISTORY_GUARD '.length))))
+  return env
+}
+
+test('history guard: normal reads buy then vol, matches N object by object, effects unchanged', async () => {
+  const env = guardEnv()
+  await historyGuard('normal', env.readReview, 'BACKEND', env.effects, env.history, env.emit, null)
+  assert.deepEqual(env.calls, [['BACKEND', 'buy'], ['BACKEND', 'vol']])
+  assert.deepEqual(env.lines.map(row => [row.mode, row.phase]),
+    [['normal', 'route-readback'], ['normal', 'route-readback'], ['normal', 'group-review']])
+  assert.deepEqual(Object.keys(env.lines[0]).sort(), ['mode', 'ns', 'phase'])
+  for (const row of env.lines) assert.match(row.ns, /^[1-9]\d{0,19}$/)
+})
+
+test('history guard: same error, route switch, missing item, drift and effect change are refused', async () => {
+  for (const over of [
+    { rows: id => guardRow(id, { error: 'boom' }) },
+    { rows: id => guardRow(id === 'buy' ? 'vol' : 'buy') },
+    { rows: id => (id === 'vol' ? undefined : guardRow(id)) },
+    { rows: id => guardRow(id, { http: 500 }) },
+    { rows: id => guardRow(id, { operationId: 'op-other' }) },
+    { rows: id => guardRow(id, { hasOneClickWorkflow: false }) },
+    { history: [guardRow('buy'), guardRow('vol', { userId: 'other' })] },
+    { history: [guardRow('vol'), guardRow('buy')] },
+  ]) {
+    const env = guardEnv(over)
+    await assert.rejects(() => historyGuard('normal', env.readReview, 'BACKEND', env.effects, env.history, env.emit, null))
+  }
+  let flipped = false
+  const changed = guardEnv({ effects: () => { const value = { n: flipped ? 1 : 0 }; flipped = true; return value } })
+  await assert.rejects(() => historyGuard('normal', changed.readReview, 'BACKEND', changed.effects, changed.history, changed.emit, null),
+    /HISTORY_EFFECT_CHANGED/)
+})
+
+test('history guard: return branch reads nothing and uses the verified returnAfter rows', async () => {
+  const env = guardEnv()
+  await historyGuard('return', env.readReview, 'BACKEND', env.effects, env.history, env.emit,
+    { buy: guardRow('buy'), vol: guardRow('vol') })
+  assert.deepEqual(env.calls, [])
+  assert.deepEqual(env.lines.map(row => [row.mode, row.phase]), [['return', 'group-review']])
+  const bad = guardEnv()
+  await assert.rejects(() => historyGuard('return', bad.readReview, 'BACKEND', bad.effects, bad.history, bad.emit,
+    { buy: guardRow('buy'), vol: guardRow('vol', { status: 'failed' }) }), /HISTORY_STATUS/)
+})
+
+const guardNormalText = [
+  'async function drive(cookie, world, manifest, prepared, signal) {',
+  "  await web.online('N')",
+  "  const nStop = await stopVersion(cookie, 'N-before-C')",
+  "  const cStart = await startVersion(cookie, 'C', 'N-before-C')",
+  "  await readReceiptHistory('C1',cStart.pid)",
+  '  return null',
+  '}',
+  ''
+].join('\n')
+const guardBuyLine = "        buy: assertReviewContract(await readReview(BACKEND, 'buy'), 'buy'),"
+const guardVolLine = "        vol: assertReviewContract(await readReview(BACKEND, 'vol'), 'vol'),"
+const guardReturnText = [
+  'async function drive(cookie, world, manifest, prepared, signal) {',
+  "  await web.online('N')",
+  "  const nStop = await stopVersion(cookie, 'N-before-C')",
+  "  const cStart = await startVersion(cookie, 'C', 'N-before-C')",
+  "  const ticket = returnTicket(world, { manifest: manifest, prepared: prepared, signal: signal })",
+  '      const returnAfter = {',
+  guardBuyLine,
+  guardVolLine,
+  '      }',
+  "  assert.deepEqual(returnAfter, returnBefore, 'REVIEW_DRIFT')",
+  '  return ticket',
+  '}',
+  ''
+].join('\n')
+
+test('history guard wiring: unique whole-line anchors, comment, duplicate, missing, order and re-entry are refused', () => {
+  const normal = historyGuardUpdates({ 'e48-control-k11.mjs': Buffer.from(guardNormalText) })['e48-control-k11.mjs'].toString()
+  assert(normal.includes('// ' + HISTORY_GUARD_MARK))
+  assert(normal.includes("e48Guard('normal', 'stop-before')"))
+  assert(normal.includes("e48Guard('normal', 'stop-after')"))
+  assert(normal.includes("e48Guard('normal', 'handoff-before')"))
+  assert(normal.includes("await e48HistoryGuard('normal', readReview, BACKEND, effects, history, e48Guard, null)"))
+  assert(normal.indexOf('stop-before') < normal.indexOf("const nStop = await stopVersion(cookie, 'N-before-C')"))
+  assert(normal.indexOf("const nStop = await stopVersion(cookie, 'N-before-C')") < normal.indexOf('stop-after'))
+  assert(normal.indexOf('handoff-before') < normal.indexOf("await readReceiptHistory('C1',cStart.pid)"))
+  const ret = historyGuardUpdates({ 'e48-control-k11.mjs': Buffer.from(guardReturnText) })['e48-control-k11.mjs'].toString()
+  assert(ret.includes("e48Guard('return', 'return-decision')"))
+  assert(ret.includes("await e48HistoryGuard('return', readReview, BACKEND, effects, history, e48Guard, returnAfter)"))
+  assert(!ret.includes('readReceiptHistory'))
+  assert.throws(() => historyGuardUpdates({ 'e48-control-k11.mjs': Buffer.from(normal) }), /HISTORY_GUARD_REENTRY/)
+  const commented = guardNormalText.replace("  const nStop = await stopVersion(cookie, 'N-before-C')",
+    "  // const nStop = await stopVersion(cookie, 'N-before-C')")
+  assert.throws(() => historyGuardUpdates({ 'e48-control-k11.mjs': Buffer.from(commented) }), /HISTORY_GUARD_ANCHOR/)
+  assert.throws(() => historyGuardUpdates({ 'e48-control-k11.mjs': Buffer.from(guardNormalText + guardNormalText) }),
+    /HISTORY_GUARD_ANCHOR/)
+  const missing = guardNormalText.replace("  await readReceiptHistory('C1',cStart.pid)" + '\n', '')
+  assert.throws(() => historyGuardUpdates({ 'e48-control-k11.mjs': Buffer.from(missing) }), /HISTORY_GUARD_BRANCH/)
+  const swapped = [
+    'async function drive(cookie, world, manifest, prepared, signal) {',
+    "  const cStart = await startVersion(cookie, 'C', 'N-before-C')",
+    "  const nStop = await stopVersion(cookie, 'N-before-C')",
+    "  await readReceiptHistory('C1',cStart.pid)",
+    '  return null',
+    '}',
+    ''
+  ].join('\n')
+  assert.throws(() => historyGuardUpdates({ 'e48-control-k11.mjs': Buffer.from(swapped) }), /HISTORY_GUARD_ORDER/)
+  assert.throws(() => historyGuardUpdates({}), /HISTORY_GUARD_ITEM/)
+})
+
+const NL = String.fromCharCode(10)
+
+// 实际执行生成的 return 片段：驱动桩只提供片段自身引用的名字，不替换任何被保护语句。
+const runReturnFragment = async over => {
+  const text = historyGuardUpdates({ 'e48-control-k11.mjs': Buffer.from(guardReturnText) })['e48-control-k11.mjs'].toString()
+  const log = []
+  const note = (kind, value) => { log.push([kind, value]) }
+  const env = {
+    assert,
+    console: { log: line => note('emit', JSON.parse(line.slice('E48_HISTORY_GUARD '.length)).phase) },
+    cookie: {}, world: {}, manifest: {}, prepared: {}, signal: {},
+    BACKEND: 'BACKEND',
+    web: { online: async name => { note('online', name) } },
+    stopVersion: async (cookie, label) => { note('stop', label); return { pid: 1 } },
+    startVersion: async (cookie, label) => { note('start', label); return { pid: 2 } },
+    returnTicket: () => { note('ticket'); return { ticket: true } },
+    readReview: async (backend, id) => { note('read', id); return over && over.rows ? over.rows(id) : guardRow(id) },
+    assertReviewContract: (row, id) => { note('contract', id); return over && over.contract ? over.contract(row, id) : row },
+    effects: () => (over && over.effects ? over.effects() : { n: 0 }),
+    history: over && over.history ? over.history : guardHistory(),
+    returnBefore: { buy: guardRow('buy'), vol: guardRow('vol') },
+  }
+  const names = Object.keys(env)
+  const factory = new Function(...names, text + NL + 'return drive(cookie, world, manifest, prepared, signal)')
+  try {
+    return { log, ticket: await factory(...names.map(name => env[name])), error: null }
+  } catch (error) {
+    return { log, ticket: null, error }
+  }
+}
+
+test('return wiring: each existing GET expression is wrapped once and the normal branch is untouched', () => {
+  const ret = historyGuardUpdates({ 'e48-control-k11.mjs': Buffer.from(guardReturnText) })['e48-control-k11.mjs'].toString()
+  const buyWrapped = "buy: await e48RouteReadback(e48Guard, async () => assertReviewContract(await readReview(BACKEND, 'buy'), 'buy')),"
+  const volWrapped = "vol: await e48RouteReadback(e48Guard, async () => assertReviewContract(await readReview(BACKEND, 'vol'), 'vol')),"
+  assert.equal(ret.split(buyWrapped).length - 1, 1)
+  assert.equal(ret.split(volWrapped).length - 1, 1)
+  assert(ret.indexOf('return-decision') < ret.indexOf(buyWrapped))
+  assert(ret.indexOf(volWrapped) < ret.indexOf("assert.deepEqual(returnAfter, returnBefore, 'REVIEW_DRIFT')"))
+  const normal = historyGuardUpdates({ 'e48-control-k11.mjs': Buffer.from(guardNormalText) })['e48-control-k11.mjs'].toString()
+  assert(!normal.includes('e48RouteReadback'))
+})
+
+test('return wiring: missing, duplicated, commented or misordered route anchors are refused', () => {
+  const run = text => historyGuardUpdates({ 'e48-control-k11.mjs': Buffer.from(text) })
+  assert.throws(() => run(guardReturnText.split(guardBuyLine + NL).join('')), /HISTORY_GUARD_ANCHOR/)
+  assert.throws(() => run(guardReturnText.split(guardVolLine + NL).join('')), /HISTORY_GUARD_ANCHOR/)
+  assert.throws(() => run(guardReturnText.split(guardBuyLine).join(guardBuyLine + NL + guardBuyLine)), /HISTORY_GUARD_ANCHOR/)
+  assert.throws(() => run(guardReturnText.split(guardVolLine).join(guardVolLine + NL + guardVolLine)), /HISTORY_GUARD_ANCHOR/)
+  assert.throws(() => run(guardReturnText.split(guardBuyLine).join('        // ' + guardBuyLine.trim())), /HISTORY_GUARD_ANCHOR/)
+  assert.throws(() => run(guardReturnText.split(guardVolLine).join('        // ' + guardVolLine.trim())), /HISTORY_GUARD_ANCHOR/)
+  const swapped = guardReturnText.split(guardBuyLine).join('@@VOL@@')
+    .split(guardVolLine).join(guardBuyLine).split('@@VOL@@').join(guardVolLine)
+  assert.throws(() => run(swapped), /HISTORY_GUARD_ORDER/)
+  const late = [
+    'async function drive(cookie, world, manifest, prepared, signal) {',
+    "  await web.online('N')",
+    "  const nStop = await stopVersion(cookie, 'N-before-C')",
+    "  const cStart = await startVersion(cookie, 'C', 'N-before-C')",
+    "  const ticket = returnTicket(world, { manifest: manifest, prepared: prepared, signal: signal })",
+    "  assert.deepEqual(returnAfter, returnBefore, 'REVIEW_DRIFT')",
+    '      const returnAfter = {',
+    guardBuyLine,
+    guardVolLine,
+    '      }',
+    '  return ticket',
+    '}',
+    ''
+  ].join(NL)
+  assert.throws(() => run(late), /HISTORY_GUARD_ORDER/)
+})
+
+test('return fragment runs for real: reads and events alternate, exactly two reads, group review kept', async () => {
+  const run = await runReturnFragment()
+  assert.equal(run.error, null)
+  assert.deepEqual(run.log, [
+    ['online', 'N'],
+    ['emit', 'stop-before'],
+    ['stop', 'N-before-C'],
+    ['emit', 'stop-after'],
+    ['emit', 'handoff-before'],
+    ['start', 'C'],
+    ['emit', 'return-decision'],
+    ['ticket', undefined],
+    ['read', 'buy'],
+    ['contract', 'buy'],
+    ['emit', 'route-readback'],
+    ['read', 'vol'],
+    ['contract', 'vol'],
+    ['emit', 'route-readback'],
+    ['emit', 'group-review'],
+  ])
+  assert.equal(run.log.filter(row => row[0] === 'read').length, 2)
+  assert.deepEqual(run.ticket, { ticket: true })
+})
+
+test('return fragment: a failing route emits no later event and adds no read', async () => {
+  const buyFail = await runReturnFragment({
+    contract: (row, id) => { if (id === 'buy') throw new Error('ROUTE_BUY_FAIL'); return row },
+  })
+  assert.equal(buyFail.error && buyFail.error.message, 'ROUTE_BUY_FAIL')
+  assert.deepEqual(buyFail.log.slice(-2), [['read', 'buy'], ['contract', 'buy']])
+  assert(!buyFail.log.some(row => row[0] === 'emit' && row[1] === 'route-readback'))
+  assert(!buyFail.log.some(row => row[0] === 'read' && row[1] === 'vol'))
+  assert(!buyFail.log.some(row => row[0] === 'emit' && row[1] === 'group-review'))
+  const volFail = await runReturnFragment({
+    rows: id => { if (id === 'vol') throw new Error('ROUTE_VOL_FAIL'); return guardRow(id) },
+  })
+  assert.equal(volFail.error && volFail.error.message, 'ROUTE_VOL_FAIL')
+  assert.deepEqual(volFail.log.slice(-1), [['read', 'vol']])
+  assert.equal(volFail.log.filter(row => row[0] === 'emit' && row[1] === 'route-readback').length, 1)
+  assert(!volFail.log.some(row => row[0] === 'emit' && row[1] === 'group-review'))
+  assert.equal(volFail.log.filter(row => row[0] === 'read').length, 2)
+})
