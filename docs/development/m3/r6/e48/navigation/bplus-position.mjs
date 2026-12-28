@@ -6,12 +6,22 @@ import { read, sha } from '../integration/plan.mjs'
 import { controlManifest } from '../controller/verify.mjs'
 import { HISTORY_CONTROL_TARGET } from '../controller/history-target.mjs'
 import { positionInputs } from './position-prepare.mjs'
+import { withInitialPageGate } from './bplus-intents.mjs'
 import { applyHistoryPositionStop, historyPositionStopBatch } from './history-position-stop.mjs'
 
 function once(text, pattern, replacement) {
   const sections = text.split(pattern)
   assert.equal(sections.length,2,'unexpected position input: '+pattern)
   return sections.join(replacement)
+}
+
+// This is a pure argv test. A caller's BASH_ENV must not run before it.
+function selected(condition, args) {
+  const result = execFileSync('/bin/bash',
+    ['--norc', '-eu', '-c', condition + ' echo yes; else echo no; fi', 'bound', ...args],
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], env: { PATH: '/usr/bin:/bin', LC_ALL: 'C' } })
+  assert(result === 'yes\n' || result === 'no\n')
+  return result === 'yes\n'
 }
 
 // 目标参数化：缺省逐字保持旧 B107 绑定；新目标必须显式给出替换标识与持仓阶段名。
@@ -81,8 +91,6 @@ export function withPositionSession(work,files) {
   const guard = '[[ $# = 4 && $1 = node && $2 = '+argv[1]+' && $3 = chromium && $4 = '+argv[3]+' ]]'
   assert.equal(control.split(guard).length,2)
   assert(task(outer).endsWith('"$dispatch/handoff.sh" '+argv.join(' ')+'\n') || task(outer).endsWith('"$dispatch/handoff.sh" '+argv.join(' ')))
-  const selected = (condition,args)=>execFileSync('/bin/bash',
-    ['-eu','-c',condition+' echo yes; else echo no; fi','bound',...args],{encoding:'utf8'}).trim()==='yes'
   assert(!selected(selector,argv))
   const branch = 'if '+guard+'; then'
   assert(selected(branch,argv))
@@ -106,24 +114,40 @@ export function withPositionSession(work,files) {
 // 但不读 source-117 / source-121 / source-122：本批控制器与派生驱动只按本批字节互钉。
 // 派生驱动按限定名暂存并由 $E48_PAGES 供给，copy 到临时 tools 原名时再验摘要。
 export function withHistoryPositionSession(work, files, id = null) {
+  return withSession(work, files, id, HISTORY_CONTROL_TARGET)
+}
+
+export function withCapturePositionSession(work, files, id) {
+  assert(historyPositionStopBatch(id) && Number(id) >= 143)
+  return withSession(work, files, id, 'CAP137')
+}
+
+function withSession(work, files, id, target) {
+  const capture = target === 'CAP137'
   const root = work + '/e48/plan-a-integration/'
   const held = positionInputs(work, 'browser-95')
   const scripts = []
   for (const [name, source] of Object.entries(held)) {
     read(root + 'browser-95/' + name, sha(source))
-    // The sealed page harness already has its own HIST-bound guard.
+    // Keep the guard bound to the sealed page target.
     if (name === 'guard.mjs' || name === 'entry.sh') continue
     assert.match(name, /^[a-z-]+\.mjs$/)
     const dest = name === 'browser-watch.mjs' ? 'position-watch.mjs' : name
-    const staged = HISTORY_POSITION_STAGE + name
+    const staged = (capture ? 'capture-' : HISTORY_POSITION_STAGE) + name
     assert.match(staged, /^[a-z-]+\.mjs$/)
     assert(!Object.hasOwn(files, staged), '派生件不得覆盖本批原工具: ' + staged)
     let data = source
     if (name === 'position-driver.mjs') {
-      let text = rebind(source.toString(), controlManifest(HISTORY_CONTROL_TARGET),
-        HISTORY_CONTROL_TARGET, 'e48-positions-hist')
+      let text = rebind(source.toString(), controlManifest(target),
+        target, capture ? 'e48-positions-cap137' : 'e48-positions-hist')
       // 只有批号 >= 133 才加停止确认分型与成功证据；131/132 与冻结生成物保持原样。
       if (historyPositionStopBatch(id)) text = applyHistoryPositionStop(text)
+      if (capture) {
+        text = withInitialPageGate(text, once)
+        const started = '    assert(Number.isSafeInteger(boot.launched.at(-1)?.pid))'
+        text = once(text, started, started +
+          "\n    console.log('E48_PAGE_CONTROLLER ' + JSON.stringify({ pid: boot.launched.at(-1).pid }))")
+      }
       data = Buffer.from(text)
       execFileSync(process.execPath, ['--input-type=module', '--check'], { input: data })
     }
@@ -158,8 +182,6 @@ export function withHistoryPositionSession(work, files, id = null) {
   assert.equal(control.split(guard).length, 2)
   assert(task(outer).endsWith('"$dispatch/handoff.sh" ' + argv.join(' ') + '\n')
     || task(outer).endsWith('"$dispatch/handoff.sh" ' + argv.join(' ')))
-  const selected = (condition, args) => execFileSync('/bin/bash',
-    ['-eu', '-c', condition + ' echo yes; else echo no; fi', 'bound', ...args], { encoding: 'utf8' }).trim() === 'yes'
   assert(!selected(selector, argv))
   const branch = 'if ' + guard + '; then'
   assert(selected(branch, argv))

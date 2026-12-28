@@ -417,11 +417,20 @@ async function prepare(work, space, pkg, mode) {
   } else if (captureHandoff) {
     const { joinCaptureHandoff } = await import('../controller/bplus-handoff.mjs')
     await joinCaptureHandoff(work, space, files)
-    if (captureIntentCheck) {
+    if (captureIntentCheck || captureLive) {
       const { assertCapturePageTools } = await import('../navigation/history-page-target.mjs')
       assertCapturePageTools(files)
-      const { withCaptureIntentCheck } = await import('../navigation/bplus-pages.mjs')
-      withCaptureIntentCheck(work, files, id)
+      if (captureLive) {
+        const { withCaptureLive } = await import('../navigation/history-live.mjs')
+        withCaptureLive(work, files, !capturePosition)
+        if (capturePosition) {
+          const { withCapturePositionSession } = await import('../navigation/bplus-position.mjs')
+          withCapturePositionSession(work, files, id)
+        }
+      } else {
+        const { withCaptureIntentCheck } = await import('../navigation/bplus-pages.mjs')
+        withCaptureIntentCheck(work, files, id)
+      }
     }
   }
   // HIST（已核 127）交接与回执：同一内核、同一 127 回执与同一五件，只放行 >= 128 的新批。
@@ -525,9 +534,11 @@ const sealedHistoryHandoff = option === HISTORY_HANDOFF_OPTION || sealedHistoryR
 // 新分支复用已核 127 的整条历史装配链；移除主机等待仍只作用于历史分支，旧选项一字不改。
 const captureReturnN = option === '--sealed-capture-return-n'
 const captureIntentCheck = option === '--sealed-capture-intent-check'
-const captureHandoff = option === '--sealed-capture-receipts' || captureReturnN || captureIntentCheck
+const capturePosition = option === '--sealed-capture-position-session'
+const captureLive = option === '--sealed-capture-intents' || capturePosition
+const captureHandoff = option === '--sealed-capture-receipts' || captureReturnN || captureIntentCheck || captureLive
 const sealedCaptureAssembly = option === '--sealed-capture-assembly' || captureHandoff
-const firstCaptureBatch = captureIntentCheck ? 140 : captureReturnN ? 139 : captureHandoff ? 138 : 137
+const firstCaptureBatch = capturePosition ? 143 : captureLive ? 142 : captureIntentCheck ? 140 : captureReturnN ? 139 : captureHandoff ? 138 : 137
 if (sealedCaptureAssembly) assert(/^[1-9]\d{2}$/.test(id) && Number(id) >= firstCaptureBatch,
   'capture requires a fresh batch >= ' + firstCaptureBatch)
 const sealedHistoryAssembly = option === '--sealed-history-assembly' || sealedHistoryHandoff || sealedCaptureAssembly
@@ -547,7 +558,7 @@ const sealedBundle = option === '--sealed-bundle' || sealedDisplay
 const sealedClients = option === '--sealed-clients'
 const probes = positionOnly || option === '--probes' || sealedClients
 const bundle = option === '--bundle'
-assert(pageMode || s1Page || historyPage || captureIntentCheck || [undefined, '--probes', '--position',
+assert(pageMode || s1Page || historyPage || captureIntentCheck || captureLive || [undefined, '--probes', '--position',
   '--bundle', '--sealed-bundle', '--sealed-clients',
   '--sealed-display', '--sealed-binding', '--sealed-assembly',
   '--sealed-handoff', '--sealed-receipts', '--sealed-prestart',

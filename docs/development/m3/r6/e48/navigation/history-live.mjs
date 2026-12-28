@@ -1,5 +1,5 @@
-// HIST（已核 127）live 入口：一次覆盖普通访问与持键刷新，并供持仓入口共用同一 live 底座。
-// 只消费已核 130 预检（唯一路径、原始字节、固定摘要），不读任何版本目录、不借旧票据、不回退旧预检。
+// HIST 127 与 CAP137 共用浏览器动作。只接收各自已核的 130 / 141 原始预检，
+// 不读任何版本目录、不借旧票据、不回退旧预检。
 // 派生控制副本按限定名暂存，copy 到临时 tools 原名时再验摘要；本批十一件原工具必须保留。
 // 打包、布局、预算、浏览器配置与首事件保护与页面预检底座逐字同形，只把 profile 换成 chromium。
 import assert from 'node:assert/strict'
@@ -17,35 +17,52 @@ import {
   assertHistoryLivePreflight, assertHistoryLiveResult, assertHistoryLiveTabCalls, pendingReadTotals,
 } from './s1-page-kernel.mjs'
 
-// 本批 intent 计划：预检钉、期望与派生件限定名全部取本版固定值；不读任何版本目录。
-export const HISTORY_LIVE_INTENT_PLAN = Object.freeze({
-  preflight: Object.freeze({
-    tag: HISTORY_LIVE_PREFLIGHT.tag,
-    sha: HISTORY_LIVE_PREFLIGHT.sha,
-    lookupLegs: HISTORY_LIVE_PREFLIGHT.result.lookupLegs,
-    result: HISTORY_LIVE_PREFLIGHT.result,
-  }),
-  originals: null,
-  live: null,
-  expect: S1_INTENT_EXPECT,
+// Keep the actual raw preflight pinned to its own assembly, never to a caller's hash.
+const capturePreflight = Object.freeze({
+  tag: 'bpcheck141-', sha: '0f30b5b1974fe726ccf9dc4550aeccab2387552fd55c0734f22ef19b7d4ba2ce', bytes: 126103,
+  result: HISTORY_LIVE_PREFLIGHT.result,
 })
 
-// 先按原始字节唯一路径核 130 预检：唯一 bpcheck130-*.log.pipe、固定摘要、固定字节数与固定期望。
-export function checkHistoryLivePreflight(work) {
+function intentPlan(preflight) {
+  return Object.freeze({
+    preflight: Object.freeze({ tag: preflight.tag, sha: preflight.sha,
+      lookupLegs: preflight.result.lookupLegs, result: preflight.result }),
+    originals: null, live: null, expect: S1_INTENT_EXPECT,
+  })
+}
+export const HISTORY_LIVE_INTENT_PLAN = intentPlan(HISTORY_LIVE_PREFLIGHT)
+const captureIntentPlan = intentPlan(capturePreflight)
+
+function checkPreflight(work, target, pin) {
   const root = work + '/e48/'
-  const logs = readdirSync(root).filter(name => name.includes(HISTORY_LIVE_PREFLIGHT.tag)
-    && name.endsWith('.log.pipe'))
-  assert.equal(logs.length, 1, '本批预检必须唯一: ' + HISTORY_LIVE_PREFLIGHT.tag)
-  const bytes = read(root + logs[0], HISTORY_LIVE_PREFLIGHT.sha)
-  assert.equal(bytes.length, HISTORY_LIVE_PREFLIGHT.bytes, '本批预检字节数必须等于已核字节数')
-  const result = checkIntentDetails(bytes, 'pre', HISTORY_CONTROL_TARGET, S1_INTENT_EXPECT)
+  const logs = readdirSync(root).filter(name => name.includes(pin.tag) && name.endsWith('.log.pipe'))
+  assert.equal(logs.length, 1, '本批预检必须唯一: ' + pin.tag)
+  const bytes = read(root + logs[0], pin.sha)
+  assert.equal(bytes.length, pin.bytes, '本批预检字节数必须等于已核字节数')
+  const result = checkIntentDetails(bytes, 'pre', target, S1_INTENT_EXPECT)
   assertHistoryLivePreflight(result)
-  return { file: logs[0], sha: HISTORY_LIVE_PREFLIGHT.sha, bytes: bytes.length, result }
+  return { file: logs[0], sha: pin.sha, bytes: bytes.length, result }
+}
+
+export function checkHistoryLivePreflight(work) {
+  return checkPreflight(work, HISTORY_CONTROL_TARGET, HISTORY_LIVE_PREFLIGHT)
+}
+
+export function checkCaptureLivePreflight(work) {
+  return checkPreflight(work, 'CAP137', capturePreflight)
 }
 
 // live 复判：完整期望 + 未决读取统计，任何偏差一律拒绝。
 export function checkHistoryLive(bytes) {
-  const result = checkIntentDetails(bytes, 'live', HISTORY_CONTROL_TARGET, S1_INTENT_EXPECT)
+  return checkLive(bytes, HISTORY_CONTROL_TARGET)
+}
+
+export function checkCaptureLive(bytes) {
+  return checkLive(bytes, 'CAP137')
+}
+
+function checkLive(bytes, target) {
+  const result = checkIntentDetails(bytes, 'live', target, S1_INTENT_EXPECT)
   assertHistoryLiveResult(result, pendingReadTotals(bytes))
   // 普通页面读取按次序逐次精确核：只验访问次数或读取总数会漏掉加一、减一与等和错位。
   assertHistoryLiveTabCalls(bytes)
@@ -86,7 +103,9 @@ function livePageTools(work, files, intents, ledger, identity) {
         'e48-control-k11.mjs': files['e48-control-k11.mjs'],
         'e48-h2.mjs': files['e48-h2.mjs'],
       },
-      target: identity, stage: S1_STAGE_NAMES, plan: HISTORY_LIVE_INTENT_PLAN, sealed: true,
+      target: identity, stage: S1_STAGE_NAMES, sealed: true,
+      plan: identity === 'CAP137' ? captureIntentPlan : HISTORY_LIVE_INTENT_PLAN,
+      initialGate: identity === 'CAP137',
     }))
   }
   for (const [name, data] of Object.entries(sources)) {
@@ -109,11 +128,18 @@ function livePageTools(work, files, intents, ledger, identity) {
 
 // 本批 live 底座：与页面预检共用同一生成逻辑，只换 live 底料、chromium 档与封存 intent 派生件。
 export function withHistoryLive(work, files, { intents = false } = {}) {
-  assert.equal(typeof intents, 'boolean', 'intents 必须是布尔')
-  const identity = HISTORY_CONTROL_TARGET
-  const ledger = controlManifest(identity).contract.rows.sha256
-  // 预检不合格即拒绝生成：不得调低期望、不得回退旧版票据。
   checkHistoryLivePreflight(work)
+  return withLive(work, files, HISTORY_CONTROL_TARGET, intents)
+}
+
+export function withCaptureLive(work, files, intents) {
+  checkCaptureLivePreflight(work)
+  return withLive(work, files, 'CAP137', intents)
+}
+
+function withLive(work, files, identity, intents) {
+  assert.equal(typeof intents, 'boolean', 'intents 必须是布尔')
+  const ledger = controlManifest(identity).contract.rows.sha256
   for (const name of [...HISTORY_TOOL_NAMES, ...S1_BATCH_CONTROL_TOOLS]) {
     const value = files[name]
     assert(Buffer.isBuffer(value) && value.length > 0, '本批工具缺失或为空: ' + name)

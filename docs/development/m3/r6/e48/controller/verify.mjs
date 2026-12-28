@@ -99,7 +99,7 @@ export const buildPhases = target => sealedCandidate(target)
 
 // Common assembly and unit receipts. This alone is not a controller verdict.
 export function decodeAssembly(bytes, target, entry = 'boot') {
-  assert(entry === 'boot' || ((target === 'B107' || target === HISTORY_CONTROL_TARGET) && entry === 'positions'))
+  assert(entry === 'boot' || ((target === 'B107' || target === HISTORY_CONTROL_TARGET || target === 'CAP137') && entry === 'positions'))
   const { layers, prefix: marker } = controlProfile(target,true)
   const lines = bytes.toString().split(/\r?\n/)
   const probe = JSON.parse('{"phase":"e48-cgroup-probe",' + line(lines, '{"phase":"e48-cgroup-probe",'))

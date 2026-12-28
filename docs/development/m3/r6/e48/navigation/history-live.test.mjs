@@ -168,7 +168,11 @@ test('live 复判：判定结果与读取统计都必须逐项等于固定形状
 test('live 模块接线（源码核）：130 预检、browser-35 底料、封存派生件与 chromium 档',
   { skip: SKIP(liveSource) }, () => {
     for (const [needle, count] of [
-      ['export const HISTORY_LIVE_INTENT_PLAN = Object.freeze({', 1],
+      ['export const HISTORY_LIVE_INTENT_PLAN = intentPlan(HISTORY_LIVE_PREFLIGHT)', 1],
+      ["tag: 'bpcheck141-', sha: '0f30b5b1974fe726ccf9dc4550aeccab2387552fd55c0734f22ef19b7d4ba2ce', bytes: 126103", 1],
+      ["return checkPreflight(work, 'CAP137', capturePreflight)", 1],
+      ["return checkLive(bytes, 'CAP137')", 1],
+      ["initialGate: identity === 'CAP137'", 1],
       ['export function checkHistoryLivePreflight(work) {', 1],
       ['export function checkHistoryLive(bytes) {', 1],
       ['export function withHistoryLive(work, files, { intents = false } = {}) {', 1],
@@ -177,10 +181,10 @@ test('live 模块接线（源码核）：130 预检、browser-35 底料、封存
       ["delete sources['entry.sh']", 1],
       ["sources['slots.mjs'] = files['slots.mjs']", 1],
       ['adapt(sources, ledger, identity)', 1],
-      ['plan: HISTORY_LIVE_INTENT_PLAN, sealed: true', 1],
+      ['plan: identity === \'CAP137\' ? captureIntentPlan : HISTORY_LIVE_INTENT_PLAN', 1],
       ['target: identity, stage: S1_STAGE_NAMES', 1],
-      ["const result = checkIntentDetails(bytes, 'pre', HISTORY_CONTROL_TARGET, S1_INTENT_EXPECT)", 1],
-      ["const result = checkIntentDetails(bytes, 'live', HISTORY_CONTROL_TARGET, S1_INTENT_EXPECT)", 1],
+      ["const result = checkIntentDetails(bytes, 'pre', target, S1_INTENT_EXPECT)", 1],
+      ["const result = checkIntentDetails(bytes, 'live', target, S1_INTENT_EXPECT)", 1],
       ['assertHistoryLiveResult(result, pendingReadTotals(bytes))', 1],
       ['node /work/e48-tools/browser-watch.mjs chromium /work/e48-tools/e48-control-k11.mjs', 1],
       ['$3 = chromium && $4 = /work/e48-tools/e48-control-k11.mjs', 1],
@@ -227,11 +231,11 @@ test('持仓入口：HIST 目标、限定暂存名、不读旧 117/121/122，旧
       ['export function withHistoryPositionSession(work, files, id = null) {', 1],
       ["read(root+'source-117/'+name,sha(files[name]))", 1],
       ["read(root+'source-121/'+name,sha(data))", 1],
-      ['controlManifest(HISTORY_CONTROL_TARGET)', 1],
+      ['controlManifest(target)', 1],
       ["import { applyHistoryPositionStop, historyPositionStopBatch } from './history-position-stop.mjs'", 1],
       ['if (historyPositionStopBatch(id)) text = applyHistoryPositionStop(text)', 1],
       ["'e48-positions-hist'", 1],
-      ["const staged = HISTORY_POSITION_STAGE + name", 1],
+      ["const staged = (capture ? 'capture-' : HISTORY_POSITION_STAGE) + name", 1],
       ["assert(!Object.hasOwn(files, staged), '派生件不得覆盖本批原工具: ' + staged)", 1],
       ['files[staged] = data', 1],
       ["'src=\"$E48_PAGES/' + staged + '\"'", 1],
@@ -253,7 +257,8 @@ test('持仓审计与解码闸门：目标参数化，原 B107 缺省与原闸�
       assert.equal(times(positionAuditSource, "import { controlManifest, decodeAssembly, verifyStop } from '../controller/verify.mjs'"), 1)
       assert.equal(times(positionAuditSource, "import { checkStopEvidenceLines } from './history-position-stop.mjs'"), 1)
       assert.equal(times(positionAuditSource, "!l.startsWith('E48_POSITION_STOP ')"), 1)
-      assert.equal(times(positionAuditSource, "checkStopEvidenceLines(lines,target === 'HIST',verifyStop)"), 1)
+      assert.equal(times(positionAuditSource, "checkStopEvidenceLines(lines, target === 'HIST' || target === 'CAP137', verifyStop)"), 1)
+      assert.equal(times(positionAuditSource, "assert.deepEqual(one('E48_PAGE_CONTROLLER'), { pid: stop.pid })"), 1)
       assert.equal(times(positionAuditSource, "decodeAssembly(bytes, target, 'positions')"), 1)
       assert.equal(times(positionAuditSource, 'controlManifest(target)'), 1)
       assert.equal(times(positionAuditSource, "decodeAssembly(bytes,'B107','positions')"), 0)
@@ -261,7 +266,7 @@ test('持仓审计与解码闸门：目标参数化，原 B107 缺省与原闸�
     }
     if (verifySource) {
       assert.equal(times(verifySource,
-        "assert(entry === 'boot' || ((target === 'B107' || target === HISTORY_CONTROL_TARGET) && entry === 'positions'))"), 1)
+        "assert(entry === 'boot' || ((target === 'B107' || target === HISTORY_CONTROL_TARGET || target === 'CAP137') && entry === 'positions'))"), 1)
       assert.equal(times(verifySource,
         "assert(entry === 'boot' || (target === 'B107' && entry === 'positions'))"), 0)
     }

@@ -15,6 +15,8 @@
 2. 用 [historyBuildInputs](bplus-check.mjs) 在该新根复得 127 两份输入，先核 127 账本及旧变更表（含 LF）。再用 [capturePhase、captureVerifyVariant](bplus/candidate-plan.mjs) 分别转换原始 Buffer，结果 70,863 / 35,294 B，均与 [137](bplus/assembly-137.json) 工具摘要相同。补丁在仓内，不依赖任何用户账户文件。
 3. 以相同新根调用 `buildCapturePlan(work)`，完整 manifest 与 137 逐字段相符。3,139 行 `06423491`，`changeInventory` 结果 JSON（单行，**不含 LF**）2,892,305 B，SHA-256 `93dd7609767099a60fd9bf91b4cc34581b90cc076101ed4afd2cb2844dc45509`。工作盘实占 110,915,584 B，进程组峰值 501,166,080 B、22 任务、零交换，无资源事件；临时根撤收。这一步核清单和构建输入，未再次编译，也未做跨机安装。
 
+**137 依赖差分。** 对 [127 运行图](#graph127)仅重验改变的脚本。对照 [修订清单](bplus/capture-confirm.json)的 C 和 R 前后像，复用原 TypeScript 5.9.3 转译和 [Acorn 解析](dependencies.mjs)。C 的截图服务、R 的截图路由及服务分别为 13 / 2 / 13 个引用，表达式、类别、目标逐项不变，无未解析动态项；另两处改动为映射文件。未新增外部入口，未用旧摘要代替新文件；这不是原生 Windows 安装证明。
+
 <a id="receiver137"></a>
 ### 137 修订版 · 接收端独立装配
 

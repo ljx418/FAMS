@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { controlManifest, decodeAssembly, verifyStop } from '../controller/verify.mjs'
 import { browserMonitor } from './browser-audit.mjs'
 import { checkStopEvidenceLines } from './history-position-stop.mjs'
+import { checkInitialPageGate } from './bplus-audit.mjs'
 
 function checkRestarts(lines,pids,digest) {
   // 成功证据行由 checkStopEvidenceLines 单独复判，不进入观察序列的顺序走查。
@@ -88,6 +89,11 @@ export function checkPositions(bytes, target = 'B107') {
   const observations=checkRestarts(lines,pids,C.digest)
   // 新 HIST 成功复判内建强制：target === 'HIST' 必须有成功证据，实际调用 verifyStop，
   // 要求唯一、无失败、无诊断并存、顺序与正整数 pid；旧 B107 不要求。
-  checkStopEvidenceLines(lines,target === 'HIST',verifyStop)
+  const stop = checkStopEvidenceLines(lines, target === 'HIST' || target === 'CAP137', verifyStop)
+  if (target === 'CAP137') {
+    checkInitialPageGate(bytes, 'C')
+    assert.deepEqual(one('E48_PAGE_CONTROLLER'), { pid: stop.pid })
+    assert(!pids.includes(stop.pid))
+  }
   return {...report,peak,pids,accounts,observations}
 }
