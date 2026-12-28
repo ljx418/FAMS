@@ -7,8 +7,11 @@ These cases are not acceptance: the real 40 materials are checked by the coordin
 """
 import json
 import lzma
+import os
+import stat
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -290,6 +293,228 @@ class TableRules(Base):
             with mock.patch.object(hd, "HERE", home):
                 with self.assertRaises(ValueError, msg=label):
                     hd.receive_delivery(self.sealed, self.objects)
+
+
+class Parcel(Base):
+    """save_delivery / load_delivery over a real borrowed directory handle."""
+
+    def private_dir(self, mode=hd.DIR_MODE):
+        path = Path(tempfile.mkdtemp(dir=self.tmp.name))
+        os.chmod(path, mode)
+        return path
+
+    def handle(self, path):
+        fd = os.open(str(path), os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, fd)
+        return fd
+
+    def landed(self):
+        path = self.private_dir()
+        fd = self.handle(path)
+        hd.save_delivery(fd, self.objects)
+        return path, fd
+
+    def test_round_trip_into_a_new_reader(self):
+        path, fd = self.landed()
+        self.assertEqual(sorted(os.listdir(path)), sorted(hd.OBJECTS))
+        for name in hd.OBJECTS:
+            info = os.lstat(path / name)
+            self.assertEqual(stat.S_IMODE(info.st_mode), hd.FILE_MODE)
+            self.assertEqual(info.st_nlink, 1)
+            self.assertEqual(info.st_uid, os.getuid())
+            self.assertEqual((path / name).read_bytes(), self.objects[name])
+        loaded = hd.load_delivery(fd)
+        self.assertEqual(sorted(loaded), sorted(hd.OBJECTS))
+        self.assertEqual(loaded, self.objects)
+        source, files, changes = hd.receive_delivery(self.sealed, loaded)
+        self.assertEqual(source, self.source)
+        self.assertEqual(changes, self.changes)
+        self.assertEqual(files, {name: pst.ALL[d] for d, name in pst.ROWS})
+
+    def test_borrowed_handle_stays_open(self):
+        path, fd = self.landed()
+        hd.load_delivery(fd)
+        self.assertTrue(stat.S_ISDIR(os.fstat(fd).st_mode))
+        self.assertEqual(hd.load_delivery(fd), self.objects)
+
+    def test_unqualified_input_lands_nothing(self):
+        good = self.objects
+        flipped = bytearray(good["source.tar.xz"])
+        flipped[-1] ^= 0x01
+        cases = [
+            ("missing", {k: v for k, v in good.items() if k != "changes.json.xz"}),
+            ("extra", dict(good, extra=b"x")),
+            ("renamed", {**good, "source.tar": good["source.tar.xz"]}),
+            ("type", dict(good, **{"changes.json.xz": good["changes.json.xz"].decode("latin-1")})),
+            ("bytearray", dict(good, **{"changes.json.xz": bytearray(good["changes.json.xz"])})),
+            ("short", dict(good, **{"source.tar.xz": good["source.tar.xz"][:-1]})),
+            ("flipped", dict(good, **{"source.tar.xz": bytes(flipped)})),
+            ("list", sorted(good.items())),
+        ]
+        for label, bad in cases:
+            path = self.private_dir()
+            fd = self.handle(path)
+            with self.assertRaises(ValueError, msg=label):
+                hd.save_delivery(fd, bad)
+            self.assertEqual(os.listdir(path), [], msg=label)
+
+    def test_save_never_overwrites(self):
+        path, fd = self.landed()
+        before = {p.name: p.read_bytes() for p in path.iterdir()}
+        with self.assertRaises(ValueError):
+            hd.save_delivery(fd, self.objects)
+        after = {p.name: p.read_bytes() for p in path.iterdir()}
+        self.assertEqual(before, after)
+
+    def test_load_requires_the_complete_set(self):
+        for case in ("missing", "extra", "directory"):
+            path, fd = self.landed()
+            if case == "missing":
+                (path / "changes.json.xz").unlink()
+            elif case == "extra":
+                (path / "extra.bin").write_bytes(b"x")
+            else:
+                (path / "sub").mkdir()
+            with self.assertRaises(ValueError, msg=case):
+                hd.load_delivery(fd)
+
+    def test_non_private_directory_and_file(self):
+        path = self.private_dir(mode=0o755)
+        fd = self.handle(path)
+        with self.assertRaises(ValueError):
+            hd.save_delivery(fd, self.objects)
+        self.assertEqual(os.listdir(path), [])
+        wide, wide_fd = self.landed()
+        os.chmod(wide, 0o750)
+        with self.assertRaises(ValueError):
+            hd.load_delivery(wide_fd)
+        loose, loose_fd = self.landed()
+        os.chmod(loose / "source.tar.xz", 0o644)
+        with self.assertRaises(ValueError):
+            hd.load_delivery(loose_fd)
+        foreign, foreign_fd = self.landed()
+        real_uid = os.getuid()
+        with mock.patch.object(hd.os, "getuid", lambda: real_uid + 1):
+            with self.assertRaises(ValueError):
+                hd.load_delivery(foreign_fd)
+
+    def test_replaced_tampered_and_hardlinked_object(self):
+        name = "source.tar.xz"
+        path, fd = self.landed()
+        flipped = bytearray((path / name).read_bytes())
+        flipped[-1] ^= 0x01
+        (path / name).write_bytes(bytes(flipped))
+        os.chmod(path / name, hd.FILE_MODE)
+        with self.assertRaises(ValueError):
+            hd.load_delivery(fd)
+        swapped, swapped_fd = self.landed()
+        other = (swapped / "changes.json.xz").read_bytes()
+        (swapped / name).unlink()
+        (swapped / name).write_bytes(other)
+        os.chmod(swapped / name, hd.FILE_MODE)
+        with self.assertRaises(ValueError):
+            hd.load_delivery(swapped_fd)
+        linked, linked_fd = self.landed()
+        outside = Path(tempfile.mkdtemp(dir=self.tmp.name))
+        os.link(linked / name, outside / "hard.bin")
+        with self.assertRaises(ValueError):
+            hd.load_delivery(linked_fd)
+
+    def test_symlink_and_special_file_never_block(self):
+        name = "source.tar.xz"
+        path, fd = self.landed()
+        outside = Path(tempfile.mkdtemp(dir=self.tmp.name))
+        real = outside / "real.bin"
+        real.write_bytes((path / name).read_bytes())
+        (path / name).unlink()
+        (path / name).symlink_to(real)
+        with self.assertRaises(ValueError):
+            hd.load_delivery(fd)
+        fifo_path, fifo_fd = self.landed()
+        (fifo_path / name).unlink()
+        os.mkfifo(fifo_path / name, hd.FILE_MODE)
+        outcome = {}
+
+        def run():
+            try:
+                hd.load_delivery(fifo_fd)
+            except ValueError as error:
+                outcome["error"] = str(error)
+
+        worker = threading.Thread(target=run)
+        worker.start()
+        worker.join(5)
+        self.assertFalse(worker.is_alive(), "load_delivery blocked on a fifo")
+        self.assertIn("error", outcome)
+
+    def test_partial_write_still_completes(self):
+        path = self.private_dir()
+        fd = self.handle(path)
+        real = os.write
+
+        def half(handle, data):
+            return real(handle, bytes(data)[:max(1, len(data) // 2)])
+
+        with mock.patch.object(hd.os, "write", half):
+            saved = hd.save_delivery(fd, self.objects)
+        self.assertEqual(saved, self.objects)
+        self.assertEqual(hd.load_delivery(fd), self.objects)
+
+    def test_short_write_and_errors_leave_the_scene(self):
+        for label, patcher in (
+                ("zero", lambda: mock.patch.object(hd.os, "write", lambda handle, data: 0)),
+                ("error", lambda: mock.patch.object(hd.os, "write", side_effect=OSError("disk")))):
+            path = self.private_dir()
+            fd = self.handle(path)
+            with patcher():
+                with self.assertRaises(ValueError, msg=label):
+                    hd.save_delivery(fd, self.objects)
+            names = sorted(os.listdir(path))
+            self.assertEqual(len(names), 1, msg=label)
+            self.assertIn(names[0], hd.OBJECTS)
+            with self.assertRaises(ValueError, msg=label):
+                hd.load_delivery(fd)
+
+    def test_sync_failure_is_never_reported_as_success(self):
+        path = self.private_dir()
+        fd = self.handle(path)
+        real = os.fsync
+
+        def directory_only(handle):
+            if handle == fd:
+                raise OSError("sync")
+            return real(handle)
+
+        with mock.patch.object(hd.os, "fsync", directory_only):
+            with self.assertRaises(ValueError):
+                hd.save_delivery(fd, self.objects)
+        self.assertEqual(sorted(os.listdir(path)), sorted(hd.OBJECTS))
+
+        other = self.private_dir()
+        other_fd = self.handle(other)
+
+        def file_only(handle):
+            if handle != other_fd:
+                raise OSError("sync")
+            return real(handle)
+
+        with mock.patch.object(hd.os, "fsync", file_only):
+            with self.assertRaises(ValueError):
+                hd.save_delivery(other_fd, self.objects)
+        self.assertEqual(len(os.listdir(other)), 1)
+
+    def test_handle_type_and_kind(self):
+        for bad in (str(self.full), None, 1.5, True):
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                hd.load_delivery(bad)
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                hd.save_delivery(bad, self.objects)
+        file_fd = os.open(str(self.full / ps.BUNDLE_REL), os.O_RDONLY)
+        self.addCleanup(os.close, file_fd)
+        with self.assertRaises(ValueError):
+            hd.load_delivery(file_fd)
+        with self.assertRaises(ValueError):
+            hd.save_delivery(file_fd, self.objects)
 
 
 if __name__ == "__main__":
