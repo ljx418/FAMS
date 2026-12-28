@@ -546,7 +546,11 @@ test('历史版页面接线：独立入口、本批交接恰好一次、未支�
     ["const sealedHistoryReceipts = option === HISTORY_RECEIPTS_OPTION || historyPage", 1],
     ["if (historyPage) historyPageGate.assertHistoryPageBatch(id)", 1],
     ["|| historyHandoffMode(id, option) === 'relocated' || historyPage", 1],
-    ["assert(pageMode || s1Page || historyPage || [undefined, '--probes', '--position',", 1],
+    ["assert(pageMode || s1Page || historyPage || captureIntentCheck || [undefined, '--probes', '--position',", 1],
+    ["const captureIntentCheck = option === '--sealed-capture-intent-check'", 1],
+    ["const firstCaptureBatch = captureIntentCheck ? 140 : captureReturnN ? 139 : captureHandoff ? 138 : 137", 1],
+    ["assertCapturePageTools(files)", 1],
+    ["withCaptureIntentCheck(work, files, id)", 1],
     ["'--sealed-history-page-check', '--sealed-history-intent-check',\n  '--sealed-history-intents', '--sealed-history-position-session']", 1],
     ["if (sealedHistoryHandoff && !historyPage && !historyLiveSupported) {", 1],
     ["async function runHistoryPages(work, space, files, option) {", 1],
@@ -618,11 +622,14 @@ test('页面内核：新增历史版导出，旧导出与旧断言逐字不变',
 
 test('页面预检共用内核：126 入口逐字保持，HIST 只换已核身份、账本与工具名清单', { skip: SKIP_NAV }, () => {
   for (const [needle, times] of [
-    ["function withBatchPages(work, files, { intents, identity, ledger, toolNames }) {", 1],
+    ["function withBatchPages(work, files, { intents, identity, ledger, toolNames, initialGate = false }) {", 1],
     ["export function withS126Pages(work, files, { intents = false } = {}) {", 1],
     ["export function withHistoryPages(work, files, { intents = false } = {}) {", 1],
     ["const identity = HISTORY_CONTROL_TARGET", 1],
-    ["toolNames: HISTORY_TOOL_NAMES })", 1],
+    ["export function withCaptureIntentCheck(work, files, id) {", 1],
+    ["const identity = 'CAP137'", 1],
+    ["return withBatchPages(work, files, { intents: true, identity, initialGate: id !== '140',", 1],
+    ["ledger: controlManifest(identity).contract.rows.sha256, toolNames: HISTORY_TOOL_NAMES })", 2],
     ["toolNames: S1_TOOL_NAMES })", 1],
     ["for (const name of [...toolNames, ...S1_BATCH_CONTROL_TOOLS]) {", 1],
     ["import { HISTORY_CONTROL_TARGET, HISTORY_TOOL_NAMES } from '../controller/history-target.mjs'", 1],
@@ -634,7 +641,7 @@ test('页面预检共用内核：126 入口逐字保持，HIST 只换已核身�
     'node /work/e48-tools/browser-watch.mjs preflight /work/e48-tools/e48-control-k11.mjs').length - 1, 1)
   for (const needle of [
     "export function withPages(work, files, mode, intents = false, plan = OLD_PLAN) {",
-    "function s126PageTools(work, files, intents, ledger, identity) {",
+    "function s126PageTools(work, files, intents, ledger, identity, initialGate) {",
     "import { S1_CONTROL_TARGET, S1_TOOL_NAMES } from '../controller/s1-target.mjs'",
   ]) {
     assert.equal(pages.split(needle).length - 1, 1, 'must stay byte identical: ' + needle)

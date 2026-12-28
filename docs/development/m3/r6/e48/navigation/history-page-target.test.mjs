@@ -141,6 +141,19 @@ test('批号闸门：只放行三位、无前导零且 >= 129 的新批', () => 
   }
 })
 
+test('CAP137 只收本版四个标签，HIST 与 CAP137 不互认', () => {
+  const revised = ['input', 'runtime', 'rollback-input', 'rollback-runtime']
+    .map(label => '--label cap137-' + label).join('\n')
+  const history = revised.replaceAll('cap137-', 'hist-')
+  assert.equal(assertBatchLabels(revised, 'CAP137'), revised)
+  for (const label of ['hist-input', 'b107-runtime', 's126-input', 'cap137-input', 'cap137-input-extra']) {
+    assert.throws(() => assertBatchLabels(revised + '\n--label  ' + label, 'CAP137'))
+  }
+  assert.throws(() => assertBatchLabels(history + '\n' + revised, HISTORY_CONTROL_TARGET))
+  assert.throws(() => assertBatchLabels(history, 'CAP137'))
+  assert.throws(() => assertBatchLabels(revised.replace('--label cap137-rollback-runtime', ''), 'CAP137'))
+})
+
 test('本批标签守卫：四种 hist 标签必须精确且各一次，旧版本、变体与重复一律拒', () => {
   const ownLines = ['hist-runtime', 'hist-input', 'hist-rollback-runtime', 'hist-rollback-input']
     .map(label => '--label ' + label)
@@ -272,12 +285,14 @@ test('历史版入口接线（源码核）：固定 127 回执、HIST 身份、�
     ['const table = historyControlTarget()', 1],
     ['assert.deepEqual(table, controlManifest(HISTORY_CONTROL_TARGET),', 1],
     ['identity: HISTORY_CONTROL_TARGET,', 1],
-    ["rewritten: ['bplus-assemble.mjs', 'bplus-check.sh'],", 1],
-    ['previous: controlManifest(OLD_CONTROL_IDENTITY),', 1],
-    ['const target = assertTarget(historyTarget())', 1],
+    ["rewritten: ['bplus-assemble.mjs', 'bplus-check.sh'],", 2],
+    ['previous: controlManifest(OLD_CONTROL_IDENTITY),', 2],
+    ['return verifyPageTools(files, historyTarget())', 1],
+    ['identity, table, receipt: captureReceipt()', 1],
     ['const digests = assertToolSet(files, target)', 1],
     ['assertBatchLabels(', 1],
-    ['assertNoPreviousResidue(files, HISTORY_CONTROL_TARGET, target.table, controlManifest(S1_CONTROL_TARGET))', 1],
+    ['assertNoPreviousResidue(files, target.identity, target.table, controlManifest(S1_CONTROL_TARGET))', 1],
+    ['assertNoPreviousResidue(files, identity, table, controlManifest(HISTORY_CONTROL_TARGET))', 1],
     ['不接收调用方传入', 1],
   ]) {
     assert.equal(targetSource.split(needle).length - 1, times, 'must appear exactly ' + times + ': ' + needle)

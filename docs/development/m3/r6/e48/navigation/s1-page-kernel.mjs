@@ -305,7 +305,7 @@ export const HISTORY_LIVE_OPTIONS = Object.freeze([
 export const HISTORY_PAGE_MIN_BATCH = 129
 
 // 已核版本标签前缀：控制器不得带任何其它已核版本的标签。
-const KNOWN_LABEL_PREFIXES = Object.freeze(['b107-', 's126-', 'hist-'])
+const KNOWN_LABEL_PREFIXES = Object.freeze(['b107-', 's126-', 'hist-', 'cap137-'])
 
 // 本批标签守卫：旧入口不使用本函数（保持逐字节不变），新批次入口在 assertToolSet 之外叠加。
 // 只核关心的已核版本标签：四种本批标签必须精确且各出现一次；其它旧版本、变体与重复一律拒。

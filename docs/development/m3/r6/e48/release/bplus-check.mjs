@@ -417,6 +417,12 @@ async function prepare(work, space, pkg, mode) {
   } else if (captureHandoff) {
     const { joinCaptureHandoff } = await import('../controller/bplus-handoff.mjs')
     await joinCaptureHandoff(work, space, files)
+    if (captureIntentCheck) {
+      const { assertCapturePageTools } = await import('../navigation/history-page-target.mjs')
+      assertCapturePageTools(files)
+      const { withCaptureIntentCheck } = await import('../navigation/bplus-pages.mjs')
+      withCaptureIntentCheck(work, files, id)
+    }
   }
   // HIST（已核 127）交接与回执：同一内核、同一 127 回执与同一五件，只放行 >= 128 的新批。
   // 写前失败回退只走唯一受限具名入口，四开关固定全 true；与普通 HIST 互斥，只交接一次。
@@ -518,10 +524,12 @@ const sealedHistoryReceipts = option === HISTORY_RECEIPTS_OPTION || historyPage 
 const sealedHistoryHandoff = option === HISTORY_HANDOFF_OPTION || sealedHistoryReceipts || historyReturnN
 // 新分支复用已核 127 的整条历史装配链；移除主机等待仍只作用于历史分支，旧选项一字不改。
 const captureReturnN = option === '--sealed-capture-return-n'
-const captureHandoff = option === '--sealed-capture-receipts' || captureReturnN
+const captureIntentCheck = option === '--sealed-capture-intent-check'
+const captureHandoff = option === '--sealed-capture-receipts' || captureReturnN || captureIntentCheck
 const sealedCaptureAssembly = option === '--sealed-capture-assembly' || captureHandoff
-if (sealedCaptureAssembly) assert(/^[1-9]\d{2}$/.test(id) && Number(id) >= (captureReturnN ? 139 : captureHandoff ? 138 : 137),
-  'capture requires a fresh batch: assembly >= 137, handoff >= 138, return >= 139')
+const firstCaptureBatch = captureIntentCheck ? 140 : captureReturnN ? 139 : captureHandoff ? 138 : 137
+if (sealedCaptureAssembly) assert(/^[1-9]\d{2}$/.test(id) && Number(id) >= firstCaptureBatch,
+  'capture requires a fresh batch >= ' + firstCaptureBatch)
 const sealedHistoryAssembly = option === '--sealed-history-assembly' || sealedHistoryHandoff || sealedCaptureAssembly
 const sealedS1Assembly = option === S1_ASSEMBLY_OPTION || sealedS1Handoff || sealedHistoryAssembly
 if (sealedS1Handoff) assertS1HandoffBatch(id)
@@ -539,7 +547,7 @@ const sealedBundle = option === '--sealed-bundle' || sealedDisplay
 const sealedClients = option === '--sealed-clients'
 const probes = positionOnly || option === '--probes' || sealedClients
 const bundle = option === '--bundle'
-assert(pageMode || s1Page || historyPage || [undefined, '--probes', '--position',
+assert(pageMode || s1Page || historyPage || captureIntentCheck || [undefined, '--probes', '--position',
   '--bundle', '--sealed-bundle', '--sealed-clients',
   '--sealed-display', '--sealed-binding', '--sealed-assembly',
   '--sealed-handoff', '--sealed-receipts', '--sealed-prestart',

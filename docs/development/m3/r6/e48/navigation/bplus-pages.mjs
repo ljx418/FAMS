@@ -236,7 +236,7 @@ export function withPages(work, files, mode, intents = false, plan = OLD_PLAN) {
 // 126 本批页面预检（唯一新入口）：预检由本批工具现场生成，不消费任何旧预检回执、
 // 不依赖 live、不依赖 profile 成功日志、不依赖旧票 116/119，也不依赖尚未生成的 intent 票。
 // 控制器、h2 与 slots 一律取本批内存字节；派生副本按限定名暂存，copy 到临时 tools 原名时验摘要。
-function s126PageTools(work, files, intents, ledger, identity) {
+function s126PageTools(work, files, intents, ledger, identity, initialGate) {
   const root = work + '/e48/plan-a-integration/'
   // 固定共用脚本底料：逐件核验后使用（不是旧通过证明）；不取 browser-35，不取任何 source-* 版本目录。
   const sources = profileInputs(work, S1_SHARED_MATERIAL.profile)
@@ -261,7 +261,7 @@ function s126PageTools(work, files, intents, ledger, identity) {
         'e48-control-k11.mjs': files['e48-control-k11.mjs'],
         'e48-h2.mjs': files['e48-h2.mjs'],
       },
-      target: identity, stage: S1_STAGE_NAMES,
+      target: identity, initialGate, stage: S1_STAGE_NAMES,
     }))
   }
   for (const [name, data] of Object.entries(sources)) {
@@ -283,7 +283,7 @@ function s126PageTools(work, files, intents, ledger, identity) {
 }
 
 // 本批页面预检共用内核：S126 与 HIST 只换已核身份、账本与工具名清单，其余生成逻辑逐字相同。
-function withBatchPages(work, files, { intents, identity, ledger, toolNames }) {
+function withBatchPages(work, files, { intents, identity, ledger, toolNames, initialGate = false }) {
   assert.equal(typeof intents, 'boolean', 'intents 必须是布尔')
   // 交接与构建非空：本批十一件必须齐全，缺件或空件即拒绝。
   for (const name of [...toolNames, ...S1_BATCH_CONTROL_TOOLS]) {
@@ -291,7 +291,7 @@ function withBatchPages(work, files, { intents, identity, ledger, toolNames }) {
     assert(Buffer.isBuffer(value) && value.length > 0, '本批工具缺失或为空: ' + name)
   }
   const controllerDigest = sha(files['handoff.sh'])
-  const lines = s126PageTools(work, files, intents, ledger, identity)
+  const lines = s126PageTools(work, files, intents, ledger, identity, initialGate)
   const mounts = read(work + '/browser45.sh', S1_SHARED_MATERIAL.browser45)
     .toString().split('\n').slice(S1_SHARED_MATERIAL.mounts[0], S1_SHARED_MATERIAL.mounts[1]).join('\n')
   let inner = files['handoff.sh'].toString()
@@ -345,5 +345,12 @@ export function withS126Pages(work, files, { intents = false } = {}) {
 export function withHistoryPages(work, files, { intents = false } = {}) {
   const identity = HISTORY_CONTROL_TARGET
   return withBatchPages(work, files, { intents, identity,
+    ledger: controlManifest(identity).contract.rows.sha256, toolNames: HISTORY_TOOL_NAMES })
+}
+
+export function withCaptureIntentCheck(work, files, id) {
+  assert(/^[1-9]\d{2}$/.test(id) && Number(id) >= 140)
+  const identity = 'CAP137'
+  return withBatchPages(work, files, { intents: true, identity, initialGate: id !== '140',
     ledger: controlManifest(identity).contract.rows.sha256, toolNames: HISTORY_TOOL_NAMES })
 }

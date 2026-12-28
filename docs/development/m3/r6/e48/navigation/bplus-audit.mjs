@@ -8,11 +8,30 @@ import { browserMonitor, checkVisits, profiles } from './browser-audit.mjs'
 // 不得沿用旧批的 54 项、旧回执历史与旧账本来签收新预检；pending 与 position 断言一律不放宽。
 const OLD_EXPECT = Object.freeze({ checks: 54, history: 3 })
 
+export function checkInitialPageGate(bytes, version) {
+  assert(['N', 'C'].includes(version))
+  const lines = bytes.toString().split(/\r?\n/)
+  const tag = 'E48_PAGE_GATE '
+  const events = lines.filter(line => line.startsWith(tag)).map(line => JSON.parse(line.slice(tag.length)))
+  const stat = events[0]?.stat
+  assert.match(stat?.ino, /^[1-9]\d*$/)
+  assert.match(stat.size, /^[1-9]\d*$/)
+  assert.deepEqual(stat, { ino: stat.ino, size: stat.size, nlink: '1' })
+  assert.deepEqual(events, [{ point: 'released', stat }, { point: 'reopened', stat, version }])
+  const mount = lines.findIndex(line => line.startsWith('E48_OBSERVATION '))
+  const release = lines.findIndex(line => line.startsWith(tag))
+  const reopened = lines.findIndex((line, i) => i > release && line.startsWith(tag))
+  assert(release < mount && mount < reopened)
+  const first = JSON.parse(lines[mount].slice('E48_OBSERVATION '.length))
+  assert.deepEqual([first.leg, first.event, first.evidence.version], ['initial', 'mount-request', version])
+}
+
 // Always re-read the original bytes, not an aggregate or different run's controller.
 export function checkPages(bytes, kind, target = 'B107', expect = OLD_EXPECT) {
   // 期望数固定为原始 54 项与 3 份历史：不得由调用方调低或改写。
   assert.deepEqual(expect, OLD_EXPECT, '页面期望数必须保持原始 54 项与 3 份历史')
   const evidence = browserMonitor(bytes,kind)
+  if (target === 'CAP137') checkInitialPageGate(bytes, 'N')
   const { rows,report } = evidence
   const { receipt } = decode(bytes, target)
   const result = verifyContinuation(bytes, target)

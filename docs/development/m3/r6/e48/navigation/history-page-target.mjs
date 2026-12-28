@@ -9,6 +9,7 @@ import { S1_CONTROL_TARGET } from '../controller/s1-target.mjs'
 import {
   HISTORY_ASSEMBLY_RECEIPT, HISTORY_ASSEMBLY_RECEIPT_SHA, HISTORY_CONTROL_TARGET,
   HISTORY_TOOL_NAMES, assertHistoryReceipt, assertHistoryTableFile, historyControlTarget,
+  captureReceipt, captureControlTarget,
 } from '../controller/history-target.mjs'
 import {
   OLD_CONTROL_IDENTITY, assertBatchLabels, assertNoPreviousResidue, assertTarget, assertToolSet,
@@ -46,14 +47,31 @@ export function historyTarget() {
 // 本批十一件工具的唯一签收口：只接收工具字节，不接收任何目标、哈希或期望数。
 // 在同一内核的 assertToolSet 之外叠加本批标签守卫与上一版（已核 126）残留守卫：
 // 换标签、旧版本标签与 126 独有钉一律拒绝。
-export function assertHistoryPageTools(files) {
-  const target = assertTarget(historyTarget())
+function verifyPageTools(files, target) {
   const digests = assertToolSet(files, target)
   const controller = files['handoff.sh']
   assert(Buffer.isBuffer(controller) || controller instanceof Uint8Array || typeof controller === 'string',
     '本批控制器必须是字节: handoff.sh')
-  assertBatchLabels(Buffer.isBuffer(controller) ? controller.toString('utf8') : String(controller),
-    HISTORY_CONTROL_TARGET)
-  assertNoPreviousResidue(files, HISTORY_CONTROL_TARGET, target.table, controlManifest(S1_CONTROL_TARGET))
+  assertBatchLabels(typeof controller === 'string' ? controller : Buffer.from(controller).toString('utf8'),
+    target.identity)
+  assertNoPreviousResidue(files, target.identity, target.table, controlManifest(S1_CONTROL_TARGET))
+  return digests
+}
+
+export function assertHistoryPageTools(files) {
+  return verifyPageTools(files, historyTarget())
+}
+
+export function assertCapturePageTools(files) {
+  const identity = 'CAP137'
+  const table = captureControlTarget()
+  assert.deepEqual(table, controlManifest(identity))
+  const target = assertTarget({
+    identity, table, receipt: captureReceipt(), toolNames: [...HISTORY_TOOL_NAMES],
+    rewritten: ['bplus-assemble.mjs', 'bplus-check.sh'],
+    previous: controlManifest(OLD_CONTROL_IDENTITY),
+  })
+  const digests = verifyPageTools(files, target)
+  assertNoPreviousResidue(files, identity, table, controlManifest(HISTORY_CONTROL_TARGET))
   return digests
 }

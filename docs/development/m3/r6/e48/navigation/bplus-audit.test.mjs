@@ -1,9 +1,24 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { checkPages } from './bplus-audit.mjs'
+import { checkInitialPageGate, checkPages } from './bplus-audit.mjs'
 import { checkIntentDetails } from './intent-audit.mjs'
 import { checkPositions } from './bplus-position-audit.mjs'
+
+test('CAP137 starts only after admission release, with the identical gate on the initial mount', () => {
+  const stat = { ino: '42', size: '133', nlink: '1' }
+  const line = row => 'E48_PAGE_GATE ' + JSON.stringify(row)
+  const released = line({ point: 'released', stat })
+  const mount = 'E48_OBSERVATION ' + JSON.stringify({ leg: 'initial', event: 'mount-request', evidence: { version: 'N' } })
+  const held = line({ point: 'reopened', stat, version: 'N' })
+  const check = (...rows) => checkInitialPageGate(Buffer.from(rows.join('\n')), 'N')
+  check(released, mount, held)
+  for (const rows of [[mount, held], [released, mount], [mount, released, held], [released, held, mount],
+    [released, mount, held, held], [released, mount, held.replace('42', '41')], [released, mount, held.replace('N', 'C')],
+    [released.replace('133', '0'), mount, held.replace('133', '0')]]) {
+    assert.throws(() => check(...rows))
+  }
+})
 
 function edit(bytes,tag,change) {
   const lines = bytes.toString().split('\n')

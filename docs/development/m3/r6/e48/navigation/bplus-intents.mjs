@@ -5,6 +5,59 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { checkIntentDetails } from './intent-audit.mjs'
 import { read, sha } from '../integration/plan.mjs'
 
+// Only in the fresh synthetic page layout. Write the header before the
+// controller can probe it; never hold admission across launch.
+function preparePageGate(lock) {
+  assert.equal(isolation.chroot.hostPathsAbsent, true)
+  assert.equal(isolation.tmpfs.workC, TMPFS)
+  assert.equal(isolation.environment.sandbox, 'platform-candidate-v1')
+  assert.equal(APP_DB, '/work/C/app/backend/prisma/dev.db')
+  assert.deepEqual(isolation.syntheticDb, { path: APP_DB, absent: true, layoutAbsent: true })
+  LIFECYCLE.fence(lock)
+  assert.equal(LIFECYCLE.observe('backend'), null)
+  assert.equal(LIFECYCLE.observe('controller'), null)
+  assert.equal(writerRecord().present, false)
+  assert.equal(gateState().stat, null)
+  const h = acquireGate(APP_DB)
+  try {
+    h.verify()
+    const owners = []
+    assert.equal(probeGate(APP_DB).busy, true)
+    assert.equal(probeGate(APP_DB, pid => { owners.push(pid); return pid === process.pid }).busy, false)
+    assert.deepEqual(owners, [process.pid])
+    lock.verify()
+    h.verify()
+  } finally { h.release() }
+  LIFECYCLE.fence(lock)
+  const { stat, probe } = gateState()
+  assert.equal(probe.busy, false)
+  assert.equal(stat.ino, h.inode)
+  assert.equal(stat.nlink, '1')
+  assert(Number(stat.size) > 0)
+  console.log('E48_PAGE_GATE ' + JSON.stringify({ point: 'released', stat }))
+  return stat
+}
+
+export function withInitialPageGate(driver, once) {
+  const start = "  await LIFECYCLE.launch('controller', { fence: () => LIFECYCLE.fence(lock), timeout: 30000, effect: (v) => launched.push(v) })"
+  const boot = 'async function bootController(holdId) {'
+  driver = once(driver, boot, preparePageGate.toString() + '\nlet initialGate\n' + boot)
+  driver = once(driver, start + '\n  lock.release()', [
+    '  try {',
+    '    initialGate = preparePageGate(lock)',
+    '  ' + start,
+    '  } finally { lock.release() }',
+  ].join('\n'))
+  const held = '  assert.equal(gate.probe.busy, true)'
+  return once(driver, held, [
+    held,
+    "  if (leg === 'initial') {",
+    '    assert.deepEqual(gate.stat, initialGate)',
+    "    console.log('E48_PAGE_GATE ' + JSON.stringify({ point: 'reopened', stat: gate.stat, version }))",
+    '  }',
+  ].join('\n'))
+}
+
 function bindControls(original, once) {
   let h2 = once(original['e48-h2.mjs'], '    const cBefore = counts(dbPath)', [
     '    const cBefore = counts(dbPath)',
@@ -39,7 +92,7 @@ const OLD_PLAN = Object.freeze({
 })
 
 export function addIntents({ work, sources, files, live, once, pins,
-  target = 'B107', plan = OLD_PLAN, originals = null, stage = null, sealed = false }) {
+  target = 'B107', plan = OLD_PLAN, originals = null, stage = null, sealed = false, initialGate = false }) {
   // 本批内存原件只用于预检生成：不读任何版本目录，不消费旧预检回执，也不进 live。
   if (originals !== null && !sealed) {
     assert.equal(live, false, '本批内存原件只用于预检生成')
@@ -82,6 +135,10 @@ export function addIntents({ work, sources, files, live, once, pins,
   }
   const lines = []
   const controls = bindControls(original, once)
+  if (initialGate) {
+    assert.equal(target, 'CAP137')
+    controls['e48-control-k11.mjs'] = withInitialPageGate(controls['e48-control-k11.mjs'], once)
+  }
   for (const [name,script] of Object.entries(controls)) {
     execFileSync(process.execPath, ['--input-type=module','--check'],{input:script})
     // 派生控制副本按限定名暂存：本批原工具不得被同名覆盖，copy 到临时 tools 原名时再验摘要。

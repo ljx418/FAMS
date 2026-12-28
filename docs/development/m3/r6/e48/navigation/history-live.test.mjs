@@ -201,7 +201,7 @@ test('live 模块接线（源码核）：130 预检、browser-35 底料、封存
 test('意图驱动：封存 live 分支只取本批内存原件，旧计划与旧分支逐字保留',
   { skip: SKIP(intentsSource) }, () => {
     for (const [needle, count] of [
-      ['target = \'B107\', plan = OLD_PLAN, originals = null, stage = null, sealed = false }) {', 1],
+      ['target = \'B107\', plan = OLD_PLAN, originals = null, stage = null, sealed = false, initialGate = false }) {', 1],
       ['if (originals !== null && !sealed) {', 1],
       ["  if (sealed) {\n    assert.equal(live, true, '封存派生件只用于 live 生成')", 1],
       ['    if (sealed) {\n      assert.deepEqual({ groups: result.groups, reads: result.reads,', 1],
@@ -291,7 +291,7 @@ test('主驱动接线：两个 live 入口各走本批交接一次，冗余页�
 test('页面模块：只导出共用 once / adapt，生成逻辑逐字不变', { skip: SKIP(pagesSource) }, () => {
   assert.equal(times(pagesSource, 'export function once(source, before, after) {'), 1)
   assert.equal(times(pagesSource, 'export function adapt(sources, ledger, identity) {'), 1)
-  assert.equal(times(pagesSource, 'function withBatchPages(work, files, { intents, identity, ledger, toolNames }) {'), 1)
+  assert.equal(times(pagesSource, 'function withBatchPages(work, files, { intents, identity, ledger, toolNames, initialGate = false }) {'), 1)
   assert.equal(times(pagesSource,
     'node /work/e48-tools/browser-watch.mjs preflight /work/e48-tools/e48-control-k11.mjs'), 1)
 })
