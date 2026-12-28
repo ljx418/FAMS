@@ -2,9 +2,9 @@ import assert from 'node:assert/strict'
 import path from 'node:path'
 import test from 'node:test'
 import { read, sha } from '../integration/plan.mjs'
-import { absentAdvice, assertKernelFlags, controlRuntime, historyContext, historyReturnNMode,
-  HISTORY_RETURN_N_OPTION, joinHistoryHandoff, joinHistoryReturnNHandoff, joinHistoryVolumeHandoff,
-  returnDriverKind, volumeHandoffUpdates } from './bplus-handoff.mjs'
+import { absentAdvice, assertKernelFlags, assertMountedPin, controlRuntime, historyContext, historyReturnNMode,
+  HISTORY_RETURN_N_OPTION, joinHistoryHandoff, joinHistoryMountedHandoff, joinHistoryReturnNHandoff,
+  joinHistoryVolumeHandoff, mountedHandoffUpdates, returnDriverKind, volumeHandoffUpdates } from './bplus-handoff.mjs'
 import { HISTORY_ASSEMBLY_RECEIPT, HISTORY_ASSEMBLY_RECEIPT_SHA, HISTORY_CONTROL_TARGET,
   HISTORY_HANDOFF_OPTION, HISTORY_RECEIPTS_OPTION } from './history-target.mjs'
 import { verifyReceiptHistory } from './bplus-receipts.mjs'
@@ -488,4 +488,186 @@ test('volume handoff return branch: real indentation, blocks accounting, decimal
     { [dir]: [{ name: 'x', isDirectory: () => false, isFile: () => true }] }, 2049n)
   const badApi = run(badFs, assert, path, { getuid: () => 0 }, dir)
   assert.throws(() => badApi.scanWorld(world, dir, 'base', new Set(), new Map()), /E48_BLOCKS_UNSAFE/)
+})
+// 单一父挂载：真实 release 两件先经 volumeHandoffUpdates 再经 mountedHandoffUpdates 串联；
+// 控制器用已有原件片段加两行真实控制器行，runtime 只把那一行放进函数体。不另造夹具。
+const MOUNTED_RUNTIME_ITEM = [
+  'function distOf(base,cwd) {',
+  "  const dist=base?'/tmp/target/frontend/dist':cwd+'/dist'",
+  '  return dist',
+  '}',
+  ''
+].join('\n')
+const MOUNTED_CONTROL_ITEM = [
+  VOLUME_CONTROL_RETURN_FIXTURE,
+  "const backend = '/tmp/target/backend/dist'",
+  'const cfg = {',
+  "    tmp: '/tmp' }",
+  ''
+].join('\n')
+const MOUNTED_PIN = ['45', '123456']
+const MOUNTED_HEX = table => Object.fromEntries(Object.entries(table)
+  .map(([k, v]) => [k, Buffer.from(v).toString('hex')]))
+const mountedChain = async () => {
+  const fs = await import('node:fs')
+  const base = {
+    'slots.mjs': fs.readFileSync(new URL('../release/slots.mjs', import.meta.url)),
+    'compact-live.mjs': fs.readFileSync(new URL('../release/compact-live.mjs', import.meta.url)),
+    'runtime-k11.mjs': MOUNTED_RUNTIME_ITEM,
+    'e48-control-k11.mjs': MOUNTED_CONTROL_ITEM,
+  }
+  const volume = volumeHandoffUpdates(base, 'return')
+  return { base, volume: { ...volume, 'runtime-k11.mjs': base['runtime-k11.mjs'] } }
+}
+// 只取注入块做行为探针：其余是原模块的 import 与 import.meta，不能放进 Function。
+const mountedInjection = text => {
+  const from = text.indexOf("const volumeRoot = '")
+  const to = text.indexOf('\n}\n', text.indexOf('function assertVolume()')) + 3
+  return text.slice(from, to).split('export ').join('')
+}
+const mountedRow = (fstype, extra) =>
+  '45 33 0:45 / /work/e48-volume rw,nosuid,nodev ' + (extra || '') + ' - ' + fstype + ' e48 rw'
+const mountedApi = (text, mountinfo, stat) => new Function('fs', 'assert', 'path',
+  mountedInjection(text) + '\nreturn { volumeKib, volumeRealLedger, volumeReal, volumeWithin, assertVolume }')({
+  readFileSync: p => p === '/proc/self/mountinfo' ? mountinfo : '',
+  lstatSync: () => stat || { isDirectory: () => true, isSymbolicLink: () => false, dev: 45n, ino: 123456n },
+  realpathSync: p => p,
+  constants: { O_DIRECTORY: 0o200000, O_RDONLY: 0, O_NOFOLLOW: 0o400000 },
+}, assert, path)
+const mountedStat = (size, blocks, extra) => Object.assign({
+  size: BigInt(size), blocks: BigInt(blocks), nlink: 1n,
+  isFile: () => true, isDirectory: () => false, isSymbolicLink: () => false }, extra || {})
+
+test('mounted handoff: only normal and return, and the pin is two exact decimal strings', async () => {
+  assert.equal(joinHistoryMountedHandoff.length, 5)
+  for (const bad of [undefined, null, '', 'NORMAL', 'normal ', ' return', 'return-n', 128, true]) {
+    await assert.rejects(() => joinHistoryMountedHandoff('/nonexistent-work', '/nonexistent-space', {}, bad, MOUNTED_PIN),
+      (e) => String(e && e.message) === 'MOUNTED_MODE')
+  }
+  for (const bad of [undefined, null, '45', ['45'], ['45', '1', '7'], [45, 123456], ['0', '1'], ['01', '1'],
+    ['', '1'], ['4.5', '1'], ['-45', '1'], ['45', '18446744073709551616'], [' 45', '1'], ['45 ', '1'], ['4e2', '1']]) {
+    assert.throws(() => assertMountedPin(bad), /MOUNTED_PIN/)
+    await assert.rejects(() => joinHistoryMountedHandoff('/nonexistent-work', '/nonexistent-space', {}, 'normal', bad), /MOUNTED_PIN/)
+  }
+  const pin = ['45', '18446744073709551615']
+  const got = assertMountedPin(pin)
+  assert.deepEqual(got, pin)
+  assert.notEqual(got, pin)
+})
+
+test('mounted handoff chained: real release items through volume then mounted, billing at three scans', async () => {
+  const { base, volume } = await mountedChain()
+  const before = MOUNTED_HEX(base)
+  const out = mountedHandoffUpdates(volume, 'return', MOUNTED_PIN)
+  assert.deepEqual(Object.keys(out).sort(), ['compact-live.mjs', 'e48-control-k11.mjs', 'runtime-k11.mjs', 'slots.mjs'])
+  const slots = out['slots.mjs'].toString()
+  assert(slots.includes("const active = '/work/e48-volume/target'"))
+  assert(slots.includes("const root = '/work/e48-volume/k11-slots'"))
+  assert(slots.includes("const volumePin = ['45', '123456']"))
+  assert(slots.includes('export const volumeReal = []'))
+  assert(slots.includes('export function assertVolume()'))
+  assert(slots.includes('function guard() {\n  assertVolume()'))
+  assert(slots.includes("const real = volumeRealLedger('slots.inspect')"))
+  assert(slots.includes('    kib += volumeKib(st, real)'))
+  assert(slots.includes("assert(volumeWithin(from) && volumeWithin(to), 'MOVE_RANGE')"))
+  assert(slots.includes("assert.equal(volumeMntId(from), volumeMoveRoot, 'MOVE_MNT_ID')"))
+  assert(slots.includes("fs.statSync('/work/e48-volume', {bigint:true}).dev"))
+  assert(!slots.includes("const active = '/tmp/target'"))
+  const compact = out['compact-live.mjs'].toString()
+  assert(compact.includes("assert.equal(st.dev,fs.statSync('/tmp',{bigint:true}).dev)"))
+  assert.equal(compact.split("sync('/work/e48-volume')").length - 1, 2)
+  assert.equal(compact.split("sync('/tmp')").length - 1, 0)
+  assert(compact.includes("const real = shared.volumeRealLedger('compact-live.scan')"))
+  assert(compact.includes('      kib+=shared.volumeKib(st, real)'))
+  assert(compact.includes('  shared.assertVolume()'))
+  assert(compact.includes("assert.deepEqual(fs.readdirSync('/work/e48-volume'),[])"))
+  const runtime = out['runtime-k11.mjs'].toString()
+  assert.equal(runtime.split("base?'/work/e48-volume/target/frontend/dist':cwd+'/dist'").length - 1, 1)
+  const control = out['e48-control-k11.mjs'].toString()
+  assert(control.includes("const backend = '/work/e48-volume/target/backend/dist'"))
+  assert(control.includes("    tmp: '/work/e48-volume' }"))
+  assert(control.includes("const real = shared.volumeRealLedger('return.scanWorld')"))
+  assert(control.includes('      kib += shared.volumeKib(st, real)'))
+  assert.deepEqual(MOUNTED_HEX(base), before)
+  const normal = mountedHandoffUpdates(volume, 'normal', MOUNTED_PIN)
+  assert.equal(normal['e48-control-k11.mjs'].toString(), volume['e48-control-k11.mjs'].toString())
+  assert.throws(() => mountedHandoffUpdates(volume, 'both', MOUNTED_PIN), /MOUNTED_MODE/)
+  assert.throws(() => mountedHandoffUpdates(volume, 'normal', ['45']), /MOUNTED_PIN/)
+  assert.throws(() => mountedHandoffUpdates({ 'slots.mjs': volume['slots.mjs'] }, 'normal', MOUNTED_PIN), /MOUNTED_ITEM/)
+  assert.throws(() => mountedHandoffUpdates({ ...volume, 'slots.mjs': slots }, 'return', MOUNTED_PIN), /MOUNTED_ANCHOR/)
+  assert.deepEqual(MOUNTED_HEX(base), before)
+})
+
+test('mounted handoff billing: logical 4K occupancy, real blocks validated, only 9p small files may report zero', async () => {
+  const { volume } = await mountedChain()
+  const out = mountedHandoffUpdates(volume, 'return', MOUNTED_PIN)
+  const slots = out['slots.mjs'].toString()
+  const nine = mountedApi(slots, mountedRow('9p'))
+  const ledger = nine.volumeRealLedger('t')
+  assert.equal(nine.volumeKib(mountedStat(4096, 8), ledger), 4)
+  assert.equal(nine.volumeKib(mountedStat(100, 0), ledger), 4)
+  assert.deepEqual([ledger.files, ledger.logicalKib, ledger.realKib, ledger.zeroed], [2, 8, 4, 1])
+  assert.equal(nine.volumeReal.length, 1)
+  assert.throws(() => nine.volumeKib(mountedStat(8192, 8), ledger), /VOLUME_KIB_SPARSE/)
+  assert.throws(() => nine.volumeKib(mountedStat(4096, 16), ledger), /VOLUME_KIB_OVER/)
+  assert.throws(() => nine.volumeKib(mountedStat(4096, -8), ledger), /VOLUME_KIB_BLOCKS/)
+  assert.throws(() => nine.volumeKib(mountedStat(4096, 9), ledger), /VOLUME_KIB_ODD/)
+  assert.throws(() => nine.volumeKib(mountedStat(4096, 9007199254740993n), ledger), /VOLUME_KIB_BLOCKS/)
+  assert.throws(() => nine.volumeKib(mountedStat(4096, 8, { nlink: 2n }), ledger), /VOLUME_KIB_IDENTITY/)
+  assert.throws(() => nine.volumeKib(mountedStat(4096, 8, { isFile: () => false }), ledger), /VOLUME_KIB_IDENTITY/)
+  const tmp = mountedApi(slots, mountedRow('tmpfs'))
+  assert.equal(tmp.volumeKib(mountedStat(4096, 8), tmp.volumeRealLedger('t')), 4)
+  assert.throws(() => tmp.volumeKib(mountedStat(100, 0), tmp.volumeRealLedger('t')), /VOLUME_KIB_FS/)
+  assert.equal(nine.volumeWithin('/work/e48-volume/target'), true)
+  assert.equal(nine.volumeWithin('/work/e48-volume'), false)
+  assert.equal(nine.volumeWithin('/work/e48-volume/../etc'), false)
+  assert.equal(nine.volumeWithin('/tmp/target'), false)
+})
+
+test('mounted handoff guard: stacked, shared, master, unbindable, submount, foreign fs and drifted pin are refused', async () => {
+  const { volume } = await mountedChain()
+  const slots = mountedHandoffUpdates(volume, 'return', MOUNTED_PIN)['slots.mjs'].toString()
+  assert.deepEqual(mountedApi(slots, mountedRow('9p')).assertVolume(), ['45', '123456'])
+  assert.deepEqual(mountedApi(slots, mountedRow('tmpfs')).assertVolume(), ['45', '123456'])
+  assert.throws(() => mountedApi(slots, mountedRow('9p') + '\n' + mountedRow('9p')).assertVolume(), /VOLUME_MOUNT/)
+  assert.throws(() => mountedApi(slots, mountedRow('9p', 'shared:1')).assertVolume(), /VOLUME_PROPAGATION/)
+  assert.throws(() => mountedApi(slots, mountedRow('9p', 'master:2')).assertVolume(), /VOLUME_PROPAGATION/)
+  assert.throws(() => mountedApi(slots, mountedRow('9p', 'unbindable')).assertVolume(), /VOLUME_PROPAGATION/)
+  assert.throws(() => mountedApi(slots, mountedRow('9p') + '\n' +
+    '46 34 0:46 / /work/e48-volume/x rw,nosuid,nodev - tmpfs e48 rw').assertVolume(), /VOLUME_SUBMOUNT/)
+  assert.throws(() => mountedApi(slots, mountedRow('ext4')).assertVolume(), /VOLUME_FSTYPE/)
+  assert.throws(() => mountedApi(slots,
+    '45 33 0:45 / /work/e48-volume rw,nosuid - 9p e48 rw').assertVolume(), /VOLUME_OPTS/)
+  assert.throws(() => mountedApi(slots, mountedRow('9p'), { isDirectory: () => true,
+    isSymbolicLink: () => false, dev: 46n, ino: 123456n }).assertVolume(), /VOLUME_DEV/)
+  assert.throws(() => mountedApi(slots, mountedRow('9p'), { isDirectory: () => true,
+    isSymbolicLink: () => true, dev: 45n, ino: 123456n }).assertVolume(), /VOLUME_NOT_DIR/)
+})
+
+test('mounted handoff: generated slots.mjs exports the three helpers under real ESM', async () => {
+  const { volume } = await mountedChain()
+  const slots = mountedHandoffUpdates(volume, 'return', MOUNTED_PIN)['slots.mjs'].toString()
+  assert(slots.includes('export function volumeRealLedger('))
+  assert(slots.includes('export function volumeKib('))
+  assert(slots.includes('export function assertVolume()'))
+  const fs = await import('node:fs')
+  const os = await import('node:os')
+  const { pathToFileURL } = await import('node:url')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'e48-mounted-'))
+  const file = path.join(dir, 'slots.mjs')
+  try {
+    fs.writeFileSync(file, slots, { flag: 'wx' })
+    const mod = await import(pathToFileURL(file).href)
+    assert.equal(typeof mod.volumeRealLedger, 'function')
+    assert.equal(typeof mod.volumeKib, 'function')
+    assert.equal(typeof mod.assertVolume, 'function')
+    assert.equal(Array.isArray(mod.volumeReal), true)
+    assert.equal(mod.volumeReal.length, 0)
+    const ledger = mod.volumeRealLedger('probe')
+    assert.equal(ledger.files, 0)
+    assert.equal(mod.volumeReal.length, 1)
+  } finally {
+    fs.rmSync(file, { force: true })
+    fs.rmdirSync(dir)
+  }
 })

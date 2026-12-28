@@ -354,9 +354,215 @@ export function volumeHandoffUpdates(updates, mode) {
   }
   return out
 }
+// 单一固定父目录：slots 的 active/root、id 的 dev 比对、move 的范围与挂载核身、compact 的 sync 与写前检查，
+// runtime 与控制器里指向旧位置的两处，以及三处扫描的逻辑占用与实占校验，全部改到这一个父目录；
+// pin 只用来核对现实，不是授权。锚点一律取 V1 已生成的 replacement，不另写一份。
+const MOUNTED_ROOT = '/work/e48-volume'
+export function assertMountedPin(pin) {
+  assert(Array.isArray(pin) && pin.length === 2, 'MOUNTED_PIN')
+  for (const part of pin) {
+    assert.equal(typeof part, 'string', 'MOUNTED_PIN')
+    assert(/^[1-9][0-9]*$/.test(part), 'MOUNTED_PIN')
+    assert(BigInt(part) <= 18446744073709551615n, 'MOUNTED_PIN')
+  }
+  return [pin[0], pin[1]]
+}
+
+// 以下小函数只用于注入：toString() 后原样内嵌进 slots.mjs；体内只引用目标件已有的 fs / path / assert
+// 与同批注入的 volumeRoot / volumePin / volumeState / volumeReal，本模块内不调用。
+function volumeRows() {
+  return fs.readFileSync('/proc/self/mountinfo', 'utf8').split(String.fromCharCode(10))
+    .filter(Boolean).map(row => row.split(' '))
+}
+function volumeFsType() {
+  if (volumeState.fstype === null) {
+    const own = volumeRows().filter(f => f[4] === volumeRoot)
+    assert.equal(own.length, 1, 'VOLUME_MOUNT')
+    const dash = own[0].indexOf('-')
+    assert(dash > 5, 'VOLUME_MOUNTINFO')
+    volumeState.fstype = own[0][dash + 1]
+  }
+  return volumeState.fstype
+}
+function volumeMntId(target) {
+  const st = fs.lstatSync(target, {bigint:true})
+  assert(!st.isSymbolicLink(), 'MOVE_SYMLINK')
+  const flags = (st.isDirectory() ? fs.constants.O_DIRECTORY : 0) | fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW
+  const fd = fs.openSync(target, flags)
+  try {
+    const row = fs.readFileSync('/proc/self/fdinfo/' + fd, 'utf8').split(String.fromCharCode(10))
+      .find(line => line.startsWith('mnt_id:'))
+    assert(row, 'MOVE_MNT_ID')
+    return row.slice(row.indexOf(':') + 1).trim()
+  } finally { fs.closeSync(fd) }
+}
+function volumeWithin(p) {
+  const rel = path.relative(volumeRoot, p)
+  return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel)
+}
+function volumeRealLedger(tag) {
+  const ledger = { tag, files: 0, logicalKib: 0, realKib: 0, zeroed: 0 }
+  volumeReal.push(ledger)
+  return ledger
+}
+function volumeKib(st, ledger) {
+  assert(st.isFile() && st.nlink === 1n, 'VOLUME_KIB_IDENTITY')
+  assert(st.size >= 0n && st.size <= 9007199254740991n, 'VOLUME_KIB_SIZE')
+  assert(st.blocks >= 0n && st.blocks <= 9007199254740991n, 'VOLUME_KIB_BLOCKS')
+  assert(st.blocks % 2n === 0n, 'VOLUME_KIB_ODD')
+  const logical = Number((st.size + 4095n) / 4096n) * 4
+  const real = Number(st.blocks / 2n)
+  assert(real <= logical, 'VOLUME_KIB_OVER')
+  if (real !== logical) {
+    assert(volumeFsType() === '9p', 'VOLUME_KIB_FS')
+    assert(real === 0 && st.size > 0n && st.size < 4096n, 'VOLUME_KIB_SPARSE')
+  }
+  ledger.files += 1
+  ledger.logicalKib += logical
+  ledger.realKib += real
+  if (real === 0 && logical > 0) ledger.zeroed += 1
+  return logical
+}
+function assertVolume() {
+  const st = fs.lstatSync(volumeRoot, {bigint:true})
+  assert(st.isDirectory() && !st.isSymbolicLink() && fs.realpathSync(volumeRoot) === volumeRoot, 'VOLUME_NOT_DIR')
+  assert.equal(st.dev.toString(), volumePin[0], 'VOLUME_DEV')
+  assert.equal(st.ino.toString(), volumePin[1], 'VOLUME_INO')
+  const rows = volumeRows()
+  const own = rows.filter(f => f[4] === volumeRoot)
+  assert.equal(own.length, 1, 'VOLUME_MOUNT')
+  const fields = own[0]
+  const dash = fields.indexOf('-')
+  assert(dash > 5, 'VOLUME_MOUNTINFO')
+  const opts = fields[5].split(',')
+  assert(opts.includes('rw') && opts.includes('nosuid') && opts.includes('nodev'), 'VOLUME_OPTS')
+  const optional = fields.slice(6, dash)
+  assert(!optional.some(f => f.startsWith('shared') || f.startsWith('master') || f.startsWith('unbindable')),
+    'VOLUME_PROPAGATION')
+  assert(fields[dash + 1] === '9p' || fields[dash + 1] === 'tmpfs', 'VOLUME_FSTYPE')
+  assert(!rows.some(f => f[4].startsWith(volumeRoot + '/')), 'VOLUME_SUBMOUNT')
+  return [st.dev.toString(), st.ino.toString()]
+}
+
+const MOUNTED_PREAMBLE = (dev, ino) => [
+  'const keys = map => Object.keys(map).sort()',
+  "const volumeRoot = '" + MOUNTED_ROOT + "'",
+  "const volumePin = ['" + dev + "', '" + ino + "']",
+  'const volumeState = { fstype: null }',
+  'export const volumeReal = []',
+  volumeRows.toString(),
+  volumeFsType.toString(),
+  volumeMntId.toString(),
+  volumeWithin.toString(),
+  'export ' + volumeRealLedger.toString(),
+  'export ' + volumeKib.toString(),
+  'export ' + assertVolume.toString(),
+].join('\n')
+
+const MOUNTED_MOVE = [
+  "  assert(volumeWithin(from) && volumeWithin(to), 'MOVE_RANGE')",
+  '  const volumeMoveRoot = volumeMntId(volumeRoot)',
+  "  assert.equal(volumeMntId(from), volumeMoveRoot, 'MOVE_MNT_ID')",
+  "  assert.equal(volumeMntId(path.dirname(from)), volumeMoveRoot, 'MOVE_PARENT_FROM')",
+  "  assert.equal(volumeMntId(path.dirname(to)), volumeMoveRoot, 'MOVE_PARENT_TO')",
+  '  const volumeMoveDev = fs.statSync(volumeRoot, {bigint:true}).dev',
+  "  assert.equal(fs.lstatSync(from, {bigint:true}).dev, volumeMoveDev, 'MOVE_DEV')",
+  "  assert.equal(fs.statSync(path.dirname(from), {bigint:true}).dev, volumeMoveDev, 'MOVE_PARENT_DEV')",
+  "  assert.equal(fs.statSync(path.dirname(to), {bigint:true}).dev, volumeMoveDev, 'MOVE_PARENT_DEV')",
+  '  fs.renameSync(from,to)',
+].join('\n')
+
+const mountedAnchor = (table, original) => {
+  const hit = table.find(entry => entry[0] === original)
+  return hit ? hit[1] : original
+}
+const MOUNTED_SLOTS_ID = "  assert(stat.isDirectory() && fs.realpathSync(dir) === dir && stat.dev === fs.statSync('/tmp').dev)"
+const MOUNTED_SLOTS_KIB = '    kib += st.blocks / 2'
+const MOUNTED_COMPACT_USAGE = '    assert.equal(st.dev,fs.statSync(root).dev)'
+const MOUNTED_COMPACT_SCAN_DEV = '  const dev = fs.statSync(root).dev'
+const MOUNTED_COMPACT_SCAN_KIB = '      kib+=st.blocks/2'
+const MOUNTED_CONTROL_SCAN_DEV = '  const dev = fs.statSync(world.root).dev'
+const MOUNTED_CONTROL_SCAN_KIB = '      kib += st.blocks / 2'
+
+const MOUNTED_SLOTS = (dev, ino) => [
+  ["const active = '/tmp/target'", "const active = '" + MOUNTED_ROOT + "/target'", 1, 'line'],
+  ["const root = '/tmp/k11-slots'", "const root = '" + MOUNTED_ROOT + "/k11-slots'", 1, 'line'],
+  ['const keys = map => Object.keys(map).sort()', MOUNTED_PREAMBLE(dev, ino), 1, 'line'],
+  ['function guard() {', 'function guard() {\n  assertVolume()', 1, 'line'],
+  ['function inspect(dir, files) {',
+    "function inspect(dir, files) {\n  const real = volumeRealLedger('slots.inspect')", 1, 'line'],
+  [mountedAnchor(VOLUME_SLOTS, MOUNTED_SLOTS_ID),
+    mountedAnchor(VOLUME_SLOTS, MOUNTED_SLOTS_ID)
+      .replace("fs.statSync('/tmp', {bigint:true})", "fs.statSync('" + MOUNTED_ROOT + "', {bigint:true})"), 1, 'line'],
+  ['  fs.renameSync(from,to)', MOUNTED_MOVE, 1, 'line'],
+  ['  assert.equal(id(active),null)', '  assert.equal(id(active),null)\n  assertVolume()', 1, 'line'],
+  [mountedAnchor(VOLUME_SLOTS, MOUNTED_SLOTS_KIB), '    kib += volumeKib(st, real)', 1, 'line'],
+]
+const MOUNTED_COMPACT = [
+  [mountedAnchor(VOLUME_COMPACT, MOUNTED_COMPACT_USAGE),
+    "    assert.equal(st.dev,fs.statSync('/tmp',{bigint:true}).dev)", 1, 'line'],
+  ["    sync('/tmp')", "    sync('" + MOUNTED_ROOT + "')", 2, 'line'],
+  [mountedAnchor(VOLUME_COMPACT, MOUNTED_COMPACT_SCAN_DEV),
+    mountedAnchor(VOLUME_COMPACT, MOUNTED_COMPACT_SCAN_DEV) +
+      "\n  const real = shared.volumeRealLedger('compact-live.scan')", 1, 'line'],
+  [mountedAnchor(VOLUME_COMPACT, MOUNTED_COMPACT_SCAN_KIB), '      kib+=shared.volumeKib(st, real)', 1, 'line'],
+  ['  assert.equal(id(active),null)',
+    "  assert.equal(id(active),null)\n  shared.assertVolume()\n  assert.deepEqual(fs.readdirSync('" + MOUNTED_ROOT + "'),[])", 1, 'line'],
+]
+const MOUNTED_RUNTIME = [
+  ["  const dist=base?'/tmp/target/frontend/dist':cwd+'/dist'",
+    "  const dist=base?'" + MOUNTED_ROOT + "/target/frontend/dist':cwd+'/dist'", 1, 'line'],
+]
+const MOUNTED_CONTROL_RETURN = [
+  ["'/tmp/target/backend/dist'", "'" + MOUNTED_ROOT + "/target/backend/dist'", 1, 'fragment'],
+  ["    tmp: '/tmp' }", "    tmp: '" + MOUNTED_ROOT + "' }", 1, 'line'],
+  [mountedAnchor(VOLUME_CONTROL_RETURN, MOUNTED_CONTROL_SCAN_DEV),
+    mountedAnchor(VOLUME_CONTROL_RETURN, MOUNTED_CONTROL_SCAN_DEV) +
+      "\n  const real = shared.volumeRealLedger('return.scanWorld')", 1, 'line'],
+  [mountedAnchor(VOLUME_CONTROL_RETURN, MOUNTED_CONTROL_SCAN_KIB),
+    '      kib += shared.volumeKib(st, real)', 1, 'line'],
+]
+// 四件只在 entry 之前改；计数先在原文上核完，不符即拒绝且不改任何输入；替换行不得等于锚点行。
+export function mountedHandoffUpdates(updates, mode, pin) {
+  assert(mode === 'normal' || mode === 'return', 'MOUNTED_MODE')
+  const [dev, ino] = assertMountedPin(pin)
+  const tables = {
+    'slots.mjs': MOUNTED_SLOTS(dev, ino),
+    'compact-live.mjs': MOUNTED_COMPACT,
+    'runtime-k11.mjs': MOUNTED_RUNTIME,
+    'e48-control-k11.mjs': mode === 'return' ? MOUNTED_CONTROL_RETURN : [],
+  }
+  const out = {}
+  for (const [name, table] of Object.entries(tables)) {
+    const item = updates[name]
+    assert(item !== undefined && item !== null, 'MOUNTED_ITEM ' + name)
+    const source = item.toString()
+    const bare = line => line.endsWith('\r') ? line.slice(0, -1) : line
+    const lines = source.split('\n')
+    for (const [anchor, replacement, times, kind] of table) {
+      assert(replacement !== anchor, 'MOUNTED_REENTRY ' + name)
+      const count = kind === 'fragment' ? source.split(anchor).length - 1
+        : lines.filter(line => bare(line) === anchor).length
+      assert.equal(count, times, 'MOUNTED_ANCHOR ' + name + ': ' + anchor.trim())
+    }
+    let text = lines.map(line => {
+      const body = bare(line)
+      for (const [anchor, replacement, , kind] of table) {
+        if (kind !== 'fragment' && body === anchor) return replacement + line.slice(body.length)
+      }
+      return line
+    }).join('\n')
+    for (const [anchor, replacement, , kind] of table) {
+      if (kind === 'fragment') text = text.split(anchor).join(replacement)
+    }
+    execFileSync(process.execPath, ['--input-type=module', '--check'], { input: text })
+    out[name] = Buffer.from(text, 'utf8')
+  }
+  return out
+}
 // 装配/交接/解码共用内核：目标、回执、计划来源与工具共享目录全部由 context 给出。
 // 旧 107 的 context 逐字节保持原行为；S1 只换已核参数，不复制控制器。
-async function joinKernel(context, work, space, files, withReceipts, withPrestart, fault, returnN, custodyId = null, volume = null) {
+async function joinKernel(context, work, space, files, withReceipts, withPrestart, fault, returnN, custodyId = null, volume = null, mounted = null) {
   assertKernelFlags(context, withPrestart, fault, returnN)
   // 交锁批号只随 HIST 写前失败回退入口下传；其它目标与其它分支一律不带。
   assert.ok(custodyId === null || typeof custodyId === 'string', 'CUSTODY_ID')
@@ -404,6 +610,7 @@ async function joinKernel(context, work, space, files, withReceipts, withPrestar
   }
   // 同卷文件号精度：只在受限的两种装配下、entry 之前改 updates 里三件；旧路径一律不进这里。
   if (volume !== null) Object.assign(updates, volumeHandoffUpdates(updates, volume))
+  if (mounted !== null) Object.assign(updates, mountedHandoffUpdates(updates, volume, mounted))
   let controller = entry(old,updates,h2,withReceipts,context)
   if (context.checkController) context.checkController(controller.toString('utf8'))
   let returnProxy = null
@@ -601,4 +808,13 @@ export async function joinHistoryVolumeHandoff(work, space, files, mode) {
     return joinKernel(historyContext(), work, space, files, true, false, false, false, null, 'normal')
   }
   return joinKernel(historyContext(true), work, space, files, true, true, true, true, '136', 'return')
+}
+// 单一父挂载精确交接：只离线装配，不读外部环境，不把 pin 当授权；四件更新后由 entry 重算嵌套摘要。
+export async function joinHistoryMountedHandoff(work, space, files, mode, pin) {
+  assert(mode === 'normal' || mode === 'return', 'MOUNTED_MODE')
+  const mounted = assertMountedPin(pin)
+  if (mode === 'normal') {
+    return joinKernel(historyContext(), work, space, files, true, false, false, false, null, 'normal', mounted)
+  }
+  return joinKernel(historyContext(true), work, space, files, true, true, true, true, '136', 'return', mounted)
 }
