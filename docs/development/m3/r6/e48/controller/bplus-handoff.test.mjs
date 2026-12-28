@@ -4,7 +4,8 @@ import test from 'node:test'
 import { read, sha } from '../integration/plan.mjs'
 import { absentAdvice, assertKernelFlags, assertMountedPin, controlRuntime, historyContext, historyReturnNMode,
   HISTORY_RETURN_N_OPTION, joinHistoryHandoff, joinHistoryMountedHandoff, joinHistoryReturnNHandoff,
-  joinHistoryVolumeHandoff, mountedHandoffUpdates, returnDriverKind, volumeHandoffUpdates } from './bplus-handoff.mjs'
+  joinHistoryVolumeHandoff, mountedHandoffUpdates, mountedVolumeController, mountedVolumeFragment,
+  returnDriverKind, volumeHandoffUpdates } from './bplus-handoff.mjs'
 import { HISTORY_ASSEMBLY_RECEIPT, HISTORY_ASSEMBLY_RECEIPT_SHA, HISTORY_CONTROL_TARGET,
   HISTORY_HANDOFF_OPTION, HISTORY_RECEIPTS_OPTION } from './history-target.mjs'
 import { verifyReceiptHistory } from './bplus-receipts.mjs'
@@ -670,4 +671,49 @@ test('mounted handoff: generated slots.mjs exports the three helpers under real 
     fs.rmSync(file, { force: true })
     fs.rmdirSync(dir)
   }
+})
+
+test('mounted outer wiring: single-quote free fragment, safe quoting, anchor inserted exactly once', () => {
+  const text = mountedVolumeFragment('45', '123456')
+  assert.equal(text.includes(String.fromCharCode(39)), false)
+  assert(text.includes('# BEGIN E48 MOUNTED VOLUME'))
+  assert(text.includes('# END E48 MOUNTED VOLUME'))
+  assert(text.includes('e48_mv_src=/run/fams-e48-volume'))
+  assert(text.includes('e48_mv_dst=$r/work/e48-volume'))
+  assert(text.includes('e48_mv_pin=45:123456'))
+  assert(text.includes('[[ "$r" == /tmp/root ]]'))
+  assert(text.includes('stat -c "%d:%i"'))
+  assert(text.includes('find "$e48_mv_p" -mindepth 1 -maxdepth 1 -print'))
+  assert.equal(text.split('mkdir "$e48_mv_dst"').length - 1, 1)
+  assert.equal(text.split('mount --bind ').length - 1, 1)
+  assert.equal(text.split('mount --make-private ').length - 1, 1)
+  assert.equal(text.split('remount,bind,rw,nosuid,nodev,noexec').length - 1, 1)
+  assert(text.indexOf('e48_mv_mount "$e48_mv_src" SOURCE_MOUNT') < text.indexOf('mkdir "$e48_mv_dst"'))
+  assert(text.indexOf('e48_mv_mount "$e48_mv_dst" TARGET_MOUNT') > text.indexOf('remount,bind,rw,nosuid,nodev,noexec'))
+  const base = ['r=/tmp/root', 'mount -t proc proc "$r/proc"', 'chroot "$r" /bin/bash', ''].join('\n')
+  const out = mountedVolumeController(Buffer.from(base), ['45', '123456']).toString()
+  assert(out.includes('mount -t proc proc "$r/proc"' + '\n' + '# BEGIN E48 MOUNTED VOLUME'))
+  assert(out.includes('# END E48 MOUNTED VOLUME' + '\n' + 'chroot "$r" /bin/bash'))
+  assert.equal(out.split('# BEGIN E48 MOUNTED VOLUME').length - 1, 1)
+  assert.throws(() => mountedVolumeController(Buffer.from(base + base), ['45', '123456']), /unexpected controller anchor/)
+  assert.throws(() => mountedVolumeController(Buffer.from('r=/tmp/root\n'), ['45', '123456']), /unexpected controller anchor/)
+  assert.throws(() => mountedVolumeController(Buffer.from(base), ['45']), /MOUNTED_PIN/)
+  // helper 入口自行校验 pin
+  for (const bad of [['0', '1'], ['45', '18446744073709551616'], [45, 123456], ['45'], ['01', '2']]) {
+    assert.throws(() => mountedVolumeFragment(bad[0], bad[1]), /MOUNTED_PIN/)
+  }
+  // 注释里的同形行不是锚点
+  const commented = ['r=/tmp/root', '# mount -t proc proc "$r/proc"', 'chroot "$r" /bin/bash', ''].join('\n')
+  assert.throws(() => mountedVolumeController(Buffer.from(commented), ['45', '123456']), /unexpected controller anchor/)
+  const both = ['r=/tmp/root', '# mount -t proc proc "$r/proc"', 'mount -t proc proc "$r/proc"', 'chroot "$r" /bin/bash', ''].join('\n')
+  const wired = mountedVolumeController(Buffer.from(both), ['45', '123456']).toString()
+  assert.equal(wired.split('# BEGIN E48 MOUNTED VOLUME').length - 1, 1)
+  // 已接线文本再接线必须拒绝
+  assert.throws(() => mountedVolumeController(Buffer.from(wired), ['45', '123456']), /MOUNTED_ALREADY_WIRED/)
+  // 预检与 flags 精确匹配
+  assert(text.includes('[[ "$(cd "$r/work" && pwd -P)" == "$r/work" ]] || e48_mv_stop WORK_CANON'))
+  assert(text.indexOf('e48_mv_stop WORK_CANON') < text.indexOf('mkdir "$e48_mv_dst"'))
+  assert(text.includes('-print -quit'))
+  assert(text.includes('",${e48_mv_f[5]:-}," == *,rw,*'))
+  assert.equal(text.split('*rw*').length - 1, 0)
 })

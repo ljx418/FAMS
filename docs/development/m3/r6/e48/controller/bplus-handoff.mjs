@@ -560,6 +560,88 @@ export function mountedHandoffUpdates(updates, mode, pin) {
   }
   return out
 }
+// 外层接线：只在 mounted 分支把固定私有挂载点绑进 $r/work/e48-volume；片段本身不含单引号，$ 由内层 shell 展开。
+const MOUNTED_PROC_ANCHOR = 'mount -t proc proc "$r/proc"'
+const MOUNTED_VOLUME_MARK = '# BEGIN E48 MOUNTED VOLUME'
+export function mountedVolumeFragment(dev, ino) {
+  const pin = assertMountedPin([dev, ino])
+  return [
+    '# BEGIN E48 MOUNTED VOLUME',
+    'e48_mv_src=/run/fams-e48-volume',
+    'e48_mv_dst=$r/work/e48-volume',
+    'e48_mv_pin=' + pin[0] + ':' + pin[1],
+    'e48_mv_stop() { echo "E48_MOUNTED_VOLUME $1" >&2; exit 1; }',
+    'e48_mv_dir() {',
+    '  local e48_mv_p=$1 e48_mv_l=$2 e48_mv_list',
+    '  [[ -d "$e48_mv_p" && ! -L "$e48_mv_p" ]] || e48_mv_stop "$e48_mv_l"',
+    '  [[ "$(cd "$e48_mv_p" && pwd -P)" == "$e48_mv_p" ]] || e48_mv_stop "$e48_mv_l"',
+    '  [[ "$(stat -c "%d:%i" "$e48_mv_p")" == "$e48_mv_pin" ]] || e48_mv_stop "$e48_mv_l"',
+    '  e48_mv_list=$(find "$e48_mv_p" -mindepth 1 -maxdepth 1 -print -quit) || e48_mv_stop "$e48_mv_l"',
+    '  [[ -z "$e48_mv_list" ]] || e48_mv_stop "$e48_mv_l"',
+    '}',
+    'e48_mv_mount() {',
+    '  local e48_mv_p=$1 e48_mv_l=$2 e48_mv_n=0 e48_mv_i e48_mv_nf e48_mv_dash',
+    '  local -a e48_mv_f',
+    '  while read -r -a e48_mv_f; do',
+    '    [[ -n "${e48_mv_f[4]:-}" ]] || continue',
+    '    case "${e48_mv_f[4]}" in',
+    '      "$e48_mv_p")',
+    '        e48_mv_n=$((e48_mv_n + 1))',
+    '        [[ ",${e48_mv_f[5]:-}," == *,rw,* && ",${e48_mv_f[5]:-}," == *,nosuid,* && ",${e48_mv_f[5]:-}," == *,nodev,* ]] || e48_mv_stop "$e48_mv_l"',
+    '        e48_mv_nf=${#e48_mv_f[@]}',
+    '        e48_mv_dash=6',
+    '        while [[ "$e48_mv_dash" -lt "$e48_mv_nf" && "${e48_mv_f[e48_mv_dash]:-}" != - ]]; do',
+    '          e48_mv_dash=$((e48_mv_dash + 1))',
+    '        done',
+    '        [[ "$e48_mv_dash" -lt "$e48_mv_nf" ]] || e48_mv_stop "$e48_mv_l"',
+    '        [[ "${e48_mv_f[e48_mv_dash + 1]:-}" == 9p || "${e48_mv_f[e48_mv_dash + 1]:-}" == tmpfs ]] || e48_mv_stop "$e48_mv_l"',
+    '        e48_mv_i=6',
+    '        while [[ "$e48_mv_i" -lt "$e48_mv_dash" ]]; do',
+    '          case "${e48_mv_f[e48_mv_i]}" in',
+    '            shared:*|master:*|unbindable*) e48_mv_stop "$e48_mv_l" ;;',
+    '          esac',
+    '          e48_mv_i=$((e48_mv_i + 1))',
+    '        done',
+    '        ;;',
+    '      "$e48_mv_p"/*) e48_mv_stop "$e48_mv_l" ;;',
+    '    esac',
+    '  done < /proc/self/mountinfo',
+    '  [[ "$e48_mv_n" == 1 ]] || e48_mv_stop "$e48_mv_l"',
+    '}',
+    '[[ "$r" == /tmp/root ]] || e48_mv_stop ROOT',
+    '[[ -d "$r/work" && ! -L "$r/work" ]] || e48_mv_stop WORK',
+    '[[ "$(cd "$r/work" && pwd -P)" == "$r/work" ]] || e48_mv_stop WORK_CANON',
+    '[[ ! -e "$e48_mv_dst" && ! -L "$e48_mv_dst" ]] || e48_mv_stop TARGET_EXISTS',
+    'e48_mv_dir "$e48_mv_src" SOURCE_DIR',
+    'e48_mv_mount "$e48_mv_src" SOURCE_MOUNT',
+    'mkdir "$e48_mv_dst" || e48_mv_stop TARGET_MKDIR',
+    'mount --bind "$e48_mv_src" "$e48_mv_dst" || e48_mv_stop BIND',
+    'mount --make-private "$e48_mv_dst" || e48_mv_stop PRIVATE',
+    'mount -o remount,bind,rw,nosuid,nodev,noexec "$e48_mv_dst" || e48_mv_stop REMOUNT',
+    'e48_mv_dir "$e48_mv_dst" TARGET_DIR',
+    'e48_mv_mount "$e48_mv_dst" TARGET_MOUNT',
+    '# END E48 MOUNTED VOLUME',
+  ].join(String.fromCharCode(10))
+}
+export function mountedVolumeController(controller, pin) {
+  const [dev, ino] = assertMountedPin(pin)
+  const nl = String.fromCharCode(10)
+  const source = controller.toString('utf8')
+  // 已接线文本再接线必须拒绝；锚点按整行唯一匹配，注释里的同形行不算，首行也算。
+  assert(!source.includes(MOUNTED_VOLUME_MARK), 'MOUNTED_ALREADY_WIRED')
+  const bare = line => line.endsWith('\r') ? line.slice(0, -1) : line
+  const lines = source.split('\n')
+  const hits = lines.filter(line => bare(line) === MOUNTED_PROC_ANCHOR).length
+  assert.equal(hits, 1, 'unexpected controller anchor: ' + MOUNTED_PROC_ANCHOR)
+  const text = lines.map(line => {
+    const body = bare(line)
+    return body === MOUNTED_PROC_ANCHOR
+      ? MOUNTED_PROC_ANCHOR + line.slice(body.length) + nl + mountedVolumeFragment(dev, ino)
+      : line
+  }).join('\n')
+  execFileSync('/bin/bash', ['-n'], { input: text })
+  return Buffer.from(text, 'utf8')
+}
 // 装配/交接/解码共用内核：目标、回执、计划来源与工具共享目录全部由 context 给出。
 // 旧 107 的 context 逐字节保持原行为；S1 只换已核参数，不复制控制器。
 async function joinKernel(context, work, space, files, withReceipts, withPrestart, fault, returnN, custodyId = null, volume = null, mounted = null) {
@@ -678,6 +760,8 @@ async function joinKernel(context, work, space, files, withReceipts, withPrestar
     execFileSync('/bin/bash', ['-n'], { input: fixed })
     controller = Buffer.from(fixed, 'utf8')
   }
+  // 单一父挂载外层接线：仅 mounted 分支，在两支 controller 改完之后、用 sha(controller) 装配外层之前插入一次。
+  if (mounted !== null) controller = mountedVolumeController(controller, mounted)
   const assemble = files['bplus-assemble.mjs']
   const exported = Buffer.from(assemble.toString() + `
 fs.writeFileSync('/work/bp/rows.json', JSON.stringify(rows), { mode:0o400, flag:'wx' })
