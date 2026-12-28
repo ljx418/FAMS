@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { read, sha } from '../integration/plan.mjs'
 import { parentReserveKiB, stageTools } from './stage-tools.mjs'
 import { BPLUS_DRIVER, BPLUS_LIMIT_KIB, bplusFullCharge } from './bplus-limit-152.mjs'
@@ -60,9 +60,8 @@ function capture(pkg) {
   return { baseline, scope, overlay }
 }
 
-// --sealed-bundle：只用封存清单与补丁重建，不再读工作区源码；pkg 只做原路径校验与 G1 容量统计。
-function captureSealed(pkg, overrides = {}) {
-  assert.match(pkg, /^\/home\/[\w.-]+\/orca\/workspaces\/financial-asset-manager\/fams-platform-g1\/docs\/development\/m3\/r6\/e48\/release\/review\/inputs-108$/)
+// 无路径共用内核：显式 display 与 binding，不认 pkg、不认 argv；CLI 与冷构建入口共用同一份构建。
+function sealedPlan(displayOn, bindingOn, overrides = {}) {
   const pins = parsePins(read(local('c84-source-scope.sha256'), baseline).toString())
   const document = JSON.parse(read(local(SEALED_JSON), SEALED_JSON_SHA).toString())
   const patch = read(local(SEALED_PATCH), SEALED_PATCH_SHA)
@@ -70,7 +69,7 @@ function captureSealed(pkg, overrides = {}) {
   const sealed = assertSealedDocument(document, { pins, additions })
   const source = document.source
   // The display fix is a separate, build-only delta. Keep the full 99 preimage and its identity.
-  const display = sealedDisplay ? {
+  const display = displayOn ? {
     patch: read(local('bplus/current-review-display.patch'),
       'b5de4506dcef5db647721885d4bd4688038418a898dce321f4574ce157e566e7').toString(),
     inputs: {
@@ -78,7 +77,7 @@ function captureSealed(pkg, overrides = {}) {
       'frontend/src/components/review/currentReview.ts': 'e6daa610d6058bbbc194923c17a74ac234c27e6ff5c2fd9c0e50c0c28fece017',
     },
   } : undefined
-  if (sealedBinding) {
+  if (bindingOn) {
     display.binding = read(local('bplus/current-review-binding.patch'),
       '6500de21707d6995df805593fd1da6b2f96d190db3dfad2aefa36b5f8c361231').toString()
     display.inputs['frontend/src/components/review/currentReview.ts'] = 'ae5d04df7b1dec9ca8803cb57606dc0f911199a3e29ca4eccbfa255db51020ab'
@@ -97,9 +96,15 @@ function captureSealed(pkg, overrides = {}) {
   }
 }
 
+// --sealed-bundle：只用封存清单与补丁重建，不再读工作区源码；pkg 只做原路径校验与 G1 容量统计。
+function captureSealed(pkg, displayOn, bindingOn, overrides = {}) {
+  assert.match(pkg, /^\/home\/[\w.-]+\/orca\/workspaces\/financial-asset-manager\/fams-platform-g1\/docs\/development\/m3\/r6\/e48\/release\/review\/inputs-108$/)
+  return sealedPlan(displayOn, bindingOn, overrides)
+}
+
 // Reuse the original isolated installed probes without running the frozen N/C/R verifier.
 // These are targeted tests of freshly emitted JS, not a release or a switch rehearsal.
-function businessProbes(driver) {
+function businessProbes(driver, clients, only) {
   function section(start, end) {
     const i = driver.indexOf(start), j = driver.indexOf(end, i + start.length)
     assert(i >= 0 && j > i && driver.lastIndexOf(start) === i, start)
@@ -113,12 +118,12 @@ function businessProbes(driver) {
     .replace('  role_visible "$r/work/C/scripts"', '  [[ $(find "$r/work/C/scripts" -maxdepth 1 -name "*.mjs" | wc -l) == 9 ]]')
     .replace(/installed-probes\.mjs (359|458|658) && \/usr\/bin\/node --import tsx --test tests\/(\w+\.test\.ts)/g,
       (match, id, file) => 'installed-probes.mjs ' + id + ' && /usr/bin/node /work/bp/bplus-verify.mjs case-' + id +
-        (sealedClients && id !== '458' ? ' && /usr/bin/node /work/bp/bplus-clients.mjs case-' + id : '') +
+        (clients && id !== '458' ? ' && /usr/bin/node /work/bp/bplus-clients.mjs case-' + id : '') +
         ' && /usr/bin/node --import tsx --test tests/bplus-' + file)
   assert(setup.includes('tests/bplus-r6joinedVol.test.ts') && setup.includes('tests/bplus-r6boundPosition.test.ts'))
   assert(setup.includes('tests/bplus-r6alipayAnalysis.test.ts'))
   assert(!setup.includes('kit/C/backend/dist') && !setup.includes('role_visible'))
-  if (sealedClients) {
+  if (clients) {
     for (const id of [359, 658]) {
       assert.equal(setup.split('/work/bp/bplus-clients.mjs case-' + id).length, 2)
       const end = 'echo E48_PROBE_END ' + id
@@ -137,7 +142,7 @@ function businessProbes(driver) {
     setup = setup.replaceAll('tests/bplus-r6joinedVol.test.ts', 'tests/clients-r6joinedVol.test.ts')
       .replaceAll('tests/bplus-r6alipayAnalysis.test.ts', 'tests/clients-r6alipayAnalysis.test.ts')
   }
-  if (positionOnly) {
+  if (only) {
     const start = setup.indexOf('probe_setup /tmp/probe-359')
     const end = setup.indexOf('probe_setup /tmp/probe-458')
     assert(start > 0 && end > start)
@@ -275,12 +280,23 @@ function historyDriverHead(head, enabled) {
   return rest
 }
 
+// 冷构建双件：调用者只给已还原的 work；不取 pkg、不读 argv、不写主机、不启动任何东西。
+export async function historyBuildInputs(work) {
+  const { plan } = sealedPlan(true, true)
+  const checks = read(local('bplus-verify.mjs'))
+  const history = await captureHistory(work, plan, checks)
+  return { 'phase-read-manifest.json': Buffer.from(JSON.stringify(plan)),
+    'bplus-verify.mjs': history.verify }
+}
+
+// CLI 段只在直接执行时进入词法范围：导入本模块不得解析 argv、不得触发任何装配副作用。
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
 async function prepare(work, space, pkg, mode) {
   const old = work + '/e48/plan-a-integration/source-86/'
   const driver = read(old + 'detached-build.sh', 'a613a4319434a907b9f0a43a7bc02a882914dbf12ee2162ee3d9ae1ebd5c7b52').toString()
   const audit = read(old + 'd47f-linkaudit.mjs', '53889607cae7b2950e43ec5ffc375112638ea8f8d138db24f3df539e6c7e6c70')
   const sealed = sealedBundle || sealedClients
-    ? captureSealed(pkg, sealedClients ? { probes: true, bundle: false } : {}) : null
+    ? captureSealed(pkg, sealedDisplay, sealedBinding, sealedClients ? { probes: true, bundle: false } : {}) : null
   const plan = sealed ? sealed.plan : { ...capture(pkg), probes, positionOnly, bundle }
   const checks = read(local('bplus-verify.mjs'))
   // S1 只在独立选项下接线：107 的封存清单、display 与 binding 全部照旧，这里叠加 626 作用域、
@@ -360,7 +376,7 @@ async function prepare(work, space, pkg, mode) {
     'timeout 260 node --max-old-space-size=256 /work/bp/bplus-verify.mjs\n' +
     (sealedAssembly || sealedS1Assembly ? 'timeout 25 node --max-old-space-size=192 /work/bp/bplus-assemble.mjs\n' : '') +
     (probes && !positionOnly ? 'timeout 15 node --max-old-space-size=128 /work/bp/bplus-release.mjs C\n' : '') +
-    "'\n[[ ! -e \"$r/work/C/test.db\" ]]\n" + (probes ? businessProbes(driver) : '')
+    "'\n[[ ! -e \"$r/work/C/test.db\" ]]\n" + (probes ? businessProbes(driver, sealedClients, positionOnly) : '')
   if (relocated) {
     // 本次已校验的规范输入根必须是驱动同级目录；输出不得含生成机绝对路径。
     const stageRoot = work + '/e48/plan-a-integration'
@@ -505,3 +521,4 @@ assert.equal(process.argv.length, probes || bundle || sealedBundle || sealedClie
 assert(sealedS1Assembly || sealedClients || sealedDisplay ? /^[1-9]\d{2}$/.test(id) : sealedBundle ? /^(?:\d{2}|[1-9]\d{2})$/.test(id) : /^\d{2}$/.test(id),
   'unexpected batch id: ' + id)
 await stageTools(work, space, 'source-' + id, mode, () => prepare(work, space, pkg, mode), 'bplus-check.sh')
+}

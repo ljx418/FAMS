@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import test from 'node:test'
 // 已核 127（HIST）目标模块：自足、只依赖 Node 内置、无副作用，加载它不触工作区、网络或任何真实输入。
 import {
@@ -652,4 +652,91 @@ test('代理读回：B107、S126、HIST 各按本版已核 web 严格比对，�
     "C = 9372225", "R = 8412382"]) {
     assert.equal(proxyAudit.split(needle).length - 1, 1, 'must stay byte identical: ' + needle)
   }
+})
+
+// ---- 冷构建双件：只收已还原 work 的导出，导入本模块无任何 CLI 副作用 ----
+const checkUrl = pathToFileURL(checkPath).href
+const CHECK_DEPS = ['../integration/plan.mjs', './stage-tools.mjs', './bplus-limit-152.mjs',
+  './sealed-candidate.mjs', './bplus-clients.mjs', './bplus/s1-assembly.mjs',
+  '../controller/s1-target.mjs', '../controller/history-target.mjs', './stage-k11.mjs', './matrix.mjs']
+const missingCheckDeps = CHECK_DEPS.filter(name => !existsSync(new URL(name, import.meta.url)))
+const SKIP_IMPORT = !check ? SKIP_CHECK
+  : missingCheckDeps.length ? 'bplus-check.mjs 依赖不足，导入实跑留总控：' + missingCheckDeps.join(' ') : false
+
+test('冷构建双件导出：只收 work、键严格两件、复用既有内核与原序列化顺序', { skip: SKIP_CHECK }, () => {
+  assert.equal(check.split('export async function historyBuildInputs(work) {').length - 1, 1,
+    'the export must be defined exactly once')
+  const body = grab(check, 'historyBuildInputs', 'bplus-check.mjs')
+  assert(body.includes('sealedPlan(true, true)'), 'display and binding must be explicit')
+  assert(body.includes("const checks = read(local('bplus-verify.mjs'))"),
+    'the verify source must come from the pinned reader')
+  assert(body.includes('await captureHistory(work, plan, checks)'), 'the history kernel must be reused')
+  assert(body.includes('Buffer.from(JSON.stringify(plan))'),
+    'the manifest must keep the original stringify order')
+  assert(body.includes("'phase-read-manifest.json'") && body.includes("'bplus-verify.mjs'"),
+    'both pinned keys must be returned')
+  for (const forbidden of ['process.argv', 'pkg', 'stageTools', 'execFileSync', 'writeFileSync',
+    'mkdirSync', 'source-127', 'assembly-127', 'deriveHistoryPlan', 'HISTORY_SCOPE', 'history-delta.json']) {
+    assert(!body.includes(forbidden), 'the export must not touch: ' + forbidden)
+  }
+})
+
+test('共用内核与 CLI 闸门：无路径内核只建一份，CLI 段只在直接执行时进入', { skip: SKIP_CHECK }, () => {
+  assert.equal(check.split('function sealedPlan(displayOn, bindingOn, overrides = {}) {').length - 1, 1,
+    'the path-less kernel must exist exactly once')
+  assert.equal(check.split('function captureSealed(pkg, displayOn, bindingOn, overrides = {}) {').length - 1, 1)
+  assert(check.includes('return sealedPlan(displayOn, bindingOn, overrides)'),
+    'the CLI wrapper must delegate to the shared kernel')
+  assert.equal(check.split("assert.match(pkg, /^\\/home\\/[\\w.-]+\\/orca\\/workspaces").length - 1, 2,
+    'the pkg gate must stay on the CLI paths')
+  const guard = "if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {"
+  assert.equal(check.split(guard).length - 1, 1, 'the CLI scope must be opened exactly once')
+  const at = check.indexOf(guard)
+  const exportAt = check.indexOf('export async function historyBuildInputs(work) {')
+  assert(exportAt >= 0 && exportAt < at, 'the export must sit outside the CLI scope')
+  for (const [label, needle] of [['prepare', 'async function prepare('], ['stageTools', 'await stageTools(']]) {
+    assert(check.indexOf(needle) > at, label + ' must live inside the direct-execution scope')
+  }
+  // 模块级助手只收显式入参，不得再读 CLI 局部标识。
+  for (const [label, head, flags] of [
+    ['businessProbes', 'function businessProbes(driver, clients, only) {',
+      ['sealedClients', 'positionOnly', 'sealedDisplay', 'sealedBinding', 'process.argv']],
+    ['captureSealed', 'function captureSealed(pkg, displayOn, bindingOn, overrides = {}) {',
+      ['sealedClients', 'positionOnly', 'sealedDisplay', 'sealedBinding', 'process.argv']],
+    ['sealedPlan', 'function sealedPlan(displayOn, bindingOn, overrides = {}) {',
+      ['sealedClients', 'sealedDisplay', 'sealedBinding', 'process.argv']],
+  ]) {
+    const from = check.indexOf(head)
+    const to = check.indexOf('\n}\n', from)
+    assert(from >= 0 && to > from, label + ' must be a module level function')
+    const region = check.slice(from, to)
+    for (const flag of flags) {
+      assert(!region.includes(flag), label + ' must not read the CLI flag: ' + flag)
+    }
+  }
+})
+
+test('导入无 CLI 副作用：零 argv 导入不解析参数、不打印装配结果', { skip: SKIP_IMPORT }, () => {
+  const script = "const mod = await import(" + JSON.stringify(checkUrl) + ")\n" +
+    "console.log('EXPORTED ' + JSON.stringify(Object.keys(mod).sort()))"
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', script],
+    { encoding: 'utf8', timeout: 120000 })
+  assert(!result.error, 'spawn failed: ' + result.error)
+  assert.equal(result.status, 0, 'import must not fail: ' + result.stderr)
+  assert.equal(result.stdout.trim(), 'EXPORTED ' + JSON.stringify(['historyBuildInputs']))
+  assert(!/peakKiB|"scope"|"changed"/.test(result.stdout + result.stderr),
+    'no assembly output may be printed on import')
+})
+
+test('无效根：historyBuildInputs 直接拒绝，不落盘、不启动、不打印装配结果', { skip: SKIP_IMPORT }, () => {
+  const script = "const mod = await import(" + JSON.stringify(checkUrl) + ")\n" +
+    "try { await mod.historyBuildInputs('/nonexistent-buildpair-work'); console.log('NO_REJECT') }\n" +
+    "catch (error) { console.log('REJECTED') }"
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', script],
+    { encoding: 'utf8', timeout: 120000 })
+  assert(!result.error, 'spawn failed: ' + result.error)
+  assert.equal(result.status, 0, 'the rejection must stay catchable: ' + result.stderr)
+  assert.equal(result.stdout.trim(), 'REJECTED')
+  assert(!/peakKiB|"scope"|"changed"/.test(result.stdout + result.stderr),
+    'no assembly output may be printed on an invalid root')
 })
