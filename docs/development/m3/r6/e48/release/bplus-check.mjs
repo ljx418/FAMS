@@ -17,6 +17,9 @@ import {
 import {
   S1_HANDOFF_OPTION, S1_RECEIPTS_OPTION, assertS1HandoffBatch,
 } from '../controller/s1-target.mjs'
+import {
+  HISTORY_HANDOFF_OPTION, HISTORY_RECEIPTS_OPTION, assertHistoryHandoffBatch,
+} from '../controller/history-target.mjs'
 import { usedKiB } from './stage-k11.mjs'
 import { k11LimitKiB } from './matrix.mjs'
 
@@ -209,6 +212,13 @@ function historyAssemblyMode(id, option) {
   return 'relocated'
 }
 
+// 历史交接与回执只给三位新批（>= 128，禁止前导零）；旧选项、127 与两位批号一律走原模式或被拒绝。
+function historyHandoffMode(id, option) {
+  if (option !== HISTORY_HANDOFF_OPTION && option !== HISTORY_RECEIPTS_OPTION) return 'legacy'
+  assertHistoryHandoffBatch(id)
+  return 'relocated'
+}
+
 // --sealed-s1-page-check / --sealed-s1-intent-check：在同一受信函数内取 joinS1Handoff(..., true)
 // 的结果与真实目标（回执驱动必须存在，bindControls 依赖），核完本批十一件后现场生成
 // 含页面与意图脚本的预检工具集。预检由本批工具生成，不消费任何旧预检回执，
@@ -348,13 +358,18 @@ async function prepare(work, space, pkg, mode) {
     const mod = await import('../controller/bplus-handoff.mjs')
     await mod.joinS1Handoff(work, space, files, sealedS1Receipts)
   }
+  // HIST（已核 127）交接与回执：同一内核、同一 127 回执与同一五件，只放行 >= 128 的新批。
+  if (sealedHistoryHandoff) {
+    const mod = await import('../controller/bplus-handoff.mjs')
+    await mod.joinHistoryHandoff(work, space, files, sealedHistoryReceipts)
+  }
   // 本批页面预检在自己的受信入口内取交接结果与目标。
   if (s1Page) await withS1Pages(work, space, files, option)
   if (pageMode) (await import('../navigation/bplus-pages.mjs')).withPages(work, files, pageMode, intents)
   if (positionSession) (await import('../navigation/bplus-position.mjs')).withPositionSession(work, files)
   const { bindDriverPath } = await import('./sealed-candidate.mjs')
   files['bplus-check.sh'] = bindDriverPath(files['bplus-check.sh'],
-    id, work, sealedHandoff || sealedS1Handoff)
+    id, work, sealedHandoff || sealedS1Handoff || sealedHistoryHandoff)
   const root = path.dirname(pkg)
   const size = file => {
     assert.equal(fs.realpathSync(file), file)
@@ -411,12 +426,17 @@ const sealedS1Receipts = option === S1_RECEIPTS_OPTION || s1Page
 const sealedS1Handoff = option === S1_HANDOFF_OPTION || sealedS1Receipts || s1Page
 // 独立选项：S1 增量装配只走同一 F1 新根；旧 --sealed-assembly 与旧 107 不受任何影响。
 // 历史修订装配：独立选项，复用同一 126 装配内核；不触发任何页面、收件或控制器入口。
-const sealedHistoryAssembly = option === '--sealed-history-assembly'
+const sealedHistoryReceipts = option === HISTORY_RECEIPTS_OPTION
+const sealedHistoryHandoff = option === HISTORY_HANDOFF_OPTION || sealedHistoryReceipts
+// 新分支复用已核 127 的整条历史装配链；移除主机等待仍只作用于历史分支，旧选项一字不改。
+const sealedHistoryAssembly = option === '--sealed-history-assembly' || sealedHistoryHandoff
 const sealedS1Assembly = option === S1_ASSEMBLY_OPTION || sealedS1Handoff || sealedHistoryAssembly
 if (sealedS1Handoff) assertS1HandoffBatch(id)
+if (sealedHistoryHandoff) assertHistoryHandoffBatch(id)
 // 换根只给新批次的纯 --sealed-assembly；旧 107、两位批号与其它模式保持原模式。
 const relocated = assemblyMode(id, option) === 'relocated' || s1AssemblyMode(id, option) === 'relocated'
   || historyAssemblyMode(id, option) === 'relocated' || sealedS1Handoff
+  || historyHandoffMode(id, option) === 'relocated'
 const sealedBinding = option === '--sealed-binding' || sealedAssembly || sealedS1Assembly
 const sealedDisplay = option === '--sealed-display' || sealedBinding
 const sealedBundle = option === '--sealed-bundle' || sealedDisplay
@@ -428,7 +448,8 @@ assert(pageMode || s1Page || [undefined, '--probes', '--position',
   '--sealed-display', '--sealed-binding', '--sealed-assembly',
   '--sealed-handoff', '--sealed-receipts', '--sealed-prestart',
   '--sealed-start-fault', '--sealed-return-n', S1_ASSEMBLY_OPTION,
-  '--sealed-history-assembly', S1_HANDOFF_OPTION, S1_RECEIPTS_OPTION]
+  '--sealed-history-assembly', S1_HANDOFF_OPTION, S1_RECEIPTS_OPTION,
+  HISTORY_HANDOFF_OPTION, HISTORY_RECEIPTS_OPTION]
   .includes(option),
   'unknown option: ' + option)
 assert.equal(process.argv.length, probes || bundle || sealedBundle || sealedClients ? 8 : 7)

@@ -7,6 +7,10 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
+// 已核 127（HIST）目标模块：自足、只依赖 Node 内置、无副作用，加载它不触工作区、网络或任何真实输入。
+import {
+  HISTORY_HANDOFF_OPTION, HISTORY_RECEIPTS_OPTION, assertHistoryHandoffBatch,
+} from '../controller/history-target.mjs'
 
 const here = name => fileURLToPath(new URL(name, import.meta.url))
 const recoveryPath = here('./bplus/candidate-recovery.mjs')
@@ -328,4 +332,164 @@ test('R6 修订：其余保护逐字不变', { skip: SKIP_CHECK }, () => {
     assert(check.includes(needle), 'must stay byte identical: ' + needle)
   }
   assert(!check.includes('historyDriverHead(head0, head0)'))
+})
+
+// HIST 交接/回执新选项（批号 128..999，仅三位）：旧选项与旧批号一律走原模式或被拒绝，接线只在新分支。
+const HIST_HANDOFF_LITERAL = '--sealed-history-handoff'
+const HIST_RECEIPTS_LITERAL = '--sealed-history-receipts'
+const historyHandoffMode = check
+  ? new Function('assert', 'HISTORY_HANDOFF_OPTION', 'HISTORY_RECEIPTS_OPTION', 'assertHistoryHandoffBatch',
+    grab(check, 'historyHandoffMode', 'bplus-check.mjs') + '\nreturn historyHandoffMode')(
+    assert, HISTORY_HANDOFF_OPTION, HISTORY_RECEIPTS_OPTION, assertHistoryHandoffBatch)
+  : null
+const handoffPath = here('../controller/bplus-handoff.mjs')
+const verifyPath = here('../controller/verify.mjs')
+const handoff = existsSync(handoffPath) ? readFileSync(handoffPath, 'utf8') : ''
+const verifySource = existsSync(verifyPath) ? readFileSync(verifyPath, 'utf8') : ''
+const SKIP_HANDOFF = handoff ? false : 'controller/bplus-handoff.mjs 不在本目录，正式布局实跑留总控'
+const SKIP_VERIFY = verifySource ? false : 'controller/verify.mjs 不在本目录，正式布局实跑留总控'
+
+test('HIST 新选项常量：与派工字面量一致且互不相同', () => {
+  assert.equal(HISTORY_HANDOFF_OPTION, HIST_HANDOFF_LITERAL)
+  assert.equal(HISTORY_RECEIPTS_OPTION, HIST_RECEIPTS_LITERAL)
+  assert.notEqual(HISTORY_HANDOFF_OPTION, HISTORY_RECEIPTS_OPTION)
+  assert.notEqual(HISTORY_HANDOFF_OPTION, '--sealed-history-assembly')
+  assert.notEqual(HISTORY_RECEIPTS_OPTION, '--sealed-history-assembly')
+})
+
+test('HIST 新选项批号闸门：只放行三位、无前导零且 >= 128 的新批', { skip: SKIP_CHECK }, () => {
+  for (const option of [HIST_HANDOFF_LITERAL, HIST_RECEIPTS_LITERAL]) {
+    for (const id of ['128', '129', '500', '999']) {
+      assert.equal(historyHandoffMode(id, option), 'relocated', option + ' ' + id)
+    }
+    for (const id of ['127', '126', '107', '100', '99', '0128', '1280', 'abc', '', 128, null, undefined]) {
+      assert.throws(() => historyHandoffMode(id, option), /history handoff batch id/, option + ' ' + id)
+    }
+  }
+})
+
+test('HIST 新选项闸门：旧选项与旧模式逐字走原模式，不被新分支接管', { skip: SKIP_CHECK }, () => {
+  for (const option of ['--sealed-history-assembly', '--sealed-assembly', '--sealed-handoff',
+    '--sealed-receipts', '--sealed-s1-handoff', '--sealed-s1-receipts', '--probes', '--bundle',
+    undefined, '']) {
+    for (const id of ['107', '126', '127', '128', '999', '12']) {
+      assert.equal(historyHandoffMode(id, option), 'legacy', String(option) + ' ' + id)
+    }
+  }
+})
+
+test('旧历史装配选项闸门逐字不变：仍只放行 >= 127，且不认新选项', { skip: SKIP_CHECK }, () => {
+  for (const id of ['127', '128', '999']) {
+    assert.equal(historyAssemblyMode(id, '--sealed-history-assembly'), 'relocated', id)
+  }
+  // 两类拒绝必须分开匹配：下限类与格式类报的是不同文案，混用同一匹配会把格式类误判为下限类。
+  // 下限类：三位、无前导零但 < 127，报 history assembly batch id must be at least 127。
+  for (const id of ['126', '107']) {
+    assert.throws(() => historyAssemblyMode(id, '--sealed-history-assembly'),
+      /history assembly batch id must be at least 127/, id)
+  }
+  // 格式类：非三位或带前导零，报 unexpected batch id；两条文案互不包含，匹配不得放宽。
+  for (const id of ['99', '0127', '1270']) {
+    assert.throws(() => historyAssemblyMode(id, '--sealed-history-assembly'), /unexpected batch id: /, id)
+  }
+  for (const option of [HIST_HANDOFF_LITERAL, HIST_RECEIPTS_LITERAL]) {
+    for (const id of ['127', '128', '999']) assert.equal(historyAssemblyMode(id, option), 'legacy', option + ' ' + id)
+  }
+})
+
+test('HIST 新选项接线：只在历史分支内，各处恰好一次', { skip: SKIP_CHECK }, () => {
+  for (const [needle, times] of [
+    ["function historyHandoffMode(id, option) {", 1],
+    ["const sealedHistoryReceipts = option === HISTORY_RECEIPTS_OPTION", 1],
+    ["const sealedHistoryHandoff = option === HISTORY_HANDOFF_OPTION || sealedHistoryReceipts", 1],
+    ["const sealedHistoryAssembly = option === '--sealed-history-assembly' || sealedHistoryHandoff", 1],
+    ["if (sealedHistoryHandoff) assertHistoryHandoffBatch(id)", 1],
+    ["|| historyHandoffMode(id, option) === 'relocated'", 1],
+    ["await mod.joinHistoryHandoff(work, space, files, sealedHistoryReceipts)", 1],
+    ["id, work, sealedHandoff || sealedS1Handoff || sealedHistoryHandoff)", 1],
+    ["from '../controller/history-target.mjs'", 1],
+    ["HISTORY_HANDOFF_OPTION, HISTORY_RECEIPTS_OPTION, assertHistoryHandoffBatch", 1],
+  ]) {
+    assert.equal(check.split(needle).length - 1, times, 'must appear exactly ' + times + ' time(s): ' + needle)
+  }
+})
+
+test('HIST 新选项接线：旧选项、旧闸门与旧交接入口逐字不变', { skip: SKIP_CHECK }, () => {
+  for (const needle of [
+    "function historyAssemblyMode(id, option) {",
+    "if (option !== '--sealed-history-assembly') return 'legacy'",
+    "assert(Number(id) >= 127, 'history assembly batch id must be at least 127: ' + id)",
+    "const sealedS1Assembly = option === S1_ASSEMBLY_OPTION || sealedS1Handoff || sealedHistoryAssembly",
+    "if (sealedS1Handoff) assertS1HandoffBatch(id)",
+    "await mod.joinHandoff(work, space, files, sealedReceipts,",
+    "await mod.joinS1Handoff(work, space, files, sealedS1Receipts)",
+    "let head = historyDriverHead(head0, sealedHistoryAssembly)",
+  ]) {
+    assert.equal(check.split(needle).length - 1, 1, 'must stay byte identical: ' + needle)
+  }
+  // 新分支不得触发旧 107 交接或 S1 交接。
+  assert(!check.includes('joinHandoff(work, space, files, sealedHistoryReceipts'))
+  assert(!check.includes('joinS1Handoff(work, space, files, sealedHistoryReceipts'))
+})
+
+test('HIST 交接入口：同一内核、127 回执、禁 shareTools、拒旧标签', { skip: SKIP_HANDOFF }, () => {
+  for (const [needle, times] of [
+    ["export async function joinHistoryHandoff(work, space, files, withReceipts = false) {", 1],
+    ["from './history-target.mjs'", 1],
+    ["assertHistoryTableFile()", 1],
+    ["identity: HISTORY_CONTROL_TARGET,", 1],
+    ["target: historyControlTarget(),", 1],
+    ["receiptPath: HISTORY_ASSEMBLY_RECEIPT,", 1],
+    ["receiptSha: HISTORY_ASSEMBLY_RECEIPT_SHA,", 1],
+    ["const { buildHistoryPlan } = await import('../release/bplus/candidate-plan.mjs')", 1],
+    ["const plan = await buildHistoryPlan(root)", 1],
+    ["shareToolsDir: null,", 2],
+    ["allowPrestart: false, allowReturnN: false,", 2],
+    ["assertHistoryReceipt(receipt)", 1],
+    ["assertHistoryToolDigests(digests, receipt.tools)", 1],
+    ["assert(!text.includes('b107-')", 2],
+    ["assert(!text.includes('s126-')", 1],
+    ["return joinKernel(context, work, space, files, withReceipts, false, false, false)", 2],
+  ]) {
+    assert.equal(handoff.split(needle).length - 1, times, 'must appear exactly ' + times + ' time(s): ' + needle)
+  }
+  // 旧入口逐字不变。
+  for (const needle of [
+    "export async function joinHandoff(work, space, files,",
+    "export async function joinS1Handoff(work, space, files, withReceipts = false) {",
+    "identity: S1_CONTROL_TARGET,",
+    "receiptPath: S1_ASSEMBLY_RECEIPT,",
+    "return joinKernel(B107_CONTEXT, work, space, files, withReceipts, withPrestart, fault, returnN)",
+  ]) {
+    assert.equal(handoff.split(needle).length - 1, 1, 'must stay byte identical: ' + needle)
+  }
+})
+
+test('HIST 解码与判定：只新增分支，旧 B107 / S126 判定逐字不变', { skip: SKIP_VERIFY }, () => {
+  for (const [needle, times] of [
+    ["from './history-target.mjs'", 1],
+    ["  || target === S1_CONTROL_TARGET || target === HISTORY_CONTROL_TARGET\n", 1],
+    ["  if (target === HISTORY_CONTROL_TARGET) {\n", 1],
+    ["    assertHistoryTableFile()\n    return historyControlTarget()\n", 1],
+    ["    if (target === 'B107' || target === S1_CONTROL_TARGET || target === HISTORY_CONTROL_TARGET) assert.notEqual(base.layers.R, R.digest)\n", 1],
+    ["export const buildPhases = target => target === 'B107' || target === S1_CONTROL_TARGET || target === HISTORY_CONTROL_TARGET\n", 1],
+    ["    } else if (target === HISTORY_CONTROL_TARGET) {\n", 1],
+    ["      assertHistoryStreamCheck(phaseLines[0])\n", 1],
+    ["        layers: readHistoryLayerRows(lines),\n", 1],
+    ["        const label = historyLayerLabel('R', side)\n", 1],
+    ["  if (target === 'B107' || target === S1_CONTROL_TARGET || target === HISTORY_CONTROL_TARGET) {\n", 1],
+    ["  if ((target === 'B107' || target === S1_CONTROL_TARGET || target === HISTORY_CONTROL_TARGET) && Object.hasOwn(confirmation, 'checkHash')) {\n", 1],
+  ]) {
+    assert.equal(verifySource.split(needle).length - 1, times, 'must appear exactly ' + times + ' time(s): ' + needle)
+  }
+  for (const needle of [
+    "export const isCandidate = target => ['C48','C60','C65','C84','B107'].includes(target)\n",
+    "  if (target === S1_CONTROL_TARGET) {\n",
+    "    } else if (target === S1_CONTROL_TARGET) {\n",
+    "      assertS1StreamCheck(phaseLines[0])\n",
+    "        layers: readS1LayerRows(lines),\n",
+    "        const label = s1LayerLabel('R', side)\n",
+  ]) {
+    assert.equal(verifySource.split(needle).length - 1, 1, 'must stay byte identical: ' + needle)
+  }
 })

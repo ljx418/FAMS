@@ -14,13 +14,18 @@ import {
   assertS1AssemblyEvidence, assertS1Receipt, assertS1StreamCheck,
   assertS1TableMatches, readS1LayerRows, s1ControlTarget, s1LayerLabel,
 } from './s1-target.mjs'
+import {
+  HISTORY_ASSEMBLY_RECEIPT, HISTORY_ASSEMBLY_RECEIPT_SHA, HISTORY_CONTROL_TARGET,
+  assertHistoryAssemblyEvidence, assertHistoryReceipt, assertHistoryStreamCheck,
+  assertHistoryTableFile, historyControlTarget, historyLayerLabel, readHistoryLayerRows,
+} from './history-target.mjs'
 
 const sha = b => createHash('sha256').update(b).digest('hex')
 const single = rows => { assert.equal(rows.length, 1); return rows[0] }
 const line = (lines, prefix) => single(lines.filter(x => x.startsWith(prefix))).slice(prefix.length)
 
 export const isCandidate = target => ['C48','C60','C65','C84','B107'].includes(target)
-  || target === S1_CONTROL_TARGET
+  || target === S1_CONTROL_TARGET || target === HISTORY_CONTROL_TARGET
 // HTTP comparisons cannot be used as switch or navigation profiles.
 const historyOnly = target => ['C69','C73'].includes(target)
 const hasOverlay = target => historyOnly(target) || isCandidate(target)
@@ -34,6 +39,11 @@ export function controlManifest(target) {
     // 只认已核 126 的目标参数：与真实 S1_EXPECTED 对表，混入旧 107 的任何字段都拒绝。
     assertS1TableMatches(S1_EXPECTED)
     return s1ControlTarget()
+  }
+  if (target === HISTORY_CONTROL_TARGET) {
+    // 只认已核 127 的目标参数：表与 history-target.json 原字节绑定；实算原计划由交接内核逐字段对表。
+    assertHistoryTableFile()
+    return historyControlTarget()
   }
   if (target === 'K11LR') return rollbackIdentity()
   if (target === 'C65') return JSON.parse(contract65())
@@ -63,7 +73,7 @@ function controlProfile(target, assemblyOnly = false) {
     const base = controlProfile('K11LR')
     const { C, R, N, contract } = controlManifest(target)
     assert.equal(base.layers.N, N.digest)
-    if (target === 'B107' || target === S1_CONTROL_TARGET) assert.notEqual(base.layers.R, R.digest)
+    if (target === 'B107' || target === S1_CONTROL_TARGET || target === HISTORY_CONTROL_TARGET) assert.notEqual(base.layers.R, R.digest)
     else assert.equal(base.layers.R, R.digest)
     return { ...base, name:target, phase:'e48-'+target.toLowerCase()+'-control-ncrc', prefix:'E48_'+target+'_CONTROL ',
       layers:{ ...base.layers, C:C.digest, R:R.digest, ledger:contract.rows.sha256 },
@@ -81,7 +91,7 @@ function controlProfile(target, assemblyOnly = false) {
 }
 
 // Only the joined B107 run includes the sealed dependency checks in this pipe.
-export const buildPhases = target => target === 'B107' || target === S1_CONTROL_TARGET
+export const buildPhases = target => target === 'B107' || target === S1_CONTROL_TARGET || target === HISTORY_CONTROL_TARGET
   ? ['stream-check','audit','audit'] : []
 
 // Common assembly and unit receipts. This alone is not a controller verdict.
@@ -170,6 +180,43 @@ export function decodeAssembly(bytes, target, entry = 'boot') {
       })
       for (const side of ['input','runtime']) {
         const label = s1LayerLabel('R', side)
+        const start = '{"label":"' + label + '",'
+        assert.deepEqual(JSON.parse(start + line(lines,start)), { label, ...spec.R, links:0, ok:true, problems:[] })
+      }
+    } else if (target === HISTORY_CONTROL_TARGET) {
+      // HIST（已核 127）：同一个装配/解码内核，只认本批回执、本批标签与本批实算结果；
+      // 旧 107 与旧 126 的账本、槽、来源与标签在这里一律被拒，不得改名签收。
+      const spec = controlManifest(target)
+      const build = fs.readFileSync(new URL(HISTORY_ASSEMBLY_RECEIPT, import.meta.url))
+      assert.equal(sha(build), HISTORY_ASSEMBLY_RECEIPT_SHA)
+      const evidence = JSON.parse(build)
+      assertHistoryReceipt(evidence)
+      const phaseLines = lines.filter(s=>s.startsWith('{"phase":'))
+      // 首段按已核无换行摘要锁定（127 真实首行与 126 相同）；仿造的 phase/ok 一律拒收。
+      assertHistoryStreamCheck(phaseLines[0])
+      for (const idx of [1,2]) {
+        assert.deepEqual(JSON.parse(phaseLines[idx]),{phase:'audit',ok:true,links:5,escaping:0})
+      }
+      const order = lines.flatMap(s=>{
+        if (s.startsWith('{"phase":')) return [JSON.parse(s).phase]
+        if (s.startsWith('E48_SOURCE_SLOT ')) return [JSON.parse(s.slice(16)).role]
+        if (s.startsWith('BPLUS_BUNDLE ')) return ['bundle']
+        if (s.startsWith('E48_BPLUS_ASSEMBLED ')) return ['assembled']
+        if (s === 'E48_POSITION_CONFIRMED 2') return ['positions']
+        return []
+      })
+      assert.deepEqual(order.slice(0,9),[...buildPhases(target),'bundle','N','C','R','assembled',entry])
+      // 每批以自己的 bundle、result、三段槽与真实层行锁定；混串批次在这里被拒。
+      // 层证据用真实行采集：只提取顶层层事件（基础装配标签、账户标签与带 phase 的正常事件不算层），
+      // 四种标签各一次、按实际生成顺序并核本批层数据；本地生成的期望标签不得冒充实测。
+      assertHistoryAssemblyEvidence(evidence, {
+        bundle: sha(line(lines, 'BPLUS_BUNDLE ')),
+        assembled: JSON.parse(line(lines, 'E48_BPLUS_ASSEMBLED ')),
+        slots: lines.filter(s=>s.startsWith('E48_SOURCE_SLOT ')).map(s=>JSON.parse(s.slice(16))),
+        layers: readHistoryLayerRows(lines),
+      })
+      for (const side of ['input','runtime']) {
+        const label = historyLayerLabel('R', side)
         const start = '{"label":"' + label + '",'
         assert.deepEqual(JSON.parse(start + line(lines,start)), { label, ...spec.R, links:0, ok:true, problems:[] })
       }
@@ -338,7 +385,7 @@ export function verify(r, target) {
   assert.equal(conflict.message, 'daily_review_idempotency_key_conflict')
   assert.equal(conflict.id, null)
   const risk = r.alipay.riskRefusal
-  if (target === 'B107' || target === S1_CONTROL_TARGET) {
+  if (target === 'B107' || target === S1_CONTROL_TARGET || target === HISTORY_CONTROL_TARGET) {
     const { context, statusCodes } = r.alipay
     const model = JSON.parse(context.llm)
     assert.equal(model.required, false)
@@ -361,7 +408,7 @@ export function verify(r, target) {
   const confirmation = r.rollback.continuation.original
   let key = 'e48-v4-ths-C'
   // The browser form is bound to the hash of the actual confirmed request.
-  if ((target === 'B107' || target === S1_CONTROL_TARGET) && Object.hasOwn(confirmation, 'checkHash')) {
+  if ((target === 'B107' || target === S1_CONTROL_TARGET || target === HISTORY_CONTROL_TARGET) && Object.hasOwn(confirmation, 'checkHash')) {
     assert.match(confirmation.checkHash, /^[0-9a-f]{64}$/)
     assert.equal(confirmation.checkHashPresent, true)
     assert.equal(confirmation.confirmedBy, userId)

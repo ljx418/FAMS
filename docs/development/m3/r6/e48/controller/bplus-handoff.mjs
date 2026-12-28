@@ -13,6 +13,11 @@ import {
   assertS1Label, assertS1Receipt, assertS1TableMatches, assertS1ToolDigests,
   s1ControlTarget, s1LayerLabel,
 } from './s1-target.mjs'
+import {
+  HISTORY_ASSEMBLY_RECEIPT, HISTORY_ASSEMBLY_RECEIPT_SHA, HISTORY_CONTROL_TARGET,
+  assertHistoryLabel, assertHistoryReceipt, assertHistoryTableFile, assertHistoryToolDigests,
+  historyControlTarget, historyLayerLabel,
+} from './history-target.mjs'
 
 // Reuse the sealed build and the real N/C/R/C controller. No stored installation,
 // no application in the host namespace and no writable bridge between the two.
@@ -379,6 +384,40 @@ export async function joinS1Handoff(work, space, files, withReceipts = false) {
         const label = s1LayerLabel(role, side)
         assertS1Label(label)
         assert(text.includes('--label ' + label), 'the S1 controller must label ' + label)
+      }
+    },
+  }
+  return joinKernel(context, work, space, files, withReceipts, false, false, false)
+}
+
+// HIST（已核 127）交接与回执：走同一个内核，只换已核目标参数与 127 回执，不新建维护流程、不跑旧批。
+// 表与 history-target.json 原字节绑定；实算原计划与既有 priorBytes 由内核逐字段对表。
+export async function joinHistoryHandoff(work, space, files, withReceipts = false) {
+  assertHistoryTableFile()
+  const context = {
+    identity: HISTORY_CONTROL_TARGET,
+    target: historyControlTarget(),
+    receiptPath: HISTORY_ASSEMBLY_RECEIPT,
+    receiptSha: HISTORY_ASSEMBLY_RECEIPT_SHA,
+    plan: async root => {
+      const { buildHistoryPlan } = await import('../release/bplus/candidate-plan.mjs')
+      const plan = await buildHistoryPlan(root)
+      return { manifest: plan.manifest, priorBytes: plan.priorBytes }
+    },
+    // 新分支禁止 shareTools 到 source-109：保留本批全部工具，逐件核摘要。
+    shareToolsDir: null,
+    allowPrestart: false, allowReturnN: false,
+    verifyReceipt: (receipt, digests) => {
+      assertHistoryReceipt(receipt)
+      assertHistoryToolDigests(digests, receipt.tools)
+    },
+    checkController: text => {
+      assert(!text.includes('b107-'), 'the HIST controller must not carry an old 107 label')
+      assert(!text.includes('s126-'), 'the HIST controller must not carry an old 126 label')
+      for (const role of ['C', 'R']) for (const side of ['input', 'runtime']) {
+        const label = historyLayerLabel(role, side)
+        assertHistoryLabel(label)
+        assert(text.includes('--label ' + label), 'the HIST controller must label ' + label)
       }
     },
   }
