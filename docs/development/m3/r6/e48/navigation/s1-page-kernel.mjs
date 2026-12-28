@@ -393,3 +393,119 @@ export function assertHistoryPageBatch(id) {
     'history page batch id must be >= ' + HISTORY_PAGE_MIN_BATCH + ': ' + id)
   return id
 }
+
+// ── 历史版 live 入口（已核 130 预检）：只叠加本版 live 闸门、固定预检钉与固定 live 形状。 ──
+// 本段只新增导出；resolvePageOptions、refuseS1Live、assertTarget、assertToolSet 与历史版页面段一字未改。
+export const HISTORY_LIVE_MIN_BATCH = 131
+// 本次真实支持的两个 live 入口；--sealed-history-pages 仍未支持，继续拒绝。
+export const HISTORY_LIVE_SUPPORTED_OPTIONS = Object.freeze([
+  '--sealed-history-intents', '--sealed-history-position-session',
+])
+// 已核 130 预检：唯一 bpcheck130-*.log.pipe，按原始字节与固定摘要核验，不得调低或回退旧版票据。
+export const HISTORY_LIVE_PREFLIGHT = Object.freeze({
+  tag: 'bpcheck130-',
+  sha: '764f2430f0cf37ad04fa4b748695a8e362ea6f0149a4eb546cc8682130367f9e',
+  bytes: 124996,
+  result: Object.freeze({ groups: 16, reads: 52, identities: 2, lookupLegs: 3 }),
+})
+// live 共用底料：live 明确选 browser-35；browser45 与挂载段与页面预检同一固定底料。
+export const HISTORY_LIVE_MATERIAL = Object.freeze({
+  live: 'browser-35',
+  browser45: 'c454f2893ffa650b50d0ba4ab0f08c0d5cec39f63dcc59b684e4a8875157cfa2',
+  mounts: Object.freeze([177, 186]),
+})
+// live 判定的固定形状：19 次访问、7 次持键、13 份文档、2 个身份、3 段查回、
+// 6 次刷新、3 次核对、2 次跨渠道拒绝。
+export const HISTORY_LIVE_EXPECT = Object.freeze({
+  visits: 19, held: 7, documents: 13, identities: 2, lookupLegs: 3,
+  reloads: 6, resolved: 3, crossChannelLocked: 2,
+})
+// 未决事件的固定读取形状：9 个事件、3 个 resolved、每个 resolved 8 个读取位、共 27 次读取。
+export const HISTORY_LIVE_PENDING = Object.freeze({ events: 9, resolved: 3, slots: 24, reads: 27 })
+
+// 历史版 live 批号闸门：只放行三位、无前导零且 >= 131 的新批。
+export function assertHistoryLiveBatch(id) {
+  assert(typeof id === 'string' && /^[1-9]\d{2}$/.test(id),
+    'history live batch id must be 100..999 without a leading zero: ' + id)
+  const n = Number(id)
+  assert(Number.isInteger(n) && n >= HISTORY_LIVE_MIN_BATCH,
+    'history live batch id must be >= ' + HISTORY_LIVE_MIN_BATCH + ': ' + id)
+  return id
+}
+
+// 本批 130 预检判定：四项必须逐项等于固定期望，不得调低、不得回退旧版票据。
+export function assertHistoryLivePreflight(result) {
+  assert(result !== null && typeof result === 'object' && !Array.isArray(result),
+    '本批预检判定结果必须是对象')
+  const picked = { groups: result.groups, reads: result.reads,
+    identities: result.identities, lookupLegs: result.lookupLegs }
+  assert.deepEqual(picked, { ...HISTORY_LIVE_PREFLIGHT.result }, '本批预检必须逐项等于固定期望')
+  return result
+}
+
+// 未决事件的读取统计：只统计 resolved 事件的读取位与读取次数，reload 事件按已核形状不带读取数组。
+export function pendingReadTotals(bytes) {
+  const text = Buffer.isBuffer(bytes) ? bytes.toString('utf8') : String(bytes)
+  const events = text.split(/\r?\n/).filter(line => line.startsWith('E48_PENDING '))
+    .map(line => JSON.parse(line.slice('E48_PENDING '.length)))
+  const resolved = events.filter(event => event.point === 'resolved')
+  let slots = 0
+  let reads = 0
+  for (const event of resolved) {
+    assert(Array.isArray(event.reads), 'resolved 事件必须带读取数组')
+    slots += event.reads.length
+    for (const value of event.reads) {
+      assert(Number.isSafeInteger(value) && value > 0, '读取计数必须为正整数')
+      reads += value
+    }
+  }
+  return { events: events.length, resolved: resolved.length, slots, reads }
+}
+
+// live 复判：判定结果与未决读取统计都必须逐项等于固定形状。
+export function assertHistoryLiveResult(result, totals) {
+  assert(result !== null && typeof result === 'object' && !Array.isArray(result),
+    'live 判定结果必须是对象')
+  const picked = {}
+  for (const key of Object.keys(HISTORY_LIVE_EXPECT)) picked[key] = result[key]
+  assert.deepEqual(picked, { ...HISTORY_LIVE_EXPECT }, 'live 判定结果必须逐项等于固定期望')
+  assert(['absent', 'verify', 'elsewhere'].includes(result.rollbackFocus),
+    '回滚焦点必须来自已核集合: ' + result.rollbackFocus)
+  assert(totals !== null && typeof totals === 'object' && !Array.isArray(totals),
+    '未决读取统计必须是对象')
+  assert.deepEqual(totals, { ...HISTORY_LIVE_PENDING }, '未决读取统计必须逐项等于固定期望')
+  return result
+}
+
+// HIST live 普通页面读取的逐次 calls 固定序列：117 与 120 的实际 E48_TAB 按次序完全一致，
+// 19 次访问、60 个读取位、72 次读取。只验访问次数、读取位个数或读取总数会漏掉加一、减一与等和错位，
+// 因此必须逐次逐位比对。
+export const HISTORY_LIVE_TAB_CALLS = Object.freeze(
+  '111 111 111 111 2111 222 111 111 111 111 2111 222 111 111 111 111 2111 222 111'
+    .split(' ').map(group => Object.freeze([...group].map(Number))))
+export const HISTORY_LIVE_TAB_TOTALS = Object.freeze({ visits: 19, positions: 60, reads: 72 })
+
+// 从原始字节取普通页面逐次访问的 calls：只认 E48_TAB 行（E48_TAB_OFFLINE 不匹配）。
+export function historyLiveTabCalls(bytes) {
+  const text = Buffer.isBuffer(bytes) ? bytes.toString('utf8') : String(bytes)
+  return text.split(/\r?\n/).filter(line => line.startsWith('E48_TAB '))
+    .map(line => JSON.parse(line.slice('E48_TAB '.length)).calls)
+}
+
+// 普通页面读取的逐次判定：每次访问的 calls 必须按次序逐位等于已核序列。
+export function assertHistoryLiveTabCalls(bytes) {
+  const calls = historyLiveTabCalls(bytes)
+  assert.equal(calls.length, HISTORY_LIVE_TAB_CALLS.length,
+    '普通页面访问次数必须等于已核 19 次: ' + calls.length)
+  for (const [index, expected] of HISTORY_LIVE_TAB_CALLS.entries()) {
+    assert(Array.isArray(calls[index]), '第 ' + (index + 1) + ' 次访问必须带读取数组')
+    assert.deepEqual(calls[index], [...expected],
+      '第 ' + (index + 1) + ' 次访问的逐次读取必须等于已核序列')
+  }
+  const positions = calls.reduce((n, row) => n + row.length, 0)
+  const reads = calls.reduce((n, row) => n + row.reduce((m, v) => m + v, 0), 0)
+  const totals = { visits: calls.length, positions, reads }
+  assert.deepEqual(totals, { ...HISTORY_LIVE_TAB_TOTALS },
+    '普通页面读取总数必须等于已核 19 次 60 位 72 次')
+  return totals
+}

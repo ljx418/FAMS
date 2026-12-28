@@ -63,7 +63,7 @@ function assertPagePlan(plan) {
   return plan
 }
 
-function once(source, before, after) {
+export function once(source, before, after) {
   assert(before.length > 0)
   const parts = source.split(before)
   assert.equal(parts.length, 2, 'unexpected page driver preimage: ' + before)
@@ -85,7 +85,7 @@ function showLatest(reader, seq, expected) {
   return rows[0]
 }
 
-function adapt(sources, ledger, identity) {
+export function adapt(sources, ledger, identity) {
   let guard = sources['guard.mjs'].toString()
   assert(guard.includes('const k11Identity = () => ('))
   const start = guard.indexOf('const k11Identity')

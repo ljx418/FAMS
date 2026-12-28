@@ -44,10 +44,12 @@ function checkRestarts(lines,pids,digest) {
   return seq
 }
 
-export function checkPositions(bytes) {
-  const { peak, lines } = decodeAssembly(bytes,'B107','positions')
+// 目标参数化：缺省逐字保持旧 B107 行为；新目标必须显式传入自己的已核控制清单。
+// 原 26 个观察事件、15 次请求、4 个标签页与全部逐字段断言一律不放宽。
+export function checkPositions(bytes, target = 'B107') {
+  const { peak, lines } = decodeAssembly(bytes, target, 'positions')
   const { report, one, rows } = browserMonitor(bytes,'live')
-  const { C, contract } = controlManifest('B107')
+  const { C, contract } = controlManifest(target)
   assert.equal(lines.filter(l=>l==='E48_POSITION_CONFIRMED 2').length,1)
   const { statuses, unchanged } = one('E48_POSITION_HTTP')
   assert.equal(unchanged,true)

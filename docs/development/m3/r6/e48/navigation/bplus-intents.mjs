@@ -39,10 +39,22 @@ const OLD_PLAN = Object.freeze({
 })
 
 export function addIntents({ work, sources, files, live, once, pins,
-  target = 'B107', plan = OLD_PLAN, originals = null, stage = null }) {
+  target = 'B107', plan = OLD_PLAN, originals = null, stage = null, sealed = false }) {
   // 本批内存原件只用于预检生成：不读任何版本目录，不消费旧预检回执，也不进 live。
-  if (originals !== null) {
+  if (originals !== null && !sealed) {
     assert.equal(live, false, '本批内存原件只用于预检生成')
+    for (const name of ['e48-control-k11.mjs', 'e48-h2.mjs']) {
+      const value = originals[name]
+      assert(Buffer.isBuffer(value) && value.length > 0, '本批控制件缺失或为空: ' + name)
+    }
+  }
+  // 封存 live 派生件：原件只取本批内存字节、派生副本按限定名暂存，绝不读任何版本目录。
+  if (sealed) {
+    assert.equal(live, true, '封存派生件只用于 live 生成')
+    assert(originals !== null, '封存派生件必须由本批内存原件生成')
+    assert(stage !== null, '封存派生件必须使用限定暂存名')
+    assert.equal(plan.originals, null, '封存派生件不得读版本目录原件')
+    assert.equal(plan.live, null, '封存派生件不得读版本目录运行期件')
     for (const name of ['e48-control-k11.mjs', 'e48-h2.mjs']) {
       const value = originals[name]
       assert(Buffer.isBuffer(value) && value.length > 0, '本批控制件缺失或为空: ' + name)
@@ -53,7 +65,13 @@ export function addIntents({ work, sources, files, live, once, pins,
     const logs = readdirSync(dir).filter(n=>n.includes(plan.preflight.tag) && n.endsWith('.log.pipe'))
     assert.equal(logs.length,1)
     const bytes = read(dir+logs[0], plan.preflight.sha)
-    assert.equal(checkIntentDetails(bytes,'pre',target,plan.expect).lookupLegs, plan.preflight.lookupLegs)
+    const result = checkIntentDetails(bytes,'pre',target,plan.expect)
+    assert.equal(result.lookupLegs, plan.preflight.lookupLegs)
+    if (sealed) {
+      assert.deepEqual({ groups: result.groups, reads: result.reads,
+        identities: result.identities, lookupLegs: result.lookupLegs }, plan.preflight.result,
+        '本批预检必须逐项等于固定期望')
+    }
   }
   const root = work + '/e48/plan-a-integration/'
   const original = {}
@@ -68,13 +86,13 @@ export function addIntents({ work, sources, files, live, once, pins,
     execFileSync(process.execPath, ['--input-type=module','--check'],{input:script})
     // 派生控制副本按限定名暂存：本批原工具不得被同名覆盖，copy 到临时 tools 原名时再验摘要。
     const staged = stage !== null && Object.hasOwn(stage, name) ? stage[name] : name
-    if (live) read(root + plan.live + '/' + name, sha(script))
+    if (live && !sealed) read(root + plan.live + '/' + name, sha(script))
     else {
       assert(!Object.hasOwn(files, staged), '派生控制副本不得覆盖本批原工具: ' + staged)
       files[staged] = Buffer.from(script)
     }
     lines.push(
-      'src="' + (live ? '$(dirname "$E48_PROBE")/' + plan.live + '/' + name
+      'src="' + (live && !sealed ? '$(dirname "$E48_PROBE")/' + plan.live + '/' + name
         : '$E48_PAGES/' + staged) + '"',
       '[[ -f "$src" && ! -L "$src" && "$(realpath -e "$src")" = "$src" ]]',
       'cp "$src" "$tools/' + name + '"',

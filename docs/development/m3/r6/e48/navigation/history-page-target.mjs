@@ -15,8 +15,9 @@ import {
 } from './s1-page-kernel.mjs'
 
 export {
-  HISTORY_INTENT_CHECK_OPTION, HISTORY_LIVE_OPTIONS, HISTORY_PAGE_CHECK_OPTION,
-  HISTORY_PAGE_MIN_BATCH, assertHistoryPageBatch, refuseHistoryLive, resolveHistoryPageOptions,
+  HISTORY_INTENT_CHECK_OPTION, HISTORY_LIVE_MIN_BATCH, HISTORY_LIVE_OPTIONS,
+  HISTORY_LIVE_SUPPORTED_OPTIONS, HISTORY_PAGE_CHECK_OPTION, HISTORY_PAGE_MIN_BATCH,
+  assertHistoryLiveBatch, assertHistoryPageBatch, refuseHistoryLive, resolveHistoryPageOptions,
 } from './s1-page-kernel.mjs'
 
 // 固定 127 回执与真实控制清单：目标表必须与 controlManifest(HIST) 逐字段一致。

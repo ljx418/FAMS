@@ -8,10 +8,11 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import {
-  HISTORY_INTENT_CHECK_OPTION, HISTORY_LIVE_OPTIONS, HISTORY_PAGE_CHECK_OPTION, HISTORY_PAGE_MIN_BATCH,
-  S1_BATCH_CONTROL_TOOLS, S1_INTENT_EXPECT, S1_PAGE_EXPECT, assertBatchLabels, assertHistoryPageBatch,
-  assertNoPreviousResidue, assertTarget, assertToolSet, refuseHistoryLive, requiredPins,
-  resolveHistoryPageOptions, sha, stalePins,
+  HISTORY_INTENT_CHECK_OPTION, HISTORY_LIVE_MIN_BATCH, HISTORY_LIVE_OPTIONS, HISTORY_LIVE_SUPPORTED_OPTIONS,
+  HISTORY_PAGE_CHECK_OPTION, HISTORY_PAGE_MIN_BATCH,
+  S1_BATCH_CONTROL_TOOLS, S1_INTENT_EXPECT, S1_PAGE_EXPECT, assertBatchLabels, assertHistoryLiveBatch,
+  assertHistoryPageBatch, assertNoPreviousResidue, assertTarget, assertToolSet, refuseHistoryLive,
+  requiredPins, resolveHistoryPageOptions, sha, stalePins,
 } from './s1-page-kernel.mjs'
 import { S1_CONTROL_TARGET, S1_TABLE } from '../controller/s1-target.mjs'
 import {
@@ -237,6 +238,28 @@ test('上一版（已核 126）残留守卫：共有钉不算残留，真正属�
   const { target } = makeBatch(S1_TABLE)
   assert.equal(assertTarget(target), target)
   assert.throws(() => assertToolSet({ ...makeBatch().files }, target), /残留上一版内容（混版）/)
+})
+
+test('历史版 live 闸门再导出：批号 131 起、两个支持入口、冗余页面入口继续拒绝', () => {
+  assert.equal(HISTORY_LIVE_MIN_BATCH, 131)
+  assert.deepEqual([...HISTORY_LIVE_SUPPORTED_OPTIONS],
+    ['--sealed-history-intents', '--sealed-history-position-session'])
+  assert.equal(HISTORY_LIVE_SUPPORTED_OPTIONS.includes('--sealed-history-pages'), false)
+  for (const id of ['131', '132', '500', '999']) assert.equal(assertHistoryLiveBatch(id), id)
+  for (const id of ['130', '129', '128', '127', '126', '107', '100', '99', '0131', '1310', 'abc', '',
+    131, null, undefined]) {
+    assert.throws(() => assertHistoryLiveBatch(id), /history live batch id/, String(id))
+  }
+  // 页面预检入口不受影响：批号下限仍是 129，live 三项仍由 refuseHistoryLive 拒绝。
+  assert.equal(HISTORY_PAGE_MIN_BATCH, 129)
+  for (const option of HISTORY_LIVE_OPTIONS) assert.throws(() => refuseHistoryLive(option), /REFUSE/)
+  for (const needle of ['HISTORY_LIVE_MIN_BATCH', 'HISTORY_LIVE_SUPPORTED_OPTIONS', 'assertHistoryLiveBatch']) {
+    assert.equal(targetSource.split(needle).length - 1, 1, 'must be re-exported exactly once: ' + needle)
+  }
+  // 受信入口本身不得带 live 底料与预检钉：live 底料只在纯内核与 live 模块里。
+  for (const forbidden of ['browser-35', 'bpcheck130', '764f2430f0cf37ad04fa4b748695a8e362ea6f0149a4eb546cc8682130367f9e']) {
+    assert.equal(targetSource.split(forbidden).length - 1, 0, 'must not appear: ' + forbidden)
+  }
 })
 
 test('历史版入口接线（源码核）：固定 127 回执、HIST 身份、严格目标表，不借 107/126 回执', () => {

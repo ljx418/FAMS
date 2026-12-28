@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { read, sha } from '../integration/plan.mjs'
 import { controlManifest } from '../controller/verify.mjs'
+import { HISTORY_CONTROL_TARGET } from '../controller/history-target.mjs'
 import { positionInputs } from './position-prepare.mjs'
 
 function once(text, pattern, replacement) {
@@ -12,7 +13,8 @@ function once(text, pattern, replacement) {
   return sections.join(replacement)
 }
 
-function rebind(script, target) {
+// 目标参数化：缺省逐字保持旧 B107 绑定；新目标必须显式给出替换标识与持仓阶段名。
+function rebind(script, target, name = 'B107', phase = 'e48-positions-b107') {
   const old = controlManifest('C84')
   const line = (k,v) => k + "digest: '" + v.digest + "', files: " + v.files + ', bytes: ' + v.bytes
   for (const [from,to] of [
@@ -20,10 +22,14 @@ function rebind(script, target) {
     ['const V4_ROWS_BYTES = '+old.contract.rows.bytes,'const V4_ROWS_BYTES = '+target.contract.rows.bytes],
     [line('const EXPECTED_C = { ',old.C),line('const EXPECTED_C = { ',target.C)],
     [line("R: { dir: '/work/R/backend/dist', ",old.R),line("R: { dir: '/work/R/backend/dist', ",target.R)],
-    ['e48-positions-c84','e48-positions-b107'],
+    ['e48-positions-c84',phase],
   ]) script = once(script,from,to)
-  return script.replaceAll('C84','B107')
+  return script.replaceAll('C84',name)
 }
+
+// 本批派生持仓件的限定暂存名前缀：运行期只从本批 dispatch 供给，绝不读任何旧版本目录，
+// 也不得覆盖本批原工具。
+const HISTORY_POSITION_STAGE = 'history-'
 
 export function withPositionSession(work,files) {
   const root = work + '/e48/plan-a-integration/'
@@ -91,6 +97,80 @@ export function withPositionSession(work,files) {
   const shell = once(task(outer),sha(inner),sha(control))
   for (const [name,data] of [['handoff.sh',control],['bplus-check.sh',shell]]) {
     execFileSync('/bin/bash',['-n'],{input:data})
+    files[name] = Buffer.from(data)
+  }
+}
+
+// HIST（已核 127）持仓入口：与旧入口同一 positionInputs 固定底料与两次普通重启流程，
+// 但不读 source-117 / source-121 / source-122：本批控制器与派生驱动只按本批字节互钉。
+// 派生驱动按限定名暂存并由 $E48_PAGES 供给，copy 到临时 tools 原名时再验摘要。
+export function withHistoryPositionSession(work, files) {
+  const root = work + '/e48/plan-a-integration/'
+  const held = positionInputs(work, 'browser-95')
+  const scripts = []
+  for (const [name, source] of Object.entries(held)) {
+    read(root + 'browser-95/' + name, sha(source))
+    // The sealed page harness already has its own HIST-bound guard.
+    if (name === 'guard.mjs' || name === 'entry.sh') continue
+    assert.match(name, /^[a-z-]+\.mjs$/)
+    const dest = name === 'browser-watch.mjs' ? 'position-watch.mjs' : name
+    const staged = HISTORY_POSITION_STAGE + name
+    assert.match(staged, /^[a-z-]+\.mjs$/)
+    assert(!Object.hasOwn(files, staged), '派生件不得覆盖本批原工具: ' + staged)
+    let data = source
+    if (name === 'position-driver.mjs') {
+      data = Buffer.from(rebind(source.toString(), controlManifest(HISTORY_CONTROL_TARGET),
+        HISTORY_CONTROL_TARGET, 'e48-positions-hist'))
+      execFileSync(process.execPath, ['--input-type=module', '--check'], { input: data })
+    }
+    files[staged] = data
+    const out = '"$tools/' + dest + '"'
+    scripts.push(
+      'src="$E48_PAGES/' + staged + '"',
+      '[[ -f "$src" && ! -L "$src" && "$(realpath -e "$src")" = "$src" ]]',
+      '[[ ! -e ' + out + ' && ! -L ' + out + ' ]]',
+      'cp -n "$src" ' + out,
+      '[[ "$(sha256sum ' + out + ' | cut -d" " -f1)" = "' + sha(data) + '" ]]')
+  }
+  const inner = files['handoff.sh'].toString()
+  const outer = files['bplus-check.sh'].toString()
+  // 本批控制器与驱动由本批 live 底座现场生成：只按本批字节互钉，不读任何旧版本目录。
+  const entry = '/work/e48-tools/'
+  const task = script => once(once(script, entry + 'browser-watch.mjs', entry + 'position-watch.mjs'),
+    entry + 'e48-control-k11.mjs', entry + 'position-driver.mjs')
+  const seed = '"$r/work/C/backend/tests/position-seed.ts"'
+  let control = task(once(inner, 'r=/tmp/root', scripts.join('\n') + '\nr=/tmp/root'))
+  control = once(control, 'set +e\nif [[ $compile = capture ]]; then', [
+    '[[ ! -e ' + seed + ' && ! -L ' + seed + ' ]]',
+    'cp -n "$tools/position-seed.mjs" ' + seed,
+    'cmp "$tools/position-seed.mjs" ' + seed,
+    'set +e',
+    'if [[ $compile = capture ]]; then',
+  ].join('\n'))
+  // 121 选对了持仓驱动，但更早的夹具分支仍按 e48-control 匹配 argv，导致没有 drain 挂载目标。
+  const selector = 'if [[ "$*" = *"retire19/control/"* || "$*" = *"e48-control"* ]]; then'
+  const argv = ['node', entry + 'position-watch.mjs', 'chromium', entry + 'position-driver.mjs']
+  const guard = '[[ $# = 4 && $1 = node && $2 = ' + argv[1] + ' && $3 = chromium && $4 = ' + argv[3] + ' ]]'
+  assert.equal(control.split(guard).length, 2)
+  assert(task(outer).endsWith('"$dispatch/handoff.sh" ' + argv.join(' ') + '\n')
+    || task(outer).endsWith('"$dispatch/handoff.sh" ' + argv.join(' ')))
+  const selected = (condition, args) => execFileSync('/bin/bash',
+    ['-eu', '-c', condition + ' echo yes; else echo no; fi', 'bound', ...args], { encoding: 'utf8' }).trim() === 'yes'
+  assert(!selected(selector, argv))
+  const branch = 'if ' + guard + '; then'
+  assert(selected(branch, argv))
+  assert(!selected(branch, [...argv, 'extra']))
+  assert(!selected(branch, [...argv.slice(0, 3), entry + 'e48-control-k11.mjs']))
+  control = once(control, selector, branch)
+  control = once(control, 'bind_post drain.ts C/backend/tests/r6transactionDrain.ts', [
+    'for fixture in r6transactionDrain.ts r6switchServer.ts; do',
+    '  [[ -f "$r/work/C/backend/tests/$fixture" && ! -L "$r/work/C/backend/tests/$fixture" ]] || { echo "REFUSE: missing $fixture" >&2; exit 9; }',
+    'done',
+    'bind_post drain.ts C/backend/tests/r6transactionDrain.ts',
+  ].join('\n'))
+  const shell = once(task(outer), sha(inner), sha(control))
+  for (const [name, data] of [['handoff.sh', control], ['bplus-check.sh', shell]]) {
+    execFileSync('/bin/bash', ['-n'], { input: data })
     files[name] = Buffer.from(data)
   }
 }

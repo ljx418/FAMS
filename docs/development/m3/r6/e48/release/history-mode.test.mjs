@@ -525,7 +525,7 @@ test('历史版页面入口：旧交接闸门不接管页面入口，页面入�
   assert.equal(check.split('if (historyPage) historyPageGate.assertHistoryPageBatch(id)').length - 1, 1)
 })
 
-test('历史版页面接线：独立入口、本批交接恰好一次、live 三项继续拒绝', { skip: SKIP_CHECK }, () => {
+test('历史版页面接线：独立入口、本批交接恰好一次、未支持的 live 入口继续拒绝', { skip: SKIP_CHECK }, () => {
   for (const [needle, times] of [
     ["const historyPageGate = option && option.startsWith('--sealed-history-')", 1],
     ["const historyPageFlags = historyPageGate ? historyPageGate.resolveHistoryPageOptions(option) : null", 1],
@@ -534,24 +534,24 @@ test('历史版页面接线：独立入口、本批交接恰好一次、live 三
     ["const historyPage = !!historyPageFlags && historyPageFlags.historyPage", 1],
     ["const historyLive = !!historyPageFlags && historyPageFlags.historyLive", 1],
     ["assert(!(historyPageCheck && historyIntentCheck), '本批页面入口互斥')", 1],
-    ["if (historyLive) historyPageGate.refuseHistoryLive(option)", 1],
+    ["if (historyLive && !historyLiveSupported) historyPageGate.refuseHistoryLive(option)", 1],
     ["const sealedHistoryReceipts = option === HISTORY_RECEIPTS_OPTION || historyPage", 1],
     ["if (historyPage) historyPageGate.assertHistoryPageBatch(id)", 1],
     ["|| historyHandoffMode(id, option) === 'relocated' || historyPage", 1],
     ["assert(pageMode || s1Page || historyPage || [undefined, '--probes', '--position',", 1],
-    ["'--sealed-history-page-check', '--sealed-history-intent-check']", 1],
-    ["if (sealedHistoryHandoff && !historyPage) {", 1],
+    ["'--sealed-history-page-check', '--sealed-history-intent-check',\n  '--sealed-history-intents', '--sealed-history-position-session']", 1],
+    ["if (sealedHistoryHandoff && !historyPage && !historyLiveSupported) {", 1],
     ["async function runHistoryPages(work, space, files, option) {", 1],
-    ["await joinHistoryHandoff(work, space, files, true)", 1],
-    ["gate.assertHistoryPageTools(files)", 1],
+    ["await joinHistoryHandoff(work, space, files, true)", 2],
+    ["gate.assertHistoryPageTools(files)", 2],
     ["withHistoryPages(work, files, { intents: option === gate.HISTORY_INTENT_CHECK_OPTION })", 1],
     ["if (historyPage) await runHistoryPages(work, space, files, option)", 1],
     ["await mod.joinHistoryHandoff(work, space, files, sealedHistoryReceipts)", 1],
   ]) {
     assert.equal(check.split(needle).length - 1, times, 'must appear exactly ' + times + ' time(s): ' + needle)
   }
-  // 本批交接恰好一次：非页面入口与页面入口互斥，两处调用各一处。
-  assert.equal(check.split('joinHistoryHandoff(work, space, files').length - 1, 2)
+  // 本批交接恰好一次：非页面入口、页面入口与 live 入口三者互斥，三处调用各一处。
+  assert.equal(check.split('joinHistoryHandoff(work, space, files').length - 1, 3)
   for (const needle of [
     "if (sealedS1Handoff && !s1Page) {",
     "await mod.joinS1Handoff(work, space, files, sealedS1Receipts)",
