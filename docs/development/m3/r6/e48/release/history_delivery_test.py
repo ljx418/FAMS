@@ -591,6 +591,54 @@ class Assembly(Base):
             ASSEMBLY_INPUTS_SHA=pst.sha(inputs), ASSEMBLY_INPUTS_BYTES=len(inputs),
             ASSEMBLY_PLAN_SHA=pst.sha(document), ASSEMBLY_PLAN_BYTES=len(document))
 
+    def test_capture_does_not_fall_back_to_127(self):
+        home = self.asm_home()
+        root = self.asm_kit()
+        tools = {name: ("137:" + name).encode() for name in self.TOOLS}
+        hashes = {name: pst.sha(data) for name, data in tools.items()}
+        plan = self.asm_plan(batch=137, tools=hashes, driver=hashes[hd.ASSEMBLY_DRIVER_TOOL])
+        raw = json.dumps(plan).encode()
+        (home / hd.CAPTURE_PLAN).write_bytes(raw)
+        with self.asm_pinned(home), mock.patch.multiple(
+                hd, CAPTURE_PLAN_SHA=pst.sha(raw), CAPTURE_PLAN_BYTES=len(raw)):
+            old = hd.assembly_manifest()
+            new = hd.assembly_manifest(capture=True)
+            self.assertEqual(old.splitlines()[:3], new.splitlines()[:3])
+            self.assertNotIn(hd.ASSEMBLY_TO_DIR.encode(), new)
+            self.assertEqual(new.splitlines()[3:], [
+                (hashes[name] + "  " + hd.CAPTURE_TO_DIR + "/" + name).encode()
+                for name in self.TOOLS])
+            with self.assertRaisesRegex(ValueError, "material unreadable"):
+                hd.assembly_materials(root, capture=True)
+            dest = root / hd.CAPTURE_TO_DIR
+            dest.mkdir()
+            for name, data in tools.items():
+                (dest / name).write_bytes(data)
+                (dest / name).chmod(0o400)
+            current = hd.assembly_materials(root, capture=True)
+            self.assertEqual(current[hd.CAPTURE_TO_DIR + "/" + self.TOOLS[0]], tools[self.TOOLS[0]])
+            wrong = dest / self.TOOLS[0]
+            wrong.chmod(0o600)
+            wrong.write_bytes((root / hd.ASSEMBLY_TO_DIR / self.TOOLS[0]).read_bytes())
+            wrong.chmod(0o400)
+            with self.assertRaises(ValueError):
+                hd.assembly_materials(root, capture=True)
+            (home / hd.CAPTURE_PLAN).write_bytes(raw.replace(b"137", b"127", 1))
+            with self.assertRaises(ValueError):
+                hd.assembly_manifest(capture=True)
+            with mock.patch.object(hd, "CAPTURE_PLAN_SHA", pst.sha((home / hd.CAPTURE_PLAN).read_bytes())):
+                with self.assertRaisesRegex(ValueError, "assembly plan batch"):
+                    hd.assembly_manifest(capture=True)
+            self.assertEqual(old, hd.assembly_manifest())
+            self.assertEqual(hd.assembly_materials(root), hd.assembly_materials(root, capture=False))
+
+    def test_capture_route_is_explicit(self):
+        for bad in ("137", "false", 1, None, [], {}):
+            with self.assertRaisesRegex(ValueError, "assembly capture flag"):
+                hd.assembly_manifest(capture=bad)
+        with self.assertRaises(TypeError):
+            hd.assembly_manifest(True)
+
     def test_manifest_structure(self):
         home = self.asm_home()
         raw = (home / hd.ASSEMBLY_INPUTS).read_bytes()

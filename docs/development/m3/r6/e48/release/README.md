@@ -4,7 +4,16 @@
 
 ## 当前交接 · 12 月 29 日
 
-**修订版 137（源 `d182d704`、清单 `06423491`）尚未冻结，生产版本仍为 N。** [空根装配和控制器](bplus/README.md#control138)、[写前退 N](../controller/README.md#return-n-139)已在隔离环境验证。下列 127 [交付三件](#parcel127)、[两端冷构建](#pair127)和[新根装配](#receiver127)是前像；修订包还需核其独立复建及交接。不同批次的实装、演练和耗时不可合并为最终验收。
+**修订版 137（源 `d182d704`、清单 `06423491`）尚未冻结，生产版本仍为 N。** [空根装配和控制器](bplus/README.md#control138)、[写前退 N](../controller/README.md#return-n-139)已在隔离环境验证。下列 127 [交付三件](#parcel127)、[两端冷构建](#pair127)和[新根装配](#receiver127)是前像；[137 接收端独立装配](#receiver137)已通过。不同批次的实装、演练和耗时不可合并为最终验收。
+
+<a id="receiver137"></a>
+### 137 修订版 · 接收端独立装配
+
+**12 月 29 日，隔离同机空根通过。** [原 127 交付三件](#parcel127)仍是前像。下面验证从已备装配件到 N、C、R 的过程，不等于用户只拿 Git 就能构建，也不等于正式安装。
+
+1. 在交付目录用 [history_delivery.py](history_delivery.py) 的 `assembly_manifest(capture=True)` 和 `assembly_materials(work, capture=True)`。原前 22 件不变，后 5 件严格绑定 [137 回执](bplus/assembly-137.json)及 `e48/plan-a-integration/source-137`。不传参数仍为 127，禁止混用。清单 LF 2,954 B，SHA-256 `572fbedc22867828fa821ab5ac26b0f2c35de2eed52a8ef61d58bb76bb950065`，材料共 190,094,311 B。
+2. 按[资源约束](../regression/MATRIX.md#budget160)串行持锁。新空根只读绑定 22 件原料，排他写入 5 件工具并收为只读；核清单后屏蔽原工作区、发件目录及 G1，按交付路径在隔离新根用原驱动 `bplus-check.sh outer`。退出再核清单，勿重用已执行的原批目录。
+3. [交付用例](history_delivery_test.py) 42/42。实件前后均 27/27 相符；14 卷 58,546 项，三槽 2,759 / 2,160 / 2,804 件及摘要与 137 一致，回退修订 4 项，3,139 行 `06423491`。原始 `BPLUS_BUNDLE` 的 JSON 字节与 137 相同（无前缀和 LF，SHA-256 `d93781a0bf6c5f7026f58e685ff18f4cf9df6fded3793baea40861eaa75f1ada`）。用时 105.735 秒是构建时间，不计切换。自测及原始回执复核，非独立签收。
 
 1. **原件。** [源码清单](c60-inputs.sha256)与[原 107 装配清单](bplus/assembly-107.inputs.sha256)各 27 件，按相对路径重合 19 件且摘要相同。两表必须分别有效；同名不同摘要即停。合并后的 35 件私有输入（含 14 个依赖卷）原位逐件核回，逻辑量 190,255,022 B。按相对路径升序、保留原行及末尾 LF，合表 SHA-256 为 `a3e94a2ba0c152790803e3cc3f4cee3ab0f0586264bb794b3f78a17490784b1b`。这是取件核对，**不是自足的发行清单**。127 离线接收另含 5 件，合计 40 件；工具、对照物与测试输入须另外核对，不将私有载荷提交到 Git。
 2. **127 构建。** 按[历史修订](#history-archive)与[装配回执](bplus/assembly-127.json)核 626 件源码、三段 `047ae6c4`。N、R 不改。见[分端冷构建](#cold127)和[本版运行依赖](#graph127)的工具和限制。旧 [107](bplus/README.md#sources107)、[126](bplus/README.md#s1-assembly)仍按原摘要回放，旧 [K11](dependencies.mjs) 仍绑定 Q8。不得修改旧摘要放行。

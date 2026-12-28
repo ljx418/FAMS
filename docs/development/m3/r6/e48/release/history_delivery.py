@@ -333,6 +333,10 @@ ASSEMBLY_FROM_DIR = "e48/plan-a-integration/source-107"
 ASSEMBLY_TO_DIR = "e48/plan-a-integration/source-127"
 ASSEMBLY_SCOPE = "OFFLINE_ASSEMBLY_ONLY"
 ASSEMBLY_BATCH = 127
+CAPTURE_PLAN = "bplus/assembly-137.json"
+CAPTURE_PLAN_SHA = "6995869a32df4dbc5f4387c776e1d20dfeb3357c73bd3ebbffd1dc72ac6d2f6a"
+CAPTURE_PLAN_BYTES = 7428
+CAPTURE_TO_DIR = "e48/plan-a-integration/source-137"
 # The declared driver must be exactly the pinned bplus-check.sh digest, nothing else.
 ASSEMBLY_DRIVER_TOOL = "bplus-check.sh"
 # e48 sources must be read-only single-link files; d47 old volumes may carry hard links.
@@ -349,10 +353,13 @@ def _assembly_inputs():
     return rows
 
 
-def _assembly_tools():
-    """The pinned 127 plan, verified by its own digest: scope, batch, driver, tool set."""
-    data = ps._read_pinned(HERE / ASSEMBLY_PLAN, ASSEMBLY_PLAN_SHA, ASSEMBLY_PLAN_BYTES,
-                           label="assembly plan")
+def _assembly_tools(capture):
+    """Only accept the pinned receipt for the selected set of five tools."""
+    if capture:
+        path, sha, size, expected = CAPTURE_PLAN, CAPTURE_PLAN_SHA, CAPTURE_PLAN_BYTES, 137
+    else:
+        path, sha, size, expected = ASSEMBLY_PLAN, ASSEMBLY_PLAN_SHA, ASSEMBLY_PLAN_BYTES, ASSEMBLY_BATCH
+    data = ps._read_pinned(HERE / path, sha, size, label="assembly plan")
     try:
         plan = json.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
@@ -360,7 +367,7 @@ def _assembly_tools():
     ps._check(type(plan) is dict, "assembly plan type")
     ps._check(plan.get("scope") == ASSEMBLY_SCOPE, "assembly plan scope")
     batch = plan.get("batch")
-    ps._check(type(batch) is int and batch == ASSEMBLY_BATCH, "assembly plan batch")
+    ps._check(type(batch) is int and batch == expected, "assembly plan batch")
     tools = plan.get("tools")
     ps._check(type(tools) is dict and len(tools) == ASSEMBLY_TAIL, "assembly plan tools")
     for name, digest in tools.items():
@@ -375,10 +382,12 @@ def _assembly_tools():
     return tools
 
 
-def _assembly_pairs():
+def _assembly_pairs(capture):
     """The 27 installation inputs as (digest, relative path) in manifest order."""
+    ps._check(type(capture) is bool, "assembly capture flag")
     rows = _assembly_inputs()
-    tools = _assembly_tools()
+    tools = _assembly_tools(capture)
+    directory = CAPTURE_TO_DIR if capture else ASSEMBLY_TO_DIR
     ps._check(len(rows) == ASSEMBLY_HEAD + ASSEMBLY_TAIL, "assembly row split")
     pairs = []
     seen = set()
@@ -397,7 +406,7 @@ def _assembly_pairs():
     ps._check(len(tail) == ASSEMBLY_TAIL, "assembly tail rows")
     ps._check(sorted(tail) == sorted(tools), "assembly tool set")
     for base in tail:
-        name = ASSEMBLY_TO_DIR + "/" + base
+        name = directory + "/" + base
         ps._check(name not in seen, "assembly duplicate path: " + name)
         seen.add(name)
         pairs.append((tools[base], name))
@@ -405,14 +414,14 @@ def _assembly_pairs():
     return pairs
 
 
-def assembly_manifest():
-    """The 127 installation inputs as SHA256SUMS bytes: 27 lines, two spaces, LF.
+def assembly_manifest(*, capture=False):
+    """The 127 (default) or 137 installation inputs as SHA256SUMS bytes.
 
     The first 22 lines are the 107 table lines themselves; the last five keep the 107
-    tail order, move from source-107 to source-127 and carry the 127 tool digests.
+    tail order and use the selected receipt's directory and tool digests.
     """
     return "".join(digest + "  " + name + "\n"
-                   for digest, name in _assembly_pairs()).encode("utf-8")
+                   for digest, name in _assembly_pairs(capture)).encode("utf-8")
 
 
 def _private_root(work):
@@ -455,17 +464,17 @@ def _read_material(root, name, digest, strict, used):
     return data
 
 
-def assembly_materials(work):
+def assembly_materials(work, *, capture=False):
     """Verify the 27 installation inputs in a private root; return {relative path: bytes}.
 
     Nothing is written and the directory is never changed: the caller lands the returned
-    mapping in a new root and reads it back. Every byte is checked against the pinned 127
-    digest, so a mixed tree is refused instead of being handed on.
+    mapping in a new root and reads it back. The default is 127; capture=True selects
+    the 137 tools. No fallback to another receipt is allowed.
     """
     root = _private_root(work)
     files = {}
     used = 0
-    for digest, name in _assembly_pairs():
+    for digest, name in _assembly_pairs(capture):
         data = _read_material(root, name, digest, name.startswith(ASSEMBLY_SOURCE_PREFIX), used)
         used += len(data)
         files[name] = data
