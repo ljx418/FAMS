@@ -315,6 +315,68 @@ export function capturePhase(original) {
   return Buffer.from(JSON.stringify(phase))
 }
 
+// Embedded in the existing offline verifier, after all 127 preimages pass.
+// Only work on the restored tree. R is derived from two different kit roots.
+function correctCapture(fix, patch, git, names, checkScope) {
+  assert.deepEqual(Object.keys(os.networkInterfaces()), [])
+  assert.equal(fs.statfsSync('.').type, 0x01021994)
+  assert.equal(fs.statSync('.').dev, fs.statSync('/work').dev)
+  assert.equal(fs.lstatSync('/work/R', { throwIfNoEntry: false }), undefined)
+  assert.equal(sha(patch), plan.capture.patch)
+  assert.equal(fix.patch, plan.capture.patch)
+  assert.equal(plan.scope, fix.source.scope)
+  assert(names.has(fix.source.path))
+  const verify = (file, pin) => {
+    const st = fs.lstatSync(file)
+    assert(st.isFile() && st.nlink === 1 && st.size === pin.bytes, file)
+    assert.equal(fs.realpathSync(file), path.resolve(file), file)
+    assert.equal(sha(fs.readFileSync(file)), pin.sha256, file)
+  }
+  verify(fix.source.path, fix.source.before)
+  fs.mkdirSync('R', { mode: 0o700 })
+  for (const item of fix.R) {
+    const kit = '/work/kit/' + (item.path === 'backend/dist/routes/capture.js' ? 'N/' : 'delta/') + item.path
+    const dest = 'R/' + item.path
+    verify(kit, item.before)
+    fs.mkdirSync(path.dirname(dest), { recursive: true, mode: 0o700 })
+    fs.copyFileSync(kit, dest, fs.constants.COPYFILE_EXCL)
+    verify(dest, item.before)
+  }
+  for (const args of [['--check'], []]) {
+    const result = git(['--whitespace=error-all', ...args], patch)
+    assert(!result.error && !result.signal && result.status === 0, 'capture patch ' + (args[0] ?? 'apply') + ' failed')
+  }
+  verify(fix.source.path, fix.source.after)
+  checkScope(plan.scope)
+  assert.equal(names.size, fix.source.files)
+  for (const item of fix.R) verify('R/' + item.path, item.after)
+  fs.renameSync('R', '/work/R')
+}
+
+export function captureVerifyVariant(history) {
+  assert(Buffer.isBuffer(history))
+  assert.equal(sha(history), '994a123be2e6223c4e0eb75f8d3b654cc07c5c40a54f836aec3ebb9500b6c841', '127 verifier')
+  const { source, patch, R } = captureDelta()
+  const payload = local('capture-confirm.patch', patch)
+  const captureInput = 'a5fc0132de029cbe86a9685ba8d49f27dbfe8035b5f584410cde28d1d92a3fdf'
+  const once = (text, from, to) => {
+    const parts = text.split(from)
+    assert.equal(parts.length, 2, 'missing or repeated verifier anchor')
+    return parts.join(to)
+  }
+  const phase = "fs.readFileSync('/work/bp/phase-read-manifest.json')"
+  let script = once(history.toString(), 'const plan = JSON.parse(' + phase + ')',
+    'const phaseBytes = ' + phase + '\nassert.equal(sha(phaseBytes), "' + captureInput + '")\nconst plan = JSON.parse(phaseBytes)')
+  script = once(script, 'plan.s1.module.name].sort()', 'plan.s1.module.name, ' + JSON.stringify(source.path.slice(2)) + '].sort()')
+  script = once(script, '        checkScope(plan.scope)\n        let historyBytes',
+    '        checkScope(plan.capture.base)\n        let historyBytes')
+  const anchor = "        assert.equal(historyBytes, history.sourceBytes, 'history source bytes')"
+  script = once(script, anchor, anchor + '\n' + correctCapture + '\n        correctCapture(' +
+    JSON.stringify({ source, patch, R }) + ', Buffer.from("' + payload.toString('base64') +
+    '", "base64"), git, names, checkScope)')
+  return Buffer.from(script)
+}
+
 // 127 is a preimage, not a receipt for this change. The two rollback edits
 // include a route previously shared with N; derive physical moves again.
 export async function buildCapturePlan(work) {

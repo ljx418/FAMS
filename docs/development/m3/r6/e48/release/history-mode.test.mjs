@@ -406,7 +406,8 @@ test('HIST 新选项接线：只在历史分支内，各处恰好一次', { skip
     ["if (sealedHistoryHandoff) assertHistoryHandoffBatch(id)", 1],
     ["|| historyHandoffMode(id, option) === 'relocated'", 1],
     ["await mod.joinHistoryHandoff(work, space, files, sealedHistoryReceipts)", 1],
-    ["id, work, sealedHandoff || sealedS1Handoff || sealedHistoryHandoff)", 1],
+    ["id, work, sealedHandoff || sealedS1Handoff || sealedHistoryHandoff || captureHandoff)", 1],
+    ["await joinCaptureHandoff(work, space, files)", 1],
     ["from '../controller/history-target.mjs'", 1],
     ["HISTORY_HANDOFF_OPTION, HISTORY_RECEIPTS_OPTION, assertHistoryHandoffBatch", 1],
   ]) {
@@ -443,10 +444,12 @@ test('HIST 交接入口：同一内核、127 回执、禁 shareTools、拒旧标
     ["receiptSha: HISTORY_ASSEMBLY_RECEIPT_SHA,", 1],
     ["const { buildHistoryPlan } = await import('../release/bplus/candidate-plan.mjs')", 1],
     ["const plan = await buildHistoryPlan(root)", 1],
-    ["shareToolsDir: null,", 2],
-    ["allowPrestart: false, allowReturnN: false,", 2],
+    ["shareToolsDir: null,", 3],
+    ["allowPrestart: false, allowReturnN: false,", 3],
+    ["identity: 'CAP137', target: captureControlTarget(),", 1],
+    ["receiptPath: CAPTURE_RECEIPT, receiptSha: CAPTURE_RECEIPT_SHA,", 1],
     ["assertHistoryReceipt(receipt)", 1],
-    ["assertHistoryToolDigests(digests, receipt.tools)", 1],
+    ["assertHistoryToolDigests(digests, receipt.tools)", 2],
     ["assert(!text.includes('b107-')", 2],
     ["assert(!text.includes('s126-')", 1],
     ["return joinKernel(context, work, space, files, withReceipts, false, false, false)", 2],
@@ -465,25 +468,28 @@ test('HIST 交接入口：同一内核、127 回执、禁 shareTools、拒旧标
   }
 })
 
-test('HIST 解码与判定：只新增分支，旧 B107 / S126 判定逐字不变', { skip: SKIP_VERIFY }, () => {
+test('HIST 与 CAP137 逐版核对，B107 / S126 保留相同的封存约束', { skip: SKIP_VERIFY }, () => {
   for (const [needle, times] of [
     ["from './history-target.mjs'", 1],
     ["  || target === S1_CONTROL_TARGET || target === HISTORY_CONTROL_TARGET\n", 1],
     ["  if (target === HISTORY_CONTROL_TARGET) {\n", 1],
     ["    assertHistoryTableFile()\n    return historyControlTarget()\n", 1],
-    ["    if (target === 'B107' || target === S1_CONTROL_TARGET || target === HISTORY_CONTROL_TARGET) assert.notEqual(base.layers.R, R.digest)\n", 1],
-    ["export const buildPhases = target => target === 'B107' || target === S1_CONTROL_TARGET || target === HISTORY_CONTROL_TARGET\n", 1],
-    ["    } else if (target === HISTORY_CONTROL_TARGET) {\n", 1],
+    ["const sealedCandidate = target => target === 'B107' || target === 'CAP137'\n", 1],
+    ["    if (sealedCandidate(target)) assert.notEqual(base.layers.R, R.digest)\n", 1],
+    ["export const buildPhases = target => sealedCandidate(target)\n", 1],
+    ["    } else if (target === HISTORY_CONTROL_TARGET || target === 'CAP137') {\n", 1],
+    ["        assertCaptureAssemblyEvidence(observed)\n", 1],
+    ["        assertHistoryAssemblyEvidence(assertHistoryReceipt(JSON.parse(build)), observed)\n", 1],
     ["      assertHistoryStreamCheck(phaseLines[0])\n", 1],
     ["        layers: readHistoryLayerRows(lines),\n", 1],
-    ["        const label = historyLayerLabel('R', side)\n", 1],
-    ["  if (target === 'B107' || target === S1_CONTROL_TARGET || target === HISTORY_CONTROL_TARGET) {\n", 1],
-    ["  if ((target === 'B107' || target === S1_CONTROL_TARGET || target === HISTORY_CONTROL_TARGET) && Object.hasOwn(confirmation, 'checkHash')) {\n", 1],
+    ["        const label = target === 'CAP137' ? 'cap137-rollback-' + side : historyLayerLabel('R', side)\n", 1],
+    ["  if (sealedCandidate(target)) {\n", 1],
+    ["  if (sealedCandidate(target) && Object.hasOwn(confirmation, 'checkHash')) {\n", 1],
   ]) {
     assert.equal(verifySource.split(needle).length - 1, times, 'must appear exactly ' + times + ' time(s): ' + needle)
   }
   for (const needle of [
-    "export const isCandidate = target => ['C48','C60','C65','C84','B107'].includes(target)\n",
+    "export const isCandidate = target => ['C48','C60','C65','C84'].includes(target) || sealedCandidate(target)\n",
     "  if (target === S1_CONTROL_TARGET) {\n",
     "    } else if (target === S1_CONTROL_TARGET) {\n",
     "      assertS1StreamCheck(phaseLines[0])\n",
@@ -559,7 +565,7 @@ test('历史版页面接线：独立入口、本批交接恰好一次、未支�
     "const sealedHistoryAssembly = option === '--sealed-history-assembly' || sealedHistoryHandoff",
     "if (sealedHistoryHandoff) assertHistoryHandoffBatch(id)",
     "if (sealedS1Handoff) assertS1HandoffBatch(id)",
-    "id, work, sealedHandoff || sealedS1Handoff || sealedHistoryHandoff)",
+    "id, work, sealedHandoff || sealedS1Handoff || sealedHistoryHandoff || captureHandoff)",
   ]) {
     assert.equal(check.split(needle).length - 1, 1, 'must stay byte identical: ' + needle)
   }

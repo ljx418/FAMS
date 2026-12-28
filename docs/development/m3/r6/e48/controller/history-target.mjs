@@ -19,6 +19,8 @@ export const HISTORY_ASSEMBLY_BATCH = 127
 export const HISTORY_HANDOFF_MIN_BATCH = 128
 export const HISTORY_ASSEMBLY_RECEIPT = '../release/bplus/assembly-127.json'
 export const HISTORY_ASSEMBLY_RECEIPT_SHA = '9ebfe633b8b2e104bbac118094b538ac6cb7198cef045b9aceccd37db522d488'
+export const CAPTURE_RECEIPT = '../release/bplus/assembly-137.json'
+export const CAPTURE_RECEIPT_SHA = '6995869a32df4dbc5f4387c776e1d20dfeb3357c73bd3ebbffd1dc72ac6d2f6a'
 // 拼接前必须逐件一致的五件：少件、错件、多件一律拒绝。
 export const HISTORY_TOOL_NAMES = Object.freeze(['bplus-assemble.mjs', 'bplus-check.sh', 'bplus-verify.mjs',
   'd47f-linkaudit.mjs', 'phase-read-manifest.json'])
@@ -91,6 +93,33 @@ export function isHistoryControlTarget(target) {
 // 控制目标的独立副本：键序与已核表一致，调用方可自行读取但不得改表。
 export function historyControlTarget() {
   return JSON.parse(JSON.stringify(HISTORY_TABLE))
+}
+
+// 137 changes backend C and R only. The original ledger, retention and
+// frontend targets still come from the byte-checked 127 preimage.
+export function captureReceipt() {
+  const bytes = readFileSync(new URL(CAPTURE_RECEIPT, import.meta.url))
+  assert.equal(sha(bytes), CAPTURE_RECEIPT_SHA, 'capture assembly receipt digest')
+  const receipt = JSON.parse(bytes)
+  assertHistoryTableFile()
+  const { plan, result } = receipt
+  assert.equal(receipt.batch, 137)
+  assert.equal(receipt.scope, 'OFFLINE_ASSEMBLY_ONLY')
+  assert.deepEqual(receipt.unit, { exit: 0, outer: 0, swapPeakBytes: 0 })
+  assert.equal(receipt.serviceStarted, false)
+  assert.equal(receipt.switchTested, false)
+  assert.deepEqual(plan.capture.base, { source: HISTORY_TABLE.source, rows: HISTORY_TABLE.contract.rows })
+  assert.deepEqual(plan.N, HISTORY_TABLE.N)
+  assert.deepEqual(plan.slots.N, HISTORY_TABLE.slots.N)
+  assert.deepEqual(result, { ledger: plan.contract.rows.sha256, rows: plan.contract.count,
+    source: plan.source, rollback: plan.rollback.length })
+  assert.equal(receipt.driver, receipt.tools['bplus-check.sh'])
+  return receipt
+}
+
+export function captureControlTarget() {
+  const { ledgerBefore, retainHash, web } = historyControlTarget()
+  return { ...captureReceipt().plan, ledgerBefore, retainHash, web }
 }
 
 // 与同目录 history-target.json 的原字节绑定：该文件必须逐字节等于 table127.json 的复制件。
@@ -198,6 +227,23 @@ export function assertHistoryStreamCheck(line) {
 // 每批以自己的回执、bundle、result、槽与标签锁定：混串批次、缺批或错批回执一律拒绝。
 export function assertHistoryAssemblyEvidence(receipt, observed) {
   assertHistoryReceipt(receipt)
+  checkAssembly(receipt, observed, HISTORY_TABLE)
+  assertHistoryLayerRows(observed.layers)
+  return observed
+}
+
+export function assertCaptureAssemblyEvidence(observed) {
+  const receipt = captureReceipt()
+  checkAssembly(receipt, observed, receipt.plan)
+  const expected = HISTORY_LAYER_SEQUENCE.map(({ role, side }) => ({
+    label: 'cap137-' + (role === 'R' ? 'rollback-' : '') + side,
+    ...receipt.plan[role], links: 0, ok: true, problems: [],
+  }))
+  assert.deepEqual(observed.layers, expected, 'capture layer sequence and digests')
+  return observed
+}
+
+function checkAssembly(receipt, observed, target) {
   assert(observed !== null && typeof observed === 'object' && !Array.isArray(observed),
     'history observed evidence must be an object')
   assert.equal(observed.bundle, receipt.bundle, 'history bundle must be this batch')
@@ -206,13 +252,11 @@ export function assertHistoryAssemblyEvidence(receipt, observed) {
   assert.deepEqual(observed.slots.map(slot => slot.role), ['N', 'C', 'R'], 'history slot roles')
   for (const { role, free, ...slot } of observed.slots) {
     assert(Number.isSafeInteger(free) && free > 16 * 1024 ** 2, 'history slot free space: ' + role)
-    assert.deepEqual(slot, HISTORY_TABLE.slots[role], 'history slot must be this batch: ' + role)
+    assert.deepEqual(slot, target.slots[role], 'history slot must be this batch: ' + role)
   }
   // 层证据只认真实行：本地生成的四个期望标签不得再冒充实测。
   assert(!Object.hasOwn(observed, 'labels'),
     'history evidence must carry real layer rows, not locally generated labels')
-  assertHistoryLayerRows(observed.layers)
-  return observed
 }
 
 export function assertHistoryLabel(label) {

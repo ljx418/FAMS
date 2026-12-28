@@ -69,6 +69,8 @@ function once(script, from, to) {
   return parts.join(to)
 }
 
+const captureInput = 'a5fc0132de029cbe86a9685ba8d49f27dbfe8035b5f584410cde28d1d92a3fdf'
+
 // 历史修订槽位的唯一入口判定：只有显式 control.history === true，且控制对象恰好携带
 // history / plan / priorScope 三项时才算选中；未知取值、未知键与任何外传的阈值、摘要或路径一律拒绝。
 export function selectHistory(control) {
@@ -89,7 +91,7 @@ export async function assembly(work, scope, inputHash, control) {
   if (capture) {
     assert(Object.getPrototypeOf(control) === Object.prototype && Reflect.ownKeys(control).length === 1 &&
       control.capture === true, 'capture must use the pinned plan')
-    assert.equal(inputHash, 'a5fc0132de029cbe86a9685ba8d49f27dbfe8035b5f584410cde28d1d92a3fdf', 'capture input manifest')
+    assert.equal(inputHash, captureInput, 'capture input manifest')
   }
   const s1 = control !== undefined && !capture
   // 历史修订槽位只认显式 control.history === true；未知取值与多余键由 selectHistory 拒绝。

@@ -15,6 +15,7 @@ import {
   s1ControlTarget, s1LayerLabel,
 } from './s1-target.mjs'
 import {
+  CAPTURE_RECEIPT, CAPTURE_RECEIPT_SHA, captureControlTarget,
   HISTORY_ASSEMBLY_RECEIPT, HISTORY_ASSEMBLY_RECEIPT_SHA, HISTORY_CONTROL_TARGET,
   assertHistoryLabel, assertHistoryReceipt, assertHistoryTableFile, assertHistoryToolDigests,
   historyControlTarget, historyLayerLabel,
@@ -877,6 +878,26 @@ export function historyContext(wide = false) {
 export async function joinHistoryHandoff(work, space, files, withReceipts = false) {
   const context = historyContext()
   return joinKernel(context, work, space, files, withReceipts, false, false, false)
+}
+
+// No caller-supplied plan, limits or tool overrides. The common kernel
+// compares all five unjoined tools and the full regenerated manifest.
+export async function joinCaptureHandoff(work, space, files) {
+  const { buildCapturePlan } = await import('../release/bplus/candidate-plan.mjs')
+  const context = {
+    identity: 'CAP137', target: captureControlTarget(),
+    receiptPath: CAPTURE_RECEIPT, receiptSha: CAPTURE_RECEIPT_SHA,
+    plan: buildCapturePlan, shareToolsDir: null,
+    allowPrestart: false, allowReturnN: false,
+    verifyReceipt: (receipt, digests) => assertHistoryToolDigests(digests, receipt.tools),
+    checkController(text) {
+      assert(!/--label (?:hist|s126|b107)-/.test(text))
+      for (const name of ['runtime', 'input', 'rollback-runtime', 'rollback-input']) {
+        assert.equal(text.split('--label cap137-' + name + ' ').length, 2)
+      }
+    },
+  }
+  return joinKernel(context, work, space, files, true, false, false, false)
 }
 
 // HIST 写前失败回退：唯一受限具名入口，withReceipts、withPrestart、fault、returnN 固定全 true；

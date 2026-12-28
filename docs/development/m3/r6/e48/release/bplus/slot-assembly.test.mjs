@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { pin } from '../../integration/plan.mjs'
 import { assembly, checkRollback, deltaOf, reconstruct } from './slot-assembly.mjs'
-import { capturePhase } from './candidate-plan.mjs'
+import { capturePhase, captureVerifyVariant } from './candidate-plan.mjs'
 
 const first = { path: 'a', N: pin('n'), C: pin('c'), R: pin('r') }
 const base = [first, { path: 'old', N: null, C: pin('old'), R: null }]
@@ -18,6 +18,7 @@ test('capture slots reject caller plans and wrong phase bytes before loading any
   }
   await assert.rejects(assembly(null, null, '0'.repeat(64), { capture: true }), /capture input manifest/)
   assert.throws(() => capturePhase(Buffer.from('{}')), /127 input manifest/)
+  assert.throws(() => captureVerifyVariant(Buffer.from('unsealed')), /127 verifier/)
 })
 
 test('reconstruct the same sorted rows without writing the source ledger', () => {

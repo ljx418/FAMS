@@ -8,6 +8,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import {
+  captureReceipt, captureControlTarget, assertCaptureAssemblyEvidence,
   HISTORY_ASSEMBLY_BATCH, HISTORY_ASSEMBLY_RECEIPT, HISTORY_ASSEMBLY_RECEIPT_SHA,
   HISTORY_CONTROL_TARGET, HISTORY_HANDOFF_MIN_BATCH, HISTORY_HANDOFF_OPTION, HISTORY_LAYER_SEQUENCE,
   HISTORY_NON_LAYER_LABELS, HISTORY_RECEIPTS_OPTION, HISTORY_RECEIPT_RESULT, HISTORY_STREAM_CHECK_SHA,
@@ -87,6 +88,31 @@ const realPipe = (rows = layerRows()) => [
 ]
 
 const receiptPath = fileURLToPath(new URL(HISTORY_ASSEMBLY_RECEIPT, import.meta.url))
+test('CAP137 rejects legacy, incomplete and mixed evidence; fixtures do not assert a handoff', () => {
+  const snapshot = captureReceipt()
+  const spec = captureControlTarget()
+  const old = JSON.parse(readFileSync(receiptPath))
+  assert.deepEqual(spec.N, HISTORY_TABLE.N)
+  assert.deepEqual(spec.web, HISTORY_TABLE.web)
+  for (const key of ['C', 'R', 'contract', 'slots', 'budget']) assert.notDeepEqual(spec[key], HISTORY_TABLE[key])
+  assert.throws(() => assertHistoryReceipt(snapshot), /receipt batch/)
+  assert.throws(() => assertHistoryToolDigests(old.tools, snapshot.tools))
+  const sample = {
+    assembled: snapshot.result, slots: snapshot.slots, bundle: snapshot.bundle,
+    layers: ['runtime', 'input', 'rollback-runtime', 'rollback-input'].map(side => ({
+      label: 'cap137-' + side, ...spec[side.startsWith('rollback') ? 'R' : 'C'], links: 0, ok: true, problems: [],
+    })),
+  }
+  assert.equal(assertCaptureAssemblyEvidence(sample), sample)
+  for (const change of [
+    { assembled: old.result }, { bundle: old.bundle }, { slots: old.slots },
+    { slots: sample.slots.slice(0, 2) }, { labels: sample.layers }, { layers: [] },
+    { layers: sample.layers.toReversed() }, { layers: sample.layers.concat(sample.layers[0]) },
+    { layers: sample.layers.map(x => ({ ...x, label: x.label.replace('cap137', 'hist') })) },
+    { layers: sample.layers.map(x => ({ ...x, digest: HISTORY_TABLE.C.digest })) },
+  ]) assert.throws(() => assertCaptureAssemblyEvidence({ ...sample, ...change }))
+  assert.throws(() => assertHistoryAssemblyEvidence(old, sample))
+})
 const SKIP_RECEIPT = existsSync(receiptPath) ? false : 'release/bplus/assembly-127.json 不在本目录，正式布局实跑留总控'
 
 test('已核目标表自洽：键序、摘要形状、不可变与独立身份', () => {

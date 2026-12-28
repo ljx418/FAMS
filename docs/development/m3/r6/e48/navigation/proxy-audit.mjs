@@ -17,9 +17,9 @@ const expected = ({ indexC: entry = indexC, C = 9372225, R = 8412382 } = {}) => 
   ['C', 101, C, entry, 39, 96, checkedC],
 ]
 
-// 本版已核 web 目标：B107、S126、HIST 各按自己的目标表严格比对；K11 与其余旧版逐字保持原行为。
+// Match the web payload from each sealed manifest, never the K11 fallback.
 export function sealedWebTargets() {
-  return new Set(['B107', S1_CONTROL_TARGET, HISTORY_CONTROL_TARGET])
+  return new Set(['B107', S1_CONTROL_TARGET, HISTORY_CONTROL_TARGET, 'CAP137'])
 }
 
 // 严格取本版 web 字段：必须是非数组对象，indexC 为 sha256 摘要，C 与 R 为正安全整数。

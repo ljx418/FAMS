@@ -307,6 +307,12 @@ async function prepare(work, space, pkg, mode) {
   // 19 键 overlay、S1 输入与新模式专用 verify 增量；旧 --sealed-assembly 与旧 107 不受影响。
   const s1 = sealedHistoryAssembly ? await captureHistory(work, plan, checks)
     : sealedS1Assembly ? await captureS1(work, plan, checks) : null
+  if (sealedCaptureAssembly) {
+    const { capturePhase, captureVerifyVariant } = await import('./bplus/candidate-plan.mjs')
+    Object.assign(plan, JSON.parse(capturePhase(Buffer.from(JSON.stringify(plan)))))
+    s1.verify = captureVerifyVariant(s1.verify)
+    s1.control = { capture: true }
+  }
   const inputs = Buffer.from(JSON.stringify(plan))
   const extra = { 'bplus-verify.mjs': s1 ? s1.verify : checks, 'phase-read-manifest.json': inputs }
   if (sealedAssembly) {
@@ -405,6 +411,10 @@ async function prepare(work, space, pkg, mode) {
     const mod = await import('../controller/bplus-handoff.mjs')
     await mod.joinS1Handoff(work, space, files, sealedS1Receipts)
   }
+  if (captureHandoff) {
+    const { joinCaptureHandoff } = await import('../controller/bplus-handoff.mjs')
+    await joinCaptureHandoff(work, space, files)
+  }
   // HIST（已核 127）交接与回执：同一内核、同一 127 回执与同一五件，只放行 >= 128 的新批。
   // 写前失败回退只走唯一受限具名入口，四开关固定全 true；与普通 HIST 互斥，只交接一次。
   if (historyReturnN) {
@@ -422,7 +432,7 @@ async function prepare(work, space, pkg, mode) {
   if (positionSession) (await import('../navigation/bplus-position.mjs')).withPositionSession(work, files)
   const { bindDriverPath } = await import('./sealed-candidate.mjs')
   files['bplus-check.sh'] = bindDriverPath(files['bplus-check.sh'],
-    id, work, sealedHandoff || sealedS1Handoff || sealedHistoryHandoff)
+    id, work, sealedHandoff || sealedS1Handoff || sealedHistoryHandoff || captureHandoff)
   const root = path.dirname(pkg)
   const size = file => {
     assert.equal(fs.realpathSync(file), file)
@@ -504,7 +514,11 @@ const sealedS1Handoff = option === S1_HANDOFF_OPTION || sealedS1Receipts || s1Pa
 const sealedHistoryReceipts = option === HISTORY_RECEIPTS_OPTION || historyPage || historyLiveSupported
 const sealedHistoryHandoff = option === HISTORY_HANDOFF_OPTION || sealedHistoryReceipts || historyReturnN
 // 新分支复用已核 127 的整条历史装配链；移除主机等待仍只作用于历史分支，旧选项一字不改。
-const sealedHistoryAssembly = option === '--sealed-history-assembly' || sealedHistoryHandoff
+const captureHandoff = option === '--sealed-capture-receipts'
+const sealedCaptureAssembly = option === '--sealed-capture-assembly' || captureHandoff
+if (sealedCaptureAssembly) assert(/^[1-9]\d{2}$/.test(id) && Number(id) >= (captureHandoff ? 138 : 137),
+  'capture requires a fresh batch: assembly >= 137, handoff >= 138')
+const sealedHistoryAssembly = option === '--sealed-history-assembly' || sealedHistoryHandoff || sealedCaptureAssembly
 const sealedS1Assembly = option === S1_ASSEMBLY_OPTION || sealedS1Handoff || sealedHistoryAssembly
 if (sealedS1Handoff) assertS1HandoffBatch(id)
 if (sealedHistoryHandoff) assertHistoryHandoffBatch(id)
@@ -514,7 +528,7 @@ if (historyLiveSupported) historyPageGate.assertHistoryLiveBatch(id)
 const relocated = assemblyMode(id, option) === 'relocated' || s1AssemblyMode(id, option) === 'relocated'
   || historyAssemblyMode(id, option) === 'relocated' || sealedS1Handoff
   || historyHandoffMode(id, option) === 'relocated' || historyPage || historyLiveSupported
-  || historyReturnN
+  || historyReturnN || sealedCaptureAssembly
 const sealedBinding = option === '--sealed-binding' || sealedAssembly || sealedS1Assembly
 const sealedDisplay = option === '--sealed-display' || sealedBinding
 const sealedBundle = option === '--sealed-bundle' || sealedDisplay
@@ -526,6 +540,7 @@ assert(pageMode || s1Page || historyPage || [undefined, '--probes', '--position'
   '--sealed-display', '--sealed-binding', '--sealed-assembly',
   '--sealed-handoff', '--sealed-receipts', '--sealed-prestart',
   '--sealed-start-fault', '--sealed-return-n', S1_ASSEMBLY_OPTION,
+  '--sealed-capture-assembly', '--sealed-capture-receipts',
   '--sealed-history-assembly', S1_HANDOFF_OPTION, S1_RECEIPTS_OPTION,
   HISTORY_HANDOFF_OPTION, HISTORY_RECEIPTS_OPTION,
   '--sealed-history-page-check', '--sealed-history-intent-check',
