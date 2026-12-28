@@ -206,13 +206,36 @@ function shareTools(files, dir, withReceipts) {
   files['bplus-check.sh'] = Buffer.from(script)
 }
 
-// 装配/交接/解码共用内核：目标、回执、计划来源与工具共享目录全部由 context 给出。
-// 旧 107 的 context 逐字节保持原行为；S1 只换已核参数，不复制控制器。
-async function joinKernel(context, work, space, files, withReceipts, withPrestart, fault, returnN) {
+// 开关闸门：return-n 必须与 fault 同来；普通 HIST 与 S1 目标一律不接受宽开关。
+export function assertKernelFlags(context, withPrestart, fault, returnN) {
   if (returnN) assert.equal(fault, true)
   assert.equal(context.allowReturnN || !returnN, true, 'this target does not support the return-n driver')
   assert.equal(context.allowPrestart || (!withPrestart && !fault), true,
     'this target does not support the prestart driver')
+}
+
+// return-n 驱动选择：HIST 只走 withHistoryReturnDriver；原 N 路径逐字不变。
+export function returnDriverKind(context, returnN) {
+  if (!returnN) return null
+  return context.historyReturn === true ? 'history' : 'original'
+}
+
+// HIST 写前失败回退：唯一新显式选项名与批号规则；批号必须三位、禁前导零、134..999，非字符串一律拒绝。
+export const HISTORY_RETURN_N_OPTION = '--sealed-history-return-n'
+
+export function historyReturnNMode(id, option) {
+  assert.equal(typeof id, 'string', 'history return-n batch id must be a string')
+  if (option !== HISTORY_RETURN_N_OPTION) return 'legacy'
+  assert(/^[1-9]\d{2}$/.test(id), 'unexpected batch id: ' + id)
+  const batch = Number(id)
+  assert(batch >= 134 && batch <= 999, 'history return-n batch id must be 134..999: ' + id)
+  return 'relocated'
+}
+
+// 装配/交接/解码共用内核：目标、回执、计划来源与工具共享目录全部由 context 给出。
+// 旧 107 的 context 逐字节保持原行为；S1 只换已核参数，不复制控制器。
+async function joinKernel(context, work, space, files, withReceipts, withPrestart, fault, returnN) {
+  assertKernelFlags(context, withPrestart, fault, returnN)
   const target = context.target
   const receipt = JSON.parse(read(fileURLToPath(new URL(context.receiptPath, import.meta.url)), context.receiptSha))
   const digests = Object.fromEntries(Object.entries(files).map(([k,v])=>[k,sha(v)]))
@@ -245,9 +268,11 @@ async function joinKernel(context, work, space, files, withReceipts, withPrestar
     const ev = await import('./prestart-evidence.mjs')
     const base = ev.withPrestartEvidence(
       mod.prestartDriver(updates[key].toString('utf8')), fault)
-    const text = returnN
-      ? (await import('./return-driver.mjs')).withReturnDriver(base, target.budget)
-      : base
+    const text = returnDriverKind(context, returnN) === 'history'
+      ? await (await import('./return-driver.mjs')).withHistoryReturnDriver(base, work, manifest)
+      : returnN
+        ? (await import('./return-driver.mjs')).withReturnDriver(base, target.budget)
+        : base
     execFileSync(process.execPath, ['--input-type=module',
       '--check'], { input: text })
     updates[key] = Buffer.from(text, 'utf8')
@@ -390,11 +415,12 @@ export async function joinS1Handoff(work, space, files, withReceipts = false) {
   return joinKernel(context, work, space, files, withReceipts, false, false, false)
 }
 
-// HIST（已核 127）交接与回执：走同一个内核，只换已核目标参数与 127 回执，不新建维护流程、不跑旧批。
-// 表与 history-target.json 原字节绑定；实算原计划与既有 priorBytes 由内核逐字段对表。
-export async function joinHistoryHandoff(work, space, files, withReceipts = false) {
+// HIST context 工厂：目标、回执、计划来源与控制器校验只此一份；默认不开 prestart 与 return-n。
+// 不接受任何覆盖对象：只有明确的布尔 true 才放行固化的三项，plan、identity、verifyReceipt 不可替换。
+export function historyContext(wide = false) {
+  assert.equal(typeof wide, 'boolean', 'the HIST wide switch must be a boolean')
   assertHistoryTableFile()
-  const context = {
+  const context = Object.freeze({
     identity: HISTORY_CONTROL_TARGET,
     target: historyControlTarget(),
     receiptPath: HISTORY_ASSEMBLY_RECEIPT,
@@ -420,6 +446,21 @@ export async function joinHistoryHandoff(work, space, files, withReceipts = fals
         assert(text.includes('--label ' + label), 'the HIST controller must label ' + label)
       }
     },
-  }
+  })
+  if (!wide) return context
+  return Object.freeze({ ...context, allowPrestart: true, allowReturnN: true, historyReturn: true })
+}
+
+// HIST（已核 127）交接与回执：走同一个内核，只换已核目标参数与 127 回执，不新建维护流程、不跑旧批。
+// 表与 history-target.json 原字节绑定；实算原计划与既有 priorBytes 由内核逐字段对表。
+export async function joinHistoryHandoff(work, space, files, withReceipts = false) {
+  const context = historyContext()
   return joinKernel(context, work, space, files, withReceipts, false, false, false)
+}
+
+// HIST 写前失败回退：唯一受限具名入口，withReceipts、withPrestart、fault、returnN 固定全 true；
+// 普通 HIST 与 S1 路径不接受宽开关，N 原版不改。
+export async function joinHistoryReturnNHandoff(work, space, files) {
+  const context = historyContext(true)
+  return joinKernel(context, work, space, files, true, true, true, true)
 }

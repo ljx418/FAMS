@@ -217,6 +217,10 @@ function historyAssemblyMode(id, option) {
   return 'relocated'
 }
 
+// HIST 写前失败回退：唯一新显式选项；不与页面、live、原 return-n、常规诊断共用任何开关。
+// 批号规则与纯函数在 controller/bplus-handoff.mjs；本模块只在解析处按新 flag 动态取用，不新增导出。
+const HISTORY_RETURN_N_OPTION = '--sealed-history-return-n'
+
 // 历史交接与回执只给三位新批（>= 128，禁止前导零）；旧选项、127 与两位批号一律走原模式或被拒绝。
 function historyHandoffMode(id, option) {
   if (option !== HISTORY_HANDOFF_OPTION && option !== HISTORY_RECEIPTS_OPTION) return 'legacy'
@@ -402,7 +406,11 @@ async function prepare(work, space, pkg, mode) {
     await mod.joinS1Handoff(work, space, files, sealedS1Receipts)
   }
   // HIST（已核 127）交接与回执：同一内核、同一 127 回执与同一五件，只放行 >= 128 的新批。
-  if (sealedHistoryHandoff && !historyPage && !historyLiveSupported) {
+  // 写前失败回退只走唯一受限具名入口，四开关固定全 true；与普通 HIST 互斥，只交接一次。
+  if (historyReturnN) {
+    const mod = await import('../controller/bplus-handoff.mjs')
+    await mod.joinHistoryReturnNHandoff(work, space, files)
+  } else if (sealedHistoryHandoff && !historyPage && !historyLiveSupported) {
     const mod = await import('../controller/bplus-handoff.mjs')
     await mod.joinHistoryHandoff(work, space, files, sealedHistoryReceipts)
   }
@@ -451,6 +459,13 @@ if (sealedPrestart) {
   assert.ok(!pageMode)
 }
 const sealedAssembly = option === '--sealed-assembly' || sealedHandoff
+// HIST 写前失败回退：唯一新显式入口，普通 HIST、S1、页面、live 与原 return-n 一律不触发。
+const historyReturnN = option === HISTORY_RETURN_N_OPTION
+// 新批号只在解析处严格校验，且仅在新 flag 下动态取已允许的控制器纯函数；不静态导入控制器。
+if (historyReturnN) {
+  const { historyReturnNMode } = await import('../controller/bplus-handoff.mjs')
+  assert.equal(historyReturnNMode(id, option), 'relocated')
+}
 // 新分支：S1 交接与回执只走同一装配/交接/解码内核，自行装配 S1 五件，不触发旧 107 分支、不重复组装。
 // 本批页面预检只走本批交接：目标由 s1-page-target 解析，旧页面模式与旧交接一律不触发。
 const s1PageGate = option && option.startsWith('--sealed-s1-')
@@ -469,7 +484,7 @@ if (s1Live) s1PageGate.refuseS1Live(option)
 // 历史版页面预检：独立入口，只走本批 HIST 交接；旧页面模式、旧交接与 S1 入口一律不触发。
 const historyPageGate = option && option.startsWith('--sealed-history-')
   && option !== '--sealed-history-assembly' && option !== HISTORY_HANDOFF_OPTION
-  && option !== HISTORY_RECEIPTS_OPTION
+  && option !== HISTORY_RECEIPTS_OPTION && option !== HISTORY_RETURN_N_OPTION
   ? await import('../navigation/history-page-target.mjs') : null
 const historyPageFlags = historyPageGate ? historyPageGate.resolveHistoryPageOptions(option) : null
 const historyPageCheck = !!historyPageFlags && historyPageFlags.historyPageCheck
@@ -487,7 +502,7 @@ const sealedS1Handoff = option === S1_HANDOFF_OPTION || sealedS1Receipts || s1Pa
 // 独立选项：S1 增量装配只走同一 F1 新根；旧 --sealed-assembly 与旧 107 不受任何影响。
 // 历史修订装配：独立选项，复用同一 126 装配内核；不触发任何页面、收件或控制器入口。
 const sealedHistoryReceipts = option === HISTORY_RECEIPTS_OPTION || historyPage || historyLiveSupported
-const sealedHistoryHandoff = option === HISTORY_HANDOFF_OPTION || sealedHistoryReceipts
+const sealedHistoryHandoff = option === HISTORY_HANDOFF_OPTION || sealedHistoryReceipts || historyReturnN
 // 新分支复用已核 127 的整条历史装配链；移除主机等待仍只作用于历史分支，旧选项一字不改。
 const sealedHistoryAssembly = option === '--sealed-history-assembly' || sealedHistoryHandoff
 const sealedS1Assembly = option === S1_ASSEMBLY_OPTION || sealedS1Handoff || sealedHistoryAssembly
@@ -499,6 +514,7 @@ if (historyLiveSupported) historyPageGate.assertHistoryLiveBatch(id)
 const relocated = assemblyMode(id, option) === 'relocated' || s1AssemblyMode(id, option) === 'relocated'
   || historyAssemblyMode(id, option) === 'relocated' || sealedS1Handoff
   || historyHandoffMode(id, option) === 'relocated' || historyPage || historyLiveSupported
+  || historyReturnN
 const sealedBinding = option === '--sealed-binding' || sealedAssembly || sealedS1Assembly
 const sealedDisplay = option === '--sealed-display' || sealedBinding
 const sealedBundle = option === '--sealed-bundle' || sealedDisplay
@@ -514,7 +530,7 @@ assert(pageMode || s1Page || historyPage || [undefined, '--probes', '--position'
   HISTORY_HANDOFF_OPTION, HISTORY_RECEIPTS_OPTION,
   '--sealed-history-page-check', '--sealed-history-intent-check',
   '--sealed-history-intents', '--sealed-history-position-session']
-  .includes(option),
+  .includes(option) || historyReturnN,
   'unknown option: ' + option)
 assert.equal(process.argv.length, probes || bundle || sealedBundle || sealedClients ? 8 : 7)
 // 三位批号只在封存模式放开（100–999，禁止前导零）；其它模式维持两位。

@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { read, sha } from '../integration/plan.mjs'
-import { absentAdvice, controlRuntime } from './bplus-handoff.mjs'
+import { absentAdvice, assertKernelFlags, controlRuntime, historyContext, historyReturnNMode,
+  HISTORY_RETURN_N_OPTION, returnDriverKind } from './bplus-handoff.mjs'
+import { HISTORY_ASSEMBLY_RECEIPT, HISTORY_ASSEMBLY_RECEIPT_SHA, HISTORY_CONTROL_TARGET,
+  HISTORY_HANDOFF_OPTION, HISTORY_RECEIPTS_OPTION } from './history-target.mjs'
 import { verifyReceiptHistory } from './bplus-receipts.mjs'
 import { verifyContinuation } from './continuation-audit.mjs'
 import { controlManifest, decode, isCandidate } from './verify.mjs'
@@ -113,5 +116,87 @@ test('HTTP historical receipts require both endpoints, same effects, conflicts, 
     const value = JSON.parse(row.slice(prefix.length))
     change(value)
     reject(prefix+JSON.stringify(value))
+  }
+})
+test('HIST context factory keeps one copy of target, receipt, plan and checks; wide switches stay off by default', () => {
+  const ordinary = historyContext()
+  assert.equal(ordinary.identity, HISTORY_CONTROL_TARGET)
+  assert.equal(ordinary.receiptPath, HISTORY_ASSEMBLY_RECEIPT)
+  assert.equal(ordinary.receiptSha, HISTORY_ASSEMBLY_RECEIPT_SHA)
+  assert.equal(ordinary.shareToolsDir, null)
+  assert.equal(ordinary.allowPrestart, false)
+  assert.equal(ordinary.allowReturnN, false)
+  assert.notEqual(ordinary.historyReturn, true)
+  assert.equal(typeof ordinary.plan, 'function')
+  assert.equal(typeof ordinary.verifyReceipt, 'function')
+  assert.equal(typeof ordinary.checkController, 'function')
+  const wide = historyContext(true)
+  assert.equal(wide.identity, ordinary.identity)
+  assert.deepEqual(wide.target, ordinary.target)
+  assert.notEqual(wide.target, ordinary.target)
+  assert.equal(wide.receiptPath, ordinary.receiptPath)
+  assert.equal(wide.receiptSha, ordinary.receiptSha)
+  assert.equal(wide.shareToolsDir, null)
+  assert.equal(wide.allowPrestart, true)
+  assert.equal(wide.allowReturnN, true)
+  assert.equal(wide.historyReturn, true)
+  // 覆盖对象与非布尔值一律拒绝：plan、identity、verifyReceipt 不能被替换，普通路径仍为假。
+  const injected = { identity: 'X', plan: () => ({ manifest: {}, priorBytes: Buffer.alloc(0) }),
+    verifyReceipt: () => {}, allowPrestart: true, allowReturnN: true, historyReturn: true }
+  for (const bad of [injected, { plan: () => ({}) }, { identity: 'X' }, { verifyReceipt: () => {} },
+    1, 0, 'true', null, []]) {
+    assert.throws(() => historyContext(bad))
+  }
+  const plain = historyContext(false)
+  assert.equal(plain.allowPrestart, false)
+  assert.equal(plain.allowReturnN, false)
+  assert.notEqual(plain.historyReturn, true)
+  assert.equal(plain.identity, HISTORY_CONTROL_TARGET)
+  assert.equal(typeof plain.plan, 'function')
+  assert.equal(typeof plain.verifyReceipt, 'function')
+  assert.notEqual(plain.plan, injected.plan)
+  assert.notEqual(plain.verifyReceipt, injected.verifyReceipt)
+})
+
+test('kernel flags refuse the wide switch on ordinary HIST and S1 targets', () => {
+  const ordinary = historyContext()
+  const wide = historyContext(true)
+  assertKernelFlags(wide, true, true, true)
+  assertKernelFlags(ordinary, false, false, false)
+  assertKernelFlags(wide, false, false, false)
+  for (const flags of [[true, true, true], [false, true, true], [true, false, false], [false, false, true]]) {
+    assert.throws(() => assertKernelFlags(ordinary, ...flags))
+  }
+  assert.throws(() => assertKernelFlags(wide, true, false, true))
+  assert.throws(() => assertKernelFlags({ allowPrestart: true, allowReturnN: false }, true, true, true))
+  assert.throws(() => assertKernelFlags({ allowPrestart: false, allowReturnN: true }, true, true, true))
+})
+
+test('return-n driver kind: HIST takes the history driver and the original N path is unchanged', () => {
+  const ordinary = historyContext()
+  const wide = historyContext(true)
+  assert.equal(returnDriverKind(wide, true), 'history')
+  assert.equal(returnDriverKind(ordinary, true), 'original')
+  assert.equal(returnDriverKind(wide, false), null)
+  assert.equal(returnDriverKind(ordinary, false), null)
+  for (const context of [{ historyReturn: 'true' }, { historyReturn: 1 }, { historyReturn: false }, {}]) {
+    assert.equal(returnDriverKind(context, true), 'original')
+  }
+})
+
+test('history return-n batch id: three digits, 134..999, no leading zero; every other option stays legacy', () => {
+  const option = HISTORY_RETURN_N_OPTION
+  assert.notEqual(HISTORY_HANDOFF_OPTION, option)
+  assert.notEqual(HISTORY_RECEIPTS_OPTION, option)
+  for (const id of ['134', '135', '500', '999']) {
+    assert.equal(historyReturnNMode(id, option), 'relocated')
+  }
+  for (const id of ['133', '127', '100', '13', '012', '0134', '1000', '1340', 'abc', '', '13a', ' 134',
+    134, 999, ['134'], null, undefined]) {
+    assert.throws(() => historyReturnNMode(id, option))
+  }
+  for (const other of ['--sealed-history-assembly', HISTORY_HANDOFF_OPTION, HISTORY_RECEIPTS_OPTION,
+    '--sealed-return-n', '--sealed-prestart', '--sealed-start-fault', undefined]) {
+    assert.equal(historyReturnNMode('134', other), 'legacy')
   }
 })

@@ -155,6 +155,20 @@
 - **18:30 · [27 件新根装配](../release/README.md#receiver127)**：实际三根 15,760 / 126,032 / 7,284，含预留 149,544，另计 D 共 153,436 KiB。第一次取件的 51 项测试、内容摘要已过，验收器将遍历产生的访问时间变化误判为差异。空目录对照复现；仅复核取件，9 个目录访问时间更新，内容、身份、权限、链接、大小、分配、修改和状态时间均保持。预检首次对临时盘整挂载改只读被拒，未执行驱动；改用私有只读绑定，挂载、普通用户和命名空间均已核。
 - 首次装配 73.26 秒，三槽内容相符，资源**未通过**：内核峰值 3,847,659,520 B，超 3,660 MiB 预停线 9,871,360 B，35 ms 瞬时采样未及时发现，未越 4 GiB、无交换或事件。去掉驻留的交接进程，按内核累计峰值监控并在退出复核。单项对照匿名驻留从 11,248 降至 268 KiB，不能把整轮峰值变化都归于这一项。复验 69.503 秒，峰值 3,513,491,456 B，采样最多 48 任务，交换峰值 0，内存、任务和宿主转储观察均无新增事件。外层和驱动退出 0，原件和临时交接件逐一核回。非切换计时。
 
+- **18:38 · 127 未写退 N，预检。** 仅清退已交付 126 的 G1 临时输入，核 Git 原像、引用、占用、单链接、文件租约和身份后，44 件 876 KiB，原目录 904 → 28 KiB，保留仍被引用的 `bplus-verify.mjs`、回执及全部运行证据。S/E/G1 实占 15,760 / 126,032 / 6,404 KiB，预留样本与旧交件 468，合计 148,664；本窗另至多 32，新暂存上限 548、父目录 8、日志 192，合计至多 149,444 < 149,576，另计 D 3,892。启动前按实量复核。D47f 单锁断网，2 核、4 GiB、零交换、192 任务、330 秒，预停 3,660 MiB，按内核峰值及退出复查。只用一次性合成账本，临时盘随私有挂载释放，无生产写入、备份或新研究存储。总控负责留存原管道和撤收临时挂载。
+
+<details>
+<summary>原窗临时输入恢复索引（不随部署交付）</summary>
+
+按 Git `a232f34b` 的 `docs/development/m3/r6/e48/release/` 逐件取原像，等相对路径恢复到 G1 `review/inputs-s1-126/r6/e48/release/`，普通文件权限 0644，恢复前先核空位和容量，不覆盖。
+
+- 本层：`README.md`, `bplus-bundle.mjs`, `bplus-check.mjs`, `bplus-clients.mjs`, `bplus-limit-152.mjs`, `bplus_sources.py`, `bplus_sources_test.py`, `c48-sources.mjs`, `c84-source-scope.sha256`, `c84_bundle.py`, `candidate-48.json`, `candidate-84.json`, `candidate-review.mjs`, `candidate48.mjs`, `compact.mjs`, `identity.mjs`, `k11-plan.json`, `k11.mjs`, `matrix.mjs`, `prestage.mjs`, `q8.mjs`, `rollback-ledger.mjs`, `rollback-plan.mjs`, `rollback-scope.json`, `sealed-candidate.mjs`, `slots.mjs`, `source-assemble.mjs`, `stage-k11.mjs`, `stage-tools.mjs`。
+- `bplus/`：`README.md`, `assembly-107.inputs.sha256`, `assembly-107.json`, `candidate-99.json`, `candidate-plan.mjs`, `candidate-plan.test.mjs`, `candidate-recovery.mjs`, `candidate.patch`, `change-inventory.mjs`, `current-review-binding.patch`, `current-review-display.patch`, `display-104.json`, `rollback-review.mjs`, `slot-assembly.mjs`, `slot-assembly.test.mjs`。
+
+</details>
+
+- **18:57 · 134 退出。** [134](../controller/README.md#return-n-134) 三段装配已核，初始 N 的写者准入被拒。单元已释放，S/E/G1 加固定预留 149,132 KiB，另计 D 3,892；下次暂存前先回收已核重复件，不能按 548 + 8 + 192 KiB 上界直接再开。
+
 <a id="review-id-scope"></a>
 ### 已指定的复盘不用“最新”代替
 
