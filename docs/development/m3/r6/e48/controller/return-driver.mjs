@@ -16,6 +16,23 @@ const BUDGET = { kib: 62264, consolidated: 575, retained: 43, moves: [575, 652, 
 const RESTORED = '/tmp/target/backend/dist'
 const NL = String.fromCharCode(10)
 
+// 身份与签名：旧 B107 输入只认 e48-b107-control-ncrc / E48_B107_CONTROL，输出 e48-return-n / E48_RETURN_N；
+// 历史修订版（joinKernel 固定身份 HIST）输入只认 e48-hist-control-ncrc / E48_HIST_CONTROL，
+// 输出 e48-hist-return-n / E48_HIST_RETURN_N；两套签名互不串台。
+const OLD_RECEIPT_IN = "const receipt = { lifecycle: [], phase: 'e48-b107-control-ncrc', startedAt: mark(), checks: [], findings: [], segments: [] }"
+const OLD_RECEIPT_OUT = "const receipt = { lifecycle: [], phase: 'e48-return-n', startedAt: mark(), checks: [], findings: [], segments: [] }"
+const OLD_CONSOLE_IN = "console.log('E48_B107_CONTROL ' + JSON.stringify(receipt))"
+const OLD_CONSOLE_OUT = "console.log('E48_RETURN_N ' + JSON.stringify(receipt))"
+const HIST_RECEIPT_IN = "const receipt = { lifecycle: [], phase: 'e48-hist-control-ncrc', startedAt: mark(), checks: [], findings: [], segments: [] }"
+const HIST_RECEIPT_OUT = "const receipt = { lifecycle: [], phase: 'e48-hist-return-n', startedAt: mark(), checks: [], findings: [], segments: [] }"
+const HIST_CONSOLE_IN = "console.log('E48_HIST_CONTROL ' + JSON.stringify(receipt))"
+const HIST_CONSOLE_OUT = "console.log('E48_HIST_RETURN_N ' + JSON.stringify(receipt))"
+const HIST_PHASE_IN = 'e48-hist-control-ncrc'
+const HIST_LABEL_IN = 'E48_HIST_CONTROL'
+const OLD_MARKERS = ['e48-b107-control-ncrc', 'E48_B107_CONTROL', "phase: 'e48-return-n'", 'E48_RETURN_N']
+const HIST_OUT_MARKERS = ["phase: 'e48-hist-return-n'", 'E48_HIST_RETURN_N']
+const HIST_PLAN_MODULE = '../release/bplus/candidate-plan.mjs'
+
 const firstFileSource = (patch) => {
   assert.ok(Buffer.isBuffer(patch), 'PATCH_NOT_BUFFER')
   const added = patch.toString('utf8').split(NL).slice(3, 3 + FIRST_LINES)
@@ -283,9 +300,10 @@ function e48DbWindows(deps) {
   return { capture: capture, verify: verify }
 }
 
-export function withReturnDriver(text, budget) {
-  assert.equal(typeof text, 'string')
-  assert.deepEqual(budget, BUDGET, 'RETURN_BUDGET')
+// 共用内核：补丁取件、物理恢复块注入与全部锚点改写只此一份；旧 B107 与历史修订版只在预算、
+// 首段移动数与身份签名上不同，其余产物文本逐字节相同。
+const generate = (text, options) => {
+  const { budget, firstMoves, receiptIn, receiptOut, consoleIn, consoleOut } = options
   const patch = read(fileURLToPath(new URL(PATCH_REL, import.meta.url)), PATCH_PIN)
   const body = extract(firstFileSource(patch))
   assert.ok(body.some((l) => /SIGNAL_SOURCES\.includes/.test(l)), 'SIGNAL_SOURCES_USE')
@@ -371,8 +389,7 @@ export function withReturnDriver(text, budget) {
   out = once(out, 'async function startVersion(cookie, version, leg) {',
     'async function startVersion(cookie, version, leg, restored = null) {')
   out = once(out, 'const loaded = mountDist(version)', 'const loaded = mountDist(version, restored)')
-  out = once(out, "const receipt = { lifecycle: [], phase: 'e48-b107-control-ncrc', startedAt: mark(), checks: [], findings: [], segments: [] }",
-    "const receipt = { lifecycle: [], phase: 'e48-return-n', startedAt: mark(), checks: [], findings: [], segments: [] }")
+  out = once(out, receiptIn, receiptOut)
   out = after(out, "await web.online('N')", [
     "    assertReviewContract(history[0], 'buy')",
     "    assertReviewContract(history[1], 'vol')",
@@ -429,14 +446,14 @@ export function withReturnDriver(text, budget) {
     "    e48DbWindowsLog.push(e48DbWin.verify('c-window-stop-to-decision', 'strict', 'n-after-stop', 'c-decision'))",
     '    const world = stagedWorld()',
     '    const prepared = await livePrepared(world)',
-    '    const manifest = { budget: ' + JSON.stringify(BUDGET) + ', kib: ' + BUDGET.kib + ' }',
+    '    const manifest = { budget: ' + JSON.stringify(budget) + ', kib: ' + budget.kib + ' }',
     '    const signal = bindReturnSignal(evidence, nStart, digestOf([e48EffectsAfterStop, effectsTicket]))',
     '    const ticket = returnTicket(world, { manifest: manifest, prepared: prepared, signal: signal })',
     "    e48DbWin.capture('before-return')",
     "    e48DbWindowsLog.push(e48DbWin.verify('c-window-decision-to-return', 'strict', 'c-decision', 'before-return'))",
     "    assert.equal(effects(), effectsTicket, 'EFFECTS_BEFORE_RETURN')",
     '    const first = returnToN(world, { manifest: manifest, prepared: prepared, signal: signal, ticket: ticket })',
-    "    assert.equal(first.moved, 575, 'MOVED')",
+    "    assert.equal(first.moved, " + firstMoves + ", 'MOVED')",
     "    assert.equal(first.preimage, first.postimage, 'PREIMAGE')",
     "    assert.equal(first.restored, true, 'FIRST_RESTORED')",
     '    const again = returnToN(world, { manifest: manifest, prepared: prepared, signal: signal, ticket: ticket })',
@@ -496,8 +513,84 @@ export function withReturnDriver(text, budget) {
     "    new Set(receipt.lifecycle.map(s => s.commandId)).size === 5)" + NL +
     "  need('return-n failed position', receipt.lifecycle[2].failed === true &&" + NL +
     "    receipt.lifecycle[2].status === 'failed')")
-  out = once(out, "console.log('E48_B107_CONTROL ' + JSON.stringify(receipt))",
-    "console.log('E48_RETURN_N ' + JSON.stringify(receipt))")
+  out = once(out, consoleIn, consoleOut)
+  return out
+}
+
+export function withReturnDriver(text, budget) {
+  assert.equal(typeof text, 'string')
+  assert.deepEqual(budget, BUDGET, 'RETURN_BUDGET')
+  return generate(text, {
+    budget: BUDGET,
+    firstMoves: BUDGET.moves[0],
+    receiptIn: OLD_RECEIPT_IN,
+    receiptOut: OLD_RECEIPT_OUT,
+    consoleIn: OLD_CONSOLE_IN,
+    consoleOut: OLD_CONSOLE_OUT,
+  })
+}
+
+// 历史修订版失败退 N 驱动：只做生成器，未接入实际控制器、未启用。
+// 预算与移动数一律取自 buildHistoryPlan(work) 的已核重算；调用者给不出预算、作用域、变化行或注入函数，
+// 也不得用第四个参数或任何可选开关绕过核验。
+export async function withHistoryReturnDriver(text, work, expectedManifest) {
+  assert.equal(arguments.length, 3, 'HISTORY_ARGS')
+  for (const value of [text, work, expectedManifest]) {
+    assert.notEqual(typeof value, 'function', 'INJECTED_FUNCTION')
+  }
+  assert.equal(typeof text, 'string', 'HISTORY_TEXT')
+  assert.equal(typeof work, 'string', 'HISTORY_WORK')
+  assert.ok(work.length > 0, 'HISTORY_WORK')
+  assert.ok(expectedManifest !== null && typeof expectedManifest === 'object' && !Array.isArray(expectedManifest),
+    'HISTORY_MANIFEST')
+  // 身份隔离：输入只认 HIST；旧 B107 输入、旧 return-n 输出与已生成的 HIST 输出一律拒绝，新旧不得混用。
+  for (const marker of [...OLD_MARKERS, ...HIST_OUT_MARKERS]) {
+    assert.equal(text.split(marker).length - 1, 0, 'IDENTITY_MIXED: ' + marker)
+  }
+  assert.equal(text.split(HIST_PHASE_IN).length - 1, 1, 'HIST_IDENTITY: phase')
+  assert.equal(text.split(HIST_LABEL_IN).length - 1, 1, 'HIST_IDENTITY: label')
+  const asJson = (value) => JSON.parse(JSON.stringify(value))
+  assert.deepEqual(asJson(expectedManifest), expectedManifest, 'MANIFEST_NOT_JSON')
+  const { buildHistoryPlan } = await import(HIST_PLAN_MODULE)
+  const plan = await buildHistoryPlan(work)
+  assert.ok(plan !== null && typeof plan === 'object' && !Array.isArray(plan), 'HISTORY_PLAN')
+  assert.ok(plan.manifest !== null && typeof plan.manifest === 'object' && !Array.isArray(plan.manifest),
+    'HISTORY_PLAN_MANIFEST')
+  // 与交接方已核清单整体深比（按 JSON 对象），不得只比浅层。
+  assert.deepEqual(asJson(plan.manifest), asJson(expectedManifest), 'HISTORY_MANIFEST')
+  const budget = plan.budget
+  assert.ok(budget !== null && typeof budget === 'object' && !Array.isArray(budget), 'HISTORY_BUDGET')
+  for (const key of ['kib', 'consolidated', 'retained', 'moves']) {
+    assert.ok(Object.prototype.hasOwnProperty.call(budget, key), 'HISTORY_BUDGET_KEY: ' + key)
+  }
+  assert.ok(Number.isInteger(budget.kib) && budget.kib > 0, 'HISTORY_KIB')
+  assert.ok(Array.isArray(budget.moves) && budget.moves.length === 3, 'HISTORY_MOVES')
+  for (const [index, moves] of budget.moves.entries()) {
+    assert.ok(Number.isInteger(moves) && moves > 0, 'HISTORY_MOVE_COUNT: ' + index)
+  }
+  const firstMoves = budget.moves[0]
+  const out = generate(text, {
+    budget: budget,
+    firstMoves: firstMoves,
+    receiptIn: HIST_RECEIPT_IN,
+    receiptOut: HIST_RECEIPT_OUT,
+    consoleIn: HIST_CONSOLE_IN,
+    consoleOut: HIST_CONSOLE_OUT,
+  })
+  // 回读产物：内嵌清单与首段移动断言必须正是已核重算的值；新旧签名互不串台。
+  const manifestLine = out.split(NL).map((l) => l.trim()).find((l) => l.startsWith('const manifest = { budget: '))
+  assert.ok(manifestLine, 'MANIFEST_LINE')
+  const matched = manifestLine.match(/^const manifest = \{ budget: (\{.*\}), kib: (\d+) \}$/)
+  assert.ok(matched, 'MANIFEST_SHAPE')
+  assert.deepEqual(JSON.parse(matched[1]), budget, 'EMBEDDED_BUDGET')
+  assert.equal(Number(matched[2]), budget.kib, 'EMBEDDED_KIB')
+  assert.equal(JSON.parse(matched[1]).moves[0], firstMoves, 'FIRST_MOVES_EMBEDDED')
+  assert.equal(out.split("assert.equal(first.moved, " + firstMoves + ", 'MOVED')").length - 1, 1, 'FIRST_MOVES_ASSERT')
+  assert.equal(out.split(HIST_RECEIPT_OUT).length - 1, 1, 'HIST_SIGNATURE: receipt')
+  assert.equal(out.split(HIST_CONSOLE_OUT).length - 1, 1, 'HIST_SIGNATURE: console')
+  for (const marker of OLD_MARKERS) {
+    assert.equal(out.split(marker).length - 1, 0, 'OUTPUT_IDENTITY_MIXED: ' + marker)
+  }
   return out
 }
 

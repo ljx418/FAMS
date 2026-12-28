@@ -169,7 +169,44 @@ async function captureS1(work, plan, checks) {
     overlay: s1Overlay(plan.overlay),
     s1: s1PlanInputs({ patch, module, priorScope: prior.scope }),
   })
-  return { verify: s1VerifyVariant(checks), control: { priorScope: prior.scope, plan: s1Plan } }
+  // sealed 只给历史一步复用已核 126 的整树；旧模式不读该字段，生成字节不变。
+  return { verify: s1VerifyVariant(checks), control: { priorScope: prior.scope, plan: s1Plan }, sealed }
+}
+
+// --sealed-history-assembly：先复用 captureS1 复算 107→126，再叠加历史修订（已核 126 → 修订后）：
+// 626 整树换三源终像并核作用域，19 键 overlay 换终像，原 plan.s1 保留，plan.history 追加在尾。
+// 差分实表与计划由 candidate-plan.mjs 的共同入口 buildHistoryPlan(work) 受信自取（固定同目录实表、
+// 固定摘要、内部钉死作用域）；本文件不再持有摘要、作用域、变化行或路径；
+// 补丁仍按模块钉固验；不签任何 126 控制器、收件或页面。
+async function captureHistory(work, plan, checks) {
+  const s1 = await captureS1(work, plan, checks)
+  const {
+    HISTORY_PATCH_SHA, assertHistoryScope, historyInputs, historyOverlay,
+    historyPlanInputs, historyVerifyVariant, sealHistoryScope,
+  } = await import('./bplus/history-assembly.mjs')
+  const sealed = sealHistoryScope({ prior: s1.sealed.names, inputs: historyInputs() })
+  assertHistoryScope(sealed)
+  // 补丁取件路径以派工为准（release 同级的 regression/position/s1-history）；摘要仍取模块钉。
+  const patch = read(local('../regression/position/s1-history/history-guard.patch'), HISTORY_PATCH_SHA)
+  const { buildHistoryPlan } = await import('./bplus/candidate-plan.mjs')
+  const historyPlan = await buildHistoryPlan(work)
+  Object.assign(plan, {
+    scope: sealed.scope,
+    overlay: historyOverlay(plan.overlay),
+    history: historyPlanInputs({ patch, s1: plan.s1 }),
+  })
+  return {
+    verify: historyVerifyVariant(checks),
+    control: { plan: historyPlan, priorScope: s1.control.priorScope, history: true },
+  }
+}
+
+// 历史模式只给三位新批号（≥127，禁止前导零）；旧选项、两位批号与 126 一律走原模式或被拒绝。
+function historyAssemblyMode(id, option) {
+  if (option !== '--sealed-history-assembly') return 'legacy'
+  assert(/^[1-9]\d{2}$/.test(id), 'unexpected batch id: ' + id)
+  assert(Number(id) >= 127, 'history assembly batch id must be at least 127: ' + id)
+  return 'relocated'
 }
 
 // --sealed-s1-page-check / --sealed-s1-intent-check：在同一受信函数内取 joinS1Handoff(..., true)
@@ -185,6 +222,22 @@ async function withS1Pages(work, space, files, option) {
   const { withS126Pages } = await import('../navigation/bplus-pages.mjs')
   withS126Pages(work, files, { intents: option === gate.S1_INTENT_CHECK_OPTION })
 }
+function historyDriverHead(head, enabled) {
+  // R6 修订：仅在历史装配候选下移除主机空闲内存等待行；旧模式逐字原样。
+  if (enabled === false) return head
+  assert(enabled === true, 'historyDriverHead: enabled must be strictly true or false')
+  assert(typeof head === 'string', 'historyDriverHead: head must be a string')
+  const line = "  [[ $(awk '/MemAvailable:/ {print $2}' /proc/meminfo) -ge 6291456 ]]\n"
+  const at = head.indexOf(line)
+  assert(at >= 0, 'the pinned MemAvailable wait line is missing or is not byte exact')
+  assert(head.indexOf(line, at + 1) < 0, 'the pinned MemAvailable wait line must appear exactly once')
+  assert(at === 0 || head[at - 1] === '\n', 'the pinned line must start at a line boundary')
+  const rest = head.slice(0, at) + head.slice(at + line.length)
+  assert(!rest.includes('MemAvailable') && !rest.includes('/proc/meminfo'),
+    'no additional memory probe may remain')
+  return rest
+}
+
 async function prepare(work, space, pkg, mode) {
   const old = work + '/e48/plan-a-integration/source-86/'
   const driver = read(old + 'detached-build.sh', 'a613a4319434a907b9f0a43a7bc02a882914dbf12ee2162ee3d9ae1ebd5c7b52').toString()
@@ -195,7 +248,8 @@ async function prepare(work, space, pkg, mode) {
   const checks = read(local('bplus-verify.mjs'))
   // S1 只在独立选项下接线：107 的封存清单、display 与 binding 全部照旧，这里叠加 626 作用域、
   // 19 键 overlay、S1 输入与新模式专用 verify 增量；旧 --sealed-assembly 与旧 107 不受影响。
-  const s1 = sealedS1Assembly ? await captureS1(work, plan, checks) : null
+  const s1 = sealedHistoryAssembly ? await captureHistory(work, plan, checks)
+    : sealedS1Assembly ? await captureS1(work, plan, checks) : null
   const inputs = Buffer.from(JSON.stringify(plan))
   const extra = { 'bplus-verify.mjs': s1 ? s1.verify : checks, 'phase-read-manifest.json': inputs }
   if (sealedAssembly) {
@@ -252,7 +306,7 @@ async function prepare(work, space, pkg, mode) {
   }
   const [head0, tail] = driver.split('\nside=frontend\n')
   assert(tail && head0.endsWith('ln -s /work/interview_service interview_service'))
-  let head = head0
+  let head = historyDriverHead(head0, sealedHistoryAssembly)
   if (relocated) {
     // 绑定与工具规范路径核验必须早于首次工具读取：插在驱动自身 tools 行之前，其后立即复核 tools。
     const anchor = 'tools=$(dirname "$(realpath -e "$0")")\n'
@@ -356,11 +410,13 @@ if (s1Live) s1PageGate.refuseS1Live(option)
 const sealedS1Receipts = option === S1_RECEIPTS_OPTION || s1Page
 const sealedS1Handoff = option === S1_HANDOFF_OPTION || sealedS1Receipts || s1Page
 // 独立选项：S1 增量装配只走同一 F1 新根；旧 --sealed-assembly 与旧 107 不受任何影响。
-const sealedS1Assembly = option === S1_ASSEMBLY_OPTION || sealedS1Handoff
+// 历史修订装配：独立选项，复用同一 126 装配内核；不触发任何页面、收件或控制器入口。
+const sealedHistoryAssembly = option === '--sealed-history-assembly'
+const sealedS1Assembly = option === S1_ASSEMBLY_OPTION || sealedS1Handoff || sealedHistoryAssembly
 if (sealedS1Handoff) assertS1HandoffBatch(id)
 // 换根只给新批次的纯 --sealed-assembly；旧 107、两位批号与其它模式保持原模式。
 const relocated = assemblyMode(id, option) === 'relocated' || s1AssemblyMode(id, option) === 'relocated'
-  || sealedS1Handoff
+  || historyAssemblyMode(id, option) === 'relocated' || sealedS1Handoff
 const sealedBinding = option === '--sealed-binding' || sealedAssembly || sealedS1Assembly
 const sealedDisplay = option === '--sealed-display' || sealedBinding
 const sealedBundle = option === '--sealed-bundle' || sealedDisplay
@@ -372,7 +428,7 @@ assert(pageMode || s1Page || [undefined, '--probes', '--position',
   '--sealed-display', '--sealed-binding', '--sealed-assembly',
   '--sealed-handoff', '--sealed-receipts', '--sealed-prestart',
   '--sealed-start-fault', '--sealed-return-n', S1_ASSEMBLY_OPTION,
-  S1_HANDOFF_OPTION, S1_RECEIPTS_OPTION]
+  '--sealed-history-assembly', S1_HANDOFF_OPTION, S1_RECEIPTS_OPTION]
   .includes(option),
   'unknown option: ' + option)
 assert.equal(process.argv.length, probes || bundle || sealedBundle || sealedClients ? 8 : 7)

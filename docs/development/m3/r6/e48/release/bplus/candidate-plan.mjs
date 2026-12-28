@@ -272,13 +272,54 @@ export async function deriveHistoryPlan(work, scope, changes) {
   }
 }
 
-// node candidate-plan.mjs WORK | --changes WORK | --s1 WORK | --s1 --changes WORK
+// 历史差分实表的唯一本地钉（408 根完整编译的原始差分，含末尾 LF）：
+// 全源码只此一处，不从参数、不从调用者传摘要或路径，read 以固定摘要校验原始字节。
+const HISTORY_DELTA_SHA = 'd2b8de196844eb7b0509bbc4e7fbd2d97ecad95682483612218edbd8a3a1f50f'
+const HISTORY_DELTA_FILE = 'history-delta.json'
+
+// 受信读取：固定同目录 history-delta.json，绝对路径 + 固定摘要；调用者给不出摘要、作用域、变化行或路径。
+function readHistoryDelta() {
+  const bytes = local(HISTORY_DELTA_FILE, HISTORY_DELTA_SHA)
+  assert(Buffer.isBuffer(bytes), 'history delta must be read as raw bytes')
+  assert.equal(sha(bytes), HISTORY_DELTA_SHA, 'history delta digest')
+  return JSON.parse(bytes.toString())
+}
+
+// 修订版变更清单、崩溃恢复与封存装配共用的唯一入口：只收 work，
+// 内部自取已核差分与钉死的 HISTORY_SCOPE，再交既有 deriveHistoryPlan 复算；不重复实现其内核。
+export async function buildHistoryPlan(work) {
+  assert.equal(arguments.length, 1, 'buildHistoryPlan takes only the work root')
+  const { HISTORY_SCOPE } = await import('./history-assembly.mjs')
+  return deriveHistoryPlan(work, HISTORY_SCOPE, readHistoryDelta())
+}
+
+// 显式 --history 模式的参数闸门：argv[2] 不是 --history 时返回 null，调用方继续走原 parseArgs 的全部校验；
+// 是 --history 时只接受 [--changes] WORK，缺参、多参、未知参数、错序与叠用一律拒绝。
+export function historyCliArgs(argv, options = {}) {
+  const allowChanges = options.changes !== false
+  assert(Array.isArray(argv), 'history CLI args must be an array')
+  if (argv[2] !== '--history') return null
+  const changes = argv[3] === '--changes'
+  assert(allowChanges || !changes, 'UNKNOWN_ARGUMENT')
+  assert.equal(argv.length, changes ? 5 : 4, 'node candidate-plan.mjs --history [--changes] WORK')
+  const work = argv[changes ? 4 : 3]
+  assert(typeof work === 'string' && work.length > 0 && !work.startsWith('-'), 'UNKNOWN_ARGUMENT')
+  return { history: true, changes, work }
+}
+
+// node candidate-plan.mjs WORK | --changes WORK | --s1 WORK | --s1 --changes WORK | --history WORK | --history --changes WORK
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const s1 = s1CliArgs(process.argv)
+  const history = historyCliArgs(process.argv)
   if (s1) {
     // 显式 --s1：计划与 --s1 --changes 的真实 changeInventory 都来自 buildS1Plan，不写死成功。
     const plan = await buildS1Plan(s1.work, S1_EXPECTED.scope)
     if (s1.changes) console.log(JSON.stringify(changeInventory(plan, { pin, sha })))
+    else console.log(JSON.stringify(plan.manifest, null, 2))
+  } else if (history) {
+    // 显式 --history：计划与 --history --changes 的真实 changeInventory 都来自共同入口 buildHistoryPlan，不写死成功。
+    const plan = await buildHistoryPlan(history.work)
+    if (history.changes) console.log(JSON.stringify(changeInventory(plan, { pin, sha })))
     else console.log(JSON.stringify(plan.manifest, null, 2))
   } else {
     const { changes, work } = parseArgs(process.argv)

@@ -1,0 +1,331 @@
+// 窄测：--sealed-history-assembly 批号闸门、共同入口接线形状与 recovery 裸参数闸门。
+// 布局自适应：正式 release 下还有其它兄弟件与已封存 delta，本文件不断言目录清单，也不假定 delta 缺席；
+// 兄弟件缺席时相关条目显式跳过并标明「实跑留总控」。不伪造任何 delta、资格、正例或回执，也不硬编码成功值。
+// 纯参数与形状核验不加载真实依赖；子进程负例只在依赖齐备时实跑。
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { existsSync, readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import test from 'node:test'
+
+const here = name => fileURLToPath(new URL(name, import.meta.url))
+const recoveryPath = here('./bplus/candidate-recovery.mjs')
+const recoverySource = readFileSync(recoveryPath, 'utf8')
+const planPath = here('./bplus/candidate-plan.mjs')
+const checkPath = here('./bplus-check.mjs')
+const planSource = existsSync(planPath) ? readFileSync(planPath, 'utf8') : ''
+const check = existsSync(checkPath) ? readFileSync(checkPath, 'utf8') : ''
+const SKIP_PLAN = planSource ? false : 'bplus/candidate-plan.mjs 不在本目录，正式布局实跑留总控'
+const SKIP_CHECK = check ? false : 'bplus-check.mjs 不在本目录，正式布局实跑留总控'
+const SKIP_BOTH = planSource && check ? false : '共同入口与装配兄弟件不在本目录，正式布局实跑留总控'
+
+const HISTORY_OPTION = '--sealed-history-assembly'
+const DELTA_SHA = 'd2b8de196844eb7b0509bbc4e7fbd2d97ecad95682483612218edbd8a3a1f50f'
+
+// 只抽取纯函数源码实跑：被抽函数只依赖 assert（buildHistoryPlan 另接三个桩），不触工作区、网络或任何真实输入。
+const grab = (source, name, label) => {
+  const found = source.match(new RegExp('(?:export )?(?:async )?function ' + name + '\\([^)]*\\) \\{[\\s\\S]*?\\n\\}'))
+  assert(found, name + ' must exist in ' + label)
+  return found[0].replace(/^export /, '')
+}
+const bareWork = new Function('assert',
+  grab(recoverySource, 'bareWork', 'bplus/candidate-recovery.mjs') + '\nreturn bareWork')(assert)
+const historyAssemblyMode = check
+  ? new Function('assert', grab(check, 'historyAssemblyMode', 'bplus-check.mjs') + '\nreturn historyAssemblyMode')(assert)
+  : null
+const historyCliArgs = planSource
+  ? new Function('assert', grab(planSource, 'historyCliArgs', 'bplus/candidate-plan.mjs') + '\nreturn historyCliArgs')(assert)
+  : null
+
+const recArgv = (...rest) => ['node', 'candidate-recovery.mjs', ...rest]
+
+test('recovery 裸参数闸门：正常基线原样放行', () => {
+  assert.equal(bareWork(recArgv('WORK')), 'WORK')
+  assert.equal(bareWork(recArgv('/nonexistent-recovery-work')), '/nonexistent-recovery-work')
+})
+
+test('recovery 裸参数闸门：未知选项、空值与缺参一律 UNKNOWN_ARGUMENT', () => {
+  const bad = [['--other'], [''], ['--changes'], ['-x'], ['--'], ['--other', '--other'], ['--other', 'WORK']]
+  for (const rest of bad) {
+    assert.throws(() => bareWork(recArgv(...rest)), /UNKNOWN_ARGUMENT/, rest.join(' '))
+  }
+  assert.throws(() => bareWork(recArgv()), /UNKNOWN_ARGUMENT/)
+  assert.throws(() => bareWork('not-an-array'), /node candidate-recovery\.mjs/)
+})
+
+test('recovery 裸参数闸门：叠参按原长度文案拒绝', () => {
+  for (const rest of [['WORK', '--other'], ['WORK', 'EXTRA'], ['/nonexistent-recovery-work', '--s1']]) {
+    assert.throws(() => bareWork(recArgv(...rest)), /node candidate-recovery\.mjs/, rest.join(' '))
+  }
+})
+
+test('recovery 闸门先于任何取件与复算，裸路径不得绕过闸门', () => {
+  const at = needle => {
+    const i = recoverySource.indexOf(needle)
+    assert(i >= 0, 'missing: ' + needle)
+    return i
+  }
+  const s1 = at('const s1 = s1CliArgs(process.argv, { changes: false })')
+  const history = at('const history = historyCliArgs(process.argv, { changes: false })')
+  const bare = at('bareWork(process.argv)')
+  assert(s1 < history && history < bare, 's1 与 history 闸门必须先于裸参数闸门')
+  for (const needle of ['await buildPlan(work)', 'await buildS1Plan(work, S1_EXPECTED.scope)',
+    'await buildHistoryPlan(work)', 'await reviewInputs(work)']) {
+    assert(bare < at(needle), '裸参数闸门必须先于 ' + needle)
+  }
+  assert(recoverySource.includes('const work = s1 ? s1.work : history ? history.work : bareWork(process.argv)'))
+  assert(!recoverySource.includes('process.argv[2]'), '裸 work 不得绕过闸门直接读 argv')
+})
+
+test('recovery：走原全量 resumeAt / 拒绝 / undo 内核并复用 plan.deps', () => {
+  assert(recoverySource.includes("import { buildHistoryPlan, buildPlan, buildS1Plan, historyCliArgs } from './candidate-plan.mjs'"))
+  assert(recoverySource.includes(': history ? await buildHistoryPlan(work) : await buildPlan(work)'))
+  assert(recoverySource.includes('const { steps, layout, compact } = s1 || history ? base.deps : await reviewInputs(work)'))
+  assert(!recoverySource.includes("'--changes'"), 'recovery must not gain a changes option')
+  // 原内核逐字保留：resumeAt、逐 leg 拒绝、undo 核验与旧回执字段。
+  assert(recoverySource.includes('import { inventory, resumeAt } from'))
+  assert(recoverySource.includes('assert.throws(() => resumeAt(leg, changed, before), cause)'))
+  assert(recoverySource.includes('/move missing or ambiguous/'))
+  assert(recoverySource.includes('/non-contiguous move sequence/'))
+  assert(recoverySource.includes('/preimage or inode changed/'))
+  assert(recoverySource.includes("files.get('undo/' + path)"))
+  assert(recoverySource.includes("scope: 'in-memory-ledger-only'"))
+})
+
+test('recovery 不得持有差分摘要，也不得经 argv 收摘要', () => {
+  assert.equal(recoverySource.split(DELTA_SHA).length - 1, 0, 'recovery must not hold the delta digest')
+  assert(!/process\.argv[^\n]*[a-f0-9]{64}/.test(recoverySource), 'no digest may arrive through argv')
+})
+
+const LEGACY_OPTIONS = [undefined, '--probes', '--position', '--bundle', '--sealed-bundle',
+  '--sealed-clients', '--sealed-display', '--sealed-binding', '--sealed-assembly', '--sealed-handoff',
+  '--sealed-receipts', '--sealed-prestart', '--sealed-start-fault', '--sealed-return-n',
+  '--sealed-s1-assembly', '--sealed-s1-handoff', '--sealed-s1-receipts']
+const LEGACY_IDS = ['07', '86', '99', '100', '107', '126', '127', '999']
+
+test('旧入参一律走原模式', { skip: SKIP_CHECK }, () => {
+  for (const option of LEGACY_OPTIONS) {
+    for (const id of LEGACY_IDS) {
+      assert.equal(historyAssemblyMode(id, option), 'legacy', String(option) + ' ' + id)
+    }
+  }
+})
+
+test('本选项只放行三位新批号 >=127', { skip: SKIP_CHECK }, () => {
+  for (const id of ['127', '128', '999']) {
+    assert.equal(historyAssemblyMode(id, HISTORY_OPTION), 'relocated', id)
+  }
+})
+
+test('错批号一律拒绝：两位、126、前导零、四位、非数字与空串', { skip: SKIP_CHECK }, () => {
+  for (const id of ['07', '99', '126', '0127', '1270', 'abc', '', '127 ']) {
+    assert.throws(() => historyAssemblyMode(id, HISTORY_OPTION), id)
+  }
+})
+
+test('差分摘要只许出现在共同入口一处：装配与恢复都不得持有', { skip: SKIP_BOTH }, () => {
+  assert.equal(planSource.split(DELTA_SHA).length - 1, 1, 'delta digest must appear exactly once in candidate-plan.mjs')
+  assert(planSource.includes("const HISTORY_DELTA_SHA = '" + DELTA_SHA + "'"), 'delta digest must be a local constant')
+  assert.equal(check.split(DELTA_SHA).length - 1, 0, 'bplus-check must not hold the delta digest')
+  assert.equal(recoverySource.split(DELTA_SHA).length - 1, 0, 'recovery must not hold the delta digest')
+  for (const source of [check, planSource, recoverySource]) {
+    assert(!/process\.argv[^\n]*[a-f0-9]{64}/.test(source), 'no digest may arrive through argv')
+  }
+})
+
+test('共同入口：固定同目录 history-delta.json、固定摘要、只收 work、内部取 HISTORY_SCOPE', { skip: SKIP_PLAN }, () => {
+  const signature = planSource.match(/export async function buildHistoryPlan\(([^)]*)\) \{/)
+  assert(signature, 'buildHistoryPlan must be exported from candidate-plan.mjs')
+  assert.equal(signature[1].trim(), 'work', 'buildHistoryPlan must take only the work root')
+  const body = grab(planSource, 'buildHistoryPlan', 'bplus/candidate-plan.mjs')
+  assert(body.includes("await import('./history-assembly.mjs')"), 'the entry must take the scope from the pinned module')
+  assert(body.includes('deriveHistoryPlan(work, HISTORY_SCOPE'), 'the entry must reuse the existing kernel')
+  assert(!body.includes('process.argv'), 'the entry must not read caller arguments')
+  assert(planSource.includes("const HISTORY_DELTA_FILE = 'history-delta.json'"))
+  assert(planSource.includes('const bytes = local(HISTORY_DELTA_FILE, HISTORY_DELTA_SHA)'))
+  assert(planSource.includes('assert.equal(sha(bytes), HISTORY_DELTA_SHA'))
+  assert(planSource.includes('const local = (file, hash) => read(fileURLToPath(new URL(file, import.meta.url)), hash)'))
+  assert.equal(planSource.split('async function deriveHistoryPlan(').length - 1, 1, 'deriveHistoryPlan must not be re-implemented')
+})
+
+test('buildHistoryPlan 防外注：多余实参在取作用域、取差分与复算之前即被拒', { skip: SKIP_PLAN }, async () => {
+  const body = grab(planSource, 'buildHistoryPlan', 'bplus/candidate-plan.mjs')
+  const patched = body.replace("await import('./history-assembly.mjs')", 'historyModule')
+  assert.notEqual(patched, body, 'the pinned scope import must be stubbed for this negative')
+  const calls = []
+  const buildHistoryPlan = new Function('assert', 'historyModule', 'deriveHistoryPlan', 'readHistoryDelta',
+    patched + '\nreturn buildHistoryPlan')(
+    assert,
+    { HISTORY_SCOPE: 'pinned-scope-under-test' },
+    (...args) => { calls.push(['kernel', ...args]); return { delegated: true } },
+    () => { calls.push(['delta']); throw new Error('the delta must not be read before the guard') },
+  )
+  const injections = [['61f18adb'], [undefined], [null], [{ path: 'x', before: {}, after: {} }],
+    ['b0fb8472', []], ['/tmp/history-delta.json'], ['scope', 'changes', 'path']]
+  for (const extra of injections) {
+    await assert.rejects(() => buildHistoryPlan('/nonexistent-recovery-work', ...extra), /takes only the work root/)
+  }
+  await assert.rejects(() => buildHistoryPlan(), /takes only the work root/)
+  assert.deepEqual(calls, [], 'no scope import, delta read or kernel call may happen before the guard')
+})
+
+test('接线形状：独立选项、relocated 流水、历史装配控制三键与补丁取件路径', { skip: SKIP_CHECK }, () => {
+  assert(check.includes("const sealedHistoryAssembly = option === '" + HISTORY_OPTION + "'"))
+  assert(check.includes("'" + HISTORY_OPTION + "', S1_HANDOFF_OPTION"))
+  assert(check.includes("|| historyAssemblyMode(id, option) === 'relocated'"))
+  assert(check.includes('sealedHistoryAssembly ? await captureHistory(work, plan, checks)'))
+  assert(check.includes('control: { plan: historyPlan, priorScope: s1.control.priorScope, history: true }'))
+  assert(check.includes("read(local('../regression/position/s1-history/history-guard.patch'), HISTORY_PATCH_SHA)"))
+  assert(check.includes('history: historyPlanInputs({ patch, s1: plan.s1 })'))
+  assert(check.includes('overlay: historyOverlay(plan.overlay)'))
+  assert(check.includes('verify: historyVerifyVariant(checks)'))
+  assert(check.includes('const sealed = sealHistoryScope({ prior: s1.sealed.names, inputs: historyInputs() })'))
+  assert(check.includes('assertHistoryScope(sealed)'))
+})
+
+test('bplus-check 只经共同入口取差分与计划，其余校验全部保留', { skip: SKIP_CHECK }, () => {
+  assert(check.includes("const { buildHistoryPlan } = await import('./bplus/candidate-plan.mjs')"))
+  assert(check.includes('const historyPlan = await buildHistoryPlan(work)'))
+  assert(check.includes('const s1 = await captureS1(work, plan, checks)'), 'the 107 to 126 step must stay')
+  assert(!check.includes('historyDeltaSha'), 'bplus-check must not keep a local delta pin')
+  assert(!check.includes('history-delta.json'), 'bplus-check must not resolve the delta path itself')
+  assert(!check.includes('deriveHistoryPlan'), 'bplus-check must not call the kernel with caller-supplied scope or changes')
+  assert(!check.includes('HISTORY_SCOPE'), 'bplus-check must not take the scope itself')
+})
+
+const planArgv = (...rest) => ['node', 'candidate-plan.mjs', ...rest]
+const GATE = /UNKNOWN_ARGUMENT|node candidate-plan\.mjs/
+
+test('plan：--history WORK 与 --history --changes WORK 只这两种形状', { skip: SKIP_PLAN }, () => {
+  assert.deepEqual(historyCliArgs(planArgv('--history', 'WORK')), { history: true, changes: false, work: 'WORK' })
+  assert.deepEqual(historyCliArgs(planArgv('--history', '--changes', 'WORK')), { history: true, changes: true, work: 'WORK' })
+})
+
+test('plan：未知、缺参、错序与叠用一律由参数闸门拒绝', { skip: SKIP_PLAN }, () => {
+  const bad = [
+    ['--history'],
+    ['--history', '--changes'],
+    ['--history', 'WORK', 'EXTRA'],
+    ['--history', '--changes', 'WORK', 'EXTRA'],
+    ['--history', '--unknown', 'WORK'],
+    ['--history', 'WORK', '--changes'],
+    ['--history', '--changes', '--changes', 'WORK'],
+    ['--history', '--history', 'WORK'],
+    ['--history', '--s1', 'WORK'],
+    ['--history', 'WORK', '--s1'],
+    ['--history', '--changes', '--s1', 'WORK'],
+    ['--history', '-x'],
+    ['--history', ''],
+    ['--history', '--changes', ''],
+  ]
+  for (const rest of bad) {
+    assert.throws(() => historyCliArgs(planArgv(...rest)), GATE, rest.join(' '))
+  }
+  assert.throws(() => historyCliArgs('not-an-array'), /must be an array/)
+})
+
+test('plan：裸参数与旧模式不隐式转新版', { skip: SKIP_PLAN }, () => {
+  for (const rest of [[], ['WORK'], ['--changes', 'WORK'], ['--s1', 'WORK'], ['--s1', '--changes', 'WORK']]) {
+    assert.equal(historyCliArgs(planArgv(...rest)), null, rest.join(' '))
+  }
+})
+
+test('recovery：只增 --history WORK，--changes 一律拒绝', { skip: SKIP_PLAN }, () => {
+  const strict = { changes: false }
+  assert.deepEqual(historyCliArgs(recArgv('--history', 'WORK'), strict), { history: true, changes: false, work: 'WORK' })
+  assert.throws(() => historyCliArgs(recArgv('--history', '--changes', 'WORK'), strict), GATE)
+  assert.throws(() => historyCliArgs(recArgv('--history'), strict), GATE)
+  assert.throws(() => historyCliArgs(recArgv('--history', 'WORK', 'EXTRA'), strict), GATE)
+  for (const rest of [[], ['WORK'], ['--s1', 'WORK']]) {
+    assert.equal(historyCliArgs(recArgv(...rest), strict), null, rest.join(' '))
+  }
+})
+
+// 子进程负例：只在 recovery 的静态依赖齐备时实跑；缺依赖时显式跳过，实跑留总控。
+const bplusDir = new URL('./bplus/', import.meta.url)
+const REQUIRED = ['./candidate-plan.mjs', './s1-assembly.mjs', '../candidate-review.mjs', '../compact.mjs',
+  '../../integration/plan.mjs']
+const missingDeps = REQUIRED.filter(name => !existsSync(new URL(name, bplusDir)))
+const SKIP_SPAWN = missingDeps.length ? '依赖不足，子进程实跑留总控：' + missingDeps.join(' ') : false
+
+test('子进程实跑：recovery 对裸 --other / 空 / 叠参在任何文件访问前拒绝', { skip: SKIP_SPAWN }, () => {
+  const run = (...args) => spawnSync(process.execPath, [recoveryPath, ...args], { encoding: 'utf8' })
+  const cases = [
+    [['--other'], /UNKNOWN_ARGUMENT/],
+    [[''], /UNKNOWN_ARGUMENT/],
+    [['--changes', '/nonexistent-recovery-work'], /UNKNOWN_ARGUMENT/],
+    [['--other', '--other'], /UNKNOWN_ARGUMENT/],
+    [['/nonexistent-recovery-work', '--other'], /node candidate-recovery\.mjs/],
+  ]
+  for (const [args, pattern] of cases) {
+    const result = run(...args)
+    assert(!result.error, 'spawn failed: ' + args.join(' '))
+    assert.notEqual(result.status, 0, 'must reject: ' + args.join(' '))
+    assert.match(result.stderr, pattern, args.join(' '))
+    assert(!/ENOENT|EACCES|ENOTDIR|EISDIR/.test(result.stderr),
+      'no file access may happen before the gate: ' + args.join(' '))
+  }
+})
+
+// R6 修订：移除主机空闲内存等待行，只作用于历史装配候选；旧模式逐字原样。
+const RAM_WAIT_LINE = "  [[ $(awk '/MemAvailable:/ {print $2}' /proc/meminfo) -ge 6291456 ]]\n"
+const historyDriverHead = check
+  ? new Function('assert', grab(check, 'historyDriverHead', 'bplus-check.mjs') + '\nreturn historyDriverHead')(assert)
+  : null
+
+test('R6 修订：唯一作用域，只在历史装配一处接线', { skip: SKIP_CHECK }, () => {
+  assert.equal(check.split('function historyDriverHead(head, enabled) {').length - 1, 1,
+    'the helper must be defined exactly once')
+  assert.equal(check.split('let head = historyDriverHead(head0, sealedHistoryAssembly)').length - 1, 1,
+    'the helper must be wired exactly once')
+  assert.equal(check.split('let head = head0').length - 1, 0, 'the original assignment must be replaced')
+  const helper = check.indexOf('function historyDriverHead(head, enabled) {')
+  const prepare = check.indexOf('async function prepare(')
+  assert(helper >= 0 && prepare > helper, 'the helper must sit before prepare')
+})
+
+test('R6 修订：enabled 严格 false 时逐字原样', { skip: SKIP_CHECK }, () => {
+  for (const head of ['', RAM_WAIT_LINE, 'a\n' + RAM_WAIT_LINE + 'b\n', 'no probe here\n']) {
+    assert.equal(historyDriverHead(head, false), head)
+  }
+})
+
+test('R6 修订：enabled 严格 true 时只移除该整行', { skip: SKIP_CHECK }, () => {
+  assert.equal(historyDriverHead(RAM_WAIT_LINE, true), '')
+  assert.equal(historyDriverHead('before\n' + RAM_WAIT_LINE + 'after\n', true), 'before\nafter\n')
+})
+
+test('R6 修订：未命中、重复、边界不完整与残余探测一律失败', { skip: SKIP_CHECK }, () => {
+  const bare = RAM_WAIT_LINE.trimEnd()
+  const bad = [
+    ['missing', 'before\nafter\n'],
+    ['duplicated', 'before\n' + RAM_WAIT_LINE + RAM_WAIT_LINE + 'after\n'],
+    ['no trailing newline', 'before\n' + bare],
+    ['one leading space', 'before\n ' + bare.trimStart() + '\nafter\n'],
+    ['trailing space', 'before\n' + bare + ' \nafter\n'],
+    ['not at a line start', 'before ' + RAM_WAIT_LINE + 'after\n'],
+    ['extra similar probe', 'before\n' + RAM_WAIT_LINE + '  [[ -f /proc/meminfo ]]\nafter\n'],
+    ['residual MemAvailable', 'before\n' + RAM_WAIT_LINE + 'echo MemAvailable\nafter\n'],
+  ]
+  for (const [label, head] of bad) {
+    assert.throws(() => historyDriverHead(head, true), /historyDriverHead|pinned|probe/, label)
+  }
+  for (const enabled of [undefined, null, 0, 1, 'true', 'false']) {
+    assert.throws(() => historyDriverHead('x\n', enabled), /historyDriverHead/, String(enabled))
+  }
+})
+
+test('R6 修订：其余保护逐字不变', { skip: SKIP_CHECK }, () => {
+  for (const needle of [
+    "const [head0, tail] = driver.split(",
+    "assert(tail && head0.endsWith('ln -s /work/interview_service interview_service'))",
+    "const anchor = 'tools=$(dirname \"$(realpath -e \"$0\")\")",
+    "assert.equal(parts.length, 2, 'driver tools anchor must appear exactly once')",
+    "head = parts[0] + assemblyBindCommands(names).join(",
+    "const script = head.replace('export FAMS_RESEARCH_SANDBOX=',",
+    "if (option === '--sealed-assembly' && id === SEALED_ASSEMBLY_BATCH && mode === '--verify') {",
+  ]) {
+    assert(check.includes(needle), 'must stay byte identical: ' + needle)
+  }
+  assert(!check.includes('historyDriverHead(head0, head0)'))
+})

@@ -4,17 +4,26 @@ import assert from 'node:assert/strict'
 import { pin } from '../../integration/plan.mjs'
 import { inventory, resumeAt } from '../compact.mjs'
 import { reviewInputs } from '../candidate-review.mjs'
-import { buildPlan, buildS1Plan } from './candidate-plan.mjs'
+import { buildHistoryPlan, buildPlan, buildS1Plan, historyCliArgs } from './candidate-plan.mjs'
 import { S1_EXPECTED, s1CliArgs } from './s1-assembly.mjs'
 
-// node candidate-recovery.mjs WORK | node candidate-recovery.mjs --s1 WORK
+// 裸参数闸门：未知选项、空值与缺参 UNKNOWN_ARGUMENT，叠参按原长度文案拒绝；先于文件访问。
+function bareWork(argv) {
+  const work = argv[2]
+  assert(typeof work === 'string' && work.length > 0 && !work.startsWith('-'), 'UNKNOWN_ARGUMENT')
+  assert.equal(argv.length, 3, 'node candidate-recovery.mjs [--s1] WORK')
+  return work
+}
+
+// node candidate-recovery.mjs [--s1|--history] WORK
 const s1 = s1CliArgs(process.argv, { changes: false })
-if (!s1) assert.equal(process.argv.length, 3, 'node candidate-recovery.mjs [--s1] WORK')
-const work = s1 ? s1.work : process.argv[2]
-const base = s1 ? await buildS1Plan(work, S1_EXPECTED.scope) : await buildPlan(work)
+const history = historyCliArgs(process.argv, { changes: false })
+const work = s1 ? s1.work : history ? history.work : bareWork(process.argv)
+const base = s1 ? await buildS1Plan(work, S1_EXPECTED.scope)
+  : history ? await buildHistoryPlan(work) : await buildPlan(work)
 const { rows, artifacts, manifest } = base
-// S1 复用 buildS1Plan 已取件的 deps（steps / layout / compact），不再重复读私有根；旧命令仍按原样再取一次。
-const { steps, layout, compact } = s1 ? base.deps : await reviewInputs(work)
+// S1 与 --history 复用 plan.deps；旧命令照旧再取一次。
+const { steps, layout, compact } = s1 || history ? base.deps : await reviewInputs(work)
 const plan = layout(rows, steps)
 assert.deepEqual(plan.summary, manifest.slots)
 const { trees, moves, budget } = compact(plan)

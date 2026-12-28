@@ -11,12 +11,12 @@ const prior = 'fa5d3fee62e592750c0f06afe4b346a96f45854e6cf047334c6e8fac1c18480d'
 const target = 'be2eb13cec18b0a630376b90bc13d6256ef5dd9ffb3d8d5f582c7ddfcba82858'
 const order = (a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0
 
-// 历史修订（已核 126 → 修订后）的预演实值：来自窄编译，尚未经全编译验证；
+// 历史修订（已核 126 → 修订后）的实值：来自 408 根完整编译；
 // 只作模块内私有钉，不导出、也不接受调用方覆盖（阈值、摘要与路径一律不外传）。
 const historyPriorScope = 'ed196c93043c011d553efd311ee685267f5dc7ce9f81a032cd9888484b2584b9'
-const historyRows = Object.freeze({ sha256: '86a89f247eeb23497a2e49ffc266dc26be5fbf45e4732c778359e8c8cd55c4d6', bytes: 1117446, count: 3139 })
+const historyRows = Object.freeze({ sha256: '047ae6c4afd4f1ed0e438472558a22fcbe033fd2ed64dc06bc963694461f2c7b', bytes: 1117446, count: 3139 })
 const historyDelta = Object.freeze({ remove: 24, replace: 97 })
-const historyDeltaSha = '0c77dc091ed13ffafcd1905ba657697e1a1541613fb4075240bc2cee7cab0924'
+const historyDeltaSha = '118542b1d081636db81557d03e773f0b958ba115c9aba9beca72c6226bdb4735'
 // Only the changed rows leave the host-side planner. The kit contains the base.
 export function deltaOf(original, rows) {
   const base = new Map(original.map(row => [row.path, row]))

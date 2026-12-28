@@ -25,7 +25,7 @@
 | 若后续仍需新增完整 4,096，并重复铺历史工具 | 142,372 + 252 + 13 × 212 + 796 + 4,096 | 150,272 | 至少差 700 |
 | 若需新增完整 4,096，且 796 旧工具全部可原地复用 | 142,372 + 252 + 13 × 212 + 4,096 | 149,476 | 96 |
 
-13 份预留包括校准 2、正常 3、失败 3、构建/业务/浏览器/性能各 1、额外异常 1；每份按目录 8 + 12、日志 192。优先核对复用，不预支节省。冻结后以实际工具与依赖路径、持久增量、临时峰值、回执和异常留存复算；不得把 125 的成功替代整套逐卷核算。Windows 343 MiB 单独复量，WSL 运行前仍须可用内存 ≥ 6 GiB。
+13 份预留包括校准 2、正常 3、失败 3、构建/业务/浏览器/性能各 1、额外异常 1；每份按目录 8 + 12、日志 192。优先核对复用，不预支节省。冻结后以实际工具与依赖路径、持久增量、临时峰值、回执和异常留存复算；不得把 125 的成功替代整套逐卷核算。Windows 343 MiB 单独复量，12 月 28 日起不以 WSL 可用内存读数阻塞新批次，保留单元限额、实际异常停机和分卷核算；旧批次的 6 GiB 要求只作历史说明。
 
 **S1 生成收尾（12 月 27 日 14:12，非最终放行）。** 只读输入、首稿、测试和说明已计入 G1。串行锁内按 4 KiB 计量：15,760 + 122,248 + 4,244 = 142,252 KiB；含 52 + 416 固定预留为 142,720 KiB，最多新增 6,852 KiB。相比 125 新增 348 KiB，整个新目录上界 512 KiB，含在 152 MiB 总额内，不再把前包未用 252 KiB 当作新增配额。不得使用 6,072 KiB 安全余量。
 
@@ -98,6 +98,22 @@
 - 06:37 至 06:39 · 核实原 G1 写权释放、无占用、Git 对象、字节和元数据一致，锁内只收回上述三份输入，G1 从 7,300 降至 7,276 KiB。S/E/G1 实占 15,760 / 122,420 / 7,276，共 145,456 KiB，原工具桶余 56 KiB；含预留仍计 149,544 KiB，不占用 6,072 KiB 安全余量。[读回工具](../release/README.md#release-readback)合并后，15 项与独立原件对照串行退出 0，峰值分别 66,916,352 / 106,934,272 B，交换 0，无资源事件，前后转储元数据一致。
 - 06:52 · 项目 Skill 合并输入：只从 Git `cf1aae4bb2baf7874c97e67b215ec0f5be6f496d` 中取 `skills/fams-daily-portfolio-review/SKILL.md`（4,024 B，`680912b09264`）、`docs/development/m3/r4/skill.patch`（5,473 B，`b3d50bf3512f`），按原字节分别恢复到 G1 `review/skill-input/` 的 `SKILL.base`、`skill.patch` 空路径，0644。两份共 12 KiB，不含本地未提交说明；保留作者结果及回执。
 - 原 G1 写位释放，锁内确认无占用、元数据及 Git 字节相等后，仅回收已列输入。G1 从 7,308 降至 7,296 KiB。S/E/G1 共 145,476 KiB，工具余 36 KiB；含预留仍为 149,544 KiB。
+
+- 13:48 · 127 装配前，G1 已释放写位。以下 27 件仅为已交接工程副本（340 KiB）；恢复时从已核远端 Git `401b018951218cdd0e426b6f98bf321ea65590c2` 的 `docs/development/m3/r6/e48/` 取原字节，按下表「`review/` 子目录 ← Git 子目录」同名写入空路径，模式 0644，逐件核 Git blob 和字节。不碰仍受引用的 `inputs-guard/release/bplus/s1-assembly.mjs`、批次原件、回执、补丁和业务数据。
+
+- `assembly-s1/bplus` ← `release/bplus`：`s1-assembly.test.mjs`。
+- `inputs-guard/controller` ← `controller`：`bplus-handoff.test.mjs`、`bplus-receipts.mjs`、`continuation-audit.mjs`、`observe.mjs`。
+- `inputs-guard/navigation` ← `navigation`：`bplus-audit.test.mjs`、`bplus-position.mjs`、`browser-audit.mjs`、`browser-prepare.mjs`、`guard.mjs`、`intent-tab.mjs`、`position-prepare.mjs`、`profile-prepare.mjs`、`proxy-audit.mjs`、`proxy-prepare.mjs`。
+- `join-s1/controller` ← `controller`：`bplus-handoff.mjs`。
+- `layer-evidence` ← `controller`：`s1-target.mjs`、`s1-target.test.mjs`、`verify.mjs`。
+- `pages-guard-final/navigation` ← `navigation`：`bplus-intents.mjs`、`bplus-pages.mjs`、`s1-page-kernel.mjs`、`s1-page-kernel.test.mjs`。
+- `pages-guard-final/release` ← `release`：`bplus-check.mjs`。
+- `planner-basis` ← `release`：`source-kit.py`。
+- `return-n-b107` ← `release`：`compact.mjs`、`slots.mjs`。
+
+- 13:48 · 锁内 Git 对象、字节、身份、单链接和占用核验后，G1 7,312 → 6,972 KiB。S/E/G1 实占 15,760 + 122,420 + 6,972 = 145,152 KiB，原工具桶余 360 KiB。127 取工具 172、父目录 8、日志最多 192 KiB，若全部使用，连同未动的校准与回归预留为 149,556 KiB，仍严格小于 149,576。临时盘复用 D47f 的 1,792 MiB，退出回收，永久只保留封存脚本与回执，不另存构建树。
+- 13:38 至 13:51 · 用户取消按主机空闲内存设置的排队条件，停止原等待进程。整编和交叉读回峰值 2,163,572,736 / 3,024,490,496 B；后者最低可用 2,754,656 KiB，未换页或触发资源事件。原 107/126 只核五件。127 实际暂存 172 KiB、三件日志 40 KiB，S/E/G1 = 15,760 / 122,632 / 6,972，合计 **145,364 KiB**，原工具桶余 148 KiB。独占构建单元峰值 3,590,840,320 B、交换 0，主进程和外层退出 0，无新增转储；详见[回执](../release/bplus/README.md#assembly127)。
+- 13:54 · G1 接管工作副本只含 12 件代码与脱敏表，204 KiB，新增交件限 132 KiB。与最终运行错峰，开发峰值按 145,364 + 204 + 132 + 468 计，未改变总额。写位释放后先核副本再回收，未实际回收前按实占计。最终冻结另核全套留存，不提前计节省。
 
 <a id="review-id-scope"></a>
 ### 已指定的复盘不用“最新”代替

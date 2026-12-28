@@ -531,3 +531,90 @@ test('助手：依赖必须齐全，路径字符串不得当连接传入（每�
     closeDb(h)
   }
 })
+
+// —— 历史修订版失败退 N 驱动（新增；原测试一字未改）——
+const HIST_DRIVER = DRIVER
+  .split("phase: 'e48-b107-control-ncrc'").join("phase: 'e48-hist-control-ncrc'")
+  .split("console.log('E48_B107_CONTROL ' + JSON.stringify(receipt))")
+  .join("console.log('E48_HIST_CONTROL ' + JSON.stringify(receipt))")
+const HIST_WORK = process.env.E48_HIST_WORK
+const HIST_SKIP = HIST_WORK ? false : '真实装配提供 E48_HIST_WORK 后实跑'
+const NOWHERE = '/nonexistent-history-return-work'
+const HIST_OLD_MARKERS = ['e48-b107-control-ncrc', 'E48_B107_CONTROL', "phase: 'e48-return-n'", 'E48_RETURN_N']
+const histDriver = () => import('../controller/return-driver.mjs').then((m) => m.withHistoryReturnDriver)
+
+test('历史夹具自检：HIST 身份恰好一次，旧 B107 标记一次不留，其余锚点不变', () => {
+  assert.equal(count(HIST_DRIVER, 'e48-hist-control-ncrc'), 1)
+  assert.equal(count(HIST_DRIVER, 'E48_HIST_CONTROL'), 1)
+  for (const marker of HIST_OLD_MARKERS) assert.equal(count(HIST_DRIVER, marker), 0, marker)
+  for (const anchor of ANCHORS) {
+    if (anchor.includes('e48-b107-control-ncrc') || anchor.includes('E48_B107_CONTROL')) continue
+    assert.equal(count(HIST_DRIVER, anchor), 1, 'HIST_FIXTURE_ANCHOR: ' + anchor)
+  }
+})
+
+test('历史闸门：只接受三参，缺参、多参、注入函数与非 JSON 清单一律先于复算拒绝', async () => {
+  const withHistoryReturnDriver = await histDriver()
+  const manifest = { kib: 1 }
+  await assert.rejects(() => withHistoryReturnDriver(HIST_DRIVER, NOWHERE), /HISTORY_ARGS/)
+  await assert.rejects(() => withHistoryReturnDriver(HIST_DRIVER), /HISTORY_ARGS/)
+  await assert.rejects(() => withHistoryReturnDriver(HIST_DRIVER, NOWHERE, manifest, { kib: 1 }), /HISTORY_ARGS/)
+  await assert.rejects(() => withHistoryReturnDriver(HIST_DRIVER, NOWHERE, manifest, undefined), /HISTORY_ARGS/)
+  await assert.rejects(() => withHistoryReturnDriver(HIST_DRIVER, NOWHERE, () => ({})), /INJECTED_FUNCTION/)
+  await assert.rejects(() => withHistoryReturnDriver(() => HIST_DRIVER, NOWHERE, manifest), /INJECTED_FUNCTION/)
+  await assert.rejects(() => withHistoryReturnDriver(HIST_DRIVER, () => NOWHERE, manifest), /INJECTED_FUNCTION/)
+  await assert.rejects(() => withHistoryReturnDriver(42, NOWHERE, manifest), /HISTORY_TEXT/)
+  await assert.rejects(() => withHistoryReturnDriver(HIST_DRIVER, '', manifest), /HISTORY_WORK/)
+  await assert.rejects(() => withHistoryReturnDriver(HIST_DRIVER, 42, manifest), /HISTORY_WORK/)
+  await assert.rejects(() => withHistoryReturnDriver(HIST_DRIVER, NOWHERE, null), /HISTORY_MANIFEST/)
+  await assert.rejects(() => withHistoryReturnDriver(HIST_DRIVER, NOWHERE, [manifest]), /HISTORY_MANIFEST/)
+  await assert.rejects(() => withHistoryReturnDriver(HIST_DRIVER, NOWHERE, { ...manifest, inject: () => 1 }), /MANIFEST_NOT_JSON/)
+})
+
+test('历史身份隔离：只认 HIST 输入，旧 B107、旧 return-n 与已生成的 HIST 输出一律拒绝，新旧不得混用', async () => {
+  const withHistoryReturnDriver = await histDriver()
+  const manifest = { kib: 1 }
+  await assert.rejects(() => withHistoryReturnDriver(DRIVER, NOWHERE, manifest), /IDENTITY_MIXED/)
+  await assert.rejects(() => withHistoryReturnDriver(HIST_DRIVER + NL + "phase: 'e48-b107-control-ncrc'", NOWHERE, manifest), /IDENTITY_MIXED/)
+  await assert.rejects(() => withHistoryReturnDriver(HIST_DRIVER + NL + "console.log('E48_B107_CONTROL ' + JSON.stringify(receipt))", NOWHERE, manifest), /IDENTITY_MIXED/)
+  await assert.rejects(() => withHistoryReturnDriver(HIST_DRIVER.replace("phase: 'e48-hist-control-ncrc'", "phase: 'e48-return-n'"), NOWHERE, manifest), /IDENTITY_MIXED/)
+  await assert.rejects(() => withHistoryReturnDriver(HIST_DRIVER.replace("phase: 'e48-hist-control-ncrc'", "phase: 'e48-hist-return-n'"), NOWHERE, manifest), /IDENTITY_MIXED/)
+  await assert.rejects(() => withHistoryReturnDriver(HIST_DRIVER.replace("phase: 'e48-hist-control-ncrc'", "phase: 'x'"), NOWHERE, manifest), /HIST_IDENTITY/)
+  await assert.rejects(() => withHistoryReturnDriver(HIST_DRIVER.replace("console.log('E48_HIST_CONTROL ' + JSON.stringify(receipt))", "console.log('E48_X ' + JSON.stringify(receipt))"), NOWHERE, manifest), /HIST_IDENTITY/)
+})
+
+test('可行：真实重算清单驱动生成，签名与旧版隔离，预算与首段移动数来自重算', { skip: HIST_SKIP }, async () => {
+  const withHistoryReturnDriver = await histDriver()
+  const { buildHistoryPlan } = await import('../release/bplus/candidate-plan.mjs')
+  const plan = await buildHistoryPlan(HIST_WORK)
+  const out = await withHistoryReturnDriver(HIST_DRIVER, HIST_WORK, plan.manifest)
+  assert.equal(syntaxError(out), null)
+  assert.ok(out.length > HIST_DRIVER.length, 'GENERATED_EMPTY')
+  assert.equal(count(out, "phase: 'e48-hist-return-n'"), 1)
+  assert.equal(count(out, "console.log('E48_HIST_RETURN_N ' + JSON.stringify(receipt))"), 1)
+  for (const marker of HIST_OLD_MARKERS) assert.equal(count(out, marker), 0, 'OLD_MARKER: ' + marker)
+  assert.equal(count(out, 'e48-hist-control-ncrc'), 0)
+  assert.equal(count(out, 'E48_HIST_CONTROL'), 0)
+  const line = out.split(NL).map((l) => l.trim()).find((l) => l.startsWith('const manifest = { budget: '))
+  assert.ok(line, 'MANIFEST_LINE')
+  const matched = line.match(/^const manifest = \{ budget: (\{.*\}), kib: (\d+) \}$/)
+  assert.ok(matched, 'MANIFEST_SHAPE')
+  assert.deepEqual(JSON.parse(matched[1]), plan.budget)
+  assert.equal(Number(matched[2]), plan.budget.kib)
+  assert.equal(count(out, "assert.equal(first.moved, " + plan.budget.moves[0] + ", 'MOVED')"), 1)
+  if (plan.budget.moves[0] !== 575) assert.equal(count(out, "assert.equal(first.moved, 575, 'MOVED')"), 0, 'FIXED_575')
+  if (plan.budget.moves[0] !== 574) assert.equal(count(out, "assert.equal(first.moved, 574, 'MOVED')"), 0, 'GUESSED_574')
+})
+
+test('清单不符严格拒绝：整体深比，浅层相同而深层改动也必须拒绝', { skip: HIST_SKIP }, async () => {
+  const withHistoryReturnDriver = await histDriver()
+  const { buildHistoryPlan } = await import('../release/bplus/candidate-plan.mjs')
+  const plan = await buildHistoryPlan(HIST_WORK)
+  const shallow = JSON.parse(JSON.stringify(plan.manifest))
+  shallow.budget.kib += 1
+  await assert.rejects(() => withHistoryReturnDriver(HIST_DRIVER, HIST_WORK, shallow), /HISTORY_MANIFEST/)
+  const deep = JSON.parse(JSON.stringify(plan.manifest))
+  deep.contract.rows.sha256 = '0'.repeat(64)
+  await assert.rejects(() => withHistoryReturnDriver(HIST_DRIVER, HIST_WORK, deep), /HISTORY_MANIFEST/)
+  await assert.rejects(() => withHistoryReturnDriver(HIST_DRIVER, HIST_WORK, {}), /HISTORY_MANIFEST/)
+})
