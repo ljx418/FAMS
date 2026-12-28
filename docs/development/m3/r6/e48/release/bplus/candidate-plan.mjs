@@ -293,18 +293,39 @@ export async function buildHistoryPlan(work) {
   return deriveHistoryPlan(work, HISTORY_SCOPE, readHistoryDelta())
 }
 
-function captureDelta() {
+export function captureInputFor(mode) {
+  if (mode === true) return 'a5fc0132de029cbe86a9685ba8d49f27dbfe8035b5f584410cde28d1d92a3fdf'
+  assert.equal(mode, 'row', 'capture must use the pinned plan')
+  return '57c515f2349743d8ea21f33dbc885b2e49e0cb1d1b8bd866a8ed86be483ab38c'
+}
+
+function captureDelta(mode) {
+  const captureInput = captureInputFor(mode)
   const fix = JSON.parse(local('capture-confirm.json', '3f1e54600a87da0aa4180c18c971f674ea8f97e73d9f7f4dc8ddc3df9332453c'))
-  local('capture-confirm.patch', fix.patch)
-  return fix
+  const original = local('capture-confirm.patch', fix.patch)
+  if (mode === true) return { fix, payload: original, captureInput }
+
+  // The second edit starts at 137. Compose from the sealed 127 inputs without
+  // touching the 137 receipt, its rollback files or its launcher.
+  const edit = JSON.parse(local('capture-row.json', '3743422873329da139e3b58c3ea4a932f7d13208b3e8077ed0879fea1c7f314d'))
+  assert.deepEqual(edit.base, { source: fix.source.scope, rows: fix.rows })
+  assert.equal(edit.source.path, fix.source.path)
+  assert.deepEqual(edit.source.before, fix.source.after)
+  assert.deepEqual(edit.C.map(r => [r.path, r.before]), fix.C.map(r => [r.path, r.after]))
+  const payload = Buffer.concat([original, local('capture-row.patch', edit.patch)])
+  assert.equal(sha(payload), edit.combined)
+  const source = { ...edit.source, before: fix.source.before }
+  const C = edit.C.map((r, i) => ({ ...r, before: fix.C[i].before }))
+  const { rows, legs, slots, budget } = edit
+  return { captureInput, payload, fix: { ...fix, patch: edit.combined, source, C, rows, legs, slots, budget } }
 }
 
 // The direct compiler entry checks every overlay source in the TS program.
 // Do not run the old source transformer or reuse its assembly receipt.
-export function capturePhase(original) {
+export function capturePhase(original, mode = true) {
   assert(Buffer.isBuffer(original))
   assert.equal(sha(original), '98fae4eab1324b50c690a04104694e4e922584ead5ab34d79288f1a6ca5093fd', '127 input manifest')
-  const fix = captureDelta()
+  const { fix, captureInput } = captureDelta(mode)
   const phase = JSON.parse(original)
   const path = fix.source.path.slice(2)
   assert.equal(phase.scope, fix.base.source)
@@ -312,7 +333,9 @@ export function capturePhase(original) {
   phase.overlay[path] = { hash: fix.source.after.sha256 }
   phase.scope = fix.source.scope
   phase.capture = { base: fix.base.source, patch: fix.patch }
-  return Buffer.from(JSON.stringify(phase))
+  const bytes = Buffer.from(JSON.stringify(phase))
+  assert.equal(sha(bytes), captureInput, 'capture input manifest')
+  return bytes
 }
 
 // Embedded in the existing offline verifier, after all 127 preimages pass.
@@ -353,12 +376,10 @@ function correctCapture(fix, patch, git, names, checkScope) {
   fs.renameSync('R', '/work/R')
 }
 
-export function captureVerifyVariant(history) {
+export function captureVerifyVariant(history, mode = true) {
   assert(Buffer.isBuffer(history))
   assert.equal(sha(history), '994a123be2e6223c4e0eb75f8d3b654cc07c5c40a54f836aec3ebb9500b6c841', '127 verifier')
-  const { source, patch, R } = captureDelta()
-  const payload = local('capture-confirm.patch', patch)
-  const captureInput = 'a5fc0132de029cbe86a9685ba8d49f27dbfe8035b5f584410cde28d1d92a3fdf'
+  const { fix: { source, patch, R }, payload, captureInput } = captureDelta(mode)
   const once = (text, from, to) => {
     const parts = text.split(from)
     assert.equal(parts.length, 2, 'missing or repeated verifier anchor')
@@ -381,7 +402,16 @@ export function captureVerifyVariant(history) {
 // include a route previously shared with N; derive physical moves again.
 export async function buildCapturePlan(work) {
   assert.equal(arguments.length, 1, 'buildCapturePlan takes only the work root')
-  const fix = captureDelta()
+  return deriveCapture(work, true)
+}
+
+export async function buildCaptureRowPlan(work) {
+  assert.equal(arguments.length, 1, 'buildCaptureRowPlan takes only the work root')
+  return deriveCapture(work, 'row')
+}
+
+async function deriveCapture(work, mode) {
+  const { fix } = captureDelta(mode)
   const base = await buildHistoryPlan(work)
   assert.deepEqual({ source: base.manifest.source, rows: base.summary.rows }, fix.base)
   const trees = treesOf(base.rows)
@@ -422,13 +452,13 @@ export function historyCliArgs(argv, options = {}) {
   return { history: true, changes, work }
 }
 
-// node candidate-plan.mjs [--s1 | --history | --capture] [--changes] WORK
+// node candidate-plan.mjs [--s1 | --history | --capture | --capture-row] [--changes] WORK
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const s1 = s1CliArgs(process.argv)
   const history = historyCliArgs(process.argv)
-  if (process.argv[2] === '--capture') {
+  if (process.argv[2] === '--capture' || process.argv[2] === '--capture-row') {
     const { work, changes } = parseArgs([...process.argv.slice(0, 2), ...process.argv.slice(3)])
-    const plan = await buildCapturePlan(work)
+    const plan = await deriveCapture(work, process.argv[2] === '--capture-row' ? 'row' : true)
     if (changes) console.log(JSON.stringify(changeInventory(plan, { pin, sha })))
     else console.log(JSON.stringify(plan.manifest, null, 2))
   } else if (s1) {

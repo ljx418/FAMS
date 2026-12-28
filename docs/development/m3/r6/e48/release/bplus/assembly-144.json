@@ -1,0 +1,246 @@
+{
+  "scope": "OFFLINE_ASSEMBLY_ONLY",
+  "batch": 144,
+  "driver": "b4b85ebf5d61e8b5d788a9f3bb5b461b147b2248bd010e60e3eb1e215790029b",
+  "tools": {
+    "bplus-verify.mjs": "ab4784133eeb06652104729b6b7ea229f465ed7a60d5828cbc45707f3dcfb200",
+    "phase-read-manifest.json": "57c515f2349743d8ea21f33dbc885b2e49e0cb1d1b8bd866a8ed86be483ab38c",
+    "bplus-assemble.mjs": "1e89a41116ef14d045b83bcbd26c2a2cbc1c4c981434e5c93f41b491edef02b2",
+    "d47f-linkaudit.mjs": "53889607cae7b2950e43ec5ffc375112638ea8f8d138db24f3df539e6c7e6c70",
+    "bplus-check.sh": "b4b85ebf5d61e8b5d788a9f3bb5b461b147b2248bd010e60e3eb1e215790029b"
+  },
+  "capacity": {
+    "limitKiB": 157768,
+    "reserveKiB": 6072,
+    "usedKiB": 153252,
+    "reviewKiB": 52,
+    "samplesKiB": 416,
+    "toolsKiB": 180,
+    "parentKiB": 8,
+    "receiptsKiB": 192,
+    "estimateKiB": 154100,
+    "afterKiB": 153472
+  },
+  "pipe": "88609b82aab7bad9593ac94443d271d49685437f12f40291652ba5aa3b290ce1",
+  "bundle": "db89936a4e588f6532d3b77371ca2b5ee23e54943eca2b678be2dc54c7c6f838",
+  "runtime": "1min 13.322s",
+  "peak": 3593928704,
+  "slots": [
+    {
+      "role": "N",
+      "files": 2759,
+      "hash": "916293da656a46cb94e36733da0cdb3eed6a8e8292ec8ae14ff04123a283b5d2",
+      "kib4": 38528,
+      "free": 834060288
+    },
+    {
+      "role": "C",
+      "files": 2160,
+      "hash": "25edbc7a16b1b28cfe4f10ac4c546d2ac3d0f94f23a97248742fc917e3f0a75f",
+      "kib4": 38656,
+      "free": 794476544
+    },
+    {
+      "role": "R",
+      "files": 2804,
+      "hash": "c527f47a564ace9923d02565d7fd790771d931ced05b89ffb7fca2b2308e6d9d",
+      "kib4": 41980,
+      "free": 751489024
+    }
+  ],
+  "result": {
+    "ledger": "bc7430dd56e029a977ddaf8149760a02c977330aa2fb15809bfbc8e3a6f6b2b1",
+    "rows": 3139,
+    "source": "636907d30423a20152bbd4d4c51f8706c25c2953202a0a3639a627ff705d688b",
+    "rollback": 4
+  },
+  "bytes": 31252,
+  "unit": {
+    "exit": 0,
+    "outer": 0,
+    "swapPeakBytes": 0
+  },
+  "serviceStarted": false,
+  "switchTested": false,
+  "plan": {
+    "status": "ISOLATED_PLAN_ONLY",
+    "displayHash": "e212eb7c20539608570efb4a2aa52ad78907d05dd706f862d503052b3da1b0b5",
+    "prior": {
+      "sha256": "047ae6c4afd4f1ed0e438472558a22fcbe033fd2ed64dc06bc963694461f2c7b",
+      "bytes": 1117446
+    },
+    "source": "636907d30423a20152bbd4d4c51f8706c25c2953202a0a3639a627ff705d688b",
+    "rollback": [
+      {
+        "path": "backend/dist/services/review/alipayOneClickReviewService.js",
+        "before": {
+          "sha256": "84e349e8fe2f72f21dcc7fd2a6882814e06105bafa0fa3088eba706441ca7855",
+          "bytes": 52772
+        },
+        "after": {
+          "sha256": "ec41f8693501b7a799e5bb9a4d69a2ad9fb207c5de4bba6bfd8332fbf7ed9d51",
+          "bytes": 59490
+        }
+      },
+      {
+        "path": "backend/dist/routes/dailyReview.js",
+        "before": {
+          "sha256": "69ddd720641912b8124c1c7e19cd00af8093019caf133d8f44ec120846cf48b1",
+          "bytes": 13281
+        },
+        "after": {
+          "sha256": "6e6e6d744cd819dfa6813fa0a9d586568ab3fcfad432806f31ec1ad83b0fe81c",
+          "bytes": 14367
+        }
+      },
+      {
+        "path": "backend/dist/routes/capture.js",
+        "before": {
+          "sha256": "bfd1000e0d54a472b0df01c6ec755a758ceafb3317abbd37746cae1e2f5d1cfd",
+          "bytes": 3600
+        },
+        "after": {
+          "sha256": "5dc677c5c613d0d15f47bc2d01265c4ead4172387149061317a3fc784086e8b4",
+          "bytes": 3643
+        }
+      },
+      {
+        "path": "backend/dist/services/capture/screenshotCaptureService.js",
+        "before": {
+          "sha256": "cc6ab172e0a1850513d01d8646589c95cb220274e18544de2340a5647f60ea72",
+          "bytes": 64803
+        },
+        "after": {
+          "sha256": "37c7b78f6204f5fa67bd301bcaf07dcac5c153e2d64acc7963e778948eb757a7",
+          "bytes": 65042
+        }
+      }
+    ],
+    "N": {
+      "files": 2704,
+      "bytes": 27999649,
+      "digest": "396f09e3cba5ff534854df47f5fa1bb8a1a49255b33e5d55bbccda864ed9413c"
+    },
+    "C": {
+      "files": 2058,
+      "bytes": 25163212,
+      "digest": "a97efa2b369ac1989a0e834157afe9bcf0438910b9b210199ce4c3683bc1338b"
+    },
+    "R": {
+      "files": 2706,
+      "bytes": 28054893,
+      "digest": "fbf9081f25d8a15a482e25a6c634e591225b345c1da4762be6a2fdb3402f39b5"
+    },
+    "contract": {
+      "rows": {
+        "sha256": "bc7430dd56e029a977ddaf8149760a02c977330aa2fb15809bfbc8e3a6f6b2b1",
+        "bytes": 1117446
+      },
+      "count": 3139,
+      "trees": {
+        "N": 2759,
+        "C": 2121,
+        "R": 2761
+      },
+      "legs": [
+        {
+          "from": "N",
+          "to": "C",
+          "digest": "b49ad8307895f23e7ead1402ace9706b0812f3c690ee6af9899ed79d0b4b91d3",
+          "actions": 1994,
+          "create": 379,
+          "replace": 637,
+          "remove": 978,
+          "reuse": 0,
+          "retain": 39,
+          "last": "frontend/dist/index.html"
+        },
+        {
+          "from": "C",
+          "to": "R",
+          "digest": "1c752db9a9975b969d73bd1604f467596a1cc3b375bca0aa60750a4ab2a34776",
+          "actions": 1951,
+          "create": 979,
+          "replace": 637,
+          "remove": 335,
+          "reuse": 39,
+          "retain": 43,
+          "last": "frontend/dist/index.html"
+        },
+        {
+          "from": "R",
+          "to": "C",
+          "digest": "2b48e82c9c3a9b79d106b82c493b4e7cb2c649bfffdf3e62044486e227a67a03",
+          "actions": 1951,
+          "create": 335,
+          "replace": 637,
+          "remove": 979,
+          "reuse": 43,
+          "retain": 39,
+          "last": "frontend/dist/index.html"
+        }
+      ]
+    },
+    "slots": {
+      "N": {
+        "files": 2759,
+        "hash": "916293da656a46cb94e36733da0cdb3eed6a8e8292ec8ae14ff04123a283b5d2",
+        "kib4": 38528
+      },
+      "C": {
+        "files": 2160,
+        "hash": "25edbc7a16b1b28cfe4f10ac4c546d2ac3d0f94f23a97248742fc917e3f0a75f",
+        "kib4": 38656
+      },
+      "R": {
+        "files": 2804,
+        "hash": "c527f47a564ace9923d02565d7fd790771d931ced05b89ffb7fca2b2308e6d9d",
+        "kib4": 41980
+      },
+      "add": {
+        "files": 62,
+        "hash": "92be78c5ad2b55a21ddf27eed1a8d79dc06d7d570affcb71b624a3b3ab89d777",
+        "kib4": 3948
+      },
+      "save": {
+        "files": 17,
+        "hash": "f2d6baf78d46afe382d4497e710599a679b84b22bf3a0996ea073791099e99dc",
+        "kib4": 496
+      }
+    },
+    "budget": {
+      "kib": 62328,
+      "consolidated": 574,
+      "retained": 43,
+      "moves": [
+        574,
+        653,
+        617
+      ]
+    },
+    "capture": {
+      "patch": "e8bacf4fcd98f92f572165e7888ec3608ab8455716e3f551ad15a6aae5e4a766",
+      "source": {
+        "path": "C/backend/src/services/capture/screenshotCaptureService.ts",
+        "before": {
+          "sha256": "920fb86639700b916b06c9f7c30056f0fe25b314edf6723d28522235f50f9021",
+          "bytes": 62991
+        },
+        "after": {
+          "bytes": 63792,
+          "sha256": "3410c52a5568e7ca434dfa57ef4f329ab4f1a3d969ffdaced899b5f5c8478189"
+        },
+        "scope": "636907d30423a20152bbd4d4c51f8706c25c2953202a0a3639a627ff705d688b",
+        "bytes": 13838171,
+        "files": 626
+      },
+      "base": {
+        "source": "127726a3004ac7952adca5dece9017b62675344abd3db4fc4420492e103419e3",
+        "rows": {
+          "sha256": "047ae6c4afd4f1ed0e438472558a22fcbe033fd2ed64dc06bc963694461f2c7b",
+          "bytes": 1117446
+        }
+      }
+    }
+  }
+}

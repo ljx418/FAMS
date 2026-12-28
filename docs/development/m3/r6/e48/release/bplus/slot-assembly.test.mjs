@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { pin } from '../../integration/plan.mjs'
 import { assembly, checkRollback, deltaOf, reconstruct } from './slot-assembly.mjs'
-import { capturePhase, captureVerifyVariant } from './candidate-plan.mjs'
+import { captureInputFor, capturePhase, captureVerifyVariant } from './candidate-plan.mjs'
 
 const first = { path: 'a', N: pin('n'), C: pin('c'), R: pin('r') }
 const base = [first, { path: 'old', N: null, C: pin('old'), R: null }]
@@ -13,10 +13,14 @@ const delta = deltaOf(base, next)
 
 test('capture slots reject caller plans and wrong phase bytes before loading any material', async () => {
   const control = { capture: true, get plan() { assert.fail('must not read the external plan') } }
-  for (const invalid of [control, { capture: 1 }, { capture: true, history: true }, { capture: false }]) {
+  const accessor = { get capture() { assert.fail('must not invoke a caller-supplied selector') } }
+  for (const invalid of [control, accessor, { capture: 1 }, { capture: true, history: true }, { capture: false },
+    { capture: 'row', plan: {} }, { capture: 'latest' }]) {
     await assert.rejects(assembly(null, null, null, invalid), /capture must use the pinned plan/)
   }
   await assert.rejects(assembly(null, null, '0'.repeat(64), { capture: true }), /capture input manifest/)
+  await assert.rejects(assembly(null, null, captureInputFor(true), { capture: 'row' }), /capture input manifest/)
+  await assert.rejects(assembly(null, null, captureInputFor('row'), { capture: true }), /capture input manifest/)
   assert.throws(() => capturePhase(Buffer.from('{}')), /127 input manifest/)
   assert.throws(() => captureVerifyVariant(Buffer.from('unsealed')), /127 verifier/)
 })

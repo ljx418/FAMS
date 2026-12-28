@@ -1,0 +1,14 @@
+diff --git a/C/backend/src/services/capture/screenshotCaptureService.ts b/C/backend/src/services/capture/screenshotCaptureService.ts
+--- a/C/backend/src/services/capture/screenshotCaptureService.ts
++++ b/C/backend/src/services/capture/screenshotCaptureService.ts
+@@ -534,7 +534,9 @@
+       where: { id: input.rowId },
+       include: { capture: { include: { rows: { orderBy: { rowIndex: 'asc' } } } } },
+     })
+-    if (!row || row.captureId !== input.captureId) throw new Error('Screenshot capture row not found')
++    if (!row || row.captureId !== input.captureId) {
++      throw Object.assign(Error('Screenshot capture row not found'), { statusCode: 404, code: 'CAPTURE_ROW_NOT_FOUND' })
++    }
+     requireOrdinaryCapture(row.capture)
+     if (input.userId && row.capture.userId !== input.userId) throw new Error('Screenshot capture does not belong to the requested user')
+     if (row.status === 'confirmed') throw new Error('Confirmed screenshot rows are immutable')

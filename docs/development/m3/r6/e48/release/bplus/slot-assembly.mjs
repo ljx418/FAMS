@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { deflateRawSync } from 'node:zlib'
 import { read, sha } from '../../integration/plan.mjs'
-import { buildCapturePlan, buildPlan } from './candidate-plan.mjs'
+import { buildCapturePlan, buildCaptureRowPlan, buildPlan, captureInputFor } from './candidate-plan.mjs'
 import { S1_DELTA_SHA, S1_EXPECTED, S1_SEALED_FILES, s1DeltaDigest } from './s1-assembly.mjs'
 
 const prior = 'fa5d3fee62e592750c0f06afe4b346a96f45854e6cf047334c6e8fac1c18480d'
@@ -69,8 +69,6 @@ function once(script, from, to) {
   return parts.join(to)
 }
 
-const captureInput = 'a5fc0132de029cbe86a9685ba8d49f27dbfe8035b5f584410cde28d1d92a3fdf'
-
 // 历史修订槽位的唯一入口判定：只有显式 control.history === true，且控制对象恰好携带
 // history / plan / priorScope 三项时才算选中；未知取值、未知键与任何外传的阈值、摘要或路径一律拒绝。
 export function selectHistory(control) {
@@ -88,17 +86,20 @@ export function selectHistory(control) {
 // control 缺省即旧 107：取件、常量与生成文本逐字节不变；S1 只经 control 受控传入计划与行。
 export async function assembly(work, scope, inputHash, control) {
   const capture = control != null && Object.hasOwn(control, 'capture')
+  let capturePlan
   if (capture) {
-    assert(Object.getPrototypeOf(control) === Object.prototype && Reflect.ownKeys(control).length === 1 &&
-      control.capture === true, 'capture must use the pinned plan')
-    assert.equal(inputHash, captureInput, 'capture input manifest')
+    assert(Object.getPrototypeOf(control) === Object.prototype && Reflect.ownKeys(control).length === 1,
+      'capture must use the pinned plan')
+    const mode = Object.getOwnPropertyDescriptor(control, 'capture').value
+    assert.equal(inputHash, captureInputFor(mode), 'capture input manifest')
+    capturePlan = mode === 'row' ? buildCaptureRowPlan : buildCapturePlan
   }
   const s1 = control !== undefined && !capture
   // 历史修订槽位只认显式 control.history === true；未知取值与多余键由 selectHistory 拒绝。
   const history = s1 && control !== null && typeof control === 'object'
     && Object.prototype.hasOwnProperty.call(control, 'history')
   if (history) selectHistory(control)
-  const plan = capture ? await buildCapturePlan(work) : s1 ? control.plan : await buildPlan(work)
+  const plan = capture ? await capturePlan(work) : s1 ? control.plan : await buildPlan(work)
   const { priorBytes, rows, artifacts, manifest } = plan
   assert.equal(scope, manifest.source)
   if (s1) {

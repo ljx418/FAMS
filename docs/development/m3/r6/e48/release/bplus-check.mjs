@@ -309,9 +309,10 @@ async function prepare(work, space, pkg, mode) {
     : sealedS1Assembly ? await captureS1(work, plan, checks) : null
   if (sealedCaptureAssembly) {
     const { capturePhase, captureVerifyVariant } = await import('./bplus/candidate-plan.mjs')
-    Object.assign(plan, JSON.parse(capturePhase(Buffer.from(JSON.stringify(plan)))))
-    s1.verify = captureVerifyVariant(s1.verify)
-    s1.control = { capture: true }
+    const revision = captureRowAssembly ? 'row' : true
+    Object.assign(plan, JSON.parse(capturePhase(Buffer.from(JSON.stringify(plan)), revision)))
+    s1.verify = captureVerifyVariant(s1.verify, revision)
+    s1.control = { capture: revision }
   }
   const inputs = Buffer.from(JSON.stringify(plan))
   const extra = { 'bplus-verify.mjs': s1 ? s1.verify : checks, 'phase-read-manifest.json': inputs }
@@ -537,8 +538,9 @@ const captureIntentCheck = option === '--sealed-capture-intent-check'
 const capturePosition = option === '--sealed-capture-position-session'
 const captureLive = option === '--sealed-capture-intents' || capturePosition
 const captureHandoff = option === '--sealed-capture-receipts' || captureReturnN || captureIntentCheck || captureLive
-const sealedCaptureAssembly = option === '--sealed-capture-assembly' || captureHandoff
-const firstCaptureBatch = capturePosition ? 143 : captureLive ? 142 : captureIntentCheck ? 140 : captureReturnN ? 139 : captureHandoff ? 138 : 137
+const captureRowAssembly = option === '--sealed-capture-row-assembly'
+const sealedCaptureAssembly = option === '--sealed-capture-assembly' || captureHandoff || captureRowAssembly
+const firstCaptureBatch = captureRowAssembly ? 144 : capturePosition ? 143 : captureLive ? 142 : captureIntentCheck ? 140 : captureReturnN ? 139 : captureHandoff ? 138 : 137
 if (sealedCaptureAssembly) assert(/^[1-9]\d{2}$/.test(id) && Number(id) >= firstCaptureBatch,
   'capture requires a fresh batch >= ' + firstCaptureBatch)
 const sealedHistoryAssembly = option === '--sealed-history-assembly' || sealedHistoryHandoff || sealedCaptureAssembly
@@ -563,7 +565,7 @@ assert(pageMode || s1Page || historyPage || captureIntentCheck || captureLive ||
   '--sealed-display', '--sealed-binding', '--sealed-assembly',
   '--sealed-handoff', '--sealed-receipts', '--sealed-prestart',
   '--sealed-start-fault', '--sealed-return-n', S1_ASSEMBLY_OPTION,
-  '--sealed-capture-assembly', '--sealed-capture-receipts', '--sealed-capture-return-n',
+  '--sealed-capture-assembly', '--sealed-capture-row-assembly', '--sealed-capture-receipts', '--sealed-capture-return-n',
   '--sealed-history-assembly', S1_HANDOFF_OPTION, S1_RECEIPTS_OPTION,
   HISTORY_HANDOFF_OPTION, HISTORY_RECEIPTS_OPTION,
   '--sealed-history-page-check', '--sealed-history-intent-check',
