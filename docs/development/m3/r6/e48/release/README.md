@@ -8,6 +8,15 @@
 
 **前像 137（源 `d182d704`、清单 `06423491`）尚未冻结，生产版本仍为 N。** [空根装配和控制器](bplus/README.md#control138)、[写前退 N](../controller/README.md#return-n-139)已在隔离环境验证。下列 127 [交付三件](#parcel127)、[两端冷构建](#pair127)和[新根装配](#receiver127)是前像；[修订版源码交接](#source137)及[137 接收端独立装配](#receiver137)已通过。不同批次的实装、演练和耗时不可合并为最终验收。
 
+<a id="receiver144"></a>
+### 144 · 接收端复建
+
+**同机空根自测通过，未做异机安装或独立签收。** [本批原始回执](bplus/assembly-144.json)与 137 分开。只核两条交付路线，未启动生产，不计切换时间。
+
+1. **从原料复算。** 按[原始交付](#source137)的隔离方法，只用 40 件底料、[三件前像](#parcel127)及本版仓内工具。接收后 7,585 个路径、93,421,100 B，索引 `f626b1d0`。先核 127，再给 `capturePhase` 和 `captureVerifyVariant` 显式传第二参数 `'row'`；70,863 / 36,594 B 与本批工具一致。[buildCaptureRowPlan(work)](bplus/candidate-plan.mjs) 复算 manifest 全字段一致，3,139 行 `bc7430dd`，变更表紧凑 JSON（无末尾 LF）2,892,305 B，SHA-256 `d0a72aeefdd97f5999c10063214360a96dd8277260716bcf577989e065d44b6b`。
+2. **从装配件复建。** [接收函数](history_delivery.py)用 `assembly_manifest(capture="row")` 和 `assembly_materials(work, capture="row")`。前 22 件沿用原表，后 5 件只取 `source-144`。默认仍为 127，`True` 仍为 137，缺件不回落。[测试](history_delivery_test.py) 43/43。27 件共 190,095,607 B，LF 清单 2,954 B，SHA-256 `a441ba0ad984e3cd30ad88579e7733269fbc7ca7657f7380e5673eb53b213d7e`。
+3. **核回执。** 按[空根方法](#receiver137)屏蔽三个原目录，使用 144 原驱动。首次驱动退出 0，但外层只取标准输出，漏掉 [source-kit.py](source-kit.py) 写入标准错误流的依赖数，核对失败，不计通过。先用原日志验证分流，再在新空根取完整回执。用时 72.047 秒，前后 27/27，14 卷 58,546 项，N/C/R 分别 2,759 / 2,160 / 2,804 件，逐槽摘要和清单一致。原始 `BPLUS_BUNDLE` 的 JSON（去前缀及 LF）SHA-256 `db89936a4e588f6532d3b77371ca2b5ee23e54943eca2b678be2dc54c7c6f838`。见[资源实测](../regression/MATRIX.md#budget160)。
+
 <a id="source137"></a>
 ### 137 修订版 · 从原始交付复算
 

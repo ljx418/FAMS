@@ -337,6 +337,10 @@ CAPTURE_PLAN = "bplus/assembly-137.json"
 CAPTURE_PLAN_SHA = "6995869a32df4dbc5f4387c776e1d20dfeb3357c73bd3ebbffd1dc72ac6d2f6a"
 CAPTURE_PLAN_BYTES = 7428
 CAPTURE_TO_DIR = "e48/plan-a-integration/source-137"
+ROW_PLAN = "bplus/assembly-144.json"
+ROW_PLAN_SHA = "51a4272c5b4cfc62f27b336577c31e36e205878a3bdd8733a203eed0bd89b2ae"
+ROW_PLAN_BYTES = 7428
+ROW_TO_DIR = "e48/plan-a-integration/source-144"
 # The declared driver must be exactly the pinned bplus-check.sh digest, nothing else.
 ASSEMBLY_DRIVER_TOOL = "bplus-check.sh"
 # e48 sources must be read-only single-link files; d47 old volumes may carry hard links.
@@ -355,10 +359,14 @@ def _assembly_inputs():
 
 def _assembly_tools(capture):
     """Only accept the pinned receipt for the selected set of five tools."""
-    if capture:
-        path, sha, size, expected = CAPTURE_PLAN, CAPTURE_PLAN_SHA, CAPTURE_PLAN_BYTES, 137
+    if capture is True:
+        path, sha, size, expected, directory = CAPTURE_PLAN, CAPTURE_PLAN_SHA, CAPTURE_PLAN_BYTES, 137, CAPTURE_TO_DIR
+    elif capture is False:
+        path, sha, size = ASSEMBLY_PLAN, ASSEMBLY_PLAN_SHA, ASSEMBLY_PLAN_BYTES
+        expected, directory = ASSEMBLY_BATCH, ASSEMBLY_TO_DIR
     else:
-        path, sha, size, expected = ASSEMBLY_PLAN, ASSEMBLY_PLAN_SHA, ASSEMBLY_PLAN_BYTES, ASSEMBLY_BATCH
+        ps._check(type(capture) is str and capture == "row", "assembly capture flag")
+        path, sha, size, expected, directory = ROW_PLAN, ROW_PLAN_SHA, ROW_PLAN_BYTES, 144, ROW_TO_DIR
     data = ps._read_pinned(HERE / path, sha, size, label="assembly plan")
     try:
         plan = json.loads(data.decode("utf-8"))
@@ -379,15 +387,13 @@ def _assembly_tools(capture):
     ps._check(type(driver) is str and len(driver) == 64
               and all(char in ps.HEX for char in driver), "assembly plan driver")
     ps._check(driver == tools.get(ASSEMBLY_DRIVER_TOOL), "assembly plan driver pin")
-    return tools
+    return tools, directory
 
 
 def _assembly_pairs(capture):
     """The 27 installation inputs as (digest, relative path) in manifest order."""
-    ps._check(type(capture) is bool, "assembly capture flag")
+    tools, directory = _assembly_tools(capture)
     rows = _assembly_inputs()
-    tools = _assembly_tools(capture)
-    directory = CAPTURE_TO_DIR if capture else ASSEMBLY_TO_DIR
     ps._check(len(rows) == ASSEMBLY_HEAD + ASSEMBLY_TAIL, "assembly row split")
     pairs = []
     seen = set()
@@ -415,7 +421,7 @@ def _assembly_pairs(capture):
 
 
 def assembly_manifest(*, capture=False):
-    """The 127 (default) or 137 installation inputs as SHA256SUMS bytes.
+    """The 127 (default), 137 (True), or 144 ("row") inputs as SHA256SUMS bytes.
 
     The first 22 lines are the 107 table lines themselves; the last five keep the 107
     tail order and use the selected receipt's directory and tool digests.
@@ -469,7 +475,7 @@ def assembly_materials(work, *, capture=False):
 
     Nothing is written and the directory is never changed: the caller lands the returned
     mapping in a new root and reads it back. The default is 127; capture=True selects
-    the 137 tools. No fallback to another receipt is allowed.
+    the 137 tools and capture="row" selects 144. Never fall back to another receipt.
     """
     root = _private_root(work)
     files = {}
