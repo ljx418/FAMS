@@ -18,13 +18,30 @@ const capacityOk = (used, sizes, staging, batch, driver) => {
     return false
   }
 }
+// 旧 152 MiB 严格值只作回归基数，不再由模块导出。
+const OLD_TOTAL_KIB = 152 * 1024
+const OLD_LIMIT_KIB = OLD_TOTAL_KIB - BPLUS_RESERVE_KIB
+const capacityOkAt = (used, sizes, staging, limit) => {
+  try {
+    checkBplusCapacity(used, sizes, staging, limit)
+    return true
+  } catch (error) {
+    if (error.code !== 'ERR_ASSERTION' || !error.message.startsWith('R6a capacity:')) throw error
+    return false
+  }
+}
 
-test('152 MiB 减 6072 余量得 149576 KiB 严格上限', () => {
-  assert.equal(BPLUS_TOTAL_KIB, 155648)
+test('160 MiB 减 6072 余量得 157768 KiB 严格上限；旧 152 MiB 的 149576 作为基数保留', () => {
+  assert.equal(BPLUS_TOTAL_KIB, 163840)
   assert.equal(BPLUS_RESERVE_KIB, 6072)
-  assert.equal(BPLUS_LIMIT_KIB, 149576)
+  assert.equal(BPLUS_LIMIT_KIB, 157768)
   assert.equal(BPLUS_DRIVER, SEALED_DRIVER)
   assert.equal(K11, 141384)
+  assert.equal(OLD_TOTAL_KIB, 155648)
+  assert.equal(OLD_LIMIT_KIB, 149576)
+  assert.equal(BPLUS_TOTAL_KIB - OLD_TOTAL_KIB, 8192)
+  assert.equal(BPLUS_LIMIT_KIB - OLD_LIMIT_KIB, 8192)
+  assert.ok(BPLUS_LIMIT_KIB < BPLUS_TOTAL_KIB)
 })
 
 test('只认 bplus-check.sh 驱动的 source-100..999', () => {
@@ -54,18 +71,32 @@ test('两位批号与旧驱动保持 k11LimitKiB 旧例', () => {
   }
 })
 
-test('B+ 完整计费 149575 通过、149576 拒绝', () => {
+test('旧 152 MiB 严格值边界回归：149575 通过、149576 拒绝', () => {
   assert.equal(peakKiB(148915, G1, 0), 149575)
-  assert.equal(capacityOk(148915, G1, 0, 'source-107', BPLUS_DRIVER), true)
+  assert.equal(capacityOkAt(148915, G1, 0, OLD_LIMIT_KIB), true)
   assert.equal(peakKiB(148916, G1, 0), 149576)
-  assert.equal(capacityOk(148916, G1, 0, 'source-107', BPLUS_DRIVER), false)
+  assert.equal(capacityOkAt(148916, G1, 0, OLD_LIMIT_KIB), false)
   assert.equal(peakKiB(148823, G1, 92), 149575)
-  assert.equal(capacityOk(148823, G1, 92, 'source-107', BPLUS_DRIVER), true)
-  assert.equal(capacityOk(148824, G1, 92, 'source-107', BPLUS_DRIVER), false)
-  assert.equal(capacityOk(148915, G1, 0, 'source-999', BPLUS_DRIVER), true)
+  assert.equal(capacityOkAt(148823, G1, 92, OLD_LIMIT_KIB), true)
+  assert.equal(capacityOkAt(148824, G1, 92, OLD_LIMIT_KIB), false)
 })
 
-test('非 B+ 不扩大：同一 149575 在旧上限下仍拒', () => {
+test('新 160 MiB 严格值：B+ 完整计费 157767 通过、157768 拒绝', () => {
+  assert.equal(peakKiB(157107, G1, 0), 157767)
+  assert.equal(capacityOk(157107, G1, 0, 'source-107', BPLUS_DRIVER), true)
+  assert.equal(peakKiB(157108, G1, 0), 157768)
+  assert.equal(capacityOk(157108, G1, 0, 'source-107', BPLUS_DRIVER), false)
+  assert.equal(peakKiB(157015, G1, 92), 157767)
+  assert.equal(capacityOk(157015, G1, 92, 'source-107', BPLUS_DRIVER), true)
+  assert.equal(capacityOk(157016, G1, 92, 'source-107', BPLUS_DRIVER), false)
+  assert.equal(capacityOk(157107, G1, 0, 'source-999', BPLUS_DRIVER), true)
+  assert.equal(capacityOk(148915, G1, 0, 'source-107', BPLUS_DRIVER), true)
+  assert.equal(capacityOk(148916, G1, 0, 'source-107', BPLUS_DRIVER), true)
+})
+
+test('非 B+ 不扩大：同一 157767 与旧 149575 在旧上限下仍拒', () => {
+  assert.equal(capacityOk(157107, G1, 0, 'source-107', 'other.sh'), false)
+  assert.equal(capacityOk(157107, G1, 0, 'source-99', BPLUS_DRIVER), false)
   assert.equal(capacityOk(148915, G1, 0, 'source-107', 'other.sh'), false)
   assert.equal(capacityOk(148915, G1, 0, 'source-99', BPLUS_DRIVER), false)
 })

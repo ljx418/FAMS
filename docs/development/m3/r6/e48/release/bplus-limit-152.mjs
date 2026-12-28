@@ -1,10 +1,11 @@
-// R6a 旧 N 实退后 B+ 完整计费入口的上限：隔离 S+E+G1 合计 152 MiB，严格低于 149576 KiB。
+// R6a 旧 N 实退后 B+ 完整计费入口的上限：隔离 S+E+G1 合计在旧 152 MiB 基数上加 8 MiB
+// （10 次工具与留证+交接），共 160 MiB，严格低于 157768 KiB；扣减余量 6072 与分类范围不变。
 // 只对 bplus-check.sh 驱动的 source-100..999（含 107 --verify）生效；其它调用保留原上限。
-// 本模块不接收任何调用方传入的限额，只有 BPLUS_LIMIT_KIB 这一个常量。
+// 本模块不接收任何调用方传入的限额，只有 BPLUS_LIMIT_KIB 这一个上限常量。
 import assert from 'node:assert/strict'
 
 export const BPLUS_DRIVER = 'bplus-check.sh'
-export const BPLUS_TOTAL_KIB = 152 * 1024
+export const BPLUS_TOTAL_KIB = 152 * 1024 + 8 * 1024
 export const BPLUS_RESERVE_KIB = 6072
 export const BPLUS_LIMIT_KIB = BPLUS_TOTAL_KIB - BPLUS_RESERVE_KIB
 

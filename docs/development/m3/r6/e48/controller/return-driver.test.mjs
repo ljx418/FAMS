@@ -642,7 +642,7 @@ test('模块静态：导出仍只三处，admission 只由 withHistoryReturnDriv
   const src = moduleSource()
   assert.equal(count(src, 'export '), 3, 'EXPORT_COUNT')
   assert.ok(src.includes('export function withReturnDriver(text, budget)'))
-  assert.ok(src.includes('export async function withHistoryReturnDriver(text, work, expectedManifest)'))
+  assert.ok(src.includes('export async function withHistoryReturnDriver(text, work, expectedManifest, custodyId)'))
   assert.ok(src.includes('export { e48DbWindows }'))
   assert.equal(count(src, 'admission: true'), 1, 'ADMISSION_ONLY_HIST')
   const b107 = src.slice(src.indexOf('export function withReturnDriver'),
@@ -937,4 +937,657 @@ test('真实形状对照：restartOnce 无空格、settle 前有断言行、stop
   assert.ok(out.indexOf('const e48AdmStage = "pre"') <
     out.indexOf('const command = await restartOnce(cookie,version)'), 'PRE_BEFORE_RESTART')
   assert.ok(out.indexOf(ADMISSION_ANCHOR_SETTLE) < out.indexOf('const e48AdmStage = "post"'), 'POST_AFTER_SETTLE')
+})
+
+// —— HIST 实际移动前的独占交锁（新增；原测试只把签名断言补上第四参）——
+const BS = String.fromCharCode(92)
+const CUSTODY_GATE = '/work/app/prisma/dev.db.gate'
+const CUSTODY_CTIME = '1730000000000000000'
+const CUSTODY_BOOT = { bootId: 'boot-2026-12-28', network: 'e48-net' }
+const CUSTODY_BACKEND_PORT = 4000
+const CUSTODY_CONTROLLER_PORT = 4011
+const CUSTODY_SCHEMA = 'fams.lifecycle.coordination.v1'
+const custodyProcess = () => ({ pid: 4242, startedAt: '2026-12-28T00:00:00.000Z' })
+const custodyLiveRecs = () => ({
+  backend: {
+    pid: '4242',
+    identity: {
+      schemaVersion: CUSTODY_SCHEMA,
+      side: 'backend',
+      boot: { bootId: CUSTODY_BOOT.bootId, network: CUSTODY_BOOT.network },
+      port: CUSTODY_BACKEND_PORT,
+      process: custodyProcess(),
+    },
+  },
+})
+const custodyAlive = () => ({ info: custodyProcess(), members: [], listeners: [] })
+const custodyLine = (src, name) => {
+  const hits = src.split(NL).filter((l) => l.startsWith('const ' + name + ' = '))
+  assert.equal(hits.length, 1, 'CUSTODY_CONST: ' + name)
+  return hits[0].slice(('const ' + name + ' = ').length)
+}
+const custodyUnquote = (raw, why) => {
+  let body = raw.trim()
+  if (body.endsWith(',')) body = body.slice(0, -1)
+  const q = body[0]
+  assert.ok(q === "'" || q === '"', 'CUSTODY_QUOTE: ' + why + ' ' + raw)
+  assert.equal(body[body.length - 1], q, 'CUSTODY_CLOSE: ' + why + ' ' + raw)
+  const inner = body.slice(1, -1)
+  assert.equal(inner.indexOf(q), -1, 'CUSTODY_INNER_QUOTE: ' + why)
+  assert.equal(inner.indexOf(BS), -1, 'CUSTODY_ESCAPE: ' + why)
+  return inner
+}
+const custodyConcat = (rhs, label) => {
+  const parts = []
+  let cur = ''
+  let q = null
+  for (let i = 0; i < rhs.length; i += 1) {
+    const c = rhs[i]
+    if (q !== null) {
+      cur += c
+      if (c === q) q = null
+      continue
+    }
+    if (c === '"' || c === "'") {
+      q = c
+      cur += c
+      continue
+    }
+    if (c === '+') {
+      parts.push(cur.trim())
+      cur = ''
+      continue
+    }
+    cur += c
+  }
+  if (cur.trim().length > 0) parts.push(cur.trim())
+  return parts.map((p) => (p === 'CUSTODY_LABEL' ? label : custodyUnquote(p, 'emit'))).join('')
+}
+const custodyArray = (src, name, emit) => {
+  const lines = src.split(NL)
+  const at = lines.indexOf('const ' + name + ' = [')
+  assert.ok(at >= 0, 'CUSTODY_ARRAY: ' + name)
+  const out = []
+  let end = -1
+  for (let i = at + 1; i < lines.length; i += 1) {
+    if (lines[i] === ']') {
+      end = i
+      break
+    }
+    const body = lines[i].trim()
+    if (body.length === 0) continue
+    if (body.endsWith(' + CUSTODY_EMIT,')) {
+      out.push(custodyUnquote(body.slice(0, body.length - ' + CUSTODY_EMIT,'.length), name) + emit)
+      continue
+    }
+    out.push(custodyUnquote(body, name))
+  }
+  assert.ok(end > at, 'CUSTODY_ARRAY_END: ' + name)
+  return out
+}
+const custodyParts = () => {
+  const src = moduleSource()
+  const label = custodyUnquote(custodyLine(src, 'CUSTODY_LABEL'), 'label')
+  const emit = custodyConcat(custodyLine(src, 'CUSTODY_EMIT'), label)
+  return {
+    label: label,
+    emit: emit,
+    minBatch: custodyLine(src, 'CUSTODY_MIN_BATCH').trim(),
+    state: custodyArray(src, 'CUSTODY_STATE', emit),
+    setup: custodyArray(src, 'CUSTODY_SETUP', emit),
+    early: custodyUnquote(custodyLine(src, 'CUSTODY_ANCHOR_EARLY'), 'early'),
+    diagnose: custodyUnquote(custodyLine(src, 'CUSTODY_ANCHOR_DIAGNOSE'), 'diagnose'),
+    anchors: ['CUSTODY_ANCHOR_MOUNT', 'CUSTODY_ANCHOR_FIRST', 'CUSTODY_ANCHOR_AGAIN']
+      .map((n) => custodyUnquote(custodyLine(src, n), n)),
+    wraps: ['CUSTODY_WRAP_MOUNT', 'CUSTODY_WRAP_FIRST', 'CUSTODY_WRAP_AGAIN']
+      .map((n) => custodyUnquote(custodyLine(src, n), n)),
+  }
+}
+const custodyEnv = (over) => {
+  const cfg = Object.assign({
+    pid: 4242,
+    gate: CUSTODY_GATE,
+    handle: { gatePath: CUSTODY_GATE, fd: 7, device: '2049', inode: '77123', ctimeNs: CUSTODY_CTIME },
+    patch: null,
+    nullHandle: false,
+    stat: { dev: '2049', ino: '77123', nlink: '1', ctimeNs: CUSTODY_CTIME, file: true, link: false },
+    held: { busy: true, known: true },
+    own: { busy: false, known: true },
+    seen: [4242],
+    observe: null,
+    boot: CUSTODY_BOOT,
+    port: CUSTODY_BACKEND_PORT,
+    procs: [],
+    ports: [],
+    writer: { present: false },
+    recs: { backend: { pid: null, identity: null } },
+    identity: null,
+    lifecycle: [{ pid: 4242 }],
+    verifyError: null,
+    releaseError: null,
+    acquireError: null,
+  }, over || {})
+  const calls = { acquire: 0, verify: 0, release: 0, lstat: 0, probe: 0, observe: 0 }
+  const logs = []
+  const env = {
+    APP_DB: '/work/app/prisma/dev.db',
+    BACKEND_PORT: cfg.port,
+    receipt: { lifecycle: cfg.lifecycle },
+    process: { pid: cfg.pid },
+    gatePath: () => cfg.gate,
+    fs: {
+      lstatSync: (path, options) => {
+        calls.lstat += 1
+        if (cfg.stat === null) {
+          if (options && options.throwIfNoEntry === false) return undefined
+          throw new Error('ENOENT: ' + path)
+        }
+        return {
+          dev: BigInt(cfg.stat.dev),
+          ino: BigInt(cfg.stat.ino),
+          nlink: BigInt(cfg.stat.nlink),
+          ctimeNs: BigInt(cfg.stat.ctimeNs),
+          isFile: () => cfg.stat.file,
+          isSymbolicLink: () => cfg.stat.link,
+        }
+      },
+    },
+    probeGate: (db, cb) => {
+      calls.probe += 1
+      if (typeof cb === 'function') {
+        for (const pid of cfg.seen) cb(pid)
+        return cfg.own
+      }
+      return cfg.held
+    },
+    LIFECYCLE: { get boot() { return cfg.boot }, observe: () => { calls.observe += 1; return cfg.observe } },
+    backendProcesses: () => cfg.procs,
+    backendPort: () => cfg.ports,
+    writerRecord: () => cfg.writer,
+    pidRecords: () => cfg.recs,
+    processIdentity: () => cfg.identity,
+    acquireGate: () => {
+      calls.acquire += 1
+      if (cfg.acquireError !== null) throw cfg.acquireError
+      if (cfg.nullHandle) return null
+      return Object.assign({
+        gatePath: cfg.handle.gatePath,
+        fd: cfg.handle.fd,
+        device: cfg.handle.device,
+        inode: cfg.handle.inode,
+        ctimeNs: cfg.handle.ctimeNs,
+        verify: () => { calls.verify += 1; if (cfg.verifyError !== null) throw cfg.verifyError },
+        release: () => { calls.release += 1; if (cfg.releaseError !== null) throw cfg.releaseError },
+      }, cfg.patch || {})
+    },
+  }
+  return { cfg: cfg, calls: calls, logs: logs, env: env }
+}
+const custodyBox = (parts, over) => {
+  const box = custodyEnv(over)
+  const names = Object.keys(box.env)
+  const fake = { log: (...args) => { box.logs.push(args.join(' ')) } }
+  const body = parts.state.join(NL) + NL + parts.setup.join(NL) + NL +
+    'return { hold: e48Custody, bind: e48CustodyBind, state: () => ({ ref: e48CustodyRef, reg: e48CustodyReg, holds: e48CustodyHolds, first: e48CustodyFirst }) }'
+  const api = new Function(...names, 'console', body)(...names.map((n) => box.env[n]), fake)
+  return { cfg: box.cfg, calls: box.calls, logs: box.logs, hold: api.hold, bind: api.bind, state: api.state }
+}
+const custodyRefused = (site, stage, field) => (e) =>
+  String(e && e.message) === 'E48_HIST_CUSTODY_REFUSED: ' + site + ':' + stage + ':' + field
+
+test('原 B107 产物逐字节不变：交锁只走 HIST 规范批号', () => {
+  const out = generate()
+  assert.equal(createHash('sha256').update(out).digest('hex'),
+    '2e1e417e1e6968f312189496d6964b9759815bdd8e7dc3c63ceab3ab2fb1beee', 'B107_BYTES')
+  for (const trace of ['E48_HIST_CUSTODY', 'e48Custody', 'CUSTODY_']) {
+    assert.equal(count(out, trace), 0, 'B107_TOUCHED: ' + trace)
+  }
+})
+
+test('模块静态：交锁常量、三站点包裹与同步 helper 形状，导出仍只三处且 B107 段零交锁字样', () => {
+  const p = custodyParts()
+  const src = moduleSource()
+  assert.equal(p.label, 'E48_HIST_CUSTODY')
+  assert.equal(p.minBatch, '136')
+  assert.equal(p.emit, "console.log('E48_HIST_CUSTODY ' + JSON.stringify({ site: e48Site, hold: e48CustodyHolds }))")
+  assert.deepEqual(p.state, ['let e48Custody = null', 'let e48CustodyBind = null', 'let e48CustodyRef = null',
+    'let e48CustodyReg = null', 'let e48CustodyHolds = 0', 'let e48CustodyFirst = true'])
+  assert.equal(p.early, 'let e48DbWindowsLog = []')
+  assert.equal(p.diagnose, 'async function diagnose() {')
+  assert.deepEqual(p.anchors, [
+    'const loaded = mountDist(version, restored)',
+    'const first = returnToN(world, { manifest: manifest, prepared: prepared, signal: signal, ticket: ticket })',
+    'const again = returnToN(world, { manifest: manifest, prepared: prepared, signal: signal, ticket: ticket })',
+  ])
+  assert.deepEqual(p.wraps, [
+    'const loaded = e48Custody("mount", leg, version, () => mountDist(version, restored))',
+    'const first = e48Custody("return", null, null, () => returnToN(world, { manifest: manifest, prepared: prepared, signal: signal, ticket: ticket }))',
+    'const again = e48Custody("return", null, null, () => returnToN(world, { manifest: manifest, prepared: prepared, signal: signal, ticket: ticket }))',
+  ])
+  const setup = p.setup.join(NL)
+  for (const forbidden of ['await', 'setTimeout', 'setInterval', 'unlink', 'writeFile', 'rename',
+    'chmod', 'exec', 'spawn', 'kill', 'process.exit', 'restartOnce', 'beginReturnWindow', 'while (']) {
+    assert.equal(count(setup, forbidden), 0, 'NOT_SYNC_OR_NOT_READ_ONLY: ' + forbidden)
+  }
+  for (const token of ['acquireGate(APP_DB)', 'e48Pre()', 'e48H.verify()', 'e48H.release()',
+    'fs.lstatSync(gatePath(APP_DB), { bigint: true, throwIfNoEntry: false })',
+    'fs.lstatSync(e48H.gatePath, { bigint: true, throwIfNoEntry: false })',
+    'probeGate(APP_DB)', 'backendProcesses()', 'backendPort()',
+    'writerRecord()', 'processIdentity(e48First)', 'receipt.lifecycle[0].pid',
+    'e48H.gatePath !== gatePath(APP_DB)',
+    'String(e48St.ctimeNs) !== e48CustodyRef.ctimeNs', 'String(e48St.ctimeNs) !== e48H.ctimeNs',
+    'e48Same(e48Reg, e48CustodyReg)', 'e48Same(e48Id.process, e48O.info)',
+    'e48CustodyFirst = false', 'e48CustodyReg = e48Snap',
+    'e48Id.schemaVersion !== "fams.lifecycle.coordination.v1"', 'e48Id.side !== "backend"',
+    'e48Same(e48Id.boot, e48Boot)', 'e48Id.port !== BACKEND_PORT', 'JSON.parse(JSON.stringify(e48Reg))',
+    'e48Id.process.pid !== e48N.pid', 'e48O.info.pid !== e48N.pid',
+    'e48CustodyReg.pid !== String(e48First)',
+    'e48CustodyHolds += 1', "e48Check(e48H, 'entry')", "e48Check(e48H, 'exit')"]) {
+    assert.equal(count(setup, token), 1, 'CUSTODY_TOKEN: ' + token)
+  }
+  for (const token of ['pidRecords()', 'LIFECYCLE.observe("backend")',
+    'Object.prototype.hasOwnProperty.call(e48Recs, "backend")',
+    'Object.prototype.hasOwnProperty.call(e48Reg, "pid")',
+    'Object.prototype.hasOwnProperty.call(e48Reg, "identity")']) {
+    assert.equal(count(setup, token), 2, 'CUSTODY_TOKEN_TWICE: ' + token)
+  }
+  assert.equal(count(setup, 'e48RegId'), 0, 'OLD_ALIVE_MISJUDGE_REMOVED')
+  assert.equal(count(setup, 'e48Custody('), 0, 'SETUP_MUST_NOT_CALL_ITSELF')
+  assert.equal(count(src, 'export '), 3, 'EXPORT_COUNT')
+  const b107 = src.slice(src.indexOf('export function withReturnDriver'),
+    src.indexOf('export async function withHistoryReturnDriver'))
+  assert.equal(count(b107, 'custody'), 0, 'B107_MUST_NOT_PASS_CUSTODY')
+  assert.ok(src.includes('if (custody === true) out = custodyInject(out)'))
+  assert.ok(src.includes('const arity = arguments.length'))
+  assert.ok(src.includes("arity === 3 || (arity === 4 && typeof custodyId === 'string')"))
+  assert.ok(src.includes("'HISTORY_CUSTODY_ID: ' + custodyId"))
+  assert.equal(count(src, 'CUSTODY_SITES'), 1)
+  assert.equal(count(src, 'CUSTODY_OFF'), 1)
+})
+
+test('交锁闸门：第四参只认字符串规范批号，非字符串、越界与前导零一律先于一切复算拒绝', async () => {
+  const withHistoryReturnDriver = await histDriver()
+  const manifest = { kib: 1 }
+  for (const bad of [136, 0, true, null, undefined, {}, [], ['136'], () => '136', NaN]) {
+    await assert.rejects(() => withHistoryReturnDriver(HIST_DRIVER, NOWHERE, manifest, bad), (e) => {
+      assert.equal(String(e && e.message), 'HISTORY_ARGS')
+      return true
+    })
+  }
+  for (const bad of ['', '133', '127', '100', '13', '012', '0136', '1000', '1340', 'abc', '13a', ' 136',
+    '136 ', '136.0', '-136', '+136', '1e3', '136' + NL]) {
+    await assert.rejects(() => withHistoryReturnDriver(HIST_DRIVER, NOWHERE, manifest, bad), (e) => {
+      assert.ok(String(e && e.message).startsWith('HISTORY_CUSTODY_ID: '), 'GATE: ' + bad)
+      return true
+    })
+  }
+  await assert.rejects(() => withHistoryReturnDriver(42, NOWHERE, manifest, '133'), /HISTORY_CUSTODY_ID/)
+  await assert.rejects(() => withHistoryReturnDriver(DRIVER, NOWHERE, manifest, '133'), /HISTORY_CUSTODY_ID/)
+  await assert.rejects(() => withHistoryReturnDriver(HIST_DRIVER, NOWHERE, () => ({}), '133'), /HISTORY_CUSTODY_ID/)
+  await assert.rejects(() => withHistoryReturnDriver(HIST_DRIVER, '', manifest, '133'), /HISTORY_CUSTODY_ID/)
+  for (const id of ['134', '135', '136', '999']) {
+    let message = null
+    try {
+      await withHistoryReturnDriver(HIST_DRIVER, NOWHERE, manifest, id)
+    } catch (e) {
+      message = String(e && e.message)
+    }
+    assert.ok(message === null || (!message.startsWith('HISTORY_ARGS') && !message.startsWith('HISTORY_CUSTODY_ID')),
+      'GATE_MUST_PASS: ' + id + ' ' + message)
+  }
+})
+
+test('交锁：五个站点各核一次、出入各核、持有覆盖文件操作，每次持锁只打一行', () => {
+  const p = custodyParts()
+  const box = custodyBox(p)
+  const plan = [['mount', 'initial', 'N'], ['mount', 'N-before-C', 'C'], ['mount', 'C-failed-return-N', 'N'],
+    ['return', null, null], ['return', null, null]]
+  let inside = 0
+  plan.forEach((row, index) => {
+    if (index === 1) {
+      box.cfg.recs = custodyLiveRecs()
+      box.cfg.observe = custodyAlive()
+      box.bind({ pid: 4242 })
+      box.cfg.observe = null
+    }
+    const value = box.hold(row[0], row[1], row[2], () => {
+      assert.equal(box.calls.release, index, 'RELEASED_TOO_EARLY')
+      inside += 1
+      return row[0] + ':' + (index + 1)
+    })
+    assert.equal(value, row[0] + ':' + (index + 1), 'RUN_VALUE_LOST')
+    assert.equal(box.calls.release, index + 1, 'RELEASE_PER_HOLD')
+  })
+  assert.equal(inside, 5)
+  assert.equal(box.logs.length, 5, 'ONE_LINE_PER_HOLD')
+  box.logs.forEach((line, index) => {
+    assert.equal(line, 'E48_HIST_CUSTODY ' + JSON.stringify({ site: plan[index][0], hold: index + 1 }))
+  })
+  assert.deepEqual(box.state(), {
+    ref: { device: '2049', inode: '77123', ctimeNs: CUSTODY_CTIME },
+    reg: custodyLiveRecs().backend,
+    holds: 5,
+    first: false,
+  })
+  assert.equal(box.calls.acquire, 5)
+  assert.equal(box.calls.verify, 10)
+  assert.equal(box.calls.lstat, 14)
+  assert.equal(box.calls.probe, 20)
+  assert.equal(box.calls.observe, 11)
+})
+
+test('交锁拒绝：锁失败、非己、未知、门文件被换、登记与存活 PID 一律拒绝，且释放且不打事件', () => {
+  const p = custodyParts()
+  const gate = CUSTODY_GATE
+  const cases = [
+    ['handle', { nullHandle: true }, 'handle'],
+    ['methods', { patch: { verify: 1 } }, 'methods'],
+    ['gate-path', { handle: { gatePath: '', fd: 7, device: '2049', inode: '77123', ctimeNs: CUSTODY_CTIME } }, 'gate-path'],
+    ['path-mismatch', { handle: { gatePath: '/other', fd: 7, device: '2049', inode: '77123', ctimeNs: CUSTODY_CTIME } }, 'path-mismatch'],
+    ['fd', { handle: { gatePath: gate, fd: -1, device: '2049', inode: '77123', ctimeNs: CUSTODY_CTIME } }, 'fd'],
+    ['device', { handle: { gatePath: gate, fd: 7, device: 'x', inode: '77123', ctimeNs: CUSTODY_CTIME } }, 'device'],
+    ['inode', { handle: { gatePath: gate, fd: 7, device: '2049', inode: '', ctimeNs: CUSTODY_CTIME } }, 'inode'],
+    ['ctime-text', { handle: { gatePath: gate, fd: 7, device: '2049', inode: '77123', ctimeNs: 'x' } }, 'ctime'],
+    ['ctime-number', { handle: { gatePath: gate, fd: 7, device: '2049', inode: '77123', ctimeNs: 1730000000000000000 } }, 'ctime'],
+    ['gate-missing', { stat: null }, 'gate-missing'],
+    ['nlink', { stat: { dev: '2049', ino: '77123', nlink: '2', ctimeNs: CUSTODY_CTIME, file: true, link: false } }, 'gate-file'],
+    ['symlink', { stat: { dev: '2049', ino: '77123', nlink: '1', ctimeNs: CUSTODY_CTIME, file: true, link: true } }, 'gate-file'],
+    ['not-file', { stat: { dev: '2049', ino: '77123', nlink: '1', ctimeNs: CUSTODY_CTIME, file: false, link: false } }, 'gate-file'],
+    ['replaced-ino', { stat: { dev: '2049', ino: '999', nlink: '1', ctimeNs: CUSTODY_CTIME, file: true, link: false } }, 'gate-replaced'],
+    ['replaced-ctime', { stat: { dev: '2049', ino: '77123', nlink: '1', ctimeNs: '1730000000000000001', file: true, link: false } }, 'gate-replaced'],
+    ['big-inode-neighbour', { handle: { gatePath: gate, fd: 7, device: '2049', inode: '9007199254740993', ctimeNs: CUSTODY_CTIME }, stat: { dev: '2049', ino: '9007199254740992', nlink: '1', ctimeNs: CUSTODY_CTIME, file: true, link: false } }, 'gate-replaced'],
+    ['probe', { held: null }, 'probe'],
+    ['probe-busy', { held: { busy: false, known: true } }, 'probe-busy'],
+    ['probe-known', { held: { busy: true, known: false } }, 'probe-known'],
+    ['own-probe', { own: null }, 'own-probe'],
+    ['own-known', { own: { busy: false, known: false } }, 'own-known'],
+    ['own-busy', { own: { busy: true, known: true } }, 'own-busy'],
+    ['self-not-seen', { seen: [999] }, 'self-not-seen'],
+    ['lifecycle', { observe: { pid: 1 } }, 'lifecycle'],
+    ['backend-processes', { procs: [{ pid: 1 }] }, 'backend-processes'],
+    ['backend-port', { ports: [{ port: 4000 }] }, 'backend-port'],
+    ['writer-record', { writer: { present: true } }, 'writer-record'],
+    ['reg-shape', { recs: null }, 'reg-shape'],
+    ['reg-backend-missing', { recs: {} }, 'reg-backend'],
+    ['reg-backend-null', { recs: { backend: null } }, 'reg-backend'],
+    ['reg-backend-array', { recs: { backend: [] } }, 'reg-backend'],
+    ['reg-pid-missing', { recs: { backend: { identity: null } } }, 'reg-pid-missing'],
+    ['reg-identity-missing', { recs: { backend: { pid: null } } }, 'reg-identity-missing'],
+    ['reg-pid-not-null', { recs: { backend: { pid: '4242', identity: null } } }, 'reg-pid-not-null'],
+    ['reg-identity-not-null', { recs: { backend: { pid: null, identity: {} } } }, 'reg-identity-not-null'],
+    ['reg-live-retained', { recs: custodyLiveRecs() }, 'reg-pid-not-null'],
+  ]
+  for (const row of cases) {
+    const box = custodyBox(p, row[1])
+    assert.throws(() => box.hold('mount', 'initial', 'N', () => 'v'),
+      custodyRefused('mount', 'entry', row[2]), 'CASE: ' + row[0])
+    assert.equal(box.logs.length, 0, 'NO_EVENT_ON_REFUSAL: ' + row[0])
+    assert.equal(box.state().holds, 0, 'NO_HOLD_ON_REFUSAL: ' + row[0])
+    assert.equal(box.calls.release, row[0] === 'handle' ? 0 : 1, 'RELEASE_ON_REFUSAL: ' + row[0])
+  }
+  const first = custodyBox(p)
+  assert.throws(() => first.hold('return', null, null, () => 'v'),
+    custodyRefused('return', 'pre', 'first-not-initial-n'))
+  assert.equal(first.state().ref, null, 'REF_NOT_RECORDED_ON_FIRST_REFUSAL')
+  assert.equal(first.logs.length, 0)
+  assert.equal(first.calls.acquire, 0, 'NO_ACQUIRE_ON_PRE_REFUSAL')
+  assert.equal(first.calls.release, 0, 'NO_RELEASE_ON_PRE_REFUSAL')
+  const broken = custodyBox(p, { verifyError: new Error('VERIFY_BOOM') })
+  assert.throws(() => broken.hold('mount', 'initial', 'N', () => 'v'), /VERIFY_BOOM/)
+  assert.equal(broken.logs.length, 0)
+  assert.equal(broken.calls.release, 1, 'RELEASE_AFTER_VERIFY_ERROR')
+})
+
+test('交锁：取门之前先验门身份——缺失与漂移在 acquireGate 之前拒绝；出场核同样拒绝', () => {
+  const p = custodyParts()
+  const base = { gatePath: CUSTODY_GATE, fd: 7, device: '2049', inode: '77123', ctimeNs: CUSTODY_CTIME }
+  const statOf = (over) => Object.assign({ dev: '2049', ino: '77123', nlink: '1', ctimeNs: CUSTODY_CTIME, file: true, link: false }, over || {})
+  const ok = custodyBox(p)
+  assert.equal(ok.hold('mount', 'initial', 'N', () => 'first'), 'first')
+  assert.equal(ok.calls.acquire, 1)
+  ok.cfg.recs = custodyLiveRecs()
+  ok.cfg.observe = custodyAlive()
+  ok.bind({ pid: 4242 })
+  ok.cfg.observe = null
+  ok.cfg.stat = null
+  assert.throws(() => ok.hold('mount', 'N-before-C', 'C', () => 'second'),
+    custodyRefused('mount', 'pre', 'gate-missing'))
+  assert.equal(ok.calls.acquire, 1, 'NO_ACQUIRE_AFTER_FILE_GONE')
+  ok.cfg.stat = statOf({ dev: '3000' })
+  assert.throws(() => ok.hold('mount', 'N-before-C', 'C', () => 'second'),
+    custodyRefused('mount', 'pre', 'device-drift'))
+  ok.cfg.stat = statOf({ ino: '99999' })
+  assert.throws(() => ok.hold('mount', 'N-before-C', 'C', () => 'second'),
+    custodyRefused('mount', 'pre', 'inode-drift'))
+  ok.cfg.stat = statOf({ ctimeNs: '1730000000000000001' })
+  assert.throws(() => ok.hold('mount', 'N-before-C', 'C', () => 'second'),
+    custodyRefused('mount', 'pre', 'ctime-drift'))
+  ok.cfg.stat = statOf({ nlink: '2' })
+  assert.throws(() => ok.hold('mount', 'N-before-C', 'C', () => 'second'),
+    custodyRefused('mount', 'pre', 'gate-file'))
+  assert.equal(ok.calls.acquire, 1, 'NO_ACQUIRE_ON_ANY_PRE_REFUSAL')
+  assert.equal(ok.calls.release, 1, 'NO_RELEASE_ON_PRE_REFUSAL')
+  assert.equal(ok.state().holds, 1)
+  assert.equal(ok.logs.length, 1)
+  ok.cfg.stat = statOf()
+  ok.cfg.handle = Object.assign({}, base, { fd: 8 })
+  assert.equal(ok.hold('mount', 'N-before-C', 'C', () => 'second'), 'second')
+  assert.equal(ok.calls.acquire, 2, 'ACQUIRE_AFTER_PRE_OK')
+  assert.equal(ok.state().holds, 2)
+  const exit = custodyBox(p)
+  assert.throws(() => exit.hold('mount', 'initial', 'N', () => {
+    exit.cfg.stat = statOf({ ino: '4242' })
+    return 'v'
+  }), custodyRefused('mount', 'exit', 'gate-replaced'))
+  assert.equal(exit.logs.length, 1, 'EVENT_ALREADY_EMITTED')
+  assert.equal(exit.calls.release, 1, 'RELEASED_AFTER_EXIT_REFUSAL')
+  assert.equal(exit.state().holds, 1)
+})
+
+test('交锁门身份：大 inode 按 bigint 字符串比对，同 inode 改代际也拒绝', () => {
+  const p = custodyParts()
+  const big = '9007199254740993'
+  const same = custodyBox(p, {
+    handle: { gatePath: CUSTODY_GATE, fd: 7, device: '2049', inode: big, ctimeNs: CUSTODY_CTIME },
+    stat: { dev: '2049', ino: big, nlink: '1', ctimeNs: CUSTODY_CTIME, file: true, link: false },
+  })
+  assert.equal(same.hold('mount', 'initial', 'N', () => 'v'), 'v')
+  assert.deepEqual(same.state().ref, { device: '2049', inode: big, ctimeNs: CUSTODY_CTIME })
+  const generation = custodyBox(p, {
+    handle: { gatePath: CUSTODY_GATE, fd: 7, device: '2049', inode: big, ctimeNs: CUSTODY_CTIME },
+    stat: { dev: '2049', ino: big, nlink: '1', ctimeNs: '1730000000000000001', file: true, link: false },
+  })
+  assert.throws(() => generation.hold('mount', 'initial', 'N', () => 'v'),
+    custodyRefused('mount', 'entry', 'gate-replaced'))
+  assert.equal(generation.logs.length, 0)
+})
+
+test('交锁：文件操作抛错仍释放并保留首错；释放错不覆盖首错；取锁抛错不释放不打事件', () => {
+  const p = custodyParts()
+  const run = custodyBox(p, { releaseError: new Error('RELEASE_BOOM') })
+  assert.throws(() => run.hold('mount', 'initial', 'N', () => { throw new Error('RUN_BOOM') }),
+    (e) => String(e && e.message) === 'RUN_BOOM')
+  assert.equal(run.calls.release, 1)
+  assert.equal(run.logs.length, 1)
+  const only = custodyBox(p, { releaseError: new Error('RELEASE_BOOM') })
+  assert.throws(() => only.hold('mount', 'initial', 'N', () => 'v'),
+    (e) => String(e && e.message) === 'RELEASE_BOOM')
+  assert.equal(only.logs.length, 1)
+  const lock = custodyBox(p, { acquireError: new Error('ACQUIRE_BOOM') })
+  assert.throws(() => lock.hold('mount', 'initial', 'N', () => 'v'),
+    (e) => String(e && e.message) === 'ACQUIRE_BOOM')
+  assert.equal(lock.calls.release, 0)
+  assert.equal(lock.logs.length, 0)
+  assert.equal(lock.state().holds, 0)
+  assert.equal(lock.state().ref, null)
+})
+
+test('交锁旧路径：批号 135 与 134 的产物和不传 id 逐字相同，且零交锁痕迹', { skip: HIST_SKIP }, async () => {
+  const withHistoryReturnDriver = await histDriver()
+  const plan = await histPlan()
+  const plain = await withHistoryReturnDriver(HIST_DRIVER, HIST_WORK, plan.manifest)
+  for (const id of ['134', '135']) {
+    const out = await withHistoryReturnDriver(HIST_DRIVER, HIST_WORK, plan.manifest, id)
+    assert.equal(out, plain, 'OLD_PATH_MUST_BE_BYTE_IDENTICAL: ' + id)
+  }
+  for (const trace of ['e48Custody', 'E48_HIST_CUSTODY', 'CUSTODY_']) {
+    assert.equal(count(plain, trace), 0, 'OLD_PATH_TRACE: ' + trace)
+  }
+  assert.equal(count(plain, 'let e48DbWindowsLog = []'), 1)
+  assert.equal(count(plain, 'const loaded = mountDist(version, restored)'), 1)
+})
+
+test('交锁注入：三站点各一次、缩进保持、helper 只在 diagnose 体内，准入与其它分支不变', { skip: HIST_SKIP }, async () => {
+  const p = custodyParts()
+  const withHistoryReturnDriver = await histDriver()
+  const plan = await histPlan()
+  const plain = await withHistoryReturnDriver(HIST_DRIVER, HIST_WORK, plan.manifest)
+  const out = await withHistoryReturnDriver(HIST_DRIVER, HIST_WORK, plan.manifest, '136')
+  assert.equal(syntaxError(out), null)
+  assert.equal(count(out, 'e48Custody('), 3, 'CUSTODY_SITES')
+  assert.equal(count(out, p.emit), 1, 'CUSTODY_EMIT')
+  assert.equal(count(out, 'await e48Custody'), 0, 'CUSTODY_NO_AWAIT')
+  for (const anchor of p.anchors) assert.equal(count(out, anchor), 0, 'ANCHOR_LEFT: ' + anchor)
+  for (const wrap of p.wraps) assert.equal(count(out, wrap), 1, 'WRAP_ONCE: ' + wrap)
+  assert.equal(count(out, '  ' + p.wraps[0]), 1, 'MOUNT_INDENT_KEPT')
+  assert.equal(count(out, '    ' + p.wraps[1]), 1, 'FIRST_INDENT_KEPT')
+  assert.equal(count(out, '    ' + p.wraps[2]), 1, 'AGAIN_INDENT_KEPT')
+  const from = out.indexOf(p.diagnose) + p.diagnose.length + 1
+  const to = out.indexOf("const here = (await import('node:url'))")
+  assert.ok(from > 0 && to > from, 'SETUP_REGION')
+  assert.equal(out.slice(from, to), p.setup.join(NL) + NL, 'SETUP_TEXT')
+  assert.equal(count(out, 'e48Custody = (e48Site'), 1, 'SETUP_ONCE')
+  assert.ok(out.indexOf(p.diagnose) < out.indexOf('e48Custody = (e48Site'), 'SETUP_AFTER_DIAGNOSE')
+  assert.ok(out.indexOf('e48Custody = (e48Site') < to, 'SETUP_BEFORE_BLOCK')
+  const earlyAt = out.indexOf(p.early)
+  assert.ok(earlyAt >= 0, 'EARLY_ANCHOR')
+  const stateText = p.state.join(NL)
+  assert.equal(out.slice(earlyAt + p.early.length, earlyAt + p.early.length + 1 + stateText.length),
+    NL + stateText, 'STATE_TEXT')
+  assert.ok(out.indexOf(p.wraps[0]) < out.indexOf(ADMISSION_ANCHOR_START), 'MOUNT_BEFORE_RESTART')
+  assert.ok(out.indexOf('const world = stagedWorld()') < out.indexOf(p.wraps[1]), 'RETURN_AFTER_WORLD')
+  assert.ok(out.indexOf(p.wraps[1]) < out.indexOf(p.wraps[2]), 'FIRST_BEFORE_AGAIN')
+  assert.equal(count(svRegion(out, 'async function diagnose() {'), 'e48Custody('), 1, 'MOUNT_IN_START_VERSION')
+  assert.equal(count(out.slice(out.indexOf(p.diagnose)), 'e48Custody('), 2, 'RETURNS_IN_DIAGNOSE')
+  for (const token of ['restartOnce', 'beginReturnWindow', 'e48DbWindowsLog.push', 'returnToN',
+    'stopVersion', 'settle(']) {
+    assert.equal(count(out, token), count(plain, token), 'OTHER_BRANCH_CHANGED: ' + token)
+  }
+  assert.equal(count(out, ADMISSION_EMIT), 2, 'ADMISSION_UNCHANGED')
+  assert.equal(count(out, ADMISSION_ANCHOR_START), 1)
+  assert.equal(count(out, ADMISSION_ANCHOR_SETTLE), 1)
+})
+test('交锁绑定：初始 N 活登记按实物形态原样深快照，且只绑定一次', () => {
+  const p = custodyParts()
+  const stub = custodyLiveRecs()
+  assert.notEqual(stub.backend.identity.boot, CUSTODY_BOOT, 'BOOT_STUB_MUST_BE_DISTINCT')
+  assert.deepEqual(stub.backend.identity.boot, CUSTODY_BOOT, 'BOOT_STUB_SAME_CONTENT')
+  assert.notEqual(stub.backend.identity.process, custodyAlive().info, 'PROCESS_STUB_MUST_BE_DISTINCT')
+  const box = custodyBox(p)
+  assert.equal(box.hold('mount', 'initial', 'N', () => 'v1'), 'v1')
+  assert.equal(box.state().reg, null, 'NOT_BOUND_BEFORE')
+  box.cfg.recs = custodyLiveRecs()
+  box.cfg.observe = custodyAlive()
+  box.bind({ pid: 4242 })
+  assert.deepEqual(box.state().reg, custodyLiveRecs().backend, 'SNAPSHOT_AS_IS')
+  assert.equal(box.state().first, false, 'FIRST_FLAG_CLEARED')
+  box.cfg.observe = null
+  assert.equal(box.hold('mount', 'N-before-C', 'C', () => 'v2'), 'v2', 'LATER_ACCEPTS_RETAINED')
+  assert.throws(() => box.bind({ pid: 4242 }), (e) =>
+    String(e && e.message) === 'E48_HIST_CUSTODY_REFUSED: bind:rebind')
+  assert.equal(count(p.setup.join(NL), 'console.log'), 1, 'ONLY_EMIT_LOGS')
+})
+
+test('交锁绑定反例：与 nStart、observe、side、boot、port、schema 任一不符即拒绝且不留快照', () => {
+  const p = custodyParts()
+  const cases = [
+    ['observe-null', { observe: null }, 'observe'],
+    ['observe-no-info', { observe: { members: [], listeners: [] } }, 'observe-info'],
+    ['recs-null', { recs: null }, 'reg-shape'],
+    ['recs-empty', { recs: {} }, 'reg-backend'],
+    ['backend-null', { recs: { backend: null } }, 'reg-backend'],
+    ['pid-missing', { recs: { backend: { identity: {} } } }, 'reg-pid-missing'],
+    ['identity-missing', { recs: { backend: { pid: '4242' } } }, 'reg-identity-missing'],
+    ['identity-null', { recs: { backend: { pid: '4242', identity: null } } }, 'reg-identity'],
+    ['pid-number', { recs: { backend: { pid: 4242, identity: {} } } }, 'reg-pid-type'],
+    ['n-start-null', { nStart: null }, 'n-start'],
+    ['n-pid-zero', { nStart: { pid: 0 } }, 'n-pid'],
+    ['pid-mismatch', { nStart: { pid: 9999 } }, 'reg-pid-mismatch'],
+    ['schema', { id: { schemaVersion: 'other' } }, 'schema'],
+    ['side', { id: { side: 'frontend' } }, 'side'],
+    ['boot-missing', { drop: 'boot' }, 'boot-missing'],
+    ['boot-drift', { id: { boot: { bootId: 'other', network: 'e48-net' } } }, 'boot'],
+    ['bootId-empty', { boot: { bootId: '', network: 'e48-net' } }, 'bootId'],
+    ['network-empty', { boot: { bootId: 'boot-2026-12-28', network: '' } }, 'network'],
+    ['controller-port', { id: { port: CUSTODY_CONTROLLER_PORT } }, 'port'],
+    ['port', { id: { port: 4001 } }, 'port'],
+    ['process-missing', { drop: 'process' }, 'process-missing'],
+    ['process-pid', { id: { process: { pid: 9999, startedAt: '2026-12-28T00:00:00.000Z' } } }, 'process-pid'],
+    ['info-pid', { info: { pid: 9999, startedAt: '2026-12-28T00:00:00.000Z' } }, 'info-pid'],
+    ['process-info', { id: { process: { pid: 4242, startedAt: 'other' } } }, 'process-info'],
+  ]
+  for (const row of cases) {
+    const over = row[1]
+    const box = custodyBox(p, { recs: custodyLiveRecs(), observe: custodyAlive() })
+    if (over.recs !== undefined) box.cfg.recs = over.recs
+    if (over.observe !== undefined) box.cfg.observe = over.observe
+    if (over.boot !== undefined) box.cfg.boot = over.boot
+    if (over.info !== undefined) box.cfg.observe = { info: over.info, members: [], listeners: [] }
+    if (over.id !== undefined) box.cfg.recs.backend.identity = Object.assign({}, box.cfg.recs.backend.identity, over.id)
+    if (over.drop !== undefined) delete box.cfg.recs.backend.identity[over.drop]
+    const nStart = over.nStart === undefined ? { pid: 4242 } : over.nStart
+    assert.throws(() => box.bind(nStart), (e) =>
+      String(e && e.message) === 'E48_HIST_CUSTODY_REFUSED: bind:' + row[2], 'BIND: ' + row[0])
+    assert.equal(box.state().reg, null, 'NO_SNAPSHOT_ON_REFUSAL: ' + row[0])
+  }
+})
+
+test('交锁后四点：只接受与绑定快照整对原样匹配的登记，漂移、残缺、消失、复用、未绑定一律拒绝', () => {
+  const p = custodyParts()
+  const cases = [
+    ['unbound', { bind: false }, 'reg-unbound'],
+    ['drift-port', { mutate: (r) => { r.backend.identity.port = 4001 } }, 'reg-drift'],
+    ['drift-boot', { mutate: (r) => { r.backend.identity.boot = { bootId: 'other', network: 'e48-net' } } }, 'reg-drift'],
+    ['incomplete', { mutate: (r) => { delete r.backend.identity.process } }, 'reg-drift'],
+    ['reuse-pid', { mutate: (r) => { r.backend.pid = '9999' } }, 'reg-drift'],
+    ['gone-backend', { recs: { backend: null } }, 'reg-backend'],
+    ['gone-shape', { recs: null }, 'reg-shape'],
+    ['no-lifecycle', { lifecycle: [] }, 'reg-no-lifecycle'],
+    ['first-pid', { lifecycle: [{ pid: 0 }] }, 'reg-first-pid'],
+    ['lifecycle-mismatch', { lifecycle: [{ pid: 9999 }] }, 'reg-pid-mismatch'],
+    ['pid-alive', { identity: { pid: 4242 } }, 'reg-pid-alive'],
+  ]
+  for (const row of cases) {
+    const over = row[1]
+    const box = custodyBox(p, over.lifecycle === undefined ? {} : { lifecycle: over.lifecycle })
+    assert.equal(box.hold('mount', 'initial', 'N', () => 'v1'), 'v1', 'FIRST_HOLD: ' + row[0])
+    if (over.bind !== false) {
+      box.cfg.recs = custodyLiveRecs()
+      box.cfg.observe = custodyAlive()
+      box.bind({ pid: 4242 })
+      box.cfg.observe = null
+    }
+    if (over.mutate !== undefined) over.mutate(box.cfg.recs)
+    if (over.recs !== undefined) box.cfg.recs = over.recs
+    if (over.identity !== undefined) box.cfg.identity = over.identity
+    assert.throws(() => box.hold('mount', 'N-before-C', 'C', () => 'v2'),
+      custodyRefused('mount', 'entry', row[2]), 'LATER: ' + row[0])
+    assert.equal(box.state().holds, 1, 'NO_HOLD_ON_REFUSAL: ' + row[0])
+  }
+})
+
+test('交锁绑定注入：唯一锚点后恰一次调用，旧路径零绑定字样', { skip: HIST_SKIP }, async () => {
+  const withHistoryReturnDriver = await histDriver()
+  const plan = await histPlan()
+  const plain = await withHistoryReturnDriver(HIST_DRIVER, HIST_WORK, plan.manifest)
+  const out = await withHistoryReturnDriver(HIST_DRIVER, HIST_WORK, plan.manifest, '136')
+  assert.equal(syntaxError(out), null)
+  assert.equal(count(out, '    receipt.lifecycle.push(nStart)'), 1, 'BIND_ANCHOR_ONCE')
+  assert.equal(count(out, '    e48CustodyBind(nStart)'), 1, 'BIND_CALL_ONCE')
+  assert.ok(out.indexOf('    receipt.lifecycle.push(nStart)') < out.indexOf('    e48CustodyBind(nStart)'), 'BIND_AFTER_PUSH')
+  assert.equal(count(out, 'let e48CustodyReg = null'), 1)
+  assert.equal(count(out, 'let e48CustodyFirst = true'), 1)
+  assert.equal(count(out, 'fams.lifecycle.coordination.v1'), 1, 'SCHEMA_IN_HELPER_ONLY')
+  assert.equal(count(plain, 'e48CustodyBind'), 0, 'OLD_PATH_NO_BIND')
+  assert.equal(count(out, 'console.log'), count(plain, 'console.log') + 1, 'NO_IDENTITY_PRINTED')
 })

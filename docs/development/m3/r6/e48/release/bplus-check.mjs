@@ -409,7 +409,7 @@ async function prepare(work, space, pkg, mode) {
   // 写前失败回退只走唯一受限具名入口，四开关固定全 true；与普通 HIST 互斥，只交接一次。
   if (historyReturnN) {
     const mod = await import('../controller/bplus-handoff.mjs')
-    await mod.joinHistoryReturnNHandoff(work, space, files)
+    await mod.joinHistoryReturnNHandoff(work, space, files, id)
   } else if (sealedHistoryHandoff && !historyPage && !historyLiveSupported) {
     const mod = await import('../controller/bplus-handoff.mjs')
     await mod.joinHistoryHandoff(work, space, files, sealedHistoryReceipts)

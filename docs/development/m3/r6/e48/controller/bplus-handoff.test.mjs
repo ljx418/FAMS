@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { read, sha } from '../integration/plan.mjs'
 import { absentAdvice, assertKernelFlags, controlRuntime, historyContext, historyReturnNMode,
-  HISTORY_RETURN_N_OPTION, returnDriverKind } from './bplus-handoff.mjs'
+  HISTORY_RETURN_N_OPTION, joinHistoryReturnNHandoff, returnDriverKind } from './bplus-handoff.mjs'
 import { HISTORY_ASSEMBLY_RECEIPT, HISTORY_ASSEMBLY_RECEIPT_SHA, HISTORY_CONTROL_TARGET,
   HISTORY_HANDOFF_OPTION, HISTORY_RECEIPTS_OPTION } from './history-target.mjs'
 import { verifyReceiptHistory } from './bplus-receipts.mjs'
@@ -199,4 +199,13 @@ test('history return-n batch id: three digits, 134..999, no leading zero; every 
     '--sealed-return-n', '--sealed-prestart', '--sealed-start-fault', undefined]) {
     assert.equal(historyReturnNMode('134', other), 'legacy')
   }
+})
+
+test('custody batch id: only a string id may reach the HIST return-n kernel; anything else is refused before any read', async () => {
+  for (const bad of [136, 0, true, {}, [], ['136'], () => '136', NaN]) {
+    await assert.rejects(() => joinHistoryReturnNHandoff('/nonexistent-work', '/nonexistent-space', {}, bad),
+      (e) => String(e && e.message) === 'CUSTODY_ID')
+  }
+  // 省略或显式 null 仍是旧路径：交锁批号不带，第四参不参与。
+  assert.equal(joinHistoryReturnNHandoff.length, 3)
 })

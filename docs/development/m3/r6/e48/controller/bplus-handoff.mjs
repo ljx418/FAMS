@@ -234,8 +234,11 @@ export function historyReturnNMode(id, option) {
 
 // 装配/交接/解码共用内核：目标、回执、计划来源与工具共享目录全部由 context 给出。
 // 旧 107 的 context 逐字节保持原行为；S1 只换已核参数，不复制控制器。
-async function joinKernel(context, work, space, files, withReceipts, withPrestart, fault, returnN) {
+async function joinKernel(context, work, space, files, withReceipts, withPrestart, fault, returnN, custodyId = null) {
   assertKernelFlags(context, withPrestart, fault, returnN)
+  // 交锁批号只随 HIST 写前失败回退入口下传；其它目标与其它分支一律不带。
+  assert.ok(custodyId === null || typeof custodyId === 'string', 'CUSTODY_ID')
+  assert.ok(custodyId === null || returnDriverKind(context, returnN) === 'history', 'CUSTODY_HIST_ONLY')
   const target = context.target
   const receipt = JSON.parse(read(fileURLToPath(new URL(context.receiptPath, import.meta.url)), context.receiptSha))
   const digests = Object.fromEntries(Object.entries(files).map(([k,v])=>[k,sha(v)]))
@@ -269,7 +272,7 @@ async function joinKernel(context, work, space, files, withReceipts, withPrestar
     const base = ev.withPrestartEvidence(
       mod.prestartDriver(updates[key].toString('utf8')), fault)
     const text = returnDriverKind(context, returnN) === 'history'
-      ? await (await import('./return-driver.mjs')).withHistoryReturnDriver(base, work, manifest)
+      ? await (await import('./return-driver.mjs')).withHistoryReturnDriver(base, work, manifest, ...(custodyId === null ? [] : [custodyId]))
       : returnN
         ? (await import('./return-driver.mjs')).withReturnDriver(base, target.budget)
         : base
@@ -460,7 +463,7 @@ export async function joinHistoryHandoff(work, space, files, withReceipts = fals
 
 // HIST 写前失败回退：唯一受限具名入口，withReceipts、withPrestart、fault、returnN 固定全 true；
 // 普通 HIST 与 S1 路径不接受宽开关，N 原版不改。
-export async function joinHistoryReturnNHandoff(work, space, files) {
+export async function joinHistoryReturnNHandoff(work, space, files, custodyId = null) {
   const context = historyContext(true)
-  return joinKernel(context, work, space, files, true, true, true, true)
+  return joinKernel(context, work, space, files, true, true, true, true, custodyId)
 }
