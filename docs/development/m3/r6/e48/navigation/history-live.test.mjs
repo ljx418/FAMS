@@ -224,10 +224,12 @@ test('持仓入口：HIST 目标、限定暂存名、不读旧 117/121/122，旧
       ["function rebind(script, target, name = 'B107', phase = 'e48-positions-b107') {", 1],
       ["const HISTORY_POSITION_STAGE = 'history-'", 1],
       ['export function withPositionSession(work,files) {', 1],
-      ['export function withHistoryPositionSession(work, files) {', 1],
+      ['export function withHistoryPositionSession(work, files, id = null) {', 1],
       ["read(root+'source-117/'+name,sha(files[name]))", 1],
       ["read(root+'source-121/'+name,sha(data))", 1],
       ['controlManifest(HISTORY_CONTROL_TARGET)', 1],
+      ["import { applyHistoryPositionStop, historyPositionStopBatch } from './history-position-stop.mjs'", 1],
+      ['if (historyPositionStopBatch(id)) text = applyHistoryPositionStop(text)', 1],
       ["'e48-positions-hist'", 1],
       ["const staged = HISTORY_POSITION_STAGE + name", 1],
       ["assert(!Object.hasOwn(files, staged), '派生件不得覆盖本批原工具: ' + staged)", 1],
@@ -236,7 +238,7 @@ test('持仓入口：HIST 目标、限定暂存名、不读旧 117/121/122，旧
     ]) {
       assert.equal(times(positionSource, needle), count, 'must appear exactly ' + count + ': ' + needle)
     }
-    const at = positionSource.indexOf('export function withHistoryPositionSession(work, files) {')
+    const at = positionSource.indexOf('export function withHistoryPositionSession(work, files, id = null) {')
     assert(at >= 0)
     const region = positionSource.slice(at)
     for (const forbidden of ['source-117', 'source-121', 'source-122', 'C84', 'B107']) {
@@ -248,6 +250,10 @@ test('持仓审计与解码闸门：目标参数化，原 B107 缺省与原闸�
   { skip: SKIP(positionAuditSource) && SKIP(verifySource) }, () => {
     if (positionAuditSource) {
       assert.equal(times(positionAuditSource, "export function checkPositions(bytes, target = 'B107') {"), 1)
+      assert.equal(times(positionAuditSource, "import { controlManifest, decodeAssembly, verifyStop } from '../controller/verify.mjs'"), 1)
+      assert.equal(times(positionAuditSource, "import { checkStopEvidenceLines } from './history-position-stop.mjs'"), 1)
+      assert.equal(times(positionAuditSource, "!l.startsWith('E48_POSITION_STOP ')"), 1)
+      assert.equal(times(positionAuditSource, "checkStopEvidenceLines(lines,target === 'HIST',verifyStop)"), 1)
       assert.equal(times(positionAuditSource, "decodeAssembly(bytes, target, 'positions')"), 1)
       assert.equal(times(positionAuditSource, 'controlManifest(target)'), 1)
       assert.equal(times(positionAuditSource, "decodeAssembly(bytes,'B107','positions')"), 0)
@@ -264,15 +270,15 @@ test('持仓审计与解码闸门：目标参数化，原 B107 缺省与原闸�
 test('主驱动接线：两个 live 入口各走本批交接一次，冗余页面入口继续拒绝',
   { skip: SKIP(checkSource) }, () => {
     for (const [needle, count] of [
-      ['async function runHistoryLive(work, space, files, option) {', 1],
+      ['async function runHistoryLive(work, space, files, option, id) {', 1],
       ['const historyLiveSupported = historyLive && historyPageGate.HISTORY_LIVE_SUPPORTED_OPTIONS.includes(option)', 1],
       ['if (historyLive && !historyLiveSupported) historyPageGate.refuseHistoryLive(option)', 1],
       ['if (historyLiveSupported) historyPageGate.assertHistoryLiveBatch(id)', 1],
-      ['if (historyLiveSupported) await runHistoryLive(work, space, files, option)', 1],
+      ['if (historyLiveSupported) await runHistoryLive(work, space, files, option, id)', 1],
       ['if (sealedHistoryHandoff && !historyPage && !historyLiveSupported) {', 1],
       ["'--sealed-history-intents', '--sealed-history-position-session']", 1],
       ["live.withHistoryLive(work, files, { intents: option === '--sealed-history-intents' })", 1],
-      ['withHistoryPositionSession(work, files)', 1],
+      ['withHistoryPositionSession(work, files, id)', 1],
       ['const sealedHistoryReceipts = option === HISTORY_RECEIPTS_OPTION || historyPage || historyLiveSupported', 1],
     ]) {
       assert.equal(times(checkSource, needle), count, 'must appear exactly ' + count + ': ' + needle)

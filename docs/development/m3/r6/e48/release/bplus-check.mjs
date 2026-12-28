@@ -236,7 +236,7 @@ async function runHistoryPages(work, space, files, option) {
 
 // HIST（已核 127）live 入口：本批交接恰好一次，随后先核 130 预检再生成本批 live 底座；
 // 持仓入口在同一底座上再接两次普通重启，全程不读任何旧版本目录。
-async function runHistoryLive(work, space, files, option) {
+async function runHistoryLive(work, space, files, option, id) {
   const gate = await import('../navigation/history-page-target.mjs')
   const { joinHistoryHandoff } = await import('../controller/bplus-handoff.mjs')
   await joinHistoryHandoff(work, space, files, true)
@@ -246,7 +246,7 @@ async function runHistoryLive(work, space, files, option) {
   live.withHistoryLive(work, files, { intents: option === '--sealed-history-intents' })
   if (option === '--sealed-history-position-session') {
     const { withHistoryPositionSession } = await import('../navigation/bplus-position.mjs')
-    withHistoryPositionSession(work, files)
+    withHistoryPositionSession(work, files, id)
   }
 }
 
@@ -393,7 +393,7 @@ async function prepare(work, space, pkg, mode) {
   // 本批页面预检在自己的受信入口内取交接结果与目标。
   if (s1Page) await withS1Pages(work, space, files, option)
   if (historyPage) await runHistoryPages(work, space, files, option)
-  if (historyLiveSupported) await runHistoryLive(work, space, files, option)
+  if (historyLiveSupported) await runHistoryLive(work, space, files, option, id)
   if (pageMode) (await import('../navigation/bplus-pages.mjs')).withPages(work, files, pageMode, intents)
   if (positionSession) (await import('../navigation/bplus-position.mjs')).withPositionSession(work, files)
   const { bindDriverPath } = await import('./sealed-candidate.mjs')

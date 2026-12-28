@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
-import { controlManifest, decodeAssembly } from '../controller/verify.mjs'
+import { controlManifest, decodeAssembly, verifyStop } from '../controller/verify.mjs'
 import { browserMonitor } from './browser-audit.mjs'
+import { checkStopEvidenceLines } from './history-position-stop.mjs'
 
 function checkRestarts(lines,pids,digest) {
-  const events = lines.filter(l=>/^E48_(OBSERVATION |POSITION_)/.test(l))
+  // 成功证据行由 checkStopEvidenceLines 单独复判，不进入观察序列的顺序走查。
+  const events = lines.filter(l=>/^E48_(OBSERVATION |POSITION_)/.test(l) && !l.startsWith('E48_POSITION_STOP '))
   let seq=0, last=0n
   const commands = new Set()
   const marker = tag=>assert.equal(events.shift()?.split(' ')[0],'E48_POSITION_'+tag)
@@ -84,5 +86,8 @@ export function checkPositions(bytes, target = 'B107') {
   assert.deepEqual(one('E48_POSITION_EXIT'),{candidate:C.digest,ledger:contract.rows.sha256,
     confirmations:2,requests:15,tabs:4,readsUnchanged:true,stopped:true})
   const observations=checkRestarts(lines,pids,C.digest)
+  // 新 HIST 成功复判内建强制：target === 'HIST' 必须有成功证据，实际调用 verifyStop，
+  // 要求唯一、无失败、无诊断并存、顺序与正整数 pid；旧 B107 不要求。
+  checkStopEvidenceLines(lines,target === 'HIST',verifyStop)
   return {...report,peak,pids,accounts,observations}
 }

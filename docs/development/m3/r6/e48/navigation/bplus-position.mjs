@@ -6,6 +6,7 @@ import { read, sha } from '../integration/plan.mjs'
 import { controlManifest } from '../controller/verify.mjs'
 import { HISTORY_CONTROL_TARGET } from '../controller/history-target.mjs'
 import { positionInputs } from './position-prepare.mjs'
+import { applyHistoryPositionStop, historyPositionStopBatch } from './history-position-stop.mjs'
 
 function once(text, pattern, replacement) {
   const sections = text.split(pattern)
@@ -104,7 +105,7 @@ export function withPositionSession(work,files) {
 // HIST（已核 127）持仓入口：与旧入口同一 positionInputs 固定底料与两次普通重启流程，
 // 但不读 source-117 / source-121 / source-122：本批控制器与派生驱动只按本批字节互钉。
 // 派生驱动按限定名暂存并由 $E48_PAGES 供给，copy 到临时 tools 原名时再验摘要。
-export function withHistoryPositionSession(work, files) {
+export function withHistoryPositionSession(work, files, id = null) {
   const root = work + '/e48/plan-a-integration/'
   const held = positionInputs(work, 'browser-95')
   const scripts = []
@@ -119,8 +120,11 @@ export function withHistoryPositionSession(work, files) {
     assert(!Object.hasOwn(files, staged), '派生件不得覆盖本批原工具: ' + staged)
     let data = source
     if (name === 'position-driver.mjs') {
-      data = Buffer.from(rebind(source.toString(), controlManifest(HISTORY_CONTROL_TARGET),
-        HISTORY_CONTROL_TARGET, 'e48-positions-hist'))
+      let text = rebind(source.toString(), controlManifest(HISTORY_CONTROL_TARGET),
+        HISTORY_CONTROL_TARGET, 'e48-positions-hist')
+      // 只有批号 >= 133 才加停止确认分型与成功证据；131/132 与冻结生成物保持原样。
+      if (historyPositionStopBatch(id)) text = applyHistoryPositionStop(text)
+      data = Buffer.from(text)
       execFileSync(process.execPath, ['--input-type=module', '--check'], { input: data })
     }
     files[staged] = data
