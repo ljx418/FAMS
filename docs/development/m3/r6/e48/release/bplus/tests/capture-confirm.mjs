@@ -36,25 +36,31 @@ test('C -> R -> C: keep the original receipt, reject changed constraints before 
   assert.equal(await C.db.user.count(), 0)
   await C.db.user.create({ data: { id: userId, name: 'fixture', email: 'fixture@example.invalid', passwordHash: 'disabled' } })
   await C.db.asset.create({ data: { symbol: 'CNY', name: 'fixture', type: 'cash' } })
+
+  const prepare = async (tag, capturedAt, documentType, rows) => {
+    const image = await C.post(captures + '/base64', {
+      userId, accountSource, capturedAt, mimeType: 'image/jpeg',
+      base64: Buffer.from([255, 216, 255, tag, 1, 2, 255, 217]).toString('base64'),
+    })
+    assert.equal(image.statusCode, 201)
+    const captureId = image.json().capture.id
+    const base = captures + '/' + captureId
+    const response = await C.post(base + '/extractions', { userId, documentType, rows })
+    assert.equal(response.statusCode, 200)
+    const preview = response.json()
+    assert.equal(preview.capture.capturedAt, capturedAt)
+    assert.match(preview.previewHash, /^[a-f0-9]{64}$/)
+    assert.equal(preview.rows.length, rows.length)
+    const args = { userId, confirmed: true, confirmedBy: 'fixture', previewHash: preview.previewHash,
+      rowIds: preview.rows.map(row => row.id) }
+    const submit = (side, change = {}) => side.post(base + '/confirm', { ...args, ...change })
+    return { captureId, preview, args, submit }
+  }
   const stamp = '2026-01-05T08:00:00.000Z'
-  const upload = await C.post(captures + '/base64', {
-    userId, accountSource, capturedAt: stamp, mimeType: 'image/jpeg',
-    base64: Buffer.from([255, 216, 255, 44, 1, 2, 255, 217]).toString('base64'),
-  })
-  assert.equal(upload.statusCode, 201)
-  const id = upload.json().capture.id
-  const url = captures + '/' + id
-  const result = await C.post(url + '/extractions', {
-    userId, documentType: 'holding',
-    rows: [{ rowType: 'account_summary', confidence: 1, fields: { availableCash: 50, totalAssets: 50, inTransitCash: 0 } }],
-  })
-  assert.equal(result.statusCode, 200)
-  const preview = result.json()
-  assert.match(preview.previewHash, /^[a-f0-9]{64}$/)
+  const { captureId: id, preview, args: payload, submit: confirm } = await prepare(44, stamp, 'holding', [
+    { rowType: 'account_summary', confidence: 1, fields: { availableCash: 50, totalAssets: 50, inTransitCash: 0 } },
+  ])
   assert.equal(preview.rows[0].status, 'ready')
-  const payload = { userId, confirmed: true, confirmedBy: 'fixture', previewHash: preview.previewHash,
-    rowIds: [preview.rows[0].id] }
-  const confirm = (side, change = {}) => side.post(url + '/confirm', { ...payload, ...change })
   const writes = []
   for (const { db } of [C, R]) db.$use(async (params, next) => {
     if (!params.action.startsWith('find') && params.action !== 'count') writes.push(params.action)
@@ -115,4 +121,66 @@ test('C -> R -> C: keep the original receipt, reject changed constraints before 
   }
   assert.equal(await C.db.transaction.count(), 0)
   assert.equal(await C.db.externalOrderObservation.count(), 0)
+
+  await t.test('snapshot-covered fill stays ledger-only across retries and a second capture', async () => {
+    await C.db.asset.create({ data: { symbol: '600000', name: 'fixture', type: 'stock' } })
+    const capturedAt = '2026-01-06T08:00:00.000Z'
+    const holdings = await prepare(51, capturedAt, 'holding', [
+      { rowType: 'account_summary', confidence: 1, fields: { availableCash: 50, inTransitCash: 0, totalAssets: 850 } },
+      { rowType: 'holding', confidence: 1, fields: { symbol: '600000', quantity: 200, availableQuantity: 200,
+        currentPrice: 4, avgCost: 3 } },
+    ])
+    assert.equal((await holdings.submit(C)).statusCode, 200)
+    const balances = async () => ({
+      live: await C.db.position.findMany({ orderBy: { quantity: 'asc' } }),
+      history: await C.db.positionSnapshot.findMany({ orderBy: { id: 'asc' } }),
+    })
+    const initial = await balances()
+    assert.deepEqual(initial.live.map(p => p.quantity), [50, 200])
+    const fill = (tag, price = 3) => prepare(tag, capturedAt, 'trade', [{ rowType: 'trade', confidence: 1,
+      fields: { symbol: '600000', type: 'buy', quantity: 100, price, fee: 1,
+        confirmationNo: 'fixture-unique-fill', executedAt: '2026-01-06T06:00:00.000Z' } }])
+    const first = await fill(52)
+    const { screenshotCaptureService } = await import('/work/C/backend/dist/services/capture/screenshotCaptureService.js')
+    await assert.rejects(screenshotCaptureService.confirm({ ...first.args, captureId: first.captureId }),
+      /CAPTURE_SNAPSHOT_REQUIRES_RECORD_ONLY/)
+    assert.equal(await C.db.transaction.count(), 0)
+    assert.deepEqual(await balances(), initial)
+
+    const policy = { tradePositionEffectPolicy: 'included_in_latest_snapshot' }
+    const applied = await first.submit(C, policy)
+    assert.equal(applied.statusCode, 200)
+    const receipt = applied.json()
+    assert.equal(receipt.createsBrokerOrder, false)
+    assert.equal(receipt.results[0].positionEffect, policy.tradePositionEffectPolicy)
+    const transactions = await C.db.transaction.findMany()
+    assert.equal(transactions.length, 1)
+    assert.equal(transactions[0].positionEffect, 'record_only')
+    assert.equal(transactions[0].id, receipt.results[0].entityId)
+    assert.equal(transactions[0].sourceCaptureRowId, first.args.rowIds[0])
+    assert.deepEqual(await balances(), initial)
+    for (const side of [R, C]) {
+      writes.length = 0
+      const retry = await first.submit(side, policy)
+      assert.equal(retry.statusCode, 200)
+      assert.equal(retry.json().ingestionBatchId, receipt.ingestionBatchId)
+      assert.equal(retry.json().results[0].status, 'already_confirmed')
+      assert.equal((await first.submit(side, { tradePositionEffectPolicy: 'apply' })).statusCode, 409)
+      assert.deepEqual(writes, [])
+    }
+    const other = await fill(53)
+    assert.notEqual(other.captureId, first.captureId)
+    const duplicate = await other.submit(C, policy)
+    assert.equal(duplicate.statusCode, 200)
+    assert.notEqual(duplicate.json().ingestionBatchId, receipt.ingestionBatchId)
+    assert.equal(duplicate.json().results[0].positionEffect, 'already_recorded')
+    assert.equal(duplicate.json().results[0].entityId, transactions[0].id)
+    const conflict = await fill(54, 4)
+    assert.notEqual(conflict.captureId, first.captureId)
+    await assert.rejects(screenshotCaptureService.confirm({ ...conflict.args, ...policy, captureId: conflict.captureId }),
+      /CAPTURE_TRADE_CONFLICT/)
+    assert.deepEqual(await C.db.transaction.findMany(), transactions)
+    assert.deepEqual(await balances(), initial)
+    assert.equal(await C.db.externalOrderObservation.count(), 0)
+  })
 })
