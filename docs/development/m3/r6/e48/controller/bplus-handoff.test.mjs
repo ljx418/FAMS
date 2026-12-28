@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
+import path from 'node:path'
 import test from 'node:test'
 import { read, sha } from '../integration/plan.mjs'
 import { absentAdvice, assertKernelFlags, controlRuntime, historyContext, historyReturnNMode,
-  HISTORY_RETURN_N_OPTION, joinHistoryReturnNHandoff, returnDriverKind } from './bplus-handoff.mjs'
+  HISTORY_RETURN_N_OPTION, joinHistoryHandoff, joinHistoryReturnNHandoff, joinHistoryVolumeHandoff,
+  returnDriverKind, volumeHandoffUpdates } from './bplus-handoff.mjs'
 import { HISTORY_ASSEMBLY_RECEIPT, HISTORY_ASSEMBLY_RECEIPT_SHA, HISTORY_CONTROL_TARGET,
   HISTORY_HANDOFF_OPTION, HISTORY_RECEIPTS_OPTION } from './history-target.mjs'
 import { verifyReceiptHistory } from './bplus-receipts.mjs'
@@ -208,4 +210,282 @@ test('custody batch id: only a string id may reach the HIST return-n kernel; any
   }
   // 省略或显式 null 仍是旧路径：交锁批号不带，第四参不参与。
   assert.equal(joinHistoryReturnNHandoff.length, 3)
+})
+// ---- 同卷文件号精度（device-127）：只在两种受限装配下变换 updates 里三件 ----
+
+const VOLUME_SLOTS_FIXTURE = [
+  'function id(dir) {',
+  '  const stat = fs.lstatSync(dir, {throwIfNoEntry:false})',
+  '  if (!stat) return null',
+  "  assert(stat.isDirectory() && fs.realpathSync(dir) === dir && stat.dev === fs.statSync('/tmp').dev)",
+  "  return stat.dev + ':' + stat.ino",
+  '}',
+  'function read(file, meta) {',
+  '  const st = fs.lstatSync(file)',
+  '  assert(st.isFile() && st.size === meta.bytes)',
+  '  return st.size',
+  '}',
+  'function inspect(dir, files) {',
+  '  assert(id(dir))',
+  '  const paths = []',
+  '  let kib = 0',
+  '  for (const f of fs.readdirSync(dir, {withFileTypes:true,recursive:true})) {',
+  '    if (f.isDirectory()) continue',
+  '    assert(f.isFile())',
+  '    const file = path.join(f.parentPath,f.name)',
+  '    const p = path.relative(dir,file)',
+  '    assert(files[p],p)',
+  '    const st = fs.lstatSync(file)',
+  '    assert(st.nlink === 1 && st.dev === fs.statSync(dir).dev)',
+  '    paths.push(p)',
+  '    kib += st.blocks / 2',
+  '  }',
+  '  return kib',
+  '}',
+  ''
+].join('\n')
+
+const VOLUME_COMPACT_FIXTURE = [
+  "const volume = '/work/C/app'",
+  "const root = '/tmp/k11-slots'",
+  "const sha = bytes => 'sha-' + bytes.length",
+  'function usage() {',
+  '  const seen = new Set()',
+  '  const by = {database:0,backup:0,control:0,logs:0,config:0,journal:0}',
+  '  function visit(p) {',
+  '    const st = fs.lstatSync(p,{throwIfNoEntry:false})',
+  "    if(!st || p===volume+'/backend/dist') return",
+  '    if(st.isSymbolicLink()) return',
+  '    if(st.isDirectory()) return',
+  '    assert(st.isFile())',
+  '    assert.equal(st.dev,fs.statSync(root).dev)',
+  '    if(seen.has(st.ino)) return',
+  '    seen.add(st.ino)',
+  "    const group = 'control'",
+  '    by[group]+=st.blocks/2',
+  '  }',
+  '  visit(volume)',
+  "  visit('/work/C/backups')",
+  '  return by',
+  '}',
+  'function scan(stage,pins) {',
+  '  const files = new Map()',
+  '  const inodes = new Set()',
+  '  const dev = fs.statSync(root).dev',
+  '  let kib = 0',
+  '  for (const [tag,dir] of Object.entries({base:root})) {',
+  '    for(const f of fs.readdirSync(dir,{recursive:true,withFileTypes:true})) {',
+  '      const p = path.join(f.parentPath,f.name)',
+  '      const st = fs.lstatSync(p)',
+  '      assert.equal(st.dev,dev)',
+  '      if(f.isDirectory()) continue',
+  '      assert(f.isFile() && st.isFile() && st.nlink===1 && st.uid===process.getuid())',
+  '      assert(!inodes.has(st.ino))',
+  '      inodes.add(st.ino)',
+  "      const key = tag+'/'+path.relative(dir,p)",
+  '      files.set(key,{ino:st.ino,mode:st.mode,bytes:st.size,sha:sha(fs.readFileSync(p))})',
+  '      kib+=st.blocks/2',
+  '    }',
+  '  }',
+  '  return {state:null,files,kib}',
+  '}',
+  'function pinCheck(src, m, files) {',
+  '    const st = fs.lstatSync(src)',
+  '    const pin = files.get(m.from)',
+  '    assert(st.isFile() && st.nlink===1 && st.ino===pin.ino && m.sha===pin.sha)',
+  '    return true',
+  '}',
+  ''
+].join('\n')
+
+const VOLUME_CONTROL_FIXTURE = [
+  '  const owner = p => [fs.statSync(p).dev, fs.statSync(p).ino]',
+  ''
+].join('\n')
+
+// 十三行锚点按 source-136 的实物缩进；外层函数只是最小脚手架，不是原件。
+const VOLUME_CONTROL_RETURN_FIXTURE = [
+  'function scanWorld(world, dir, tag, inodes, files) {',
+  '  const owner = p => [fs.statSync(p).dev, fs.statSync(p).ino]',
+  '  const dev = fs.statSync(world.root).dev',
+  '  let kib = 0',
+  '  for (const entry of fs.readdirSync(dir, {withFileTypes:true})) {',
+  '          const owner = [fs.statSync(APP_DIST).dev, fs.statSync(APP_DIST).ino]',
+  '    const file = path.join(dir, entry.name)',
+  '      const st = fs.lstatSync(file)',
+  "      assert.equal(st.dev, dev, 'DEVICE_DRIFT')",
+  '      if (entry.isDirectory()) continue',
+  '      const single = entry.isFile() && st.isFile() && st.nlink === 1',
+  "      assert(single && st.uid === process.getuid(), 'IDENTITY_DRIFT')",
+  "      assert(!inodes.has(st.ino), 'DUPLICATE_INODE')",
+  '      inodes.add(st.ino)',
+  "      const key = tag + '/' + path.relative(dir, file)",
+  '      const bytes = fs.readFileSync(file)',
+  '      files.set(key, { ino: st.ino, mode: st.mode, bytes: st.size,',
+  '        sha: world.sha(bytes) })',
+  '      kib += st.blocks / 2',
+  '  }',
+  '  return { files, kib }',
+  '}',
+  'function moveOne(from, move, files) {',
+  '    const st = fs.lstatSync(from)',
+  '    const pin = files.get(move.from)',
+  '    assert(st.isFile() && st.nlink === 1 && st.ino === pin.ino',
+  "      && move.sha === pin.sha, 'IDENTITY_DRIFT')",
+  '}',
+  ''
+].join('\n')
+
+const VOLUME_BASE = () => ({ 'slots.mjs': VOLUME_SLOTS_FIXTURE,
+  'compact-live.mjs': VOLUME_COMPACT_FIXTURE, 'e48-control-k11.mjs': VOLUME_CONTROL_FIXTURE })
+
+const volumeStat = (dev, ino, extra) => Object.assign({
+  dev, ino, nlink: 1n, uid: 0n, mode: 0o100644n, size: 4096n, blocks: 8n,
+  isDirectory: () => false, isFile: () => true, isSymbolicLink: () => false }, extra || {})
+
+const volumeFs = (table, entries, dev) => ({
+  lstatSync: (p, options) => {
+    if (table[p] === undefined) {
+      if (options && options.throwIfNoEntry === false) return undefined
+      throw new Error('ENOENT ' + p)
+    }
+    return table[p]
+  },
+  statSync: p => (table[p] === undefined ? { dev } : table[p]),
+  realpathSync: p => p,
+  readdirSync: dir => (entries && entries[dir]) || [],
+  readFileSync: p => Buffer.from('bytes:' + p),
+})
+
+const runVolume = (text, names, fsImpl) => new Function('fs', 'assert', 'path', 'process',
+  text + '\nreturn { ' + names.join(', ') + ' }')(fsImpl, assert, path, { getuid: () => 0 })
+
+test('volume handoff mode: only normal and return; anything else is refused before any read', async () => {
+  assert.equal(joinHistoryVolumeHandoff.length, 4)
+  assert.equal(joinHistoryHandoff.length, 3)
+  assert.equal(joinHistoryReturnNHandoff.length, 3)
+  for (const bad of [undefined, null, '', 'NORMAL', 'Normal', 'normal ', ' return', 'return-n',
+    'device', 128, 136, true, ['normal'], { mode: 'normal' }]) {
+    await assert.rejects(() => joinHistoryVolumeHandoff('/nonexistent-work', '/nonexistent-space', {}, bad),
+      (e) => String(e && e.message) === 'VOLUME_MODE')
+  }
+})
+
+test('volume handoff transform: three items only, exact anchors, no global replace', () => {
+  const out = volumeHandoffUpdates(VOLUME_BASE(), 'normal')
+  assert.deepEqual(Object.keys(out).sort(), ['compact-live.mjs', 'e48-control-k11.mjs', 'slots.mjs'])
+  const slots = out['slots.mjs'].toString()
+  assert(slots.includes('const stat = fs.lstatSync(dir, {throwIfNoEntry:false, bigint:true})'))
+  assert(slots.includes("return stat.dev.toString() + ':' + stat.ino.toString()"))
+  assert(slots.includes('assert(st.nlink === 1n && st.dev === fs.statSync(dir, {bigint:true}).dev)'))
+  assert(slots.includes("'E48_BLOCKS_UNSAFE'"))
+  // read() 的两空格同名行不动：只改锚点，不做全局替换
+  assert(slots.includes('\n  const st = fs.lstatSync(file)\n'))
+  assert(!slots.includes('\n  const st = fs.lstatSync(file, {bigint:true})\n'))
+  const compact = out['compact-live.mjs'].toString()
+  assert(compact.includes('if(seen.has(st.ino.toString())) return'))
+  assert(compact.includes('files.set(key,{ino:st.ino.toString(),mode:('))
+  assert(compact.includes('assert(st.isFile() && st.nlink===1n && st.ino.toString()===pin.ino && m.sha===pin.sha)'))
+  const control = out['e48-control-k11.mjs'].toString()
+  assert(control.includes('const owner = p => { const st = fs.statSync(p, {bigint:true}); return [st.dev.toString(), st.ino.toString()] }'))
+})
+
+test('volume handoff transform: adjacent file numbers at 2^53 stay distinct, unsafe Number is refused', () => {
+  const out = volumeHandoffUpdates(VOLUME_BASE(), 'normal')
+  const slots = out['slots.mjs'].toString()
+  const dirStat = ino => volumeStat(2049n, ino, { isDirectory: () => true, isFile: () => false })
+  const idApi = runVolume(slots, ['id'], volumeFs({ '/a': dirStat(9007199254740993n), '/b': dirStat(9007199254740992n) }, {}, 2049n))
+  assert.equal(idApi.id('/a'), '2049:9007199254740993')
+  assert.equal(idApi.id('/b'), '2049:9007199254740992')
+  assert.notEqual(idApi.id('/a'), idApi.id('/b'))
+  assert(/^\d+:\d+$/.test(idApi.id('/a')))
+  // 同一夹具未变换时，相邻文件号被压成同一个 pin
+  const legacy = runVolume(VOLUME_SLOTS_FIXTURE, ['id'],
+    volumeFs({ '/a': volumeStat(2049, Number(9007199254740993n), { isDirectory: () => true, isFile: () => false }),
+      '/b': volumeStat(2049, Number(9007199254740992n), { isDirectory: () => true, isFile: () => false }) }, {}, 2049))
+  assert.equal(legacy.id('/a'), legacy.id('/b'))
+  const entries = { '/dir': [{ parentPath: '/dir', name: 'a.txt', isDirectory: () => false, isFile: () => true }] }
+  const safe = runVolume(slots, ['inspect'], volumeFs({ '/dir': dirStat(1n),
+    '/dir/a.txt': volumeStat(2049n, 2n, { blocks: 8n }) }, entries, 2049n))
+  assert.equal(safe.inspect('/dir', { 'a.txt': { bytes: 1 } }), 4)
+  const unsafe = runVolume(slots, ['inspect'], volumeFs({ '/dir': dirStat(1n),
+    '/dir/a.txt': volumeStat(2049n, 2n, { blocks: 9007199254740993n }) }, entries, 2049n))
+  assert.throws(() => unsafe.inspect('/dir', { 'a.txt': { bytes: 1 } }), /E48_BLOCKS_UNSAFE/)
+})
+
+test('volume handoff transform: scan keeps ino as a JSON-safe decimal string and both scans agree', () => {
+  const out = volumeHandoffUpdates(VOLUME_BASE(), 'normal')
+  const compact = out['compact-live.mjs'].toString()
+  const fileStat = ino => volumeStat(2049n, ino, { blocks: 8n })
+  const root = '/tmp/k11-slots'
+  const entries = { [root]: [
+    { parentPath: root, name: 'x', isDirectory: () => false, isFile: () => true },
+    { parentPath: root, name: 'y', isDirectory: () => false, isFile: () => true } ] }
+  const api = runVolume(compact, ['scan', 'usage'], volumeFs({
+    [root]: volumeStat(2049n, 7n, { isDirectory: () => true, isFile: () => false }),
+    [root + '/x']: fileStat(9007199254740993n), [root + '/y']: fileStat(9007199254740992n) }, entries, 2049n))
+  const { files, kib } = api.scan(1, {})
+  assert.equal(files.get('base/x').ino, '9007199254740993')
+  assert.equal(files.get('base/y').ino, '9007199254740992')
+  assert.notEqual(files.get('base/x').ino, files.get('base/y').ino)
+  assert.equal(typeof files.get('base/x').mode, 'number')
+  assert.equal(typeof files.get('base/x').bytes, 'number')
+  assert.doesNotThrow(() => JSON.stringify([...files]))
+  assert.equal(kib, 8)
+  const dedupe = runVolume(compact, ['usage'], volumeFs({
+    '/work/C/app': fileStat(9007199254740993n), '/work/C/backups': fileStat(9007199254740993n) }, {}, 2049n))
+  assert.deepEqual(dedupe.usage(), { database:0, backup:0, control:4, logs:0, config:0, journal:0 })
+})
+
+test('volume handoff transform: drifted, missing, duplicated and wrong-branch anchors are refused', () => {
+  const base = VOLUME_BASE()
+  const drifted = { ...base, 'slots.mjs': VOLUME_SLOTS_FIXTURE.replace('st.nlink === 1 &&', 'st.nlink === 2 &&') }
+  assert.throws(() => volumeHandoffUpdates(drifted, 'normal'), /VOLUME_ANCHOR/)
+  const doubled = { ...base, 'slots.mjs': VOLUME_SLOTS_FIXTURE + VOLUME_SLOTS_FIXTURE }
+  assert.throws(() => volumeHandoffUpdates(doubled, 'normal'), /VOLUME_ANCHOR/)
+  // return 分支要求控制器十八行齐全：只有 normal 形状的控制器必须被拒绝
+  assert.throws(() => volumeHandoffUpdates(base, 'return'), /VOLUME_ANCHOR/)
+  assert.throws(() => volumeHandoffUpdates({ 'slots.mjs': VOLUME_SLOTS_FIXTURE }, 'normal'), /VOLUME_ITEM/)
+  assert.throws(() => volumeHandoffUpdates(base, 'both'), /VOLUME_MODE/)
+  assert.throws(() => volumeHandoffUpdates(base, undefined), /VOLUME_MODE/)
+})
+test('volume handoff return branch: real indentation, blocks accounting, decimal pin and re-entry', () => {
+  const base = { 'slots.mjs': VOLUME_SLOTS_FIXTURE, 'compact-live.mjs': VOLUME_COMPACT_FIXTURE,
+    'e48-control-k11.mjs': VOLUME_CONTROL_RETURN_FIXTURE }
+  const out = volumeHandoffUpdates(base, 'return')
+  const text = out['e48-control-k11.mjs'].toString()
+  assert(text.includes('      kib += (assert(st.blocks >= 0n && st.blocks <= 9007199254740991n'))
+  assert(text.includes("      assert.equal(st.dev.toString(), dev, 'DEVICE_DRIFT')"))
+  assert(text.includes('      const single = entry.isFile() && st.isFile() && st.nlink === 1n'))
+  assert(text.includes("      assert(!inodes.has(st.ino.toString()), 'DUPLICATE_INODE')"))
+  assert(text.includes('    assert(st.isFile() && st.nlink === 1n && st.ino.toString() === pin.ino'))
+  // 重入：变换后的文本再变换一次必须被拒绝
+  assert.throws(() => volumeHandoffUpdates({ ...base, 'e48-control-k11.mjs': text }, 'return'), /VOLUME_ANCHOR/)
+  const dir = '/app'
+  const world = { root: dir, sha: bytes => 'sha-' + bytes.length }
+  const run = new Function('fs', 'assert', 'path', 'process', 'APP_DIST',
+    text + '\nreturn { scanWorld, moveOne }')
+  const entries = { [dir]: [
+    { name: 'x', isDirectory: () => false, isFile: () => true },
+    { name: 'y', isDirectory: () => false, isFile: () => true } ] }
+  const fsImpl = volumeFs({
+    [dir]: volumeStat(2049n, 7n, { isDirectory: () => true, isFile: () => false }),
+    [dir + '/x']: volumeStat(2049n, 9007199254740993n, { blocks: 8n }),
+    [dir + '/y']: volumeStat(2049n, 9007199254740992n, { blocks: 8n }) }, entries, 2049n)
+  const api = run(fsImpl, assert, path, { getuid: () => 0 }, dir)
+  const files = new Map()
+  const { kib } = api.scanWorld(world, dir, 'base', new Set(), files)
+  assert.equal(kib, 8)
+  assert.equal(files.get('base/x').ino, '9007199254740993')
+  assert.equal(files.get('base/y').ino, '9007199254740992')
+  assert.notEqual(files.get('base/x').ino, files.get('base/y').ino)
+  assert.doesNotThrow(() => JSON.stringify([...files]))
+  api.moveOne(dir + '/x', { from: 'base/x', sha: files.get('base/x').sha }, files)
+  assert.throws(() => api.moveOne(dir + '/x', { from: 'base/x', sha: 'wrong' }, files))
+  const badFs = volumeFs({
+    [dir]: volumeStat(2049n, 7n, { isDirectory: () => true, isFile: () => false }),
+    [dir + '/x']: volumeStat(2049n, 1n, { blocks: 9007199254740993n }) },
+    { [dir]: [{ name: 'x', isDirectory: () => false, isFile: () => true }] }, 2049n)
+  const badApi = run(badFs, assert, path, { getuid: () => 0 }, dir)
+  assert.throws(() => badApi.scanWorld(world, dir, 'base', new Set(), new Map()), /E48_BLOCKS_UNSAFE/)
 })

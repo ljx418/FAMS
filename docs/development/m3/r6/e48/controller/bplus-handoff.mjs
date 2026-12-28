@@ -232,9 +232,131 @@ export function historyReturnNMode(id, option) {
   return 'relocated'
 }
 
+// 同卷文件号精度：dev 与 ino 必须取自同一次 {bigint:true} 读取，跨 JSON 一律十进制串；
+// 需要 Number 的字段先做安全校验再转，原有的链接与类型、归属、字节模式与 blocks 计费约束一条不降。
+// 锚点按整行精确匹配，次数不符即拒绝；不做全局替换，不改 fs 对象，不新增验证器、启动脚本或挂载动作。
+const VOLUME_NUM = (expr, label) =>
+  "(assert(" + expr + " >= 0n && " + expr + " <= 9007199254740991n, '" + label + "'), Number(" + expr + "))"
+
+const VOLUME_SLOTS = [
+  ["  const stat = fs.lstatSync(dir, {throwIfNoEntry:false})",
+    "  const stat = fs.lstatSync(dir, {throwIfNoEntry:false, bigint:true})"],
+  ["  assert(stat.isDirectory() && fs.realpathSync(dir) === dir && stat.dev === fs.statSync('/tmp').dev)",
+    "  assert(stat.isDirectory() && fs.realpathSync(dir) === dir && stat.dev === fs.statSync('/tmp', {bigint:true}).dev)"],
+  ["  return stat.dev + ':' + stat.ino",
+    "  return stat.dev.toString() + ':' + stat.ino.toString()"],
+  ["    const st = fs.lstatSync(file)",
+    "    const st = fs.lstatSync(file, {bigint:true})"],
+  ["    assert(st.nlink === 1 && st.dev === fs.statSync(dir).dev)",
+    "    assert(st.nlink === 1n && st.dev === fs.statSync(dir, {bigint:true}).dev)"],
+  ["    kib += st.blocks / 2",
+    "    kib += " + VOLUME_NUM("st.blocks", "E48_BLOCKS_UNSAFE") + " / 2"],
+]
+
+const VOLUME_COMPACT = [
+  ["    const st = fs.lstatSync(p,{throwIfNoEntry:false})",
+    "    const st = fs.lstatSync(p,{throwIfNoEntry:false,bigint:true})"],
+  ["    assert.equal(st.dev,fs.statSync(root).dev)",
+    "    assert.equal(st.dev,fs.statSync(root,{bigint:true}).dev)"],
+  ["    if(seen.has(st.ino)) return",
+    "    if(seen.has(st.ino.toString())) return"],
+  ["    seen.add(st.ino)",
+    "    seen.add(st.ino.toString())"],
+  ["    by[group]+=st.blocks/2",
+    "    by[group]+=" + VOLUME_NUM("st.blocks", "E48_BLOCKS_UNSAFE") + "/2"],
+  ["  const dev = fs.statSync(root).dev",
+    "  const dev = fs.statSync(root,{bigint:true}).dev"],
+  ["      const st = fs.lstatSync(p)",
+    "      const st = fs.lstatSync(p,{bigint:true})"],
+  ["      assert(f.isFile() && st.isFile() && st.nlink===1 && st.uid===process.getuid())",
+    "      assert(f.isFile() && st.isFile() && st.nlink===1n && st.uid===BigInt(process.getuid()))"],
+  ["      assert(!inodes.has(st.ino))",
+    "      assert(!inodes.has(st.ino.toString()))"],
+  ["      inodes.add(st.ino)",
+    "      inodes.add(st.ino.toString())"],
+  ["      files.set(key,{ino:st.ino,mode:st.mode,bytes:st.size,sha:sha(fs.readFileSync(p))})",
+    "      files.set(key,{ino:st.ino.toString(),mode:" + VOLUME_NUM("st.mode", "E48_MODE_UNSAFE") +
+      ",bytes:" + VOLUME_NUM("st.size", "E48_BYTES_UNSAFE") + ",sha:sha(fs.readFileSync(p))})"],
+  ["      kib+=st.blocks/2",
+    "      kib+=" + VOLUME_NUM("st.blocks", "E48_BLOCKS_UNSAFE") + "/2"],
+  ["    const st = fs.lstatSync(src)",
+    "    const st = fs.lstatSync(src,{bigint:true})"],
+  ["    assert(st.isFile() && st.nlink===1 && st.ino===pin.ino && m.sha===pin.sha)",
+    "    assert(st.isFile() && st.nlink===1n && st.ino.toString()===pin.ino && m.sha===pin.sha)"],
+]
+
+const VOLUME_CONTROL_OWNER = [
+  ["  const owner = p => [fs.statSync(p).dev, fs.statSync(p).ino]",
+    "  const owner = p => { const st = fs.statSync(p, {bigint:true}); return [st.dev.toString(), st.ino.toString()] }"],
+]
+
+const VOLUME_CONTROL_RETURN = [
+  ...VOLUME_CONTROL_OWNER,
+  ["          const owner = [fs.statSync(APP_DIST).dev, fs.statSync(APP_DIST).ino]",
+    "          const owner = ((st) => [st.dev.toString(), st.ino.toString()])(fs.statSync(APP_DIST, {bigint:true}))"],
+  ["  const dev = fs.statSync(world.root).dev",
+    "  const dev = fs.statSync(world.root, {bigint:true}).dev.toString()"],
+  ["      const st = fs.lstatSync(file)",
+    "      const st = fs.lstatSync(file, {bigint:true})"],
+  ["      assert.equal(st.dev, dev, 'DEVICE_DRIFT')",
+    "      assert.equal(st.dev.toString(), dev, 'DEVICE_DRIFT')"],
+  ["      const single = entry.isFile() && st.isFile() && st.nlink === 1",
+    "      const single = entry.isFile() && st.isFile() && st.nlink === 1n"],
+  ["      assert(single && st.uid === process.getuid(), 'IDENTITY_DRIFT')",
+    "      assert(single && st.uid === BigInt(process.getuid()), 'IDENTITY_DRIFT')"],
+  ["      assert(!inodes.has(st.ino), 'DUPLICATE_INODE')",
+    "      assert(!inodes.has(st.ino.toString()), 'DUPLICATE_INODE')"],
+  ["      inodes.add(st.ino)",
+    "      inodes.add(st.ino.toString())"],
+  ["      files.set(key, { ino: st.ino, mode: st.mode, bytes: st.size,",
+    "      files.set(key, { ino: st.ino.toString(), mode: " + VOLUME_NUM("st.mode", "E48_MODE_UNSAFE") +
+      ", bytes: " + VOLUME_NUM("st.size", "E48_BYTES_UNSAFE") + ","],
+  ["      kib += st.blocks / 2",
+    "      kib += " + VOLUME_NUM("st.blocks", "E48_BLOCKS_UNSAFE") + " / 2"],
+  ["    const st = fs.lstatSync(from)",
+    "    const st = fs.lstatSync(from, {bigint:true})"],
+  ["    assert(st.isFile() && st.nlink === 1 && st.ino === pin.ino",
+    "    assert(st.isFile() && st.nlink === 1n && st.ino.toString() === pin.ino"],
+]
+
+// 三件只在 entry 之前改；mode 决定控制器锚点集，normal 只要首行，return 要全十三行。
+// 锚点按整行精确匹配：整行相等且恰一次，不匹配子串，不依赖未变行占位；保留换行。
+export function volumeHandoffUpdates(updates, mode) {
+  assert(mode === 'normal' || mode === 'return', 'VOLUME_MODE')
+  const tables = {
+    'slots.mjs': VOLUME_SLOTS,
+    'compact-live.mjs': VOLUME_COMPACT,
+    'e48-control-k11.mjs': mode === 'normal' ? VOLUME_CONTROL_OWNER : VOLUME_CONTROL_RETURN,
+  }
+  const out = {}
+  for (const [name, table] of Object.entries(tables)) {
+    const item = updates[name]
+    assert(item !== undefined && item !== null, 'VOLUME_ITEM ' + name)
+    const bare = line => line.endsWith('\r') ? line.slice(0, -1) : line
+    const lines = item.toString().split('\n')
+    for (const [anchor] of table) {
+      assert.equal(lines.filter(line => bare(line) === anchor).length, 1,
+        'VOLUME_ANCHOR ' + name + ': ' + anchor.trim())
+      // 替换行不得等于任何锚点行：再变换一次必然因锚点归零而被拒绝。
+      for (const [, replacement] of table) {
+        assert(replacement !== anchor, 'VOLUME_ANCHOR_REENTRY ' + name)
+      }
+    }
+    const text = lines.map(line => {
+      const body = bare(line)
+      for (const [anchor, replacement] of table) {
+        if (body === anchor) return replacement + line.slice(body.length)
+      }
+      return line
+    }).join('\n')
+    execFileSync(process.execPath, ['--input-type=module', '--check'], { input: text })
+    out[name] = Buffer.from(text, 'utf8')
+  }
+  return out
+}
 // 装配/交接/解码共用内核：目标、回执、计划来源与工具共享目录全部由 context 给出。
 // 旧 107 的 context 逐字节保持原行为；S1 只换已核参数，不复制控制器。
-async function joinKernel(context, work, space, files, withReceipts, withPrestart, fault, returnN, custodyId = null) {
+async function joinKernel(context, work, space, files, withReceipts, withPrestart, fault, returnN, custodyId = null, volume = null) {
   assertKernelFlags(context, withPrestart, fault, returnN)
   // 交锁批号只随 HIST 写前失败回退入口下传；其它目标与其它分支一律不带。
   assert.ok(custodyId === null || typeof custodyId === 'string', 'CUSTODY_ID')
@@ -280,6 +402,8 @@ async function joinKernel(context, work, space, files, withReceipts, withPrestar
       '--check'], { input: text })
     updates[key] = Buffer.from(text, 'utf8')
   }
+  // 同卷文件号精度：只在受限的两种装配下、entry 之前改 updates 里三件；旧路径一律不进这里。
+  if (volume !== null) Object.assign(updates, volumeHandoffUpdates(updates, volume))
   let controller = entry(old,updates,h2,withReceipts,context)
   if (context.checkController) context.checkController(controller.toString('utf8'))
   let returnProxy = null
@@ -466,4 +590,15 @@ export async function joinHistoryHandoff(work, space, files, withReceipts = fals
 export async function joinHistoryReturnNHandoff(work, space, files, custodyId = null) {
   const context = historyContext(true)
   return joinKernel(context, work, space, files, true, true, true, true, custodyId)
+}
+
+// 同卷文件号精度：只离线装配的具名入口；mode 只接受 normal 与 return。
+// normal 对应 128 批的 joinHistoryHandoff(..., true)，return 对应 136 批的 joinHistoryReturnNHandoff(..., '136')；
+// 原调用、旧字节、CLI、路径与额度一律不变。
+export async function joinHistoryVolumeHandoff(work, space, files, mode) {
+  assert(mode === 'normal' || mode === 'return', 'VOLUME_MODE')
+  if (mode === 'normal') {
+    return joinKernel(historyContext(), work, space, files, true, false, false, false, null, 'normal')
+  }
+  return joinKernel(historyContext(true), work, space, files, true, true, true, true, '136', 'return')
 }
