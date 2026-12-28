@@ -294,3 +294,102 @@ export function refuseS1Live(option) {
   assert.fail('REFUSE: ' + option + ' 需要本批 live 实物与签收；页面预检本身不构成放行，'
     + '当前不得解除 live、历史资格或交易限制。')
 }
+
+// ── 历史版（已核 127）页面预检：与 S1 共用同一内核，只叠加本版入口映射、批号闸门与本批标签守卫。 ──
+// 本段只新增导出；resolvePageOptions、refuseS1Live、assertTarget 与 assertToolSet 一字未改。
+export const HISTORY_PAGE_CHECK_OPTION = '--sealed-history-page-check'
+export const HISTORY_INTENT_CHECK_OPTION = '--sealed-history-intent-check'
+export const HISTORY_LIVE_OPTIONS = Object.freeze([
+  '--sealed-history-pages', '--sealed-history-intents', '--sealed-history-position-session',
+])
+export const HISTORY_PAGE_MIN_BATCH = 129
+
+// 已核版本标签前缀：控制器不得带任何其它已核版本的标签。
+const KNOWN_LABEL_PREFIXES = Object.freeze(['b107-', 's126-', 'hist-'])
+
+// 本批标签守卫：旧入口不使用本函数（保持逐字节不变），新批次入口在 assertToolSet 之外叠加。
+// 只核关心的已核版本标签：四种本批标签必须精确且各出现一次；其它旧版本、变体与重复一律拒。
+// 实际脚本里的 --label e48-g5-C、account-scope-before/after 等非版本标签一律不误伤。
+export function assertBatchLabels(text, identity) {
+  assert(typeof text === 'string' && text.length > 0, 'controller text must be a non-empty string')
+  assert(typeof identity === 'string' && /^[A-Z][A-Z0-9]{1,7}$/.test(identity),
+    'identity shape: ' + identity)
+  const own = identity.toLowerCase() + '-'
+  const required = ['C', 'R'].flatMap(role => ['input', 'runtime']
+    .map(side => layerLabel(identity, role, side)))
+  const seen = new Map()
+  // --label 之后允许任意空白（换行、多空格都算），只取紧随的第一个记号：空白变体不得绕过检查。
+  for (const match of text.matchAll(/--label\s+(\S+)/g)) {
+    const token = match[1]
+    // 非已核版本前缀的标签（基础装配标签、账户标签等）不在本守卫关心之列。
+    if (!KNOWN_LABEL_PREFIXES.some(prefix => token.startsWith(prefix))) continue
+    assert(token.startsWith(own),
+      'controller must not carry another version label: ' + token)
+    seen.set(token, (seen.get(token) ?? 0) + 1)
+  }
+  for (const label of required) {
+    assert.equal(seen.get(label) ?? 0, 1,
+      'controller must label ' + label + ' exactly once: ' + (seen.get(label) ?? 0))
+  }
+  for (const token of seen.keys()) {
+    assert(required.includes(token),
+      'controller must not carry a variant of this batch label: ' + token)
+  }
+  return text
+}
+
+// 上一版残留守卫（新批次入口叠加使用）：逐件拒绝上一版的账本、层、槽与预算钉。
+// 与 stalePins 的区别：两版完全相同的钉（共有层或共有槽）不算残留，只拒真正属于上一版的钉；
+// 否则共用同一层或同一槽的两版会被误判为混版。
+export function assertNoPreviousResidue(files, identity, table, previous) {
+  assert(files !== null && typeof files === 'object' && !Array.isArray(files), '本批工具集必须是对象')
+  const required = requiredPins(identity, table)
+  const stale = stalePins(previous)
+  const names = Object.keys(required)
+  for (const name of names) {
+    const value = files[name]
+    assert(value !== undefined && value !== null, '本批工具缺失: ' + name)
+    const body = Buffer.isBuffer(value) ? value.toString('utf8') : String(value)
+    const own = new Set(required[name])
+    for (const pin of stale[name]) {
+      if (own.has(pin)) continue
+      assert(!body.includes(pin), name + ' 残留上一版内容（混版）: ' + pin.slice(0, 96))
+    }
+  }
+  return names
+}
+
+// 历史版页面入口映射：复用 resolvePageOptions 的旧入口判定，再叠加本版三项。
+export function resolveHistoryPageOptions(option) {
+  const base = resolvePageOptions(option)
+  const historyPageCheck = option === HISTORY_PAGE_CHECK_OPTION
+  const historyIntentCheck = option === HISTORY_INTENT_CHECK_OPTION
+  const historyPage = historyPageCheck || historyIntentCheck
+  const historyLive = HISTORY_LIVE_OPTIONS.includes(option)
+  if (historyPage || historyLive) {
+    assert.equal(base.pageMode, undefined, '本批页面入口不得触发旧页面模式')
+    assert.equal(base.intents, false, '本批页面入口不得触发旧 intent 模式')
+    assert.equal(base.sealedReceipts, false, '本批页面入口不得触发旧回执')
+    assert.equal(base.sealedHandoff, false, '本批页面入口不得触发旧交接')
+    assert.equal(base.s1Page, false, '本批页面入口不得触发 S1 页面预检')
+    assert.equal(base.s1Live, false, '本批页面入口不得触发 S1 live 入口')
+  }
+  return { ...base, historyPageCheck, historyIntentCheck, historyPage, historyLive }
+}
+
+// 未签收前任何 live 入口明确拒绝；不编造印章、不借用旧预检摘要、不解除历史资格与交易限制。
+export function refuseHistoryLive(option) {
+  assert(HISTORY_LIVE_OPTIONS.includes(option), '不是本批 live 入口: ' + option)
+  assert.fail('REFUSE: ' + option + ' 需要本批 live 实物与签收；页面预检本身不构成放行，'
+    + '当前不得解除 live、历史资格或交易限制。')
+}
+
+// 历史版页面预检批号闸门：只放行三位、无前导零且 >= 129 的新批。
+export function assertHistoryPageBatch(id) {
+  assert(typeof id === 'string' && /^[1-9]\d{2}$/.test(id),
+    'history page batch id must be 100..999 without a leading zero: ' + id)
+  const n = Number(id)
+  assert(Number.isInteger(n) && n >= HISTORY_PAGE_MIN_BATCH,
+    'history page batch id must be >= ' + HISTORY_PAGE_MIN_BATCH + ': ' + id)
+  return id
+}

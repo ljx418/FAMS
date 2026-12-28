@@ -4,6 +4,8 @@ import { pathToFileURL } from 'node:url'
 import { read, sha } from '../integration/plan.mjs'
 import { buildPhases, controlManifest, decode, isCandidate, verify } from '../controller/verify.mjs'
 import { amended } from '../controller/group-stop.mjs'
+import { S1_CONTROL_TARGET } from '../controller/s1-target.mjs'
+import { HISTORY_CONTROL_TARGET } from '../controller/history-target.mjs'
 
 const indexN = '95f53d55e753ef205ad6ecccdd39e43b9d92ea785394c33afdf59f1d78a21f1d'
 const indexC = 'e68f56e615510a9874cb37e8b526104f19d710a97387a7235a58fa668c5b12b5'
@@ -14,6 +16,29 @@ const expected = ({ indexC: entry = indexC, C = 9372225, R = 8412382 } = {}) => 
   ['R', 97, R, indexN, 43, 96, [200, 200, 200]],
   ['C', 101, C, entry, 39, 96, checkedC],
 ]
+
+// 本版已核 web 目标：B107、S126、HIST 各按自己的目标表严格比对；K11 与其余旧版逐字保持原行为。
+export function sealedWebTargets() {
+  return new Set(['B107', S1_CONTROL_TARGET, HISTORY_CONTROL_TARGET])
+}
+
+// 严格取本版 web 字段：必须是非数组对象，indexC 为 sha256 摘要，C 与 R 为正安全整数。
+// 缺字段、坏字段与非对象一律拒绝，不得回落到 expected() 的 K11 缺省值（降级即误签）。
+export function sealedWebFields(target, manifest) {
+  assert(sealedWebTargets().has(target), 'not a sealed web target: ' + target)
+  assert(manifest !== null && typeof manifest === 'object' && !Array.isArray(manifest),
+    'sealed web target must carry a manifest object: ' + target)
+  const web = manifest.web
+  assert(web !== null && typeof web === 'object' && !Array.isArray(web),
+    'sealed web target must carry web fields: ' + target)
+  assert(typeof web.indexC === 'string' && /^[0-9a-f]{64}$/.test(web.indexC),
+    'sealed web indexC must be a sha256 digest: ' + target)
+  assert(Number.isSafeInteger(web.C) && web.C > 0,
+    'sealed web C bytes must be a positive integer: ' + target)
+  assert(Number.isSafeInteger(web.R) && web.R > 0,
+    'sealed web R bytes must be a positive integer: ' + target)
+  return web
+}
 
 export function audit(bytes, layout = 'copy', target = 'K11L') {
   assert(target === 'K11L' || ((target === 'K11LR' || isCandidate(target)) && layout === 'compact'))
@@ -48,7 +73,8 @@ export function audit(bytes, layout = 'copy', target = 'K11L') {
   const pid = events[0].pid
   assert(Number.isSafeInteger(pid) && pid > 1 && pid !== receipt.controller.pid)
   assert(!receipt.lifecycle.some(l => l.pid === pid))
-  const web = target === 'B107' ? controlManifest(target).web : undefined
+  // 只有本版已核 web 目标按各自目标表严格比对；缺字段或坏字段一律拒绝，不得降级到 K11 缺省。
+  const web = sealedWebTargets().has(target) ? sealedWebFields(target, controlManifest(target)) : undefined
   const spans = expected(web).map(([role, files, size, index, retained, reused, requests], seq) => {
     const [served, online, offline] = events.slice(3 * seq, 3 * seq + 3)
     assert.deepEqual(served, { version: role, pid, proxy: true, files, bytes: size, index })

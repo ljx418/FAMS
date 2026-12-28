@@ -493,3 +493,163 @@ test('HIST 解码与判定：只新增分支，旧 B107 / S126 判定逐字不�
     assert.equal(verifySource.split(needle).length - 1, 1, 'must stay byte identical: ' + needle)
   }
 })
+
+// 历史版（已核 127）页面预检接线：独立入口、只走本批 HIST 交接一次、旧入口与 S1 入口逐字不变。
+const proxyAuditPath = here('../navigation/proxy-audit.mjs')
+const pagesPath = here('../navigation/bplus-pages.mjs')
+const pageTargetPath = here('../navigation/history-page-target.mjs')
+const kernelPath = here('../navigation/s1-page-kernel.mjs')
+const proxyAudit = existsSync(proxyAuditPath) ? readFileSync(proxyAuditPath, 'utf8') : ''
+const pages = existsSync(pagesPath) ? readFileSync(pagesPath, 'utf8') : ''
+const pageTarget = existsSync(pageTargetPath) ? readFileSync(pageTargetPath, 'utf8') : ''
+const kernel = existsSync(kernelPath) ? readFileSync(kernelPath, 'utf8') : ''
+const SKIP_NAV = proxyAudit && pages && pageTarget && kernel
+  ? false : 'navigation 兄弟件不在本目录，正式布局实跑留总控'
+const historyPageBatch = kernel
+  ? new Function('assert', 'HISTORY_PAGE_MIN_BATCH',
+    grab(kernel, 'assertHistoryPageBatch', 'navigation/s1-page-kernel.mjs')
+    + '\nreturn assertHistoryPageBatch')(assert, 129)
+  : null
+
+test('历史版页面批号闸门：只放行三位、无前导零且 >= 129 的新批', { skip: kernel ? false : '内核不在本目录' }, () => {
+  for (const id of ['129', '130', '500', '999']) assert.equal(historyPageBatch(id), id)
+  for (const id of ['128', '127', '126', '107', '100', '99', '0129', '1290', 'abc', '', 129, null, undefined]) {
+    assert.throws(() => historyPageBatch(id), /history page batch id/, String(id))
+  }
+})
+
+test('历史版页面入口：旧交接闸门不接管页面入口，页面入口走自己的批号闸门', { skip: SKIP_CHECK }, () => {
+  for (const option of ['--sealed-history-page-check', '--sealed-history-intent-check']) {
+    for (const id of ['128', '129', '999']) assert.equal(historyHandoffMode(id, option), 'legacy', option + ' ' + id)
+  }
+  assert.equal(check.split('if (historyPage) historyPageGate.assertHistoryPageBatch(id)').length - 1, 1)
+})
+
+test('历史版页面接线：独立入口、本批交接恰好一次、live 三项继续拒绝', { skip: SKIP_CHECK }, () => {
+  for (const [needle, times] of [
+    ["const historyPageGate = option && option.startsWith('--sealed-history-')", 1],
+    ["const historyPageFlags = historyPageGate ? historyPageGate.resolveHistoryPageOptions(option) : null", 1],
+    ["const historyPageCheck = !!historyPageFlags && historyPageFlags.historyPageCheck", 1],
+    ["const historyIntentCheck = !!historyPageFlags && historyPageFlags.historyIntentCheck", 1],
+    ["const historyPage = !!historyPageFlags && historyPageFlags.historyPage", 1],
+    ["const historyLive = !!historyPageFlags && historyPageFlags.historyLive", 1],
+    ["assert(!(historyPageCheck && historyIntentCheck), '本批页面入口互斥')", 1],
+    ["if (historyLive) historyPageGate.refuseHistoryLive(option)", 1],
+    ["const sealedHistoryReceipts = option === HISTORY_RECEIPTS_OPTION || historyPage", 1],
+    ["if (historyPage) historyPageGate.assertHistoryPageBatch(id)", 1],
+    ["|| historyHandoffMode(id, option) === 'relocated' || historyPage", 1],
+    ["assert(pageMode || s1Page || historyPage || [undefined, '--probes', '--position',", 1],
+    ["'--sealed-history-page-check', '--sealed-history-intent-check']", 1],
+    ["if (sealedHistoryHandoff && !historyPage) {", 1],
+    ["async function runHistoryPages(work, space, files, option) {", 1],
+    ["await joinHistoryHandoff(work, space, files, true)", 1],
+    ["gate.assertHistoryPageTools(files)", 1],
+    ["withHistoryPages(work, files, { intents: option === gate.HISTORY_INTENT_CHECK_OPTION })", 1],
+    ["if (historyPage) await runHistoryPages(work, space, files, option)", 1],
+    ["await mod.joinHistoryHandoff(work, space, files, sealedHistoryReceipts)", 1],
+  ]) {
+    assert.equal(check.split(needle).length - 1, times, 'must appear exactly ' + times + ' time(s): ' + needle)
+  }
+  // 本批交接恰好一次：非页面入口与页面入口互斥，两处调用各一处。
+  assert.equal(check.split('joinHistoryHandoff(work, space, files').length - 1, 2)
+  for (const needle of [
+    "if (sealedS1Handoff && !s1Page) {",
+    "await mod.joinS1Handoff(work, space, files, sealedS1Receipts)",
+    "if (s1Page) await withS1Pages(work, space, files, option)",
+    "const sealedHistoryAssembly = option === '--sealed-history-assembly' || sealedHistoryHandoff",
+    "if (sealedHistoryHandoff) assertHistoryHandoffBatch(id)",
+    "if (sealedS1Handoff) assertS1HandoffBatch(id)",
+    "id, work, sealedHandoff || sealedS1Handoff || sealedHistoryHandoff)",
+  ]) {
+    assert.equal(check.split(needle).length - 1, 1, 'must stay byte identical: ' + needle)
+  }
+  // 不得借 107/126 回执或旧预检：历史版页面入口自身（闸门块与 runHistoryPages）不得触碰旧版本目录与旧预检。
+  // 旧 S1 入口的说明注释里本就列有这些字样，故只核历史版入口自身区域，不整文件断言。
+  const gateAt = check.indexOf("const historyPageGate = option && option.startsWith('--sealed-history-')")
+  const gateEnd = check.indexOf("const sealedS1Receipts = option === S1_RECEIPTS_OPTION || s1Page")
+  const runAt = check.indexOf("async function runHistoryPages(work, space, files, option) {")
+  const runEnd = check.indexOf('\n}\n', runAt)
+  assert(gateAt >= 0 && gateEnd > gateAt && runAt >= 0 && runEnd > runAt)
+  for (const region of [check.slice(gateAt, gateEnd), check.slice(runAt, runEnd + 3)]) {
+    for (const forbidden of ['assembly-107', 'assembly-126', 'bpcheck116', 'bpcheck119',
+      'source-109', 'source-114', 'source-116', 'source-119', 'browser-35']) {
+      assert.equal(region.split(forbidden).length - 1, 0,
+        'must not appear in the history page entry: ' + forbidden)
+    }
+  }
+})
+
+test('页面内核：新增历史版导出，旧导出与旧断言逐字不变', { skip: kernel ? false : '内核不在本目录' }, () => {
+  for (const [needle, times] of [
+    ["export const HISTORY_PAGE_CHECK_OPTION = '--sealed-history-page-check'", 1],
+    ["export const HISTORY_INTENT_CHECK_OPTION = '--sealed-history-intent-check'", 1],
+    ["export const HISTORY_PAGE_MIN_BATCH = 129", 1],
+    ["export function assertBatchLabels(text, identity) {", 1],
+    ["export function assertNoPreviousResidue(files, identity, table, previous) {", 1],
+    ["export function resolveHistoryPageOptions(option) {", 1],
+    ["export function refuseHistoryLive(option) {", 1],
+    ["export function assertHistoryPageBatch(id) {", 1],
+  ]) {
+    assert.equal(kernel.split(needle).length - 1, times, 'must appear exactly ' + times + ' time(s): ' + needle)
+  }
+  for (const needle of [
+    "export const S1_PAGE_CHECK_OPTION = '--sealed-s1-page-check'",
+    "export const S1_INTENT_CHECK_OPTION = '--sealed-s1-intent-check'",
+    "export function requiredPins(identity, table) {",
+    "export function stalePins(previous) {",
+    "export function assertTarget(target) {",
+    "export function assertToolSet(files, target) {",
+    "export function resolvePageOptions(option, names = {}) {",
+    "export function refuseS1Live(option) {",
+    "export const S1_PAGE_EXPECT = Object.freeze({ checks: 54, history: 3 })",
+    "export const S1_INTENT_EXPECT = Object.freeze({ checks: 54, history: 3, lookupLegs: 3 })",
+  ]) {
+    assert.equal(kernel.split(needle).length - 1, 1, 'must stay byte identical: ' + needle)
+  }
+})
+
+test('页面预检共用内核：126 入口逐字保持，HIST 只换已核身份、账本与工具名清单', { skip: SKIP_NAV }, () => {
+  for (const [needle, times] of [
+    ["function withBatchPages(work, files, { intents, identity, ledger, toolNames }) {", 1],
+    ["export function withS126Pages(work, files, { intents = false } = {}) {", 1],
+    ["export function withHistoryPages(work, files, { intents = false } = {}) {", 1],
+    ["const identity = HISTORY_CONTROL_TARGET", 1],
+    ["toolNames: HISTORY_TOOL_NAMES })", 1],
+    ["toolNames: S1_TOOL_NAMES })", 1],
+    ["for (const name of [...toolNames, ...S1_BATCH_CONTROL_TOOLS]) {", 1],
+    ["import { HISTORY_CONTROL_TARGET, HISTORY_TOOL_NAMES } from '../controller/history-target.mjs'", 1],
+  ]) {
+    assert.equal(pages.split(needle).length - 1, times, 'must appear exactly ' + times + ' time(s): ' + needle)
+  }
+  // 本包不启动浏览器：预检只走 preflight。
+  assert.equal(pages.split(
+    'node /work/e48-tools/browser-watch.mjs preflight /work/e48-tools/e48-control-k11.mjs').length - 1, 1)
+  for (const needle of [
+    "export function withPages(work, files, mode, intents = false, plan = OLD_PLAN) {",
+    "function s126PageTools(work, files, intents, ledger, identity) {",
+    "import { S1_CONTROL_TARGET, S1_TOOL_NAMES } from '../controller/s1-target.mjs'",
+  ]) {
+    assert.equal(pages.split(needle).length - 1, 1, 'must stay byte identical: ' + needle)
+  }
+  for (const forbidden of ['bpcheck116', 'bpcheck119', 'browser-35']) {
+    assert.equal(pageTarget.split(forbidden).length - 1, 0, 'must not appear in history-page-target.mjs: ' + forbidden)
+  }
+})
+
+test('代理读回：B107、S126、HIST 各按本版已核 web 严格比对，缺/坏字段拒绝而非降级', { skip: SKIP_NAV }, () => {
+  for (const [needle, times] of [
+    ["export function sealedWebTargets() {", 1],
+    ["export function sealedWebFields(target, manifest) {", 1],
+    ["sealedWebTargets().has(target) ? sealedWebFields(target, controlManifest(target)) : undefined", 1],
+    ["import { S1_CONTROL_TARGET } from '../controller/s1-target.mjs'", 1],
+    ["import { HISTORY_CONTROL_TARGET } from '../controller/history-target.mjs'", 1],
+  ]) {
+    assert.equal(proxyAudit.split(needle).length - 1, times, 'must appear exactly ' + times + ' time(s): ' + needle)
+  }
+  assert.equal(proxyAudit.split("target === 'B107' ? controlManifest(target).web : undefined").length - 1, 0)
+  // K11 缺省值逐字保持：只给 K11 与其余旧版用。
+  for (const needle of ["const indexC = 'e68f56e615510a9874cb37e8b526104f19d710a97387a7235a58fa668c5b12b5'",
+    "C = 9372225", "R = 8412382"]) {
+    assert.equal(proxyAudit.split(needle).length - 1, 1, 'must stay byte identical: ' + needle)
+  }
+})

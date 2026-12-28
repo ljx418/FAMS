@@ -223,6 +223,17 @@ function historyHandoffMode(id, option) {
 // 的结果与真实目标（回执驱动必须存在，bindControls 依赖），核完本批十一件后现场生成
 // 含页面与意图脚本的预检工具集。预检由本批工具生成，不消费任何旧预检回执，
 // 绝不读 source-109/114/116/119、browser-35 与 bpcheck116/119，也不借用旧预检摘要。
+// 127（HIST）本批页面预检：与 S1 入口同一形状，本批交接只调用一次。
+async function runHistoryPages(work, space, files, option) {
+  const gate = await import('../navigation/history-page-target.mjs')
+  const { joinHistoryHandoff } = await import('../controller/bplus-handoff.mjs')
+  await joinHistoryHandoff(work, space, files, true)
+  // 只接收工具字节：目标、哈希与期望数一律由受信入口自取。
+  gate.assertHistoryPageTools(files)
+  const { withHistoryPages } = await import('../navigation/bplus-pages.mjs')
+  withHistoryPages(work, files, { intents: option === gate.HISTORY_INTENT_CHECK_OPTION })
+}
+
 async function withS1Pages(work, space, files, option) {
   const gate = await import('../navigation/s1-page-target.mjs')
   const { joinS1Handoff } = await import('../controller/bplus-handoff.mjs')
@@ -359,12 +370,13 @@ async function prepare(work, space, pkg, mode) {
     await mod.joinS1Handoff(work, space, files, sealedS1Receipts)
   }
   // HIST（已核 127）交接与回执：同一内核、同一 127 回执与同一五件，只放行 >= 128 的新批。
-  if (sealedHistoryHandoff) {
+  if (sealedHistoryHandoff && !historyPage) {
     const mod = await import('../controller/bplus-handoff.mjs')
     await mod.joinHistoryHandoff(work, space, files, sealedHistoryReceipts)
   }
   // 本批页面预检在自己的受信入口内取交接结果与目标。
   if (s1Page) await withS1Pages(work, space, files, option)
+  if (historyPage) await runHistoryPages(work, space, files, option)
   if (pageMode) (await import('../navigation/bplus-pages.mjs')).withPages(work, files, pageMode, intents)
   if (positionSession) (await import('../navigation/bplus-position.mjs')).withPositionSession(work, files)
   const { bindDriverPath } = await import('./sealed-candidate.mjs')
@@ -421,35 +433,50 @@ const s1Live = !!s1PageFlags && s1PageFlags.s1Live
 assert(!(s1PageCheck && s1IntentCheck), '本批页面入口互斥')
 // 未具实物前任何 live 入口明确拒绝并列出缺件。
 if (s1Live) s1PageGate.refuseS1Live(option)
+// 历史版页面预检：独立入口，只走本批 HIST 交接；旧页面模式、旧交接与 S1 入口一律不触发。
+const historyPageGate = option && option.startsWith('--sealed-history-')
+  && option !== '--sealed-history-assembly' && option !== HISTORY_HANDOFF_OPTION
+  && option !== HISTORY_RECEIPTS_OPTION
+  ? await import('../navigation/history-page-target.mjs') : null
+const historyPageFlags = historyPageGate ? historyPageGate.resolveHistoryPageOptions(option) : null
+const historyPageCheck = !!historyPageFlags && historyPageFlags.historyPageCheck
+const historyIntentCheck = !!historyPageFlags && historyPageFlags.historyIntentCheck
+const historyPage = !!historyPageFlags && historyPageFlags.historyPage
+const historyLive = !!historyPageFlags && historyPageFlags.historyLive
+assert(!(historyPageCheck && historyIntentCheck), '本批页面入口互斥')
+// 未具实物前任何 live 入口明确拒绝并列出缺件。
+if (historyLive) historyPageGate.refuseHistoryLive(option)
 // 本批页面预检必须带本批回执驱动：joinS1Handoff(..., true)。
 const sealedS1Receipts = option === S1_RECEIPTS_OPTION || s1Page
 const sealedS1Handoff = option === S1_HANDOFF_OPTION || sealedS1Receipts || s1Page
 // 独立选项：S1 增量装配只走同一 F1 新根；旧 --sealed-assembly 与旧 107 不受任何影响。
 // 历史修订装配：独立选项，复用同一 126 装配内核；不触发任何页面、收件或控制器入口。
-const sealedHistoryReceipts = option === HISTORY_RECEIPTS_OPTION
+const sealedHistoryReceipts = option === HISTORY_RECEIPTS_OPTION || historyPage
 const sealedHistoryHandoff = option === HISTORY_HANDOFF_OPTION || sealedHistoryReceipts
 // 新分支复用已核 127 的整条历史装配链；移除主机等待仍只作用于历史分支，旧选项一字不改。
 const sealedHistoryAssembly = option === '--sealed-history-assembly' || sealedHistoryHandoff
 const sealedS1Assembly = option === S1_ASSEMBLY_OPTION || sealedS1Handoff || sealedHistoryAssembly
 if (sealedS1Handoff) assertS1HandoffBatch(id)
 if (sealedHistoryHandoff) assertHistoryHandoffBatch(id)
+if (historyPage) historyPageGate.assertHistoryPageBatch(id)
 // 换根只给新批次的纯 --sealed-assembly；旧 107、两位批号与其它模式保持原模式。
 const relocated = assemblyMode(id, option) === 'relocated' || s1AssemblyMode(id, option) === 'relocated'
   || historyAssemblyMode(id, option) === 'relocated' || sealedS1Handoff
-  || historyHandoffMode(id, option) === 'relocated'
+  || historyHandoffMode(id, option) === 'relocated' || historyPage
 const sealedBinding = option === '--sealed-binding' || sealedAssembly || sealedS1Assembly
 const sealedDisplay = option === '--sealed-display' || sealedBinding
 const sealedBundle = option === '--sealed-bundle' || sealedDisplay
 const sealedClients = option === '--sealed-clients'
 const probes = positionOnly || option === '--probes' || sealedClients
 const bundle = option === '--bundle'
-assert(pageMode || s1Page || [undefined, '--probes', '--position',
+assert(pageMode || s1Page || historyPage || [undefined, '--probes', '--position',
   '--bundle', '--sealed-bundle', '--sealed-clients',
   '--sealed-display', '--sealed-binding', '--sealed-assembly',
   '--sealed-handoff', '--sealed-receipts', '--sealed-prestart',
   '--sealed-start-fault', '--sealed-return-n', S1_ASSEMBLY_OPTION,
   '--sealed-history-assembly', S1_HANDOFF_OPTION, S1_RECEIPTS_OPTION,
-  HISTORY_HANDOFF_OPTION, HISTORY_RECEIPTS_OPTION]
+  HISTORY_HANDOFF_OPTION, HISTORY_RECEIPTS_OPTION,
+  '--sealed-history-page-check', '--sealed-history-intent-check']
   .includes(option),
   'unknown option: ' + option)
 assert.equal(process.argv.length, probes || bundle || sealedBundle || sealedClients ? 8 : 7)

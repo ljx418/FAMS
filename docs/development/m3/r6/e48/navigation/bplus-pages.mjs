@@ -9,6 +9,7 @@ import { browserInputs } from './browser-prepare.mjs'
 import { profileInputs } from './profile-prepare.mjs'
 import { addIntents } from './bplus-intents.mjs'
 import { S1_CONTROL_TARGET, S1_TOOL_NAMES } from '../controller/s1-target.mjs'
+import { HISTORY_CONTROL_TARGET, HISTORY_TOOL_NAMES } from '../controller/history-target.mjs'
 import { S1_BATCH_CONTROL_TOOLS, S1_SHARED_MATERIAL, S1_STAGE_NAMES } from './s1-page-kernel.mjs'
 
 // 计划参数化：缺省逐字保持旧行为（source-114 原件、source-109 槽、browser-30/31/35、
@@ -281,12 +282,11 @@ function s126PageTools(work, files, intents, ledger, identity) {
   return lines.join('\n')
 }
 
-export function withS126Pages(work, files, { intents = false } = {}) {
+// 本批页面预检共用内核：S126 与 HIST 只换已核身份、账本与工具名清单，其余生成逻辑逐字相同。
+function withBatchPages(work, files, { intents, identity, ledger, toolNames }) {
   assert.equal(typeof intents, 'boolean', 'intents 必须是布尔')
-  const identity = S1_CONTROL_TARGET
-  const ledger = controlManifest(identity).contract.rows.sha256
   // 交接与构建非空：本批十一件必须齐全，缺件或空件即拒绝。
-  for (const name of [...S1_TOOL_NAMES, ...S1_BATCH_CONTROL_TOOLS]) {
+  for (const name of [...toolNames, ...S1_BATCH_CONTROL_TOOLS]) {
     const value = files[name]
     assert(Buffer.isBuffer(value) && value.length > 0, '本批工具缺失或为空: ' + name)
   }
@@ -331,4 +331,19 @@ export function withS126Pages(work, files, { intents = false } = {}) {
     files[name] = Buffer.from(script)
   }
   return { identity, ledger, intents }
+}
+
+// 126 入口逐字保持：本批页面预检只换已核身份、账本与工具名清单。
+export function withS126Pages(work, files, { intents = false } = {}) {
+  const identity = S1_CONTROL_TARGET
+  return withBatchPages(work, files, { intents, identity,
+    ledger: controlManifest(identity).contract.rows.sha256, toolNames: S1_TOOL_NAMES })
+}
+
+// 127（HIST）本批页面预检：与 126 入口共用同一内核，只换已核身份、账本与工具名清单；
+// 不读任何版本目录、不消费旧预检回执、不进 chromium。
+export function withHistoryPages(work, files, { intents = false } = {}) {
+  const identity = HISTORY_CONTROL_TARGET
+  return withBatchPages(work, files, { intents, identity,
+    ledger: controlManifest(identity).contract.rows.sha256, toolNames: HISTORY_TOOL_NAMES })
 }
