@@ -411,7 +411,10 @@ async function prepare(work, space, pkg, mode) {
     const mod = await import('../controller/bplus-handoff.mjs')
     await mod.joinS1Handoff(work, space, files, sealedS1Receipts)
   }
-  if (captureHandoff) {
+  if (captureReturnN) {
+    const { joinCaptureReturnNHandoff } = await import('../controller/bplus-handoff.mjs')
+    await joinCaptureReturnNHandoff(work, space, files, id)
+  } else if (captureHandoff) {
     const { joinCaptureHandoff } = await import('../controller/bplus-handoff.mjs')
     await joinCaptureHandoff(work, space, files)
   }
@@ -514,10 +517,11 @@ const sealedS1Handoff = option === S1_HANDOFF_OPTION || sealedS1Receipts || s1Pa
 const sealedHistoryReceipts = option === HISTORY_RECEIPTS_OPTION || historyPage || historyLiveSupported
 const sealedHistoryHandoff = option === HISTORY_HANDOFF_OPTION || sealedHistoryReceipts || historyReturnN
 // 新分支复用已核 127 的整条历史装配链；移除主机等待仍只作用于历史分支，旧选项一字不改。
-const captureHandoff = option === '--sealed-capture-receipts'
+const captureReturnN = option === '--sealed-capture-return-n'
+const captureHandoff = option === '--sealed-capture-receipts' || captureReturnN
 const sealedCaptureAssembly = option === '--sealed-capture-assembly' || captureHandoff
-if (sealedCaptureAssembly) assert(/^[1-9]\d{2}$/.test(id) && Number(id) >= (captureHandoff ? 138 : 137),
-  'capture requires a fresh batch: assembly >= 137, handoff >= 138')
+if (sealedCaptureAssembly) assert(/^[1-9]\d{2}$/.test(id) && Number(id) >= (captureReturnN ? 139 : captureHandoff ? 138 : 137),
+  'capture requires a fresh batch: assembly >= 137, handoff >= 138, return >= 139')
 const sealedHistoryAssembly = option === '--sealed-history-assembly' || sealedHistoryHandoff || sealedCaptureAssembly
 const sealedS1Assembly = option === S1_ASSEMBLY_OPTION || sealedS1Handoff || sealedHistoryAssembly
 if (sealedS1Handoff) assertS1HandoffBatch(id)
@@ -540,7 +544,7 @@ assert(pageMode || s1Page || historyPage || [undefined, '--probes', '--position'
   '--sealed-display', '--sealed-binding', '--sealed-assembly',
   '--sealed-handoff', '--sealed-receipts', '--sealed-prestart',
   '--sealed-start-fault', '--sealed-return-n', S1_ASSEMBLY_OPTION,
-  '--sealed-capture-assembly', '--sealed-capture-receipts',
+  '--sealed-capture-assembly', '--sealed-capture-receipts', '--sealed-capture-return-n',
   '--sealed-history-assembly', S1_HANDOFF_OPTION, S1_RECEIPTS_OPTION,
   HISTORY_HANDOFF_OPTION, HISTORY_RECEIPTS_OPTION,
   '--sealed-history-page-check', '--sealed-history-intent-check',

@@ -219,6 +219,7 @@ export function assertKernelFlags(context, withPrestart, fault, returnN) {
 // return-n 驱动选择：HIST 只走 withHistoryReturnDriver；原 N 路径逐字不变。
 export function returnDriverKind(context, returnN) {
   if (!returnN) return null
+  if (context.identity === 'CAP137') return 'capture'
   return context.historyReturn === true ? 'history' : 'original'
 }
 
@@ -648,9 +649,9 @@ export function mountedVolumeController(controller, pin) {
 // 旧 107 的 context 逐字节保持原行为；S1 只换已核参数，不复制控制器。
 async function joinKernel(context, work, space, files, withReceipts, withPrestart, fault, returnN, custodyId = null, volume = null, mounted = null) {
   assertKernelFlags(context, withPrestart, fault, returnN)
-  // 交锁批号只随 HIST 写前失败回退入口下传；其它目标与其它分支一律不带。
+  const kind = returnDriverKind(context, returnN)
   assert.ok(custodyId === null || typeof custodyId === 'string', 'CUSTODY_ID')
-  assert.ok(custodyId === null || returnDriverKind(context, returnN) === 'history', 'CUSTODY_HIST_ONLY')
+  assert.ok(custodyId === null || kind === 'history' || kind === 'capture', 'CUSTODY_HIST_ONLY')
   const target = context.target
   const receipt = JSON.parse(read(fileURLToPath(new URL(context.receiptPath, import.meta.url)), context.receiptSha))
   const digests = Object.fromEntries(Object.entries(files).map(([k,v])=>[k,sha(v)]))
@@ -683,11 +684,13 @@ async function joinKernel(context, work, space, files, withReceipts, withPrestar
     const ev = await import('./prestart-evidence.mjs')
     const base = ev.withPrestartEvidence(
       mod.prestartDriver(updates[key].toString('utf8')), fault)
-    const text = returnDriverKind(context, returnN) === 'history'
-      ? await (await import('./return-driver.mjs')).withHistoryReturnDriver(base, work, manifest, ...(custodyId === null ? [] : [custodyId]))
-      : returnN
-        ? (await import('./return-driver.mjs')).withReturnDriver(base, target.budget)
-        : base
+    let text = base
+    if (returnN) {
+      const driver = await import('./return-driver.mjs')
+      if (kind === 'capture') text = await driver.withCaptureReturnDriver(base, work, manifest, custodyId)
+      else if (kind === 'history') text = await driver.withHistoryReturnDriver(base, work, manifest, ...(custodyId === null ? [] : [custodyId]))
+      else text = driver.withReturnDriver(base, target.budget)
+    }
     execFileSync(process.execPath, ['--input-type=module',
       '--check'], { input: text })
     updates[key] = Buffer.from(text, 'utf8')
@@ -882,7 +885,7 @@ export async function joinHistoryHandoff(work, space, files, withReceipts = fals
 
 // No caller-supplied plan, limits or tool overrides. The common kernel
 // compares all five unjoined tools and the full regenerated manifest.
-export async function joinCaptureHandoff(work, space, files) {
+async function captureContext(returnN = false) {
   const { buildCapturePlan } = await import('../release/bplus/candidate-plan.mjs')
   const context = {
     identity: 'CAP137', target: captureControlTarget(),
@@ -897,7 +900,28 @@ export async function joinCaptureHandoff(work, space, files) {
       }
     },
   }
-  return joinKernel(context, work, space, files, true, false, false, false)
+  return returnN ? { ...context, allowPrestart: true, allowReturnN: true } : context
+}
+
+export async function joinCaptureHandoff(work, space, files) {
+  return joinKernel(await captureContext(), work, space, files, true, false, false, false)
+}
+
+export async function joinCaptureReturnNHandoff(work, space, files, id) {
+  assert(arguments.length === 4 && typeof id === 'string' && /^[1-9]\d{2}$/.test(id) &&
+    Number(id) >= 139, 'CAPTURE_CUSTODY_ID')
+  return joinKernel(await captureContext(true), work, space, files, true, true, true, true, id)
+}
+
+// Offline assembly only. Use 139's custody contract, not a second
+// implementation of the mount, history guard or recovery logic.
+export async function joinCaptureMountedHandoff(work, space, files, mode, pin) {
+  assert(mode === 'normal' || mode === 'return', 'MOUNTED_MODE')
+  const mounted = assertMountedPin(pin)
+  if (mode === 'normal') {
+    return joinKernel(await captureContext(), work, space, files, true, false, false, false, null, mode, mounted)
+  }
+  return joinKernel(await captureContext(true), work, space, files, true, true, true, true, '139', mode, mounted)
 }
 
 // HIST 写前失败回退：唯一受限具名入口，withReceipts、withPrestart、fault、returnN 固定全 true；

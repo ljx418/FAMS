@@ -17,24 +17,29 @@ const RESTORED = '/tmp/target/backend/dist'
 const NL = String.fromCharCode(10)
 
 // 身份与签名：旧 B107 输入只认 e48-b107-control-ncrc / E48_B107_CONTROL，输出 e48-return-n / E48_RETURN_N；
-// 历史修订版（joinKernel 固定身份 HIST）输入只认 e48-hist-control-ncrc / E48_HIST_CONTROL，
-// 输出 e48-hist-return-n / E48_HIST_RETURN_N；两套签名互不串台。
+// HIST 与 CAP137 共用交锁协议，控制器输入和回退回执各自独立。
 const OLD_RECEIPT_IN = "const receipt = { lifecycle: [], phase: 'e48-b107-control-ncrc', startedAt: mark(), checks: [], findings: [], segments: [] }"
 const OLD_RECEIPT_OUT = "const receipt = { lifecycle: [], phase: 'e48-return-n', startedAt: mark(), checks: [], findings: [], segments: [] }"
 const OLD_CONSOLE_IN = "console.log('E48_B107_CONTROL ' + JSON.stringify(receipt))"
 const OLD_CONSOLE_OUT = "console.log('E48_RETURN_N ' + JSON.stringify(receipt))"
-const HIST_RECEIPT_IN = "const receipt = { lifecycle: [], phase: 'e48-hist-control-ncrc', startedAt: mark(), checks: [], findings: [], segments: [] }"
-const HIST_RECEIPT_OUT = "const receipt = { lifecycle: [], phase: 'e48-hist-return-n', startedAt: mark(), checks: [], findings: [], segments: [] }"
-const HIST_CONSOLE_IN = "console.log('E48_HIST_CONTROL ' + JSON.stringify(receipt))"
-const HIST_CONSOLE_OUT = "console.log('E48_HIST_RETURN_N ' + JSON.stringify(receipt))"
-const HIST_PHASE_IN = 'e48-hist-control-ncrc'
-const HIST_LABEL_IN = 'E48_HIST_CONTROL'
 const OLD_MARKERS = ['e48-b107-control-ncrc', 'E48_B107_CONTROL', "phase: 'e48-return-n'", 'E48_RETURN_N']
-const HIST_OUT_MARKERS = ["phase: 'e48-hist-return-n'", 'E48_HIST_RETURN_N']
 const HIST_PLAN_MODULE = '../release/bplus/candidate-plan.mjs'
 
-// HIST 写门准入定位：只在 withHistoryReturnDriver 成品里、于两个唯一锚点注入只读小快照；
-// withReturnDriver 不传 admission，B107 产物逐字节不变；不新增工具与导出。
+function returnIdentity(target) {
+  const prefix = 'e48-' + target.toLowerCase()
+  const phase = prefix + '-control-ncrc'
+  const label = 'E48_' + target + '_CONTROL'
+  const returned = prefix + '-return-n'
+  const result = 'E48_' + target + '_RETURN_N'
+  const receipt = name => "const receipt = { lifecycle: [], phase: '" + name + "', startedAt: mark(), checks: [], findings: [], segments: [] }"
+  const emit = name => "console.log('" + name + " ' + JSON.stringify(receipt))"
+  return { phase, label, returned, result, receiptIn: receipt(phase), receiptOut: receipt(returned),
+    consoleIn: emit(label), consoleOut: emit(result) }
+}
+const HIST = returnIdentity('HIST')
+const CAPTURE = returnIdentity('CAP137')
+
+// 准入只在两个唯一锚点注入只读小快照。B107 产物逐字节不变。
 // 只读、整体 try/catch 不掩盖主错，只打一行 E48_HIST_ADMISSION + JSON；叶值仅布尔/数字/固定枚举/null。
 const ADMISSION_LABEL = 'E48_HIST_ADMISSION'
 const ADMISSION_REGION_SIG = 'async function startVersion(cookie, version, leg, restored = null) {'
@@ -923,9 +928,7 @@ export function withReturnDriver(text, budget) {
   })
 }
 
-// 历史修订版失败退 N 驱动：只做生成器，未接入实际控制器、未启用。
-// 预算与移动数一律取自 buildHistoryPlan(work) 的已核重算；调用者给不出预算、作用域、变化行或注入函数，
-// 也不得用第四个参数或任何可选开关绕过核验。
+// 按固定入口选择已核清单，不让调用者传入预算或生成函数。
 export async function withHistoryReturnDriver(text, work, expectedManifest, custodyId) {
   const arity = arguments.length
   assert.ok(arity === 3 || (arity === 4 && typeof custodyId === 'string'), 'HISTORY_ARGS')
@@ -936,6 +939,16 @@ export async function withHistoryReturnDriver(text, work, expectedManifest, cust
     assert.ok(batch >= 134 && batch <= 999, 'HISTORY_CUSTODY_ID: ' + custodyId)
     custody = batch >= CUSTODY_MIN_BATCH
   }
+  return verifiedReturnDriver(HIST, text, work, expectedManifest, custody)
+}
+
+export async function withCaptureReturnDriver(text, work, expectedManifest, custodyId) {
+  assert.ok(arguments.length === 4 && typeof custodyId === 'string' &&
+    /^[1-9]\d{2}$/.test(custodyId) && Number(custodyId) >= 139, 'CAPTURE_CUSTODY_ID')
+  return verifiedReturnDriver(CAPTURE, text, work, expectedManifest, true)
+}
+
+async function verifiedReturnDriver(identity, text, work, expectedManifest, custody) {
   for (const value of [text, work, expectedManifest]) {
     assert.notEqual(typeof value, 'function', 'INJECTED_FUNCTION')
   }
@@ -944,22 +957,23 @@ export async function withHistoryReturnDriver(text, work, expectedManifest, cust
   assert.ok(work.length > 0, 'HISTORY_WORK')
   assert.ok(expectedManifest !== null && typeof expectedManifest === 'object' && !Array.isArray(expectedManifest),
     'HISTORY_MANIFEST')
-  // 身份隔离：输入只认 HIST；旧 B107 输入、旧 return-n 输出与已生成的 HIST 输出一律拒绝，新旧不得混用。
-  for (const marker of [...OLD_MARKERS, ...HIST_OUT_MARKERS]) {
+  const other = identity === HIST ? CAPTURE : HIST
+  const foreign = [...OLD_MARKERS, other.phase, other.label, other.returned, other.result]
+  for (const marker of [...foreign, identity.returned, identity.result]) {
     assert.equal(text.split(marker).length - 1, 0, 'IDENTITY_MIXED: ' + marker)
   }
-  assert.equal(text.split(HIST_PHASE_IN).length - 1, 1, 'HIST_IDENTITY: phase')
-  assert.equal(text.split(HIST_LABEL_IN).length - 1, 1, 'HIST_IDENTITY: label')
+  assert.equal(text.split(identity.phase).length - 1, 1, 'HIST_IDENTITY: phase')
+  assert.equal(text.split(identity.label).length - 1, 1, 'HIST_IDENTITY: label')
   const asJson = (value) => JSON.parse(JSON.stringify(value))
   assert.deepEqual(asJson(expectedManifest), expectedManifest, 'MANIFEST_NOT_JSON')
-  const { buildHistoryPlan } = await import(HIST_PLAN_MODULE)
-  const plan = await buildHistoryPlan(work)
+  const { buildHistoryPlan, buildCapturePlan } = await import(HIST_PLAN_MODULE)
+  const plan = identity === HIST ? await buildHistoryPlan(work) : await buildCapturePlan(work)
   assert.ok(plan !== null && typeof plan === 'object' && !Array.isArray(plan), 'HISTORY_PLAN')
   assert.ok(plan.manifest !== null && typeof plan.manifest === 'object' && !Array.isArray(plan.manifest),
     'HISTORY_PLAN_MANIFEST')
   // 与交接方已核清单整体深比（按 JSON 对象），不得只比浅层。
   assert.deepEqual(asJson(plan.manifest), asJson(expectedManifest), 'HISTORY_MANIFEST')
-  const budget = plan.budget
+  const budget = identity === HIST ? plan.budget : plan.manifest.budget
   assert.ok(budget !== null && typeof budget === 'object' && !Array.isArray(budget), 'HISTORY_BUDGET')
   for (const key of ['kib', 'consolidated', 'retained', 'moves']) {
     assert.ok(Object.prototype.hasOwnProperty.call(budget, key), 'HISTORY_BUDGET_KEY: ' + key)
@@ -973,10 +987,10 @@ export async function withHistoryReturnDriver(text, work, expectedManifest, cust
   const out = generate(text, {
     budget: budget,
     firstMoves: firstMoves,
-    receiptIn: HIST_RECEIPT_IN,
-    receiptOut: HIST_RECEIPT_OUT,
-    consoleIn: HIST_CONSOLE_IN,
-    consoleOut: HIST_CONSOLE_OUT,
+    receiptIn: identity.receiptIn,
+    receiptOut: identity.receiptOut,
+    consoleIn: identity.consoleIn,
+    consoleOut: identity.consoleOut,
     admission: true,
     custody: custody,
   })
@@ -989,9 +1003,9 @@ export async function withHistoryReturnDriver(text, work, expectedManifest, cust
   assert.equal(Number(matched[2]), budget.kib, 'EMBEDDED_KIB')
   assert.equal(JSON.parse(matched[1]).moves[0], firstMoves, 'FIRST_MOVES_EMBEDDED')
   assert.equal(out.split("assert.equal(first.moved, " + firstMoves + ", 'MOVED')").length - 1, 1, 'FIRST_MOVES_ASSERT')
-  assert.equal(out.split(HIST_RECEIPT_OUT).length - 1, 1, 'HIST_SIGNATURE: receipt')
-  assert.equal(out.split(HIST_CONSOLE_OUT).length - 1, 1, 'HIST_SIGNATURE: console')
-  for (const marker of OLD_MARKERS) {
+  assert.equal(out.split(identity.receiptOut).length - 1, 1, 'HIST_SIGNATURE: receipt')
+  assert.equal(out.split(identity.consoleOut).length - 1, 1, 'HIST_SIGNATURE: console')
+  for (const marker of [...foreign, identity.phase, identity.label]) {
     assert.equal(out.split(marker).length - 1, 0, 'OUTPUT_IDENTITY_MIXED: ' + marker)
   }
   // 准入回读：startVersion 体内仍恰一对锚点、两处各发一行；函数体外零注入（stopVersion 等一律不碰）。

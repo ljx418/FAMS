@@ -4,7 +4,8 @@ import test from 'node:test'
 import { read, sha } from '../integration/plan.mjs'
 import { absentAdvice, assertKernelFlags, assertMountedPin, controlRuntime, historyContext, historyReturnNMode,
   HISTORY_RETURN_N_OPTION, joinHistoryHandoff, joinHistoryMountedHandoff, joinHistoryReturnNHandoff,
-  joinHistoryVolumeHandoff, mountedHandoffUpdates, mountedVolumeController, mountedVolumeFragment,
+  joinCaptureMountedHandoff, joinCaptureReturnNHandoff, joinHistoryVolumeHandoff,
+  mountedHandoffUpdates, mountedVolumeController, mountedVolumeFragment,
   returnDriverKind, volumeHandoffUpdates } from './bplus-handoff.mjs'
 import { HISTORY_ASSEMBLY_RECEIPT, HISTORY_ASSEMBLY_RECEIPT_SHA, HISTORY_CONTROL_TARGET,
   HISTORY_HANDOFF_OPTION, HISTORY_RECEIPTS_OPTION } from './history-target.mjs'
@@ -211,6 +212,15 @@ test('custody batch id: only a string id may reach the HIST return-n kernel; any
   }
   // 省略或显式 null 仍是旧路径：交锁批号不带，第四参不参与。
   assert.equal(joinHistoryReturnNHandoff.length, 3)
+})
+
+test('capture return always requires a revised batch, with no option to disable custody', async () => {
+  assert.equal(returnDriverKind({ identity: 'CAP137' }, true), 'capture')
+  assert.equal(returnDriverKind({ identity: 'CAP137' }, false), null)
+  for (const id of [undefined, null, 139, '0139', '136', '138', '1000', ['139']]) {
+    await assert.rejects(joinCaptureReturnNHandoff('', '', {}, id), /CAPTURE_CUSTODY_ID/)
+  }
+  await assert.rejects(joinCaptureReturnNHandoff('', '', {}, '139', false), /CAPTURE_CUSTODY_ID/)
 })
 // ---- 同卷文件号精度（device-127）：只在两种受限装配下变换 updates 里三件 ----
 
@@ -541,14 +551,17 @@ const mountedStat = (size, blocks, extra) => Object.assign({
 
 test('mounted handoff: only normal and return, and the pin is two exact decimal strings', async () => {
   assert.equal(joinHistoryMountedHandoff.length, 5)
+  assert.equal(joinCaptureMountedHandoff.length, 5)
   for (const bad of [undefined, null, '', 'NORMAL', 'normal ', ' return', 'return-n', 128, true]) {
     await assert.rejects(() => joinHistoryMountedHandoff('/nonexistent-work', '/nonexistent-space', {}, bad, MOUNTED_PIN),
       (e) => String(e && e.message) === 'MOUNTED_MODE')
+    await assert.rejects(joinCaptureMountedHandoff('', '', {}, bad, MOUNTED_PIN), /MOUNTED_MODE/)
   }
   for (const bad of [undefined, null, '45', ['45'], ['45', '1', '7'], [45, 123456], ['0', '1'], ['01', '1'],
     ['', '1'], ['4.5', '1'], ['-45', '1'], ['45', '18446744073709551616'], [' 45', '1'], ['45 ', '1'], ['4e2', '1']]) {
     assert.throws(() => assertMountedPin(bad), /MOUNTED_PIN/)
     await assert.rejects(() => joinHistoryMountedHandoff('/nonexistent-work', '/nonexistent-space', {}, 'normal', bad), /MOUNTED_PIN/)
+    await assert.rejects(joinCaptureMountedHandoff('', '', {}, 'return', bad), /MOUNTED_PIN/)
   }
   const pin = ['45', '18446744073709551615']
   const got = assertMountedPin(pin)

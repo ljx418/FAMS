@@ -638,13 +638,14 @@ test('原 B107 产物逐字节不变：准入快照只走 HIST', () => {
   }
 })
 
-test('模块静态：导出仍只三处，admission 只由 withHistoryReturnDriver 传入，定位限定 startVersion 体内', () => {
+test('模块静态：HIST 和 CAP137 共用准入注入，定位限定 startVersion 体内', () => {
   const src = moduleSource()
-  assert.equal(count(src, 'export '), 3, 'EXPORT_COUNT')
+  assert.equal(count(src, 'export '), 4, 'EXPORT_COUNT')
   assert.ok(src.includes('export function withReturnDriver(text, budget)'))
   assert.ok(src.includes('export async function withHistoryReturnDriver(text, work, expectedManifest, custodyId)'))
+  assert.ok(src.includes('export async function withCaptureReturnDriver(text, work, expectedManifest, custodyId)'))
   assert.ok(src.includes('export { e48DbWindows }'))
-  assert.equal(count(src, 'admission: true'), 1, 'ADMISSION_ONLY_HIST')
+  assert.equal(count(src, 'admission: true'), 1, 'ADMISSION_ONLY_VERIFIED')
   const b107 = src.slice(src.indexOf('export function withReturnDriver'),
     src.indexOf('export async function withHistoryReturnDriver'))
   assert.equal(count(b107, 'admission'), 0, 'B107_MUST_NOT_PASS_ADMISSION')
@@ -1193,7 +1194,7 @@ test('模块静态：交锁常量、三站点包裹与同步 helper 形状，导
   }
   assert.equal(count(setup, 'e48RegId'), 0, 'OLD_ALIVE_MISJUDGE_REMOVED')
   assert.equal(count(setup, 'e48Custody('), 0, 'SETUP_MUST_NOT_CALL_ITSELF')
-  assert.equal(count(src, 'export '), 3, 'EXPORT_COUNT')
+  assert.equal(count(src, 'export '), 4, 'EXPORT_COUNT')
   const b107 = src.slice(src.indexOf('export function withReturnDriver'),
     src.indexOf('export async function withHistoryReturnDriver'))
   assert.equal(count(b107, 'custody'), 0, 'B107_MUST_NOT_PASS_CUSTODY')
@@ -1420,6 +1421,37 @@ test('交锁：文件操作抛错仍释放并保留首错；释放错不覆盖�
   assert.equal(lock.logs.length, 0)
   assert.equal(lock.state().holds, 0)
   assert.equal(lock.state().ref, null)
+})
+
+const CAP_DRIVER = HIST_DRIVER.replace('e48-hist-control-ncrc', 'e48-cap137-control-ncrc')
+  .replace('E48_HIST_CONTROL', 'E48_CAP137_CONTROL')
+
+test('CAP137 交锁批号和身份必须在读取材料前确认', async () => {
+  const { withCaptureReturnDriver: make, withHistoryReturnDriver: old } = await import('./return-driver.mjs')
+  for (const id of [undefined, null, 139, '0139', '138', '1000', '139 ']) {
+    await assert.rejects(make(CAP_DRIVER, NOWHERE, {}, id), /CAPTURE_CUSTODY_ID/)
+  }
+  await assert.rejects(make(CAP_DRIVER, NOWHERE, {}, '139', {}), /CAPTURE_CUSTODY_ID/)
+  await assert.rejects(old(CAP_DRIVER, NOWHERE, {}, '139'), /IDENTITY_MIXED/)
+  for (const src of [HIST_DRIVER, DRIVER, CAP_DRIVER + ' E48_HIST_CONTROL', CAP_DRIVER + ' E48_CAP137_RETURN_N']) {
+    await assert.rejects(make(src, NOWHERE, {}, '139'), /IDENTITY_MIXED/)
+  }
+})
+
+test('CAP137 只取修订版真实预算、隔离旧清单并强制交锁', { skip: HIST_SKIP }, async () => {
+  const { withCaptureReturnDriver: make, withHistoryReturnDriver: old } = await import('./return-driver.mjs')
+  const { buildCapturePlan } = await import('../release/bplus/candidate-plan.mjs')
+  const { manifest } = await buildCapturePlan(HIST_WORK)
+  await assert.rejects(make(CAP_DRIVER, HIST_WORK, (await histPlan()).manifest, '139'), /HISTORY_MANIFEST/)
+  await assert.rejects(old(HIST_DRIVER, HIST_WORK, manifest, '139'), /HISTORY_MANIFEST/)
+  const out = await make(CAP_DRIVER, HIST_WORK, manifest, '139')
+  assert.equal(syntaxError(out), null)
+  assert.equal(count(out, "phase: 'e48-cap137-return-n'"), 1)
+  assert.equal(count(out, "console.log('E48_CAP137_RETURN_N '"), 1)
+  assert.equal(count(out, 'e48Custody('), 3)
+  assert.equal(count(out, ADMISSION_EMIT), 2)
+  assert.ok(out.includes('const manifest = { budget: ' + JSON.stringify(manifest.budget) + ','))
+  assert.equal(count(out, 'E48_HIST_RETURN_N'), 0)
 })
 
 test('交锁旧路径：批号 135 与 134 的产物和不传 id 逐字相同，且零交锁痕迹', { skip: HIST_SKIP }, async () => {

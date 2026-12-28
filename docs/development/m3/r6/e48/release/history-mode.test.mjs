@@ -408,6 +408,8 @@ test('HIST 新选项接线：只在历史分支内，各处恰好一次', { skip
     ["await mod.joinHistoryHandoff(work, space, files, sealedHistoryReceipts)", 1],
     ["id, work, sealedHandoff || sealedS1Handoff || sealedHistoryHandoff || captureHandoff)", 1],
     ["await joinCaptureHandoff(work, space, files)", 1],
+    ["await joinCaptureReturnNHandoff(work, space, files, id)", 1],
+    ["const captureReturnN = option === '--sealed-capture-return-n'", 1],
     ["from '../controller/history-target.mjs'", 1],
     ["HISTORY_HANDOFF_OPTION, HISTORY_RECEIPTS_OPTION, assertHistoryHandoffBatch", 1],
   ]) {
