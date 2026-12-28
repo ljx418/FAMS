@@ -201,7 +201,7 @@
 
 12 月 28 日 06:52，从 `127726a3` 的 `publicPortfolioServer.ts`、`portfolioWorkflowFacade.ts` 和 `dailyReviewService.ts` 追到未指定合同版本的旧 MCP 资源 `fams://portfolio/reviews/latest`。原方法配内存行对照：同户仓位在前、券商在后，另有异户和退役行；过滤异户与退役行后选中券商。这里的“最新”不保证渠道，这不是跨用户泄露证据，也不能用显示标签修正。
 
-项目 Skill 只按原任务结果中的复盘 ID 取回，并核双向关联；断线仍按原流程、版本及 ID。比较分左右，歧义只选日期候选，不能改用最新或启动新单。支付宝过渡分析仍用自身原 ID 读回。对照 `r4Contract.ts`（`2f874718`）、`r4WorkflowTools.ts`（`53397542`）和另封 `workflow-client.ts`（`14b9d37e`），三种 v1 工具名与三条条件式 CLI 参数相符；CLI 不在 626 件产品源码中。未在本轮发起真实 MCP、CLI 或 HTTP 调用，未修改通用查询和旧报告。
+项目 Skill 只按原任务结果中的复盘 ID 取回，并核双向关联；断线仍按原流程、版本及 ID。比较分左右，歧义只选日期候选，不能改用最新或启动新单。支付宝过渡分析仍用自身原 ID 读回。对照 `r4Contract.ts`（`2f874718`）、`r4WorkflowTools.ts`（`53397542`）和另封 `workflow-client.ts`（`14b9d37e`），三种 v1 工具名与三条条件式 CLI 参数相符；CLI 不在 626 件产品源码中。当时未发起真实 MCP、CLI 或 HTTP 调用，未修改通用查询和旧报告。 后续已核 [127 CLI、Web 读取与 MCP 拒绝](../release/README.md#client127)，仍非同一安装服务。
 
 <a id="vol-archive"></a>
 ### 同花顺：先认原报告和父腿，再看能否出草案
