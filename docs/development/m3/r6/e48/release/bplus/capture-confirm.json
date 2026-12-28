@@ -1,0 +1,162 @@
+{
+  "base": {
+    "source": "127726a3004ac7952adca5dece9017b62675344abd3db4fc4420492e103419e3",
+    "rows": {
+      "sha256": "047ae6c4afd4f1ed0e438472558a22fcbe033fd2ed64dc06bc963694461f2c7b",
+      "bytes": 1117446
+    }
+  },
+  "patch": "9b401ebc77899eaf5bb749edacfaeadf577c47fb72c6713cd01b90083ec7f13d",
+  "source": {
+    "path": "C/backend/src/services/capture/screenshotCaptureService.ts",
+    "before": {
+      "sha256": "920fb86639700b916b06c9f7c30056f0fe25b314edf6723d28522235f50f9021",
+      "bytes": 62991
+    },
+    "after": {
+      "sha256": "f25a8ae147bd8b06d1a5122a2e73c0a4f8336ecb7d4ddcf31c4f491ea8153e43",
+      "bytes": 63715
+    },
+    "scope": "d182d704586eac82c29f87d9236081144a6de267969260ec42d1d2cd1eb797c0",
+    "files": 626,
+    "bytes": 13838094
+  },
+  "C": [
+    {
+      "path": "backend/dist/services/capture/screenshotCaptureService.d.ts.map",
+      "before": {
+        "sha256": "a814ba4d8fba89ceafc302c1c03ed7752477bfe52fae9dcfd89521d4a626c6a4",
+        "bytes": 2989
+      },
+      "after": {
+        "sha256": "3ca5609398e017eada4d41e105427f9bccd910c700b80d9843165c9dd9190f9d",
+        "bytes": 2990
+      }
+    },
+    {
+      "path": "backend/dist/services/capture/screenshotCaptureService.js",
+      "before": {
+        "sha256": "15556db453b07215577f3fad4bf36908b4ca88f4d4c444d119e8625c1d3615d4",
+        "bytes": 72409
+      },
+      "after": {
+        "sha256": "69682fb9102c2073001b9f79c32813dab8e80ce6d4775d852b15d1a9756cc538",
+        "bytes": 73149
+      }
+    },
+    {
+      "path": "backend/dist/services/capture/screenshotCaptureService.js.map",
+      "before": {
+        "sha256": "f3bfb0560bc8a4472051f0b27cf215fe0809bb92c520e187819dbc0988fa1208",
+        "bytes": 62394
+      },
+      "after": {
+        "sha256": "8c87af1dcd6c4b4e0a293a563ae7389c95596ea138a5b52c0dbbc1632c97e027",
+        "bytes": 63014
+      }
+    }
+  ],
+  "R": [
+    {
+      "path": "backend/dist/routes/capture.js",
+      "before": {
+        "sha256": "bfd1000e0d54a472b0df01c6ec755a758ceafb3317abbd37746cae1e2f5d1cfd",
+        "bytes": 3600
+      },
+      "after": {
+        "sha256": "5dc677c5c613d0d15f47bc2d01265c4ead4172387149061317a3fc784086e8b4",
+        "bytes": 3643
+      }
+    },
+    {
+      "path": "backend/dist/services/capture/screenshotCaptureService.js",
+      "before": {
+        "sha256": "cc6ab172e0a1850513d01d8646589c95cb220274e18544de2340a5647f60ea72",
+        "bytes": 64803
+      },
+      "after": {
+        "sha256": "37c7b78f6204f5fa67bd301bcaf07dcac5c153e2d64acc7963e778948eb757a7",
+        "bytes": 65042
+      }
+    }
+  ],
+  "rows": {
+    "sha256": "0642349140a71bc03995faabe0fc8a3b9a26fd13448cf36cbc6400ca2448d471",
+    "bytes": 1117446
+  },
+  "slots": {
+    "N": {
+      "files": 2759,
+      "hash": "916293da656a46cb94e36733da0cdb3eed6a8e8292ec8ae14ff04123a283b5d2",
+      "kib4": 38528
+    },
+    "C": {
+      "files": 2160,
+      "hash": "1fc7cb041aea5648fada210963973385c38171b28ab1e38918e5922e2749cdf8",
+      "kib4": 38656
+    },
+    "R": {
+      "files": 2804,
+      "hash": "c527f47a564ace9923d02565d7fd790771d931ced05b89ffb7fca2b2308e6d9d",
+      "kib4": 41980
+    },
+    "add": {
+      "files": 62,
+      "hash": "92be78c5ad2b55a21ddf27eed1a8d79dc06d7d570affcb71b624a3b3ab89d777",
+      "kib4": 3948
+    },
+    "save": {
+      "files": 17,
+      "hash": "f2d6baf78d46afe382d4497e710599a679b84b22bf3a0996ea073791099e99dc",
+      "kib4": 496
+    }
+  },
+  "legs": [
+    {
+      "from": "N",
+      "to": "C",
+      "digest": "a31e24694aca6dfd4c53d4d263a7b2e8770c490b562cc71afc4b0fc5e8e0235b",
+      "actions": 1994,
+      "create": 379,
+      "replace": 637,
+      "remove": 978,
+      "reuse": 0,
+      "retain": 39,
+      "last": "frontend/dist/index.html"
+    },
+    {
+      "from": "C",
+      "to": "R",
+      "digest": "330a1bc32e866fc6ecfb38d58c86226223b50af355562c350bded9887655bf09",
+      "actions": 1951,
+      "create": 979,
+      "replace": 637,
+      "remove": 335,
+      "reuse": 39,
+      "retain": 43,
+      "last": "frontend/dist/index.html"
+    },
+    {
+      "from": "R",
+      "to": "C",
+      "digest": "231e4cd3f04e3aa310d9819793d6b0906425f4a16e74d9a5b91809adf6178284",
+      "actions": 1951,
+      "create": 335,
+      "replace": 637,
+      "remove": 979,
+      "reuse": 43,
+      "retain": 39,
+      "last": "frontend/dist/index.html"
+    }
+  ],
+  "budget": {
+    "kib": 62328,
+    "consolidated": 574,
+    "retained": 43,
+    "moves": [
+      574,
+      653,
+      617
+    ]
+  }
+}

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { pin } from '../../integration/plan.mjs'
-import { checkRollback, deltaOf, reconstruct } from './slot-assembly.mjs'
+import { assembly, checkRollback, deltaOf, reconstruct } from './slot-assembly.mjs'
+import { capturePhase } from './candidate-plan.mjs'
 
 const first = { path: 'a', N: pin('n'), C: pin('c'), R: pin('r') }
 const base = [first, { path: 'old', N: null, C: pin('old'), R: null }]
@@ -9,6 +10,15 @@ const next = [{ ...first, R: pin('rollback') }, { path: 'new', N: null, C: pin('
 const original = JSON.stringify(base)
 const expected = pin(JSON.stringify(next))
 const delta = deltaOf(base, next)
+
+test('capture slots reject caller plans and wrong phase bytes before loading any material', async () => {
+  const control = { capture: true, get plan() { assert.fail('must not read the external plan') } }
+  for (const invalid of [control, { capture: 1 }, { capture: true, history: true }, { capture: false }]) {
+    await assert.rejects(assembly(null, null, null, invalid), /capture must use the pinned plan/)
+  }
+  await assert.rejects(assembly(null, null, '0'.repeat(64), { capture: true }), /capture input manifest/)
+  assert.throws(() => capturePhase(Buffer.from('{}')), /127 input manifest/)
+})
 
 test('reconstruct the same sorted rows without writing the source ledger', () => {
   assert.deepEqual(reconstruct(base, { ...delta, replace: [...delta.replace].reverse() }, expected), next)

@@ -1,6 +1,24 @@
 # R6a · B+ 复盘候选
 
-**2026-12-28，定向验证，不能安装。** [任务与边界](../../../../R6.md#r6-fast) · [验收定义](../../../../ROLLOUT.md#r6-bplus) · [基线](../README.md#inputs84)
+**2026-12-29，定向验证，不能安装生产。** [任务与边界](../../../../R6.md#r6-fast) · [验收定义](../../../../ROLLOUT.md#r6-bplus) · [基线](../README.md#inputs84)
+
+<a id="capture-confirm"></a>
+## 确认请求在回退前后只生效一次
+
+**问题。** 127 的服务级反例没有经过 HTTP 入参映射。用合成券商账户、真实 Fastify 路由及临时 Prisma 库复现：R 改摘要仍返回 200，C 改确认人也返回 200，C 对账后原请求返回 409。三种结果均未观察到重复入账。不能用“写入为零”掩盖错误回执。
+
+**修订。** [补丁](capture-confirm.patch)只改一个 C 源文件和两个 R 回退文件。C 的重复确认、竞争及丢回执恢复共用原批次核验。R 传递摘要；不能验证 C 待确认的入账依据时拒绝首次写入。历史读回与已确认的原请求仍可用。N 不变。R 仅用于回退，不是另一产品分支。
+
+**从 127 复建。** 只在断网、一次性空根内操作。复用[私有交付物与依赖](../README.md#parcel127)，不取现役工作树、不修改原包或冒用旧装配编号。
+
+1. 在 `release/` 执行 `node bplus/candidate-plan.mjs --capture --changes "$W"`（已还原的授权规划根）。核 [C、R 前后像和三段动作](capture-confirm.json)。输出不含最后换行 2,892,305 B，摘要 `93dd7609`。旧 `--history` 与原装配脚本 `36f31193` 不变。
+2. 将 127 原源包排他展开到临时 `/work`，按清单核原 648 项；取 `kit/N/backend/dist/routes/capture.js` 和 `kit/delta/backend/dist/services/capture/screenshotCaptureService.js` 到对应的 `R/backend/dist/` 下。对三个前像先 `git apply --check --whitespace=error-all` 再应用补丁，核后像和 626 个 C 源件（13,838,094 B，`d182d704`）。只对副本操作。
+3. 用 [capturePhase](candidate-plan.mjs) 读取未改的 127 原始阶段 Buffer，输出 `a5fc0132`；[assembly](slot-assembly.mjs) 传 `(work, scope, sha(phase), { capture: true })`，输出 `bb476b6f`。用新阶段文件、原校验程序的直接 `backend` 入口和原 `bplus-bundle.mjs frontend` 打包；补齐原清单中未编译的 342 件。还原根按[原布局](../README.md#receiver127)挂载已核 C、build、ui6、presentation，原库存表仍取自 kit。装配读取修订后的 `/work/R` 两件，原两项解释兼容补件不变。不得用旧驱动替换摘要后启动。
+4. [路由回归](tests/capture-confirm.mjs)单独在无外联临时根运行。两版项目位于 `/work/{C,R}/backend`，各自保留 `scripts/fams-environment-boundary.mjs` 同级支持目录和只读依赖。仅限空白 tmpfs 库 `file:/work/test.db`，用已核 schema 建表、禁用生成和联网。使用合成数据，不接现役。
+
+**本轮自测，非独立放行。** 两版 × 两个回执状态（已确认、已对账）× 有摘要/旧请求共 8 次原批回执；变更摘要、确认人、作用策略、行集合共 16 次 409。另拒绝两次待确认的跨版写。重试未增加写入，批次、行、持仓快照和对账记录不变，无交易或委托。初次缺运行边界模块，按已核清单补齐，未绕过校验。CLI 与装配相关 63 项通过；合并反例初次触发进程组保护，改成先拒绝多余控制键，复验峰值 160,448,512 B。
+
+**同机离线空根实装。** 35 份只读底料、私有源归档与原工具，14 卷 58,546 依赖；前端 171 项输入、62 件输出，后端严格编译 408 根、1,716 件输出，均零诊断。Vite 输出目录、浏览器数据和空图表分块警告保留。相对 127，3 个 C 产物和 2 个 R 文件涉及 4 个不同路径。逐文件复算 3,139 行 `06423491`；N/C/R 各 2,759/2,160/2,804 件，另核保留的静态资源和 574/653/617 个物理动作计划。峰值内存 2,801,553,408 B，临时盘 197,550,080 B，交换 0。未实跑这些切换动作，未验证整服、页面、真实账户、独立机器交付或正式演练。
 
 <a id="control128"></a>
 ## 128 · 同一修订版接管

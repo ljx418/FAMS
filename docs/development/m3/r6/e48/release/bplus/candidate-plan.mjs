@@ -293,6 +293,59 @@ export async function buildHistoryPlan(work) {
   return deriveHistoryPlan(work, HISTORY_SCOPE, readHistoryDelta())
 }
 
+function captureDelta() {
+  const fix = JSON.parse(local('capture-confirm.json', '3f1e54600a87da0aa4180c18c971f674ea8f97e73d9f7f4dc8ddc3df9332453c'))
+  local('capture-confirm.patch', fix.patch)
+  return fix
+}
+
+// The direct compiler entry checks every overlay source in the TS program.
+// Do not run the old source transformer or reuse its assembly receipt.
+export function capturePhase(original) {
+  assert(Buffer.isBuffer(original))
+  assert.equal(sha(original), '98fae4eab1324b50c690a04104694e4e922584ead5ab34d79288f1a6ca5093fd', '127 input manifest')
+  const fix = captureDelta()
+  const phase = JSON.parse(original)
+  const path = fix.source.path.slice(2)
+  assert.equal(phase.scope, fix.base.source)
+  assert(!Object.hasOwn(phase.overlay, path))
+  phase.overlay[path] = { hash: fix.source.after.sha256 }
+  phase.scope = fix.source.scope
+  phase.capture = { base: fix.base.source, patch: fix.patch }
+  return Buffer.from(JSON.stringify(phase))
+}
+
+// 127 is a preimage, not a receipt for this change. The two rollback edits
+// include a route previously shared with N; derive physical moves again.
+export async function buildCapturePlan(work) {
+  assert.equal(arguments.length, 1, 'buildCapturePlan takes only the work root')
+  const fix = captureDelta()
+  const base = await buildHistoryPlan(work)
+  assert.deepEqual({ source: base.manifest.source, rows: base.summary.rows }, fix.base)
+  const trees = treesOf(base.rows)
+  for (const role of ['C', 'R']) {
+    const original = new Map([...trees[role]].filter(([path]) => inScope(path)))
+    const next = applyChanges(original, fix[role])
+    const reverse = fix[role].map(({ path, before, after }) => ({ path, before: after, after: before }))
+    assert.deepEqual(applyChanges(next, reverse), original)
+    for (const { path } of fix[role]) {
+      assert(original.has(path) && next.has(path), 'capture fix must only replace existing files')
+      trees[role].set(path, next.get(path))
+    }
+  }
+  const { rows, legs } = await base.deps.plan(base.deps.tools, trees)
+  const { layers, summary, slots, budget } = await rebuild(base.deps, rows)
+  assert.deepEqual(layers.N, base.layers.N)
+  assert.equal(rows.length, base.rows.length)
+  assert.deepEqual([summary.rows, summary.legs, slots, budget], [fix.rows, fix.legs, fix.slots, fix.budget])
+  const manifest = {
+    ...base.manifest, ...layers, contract: summary, slots, budget, source: fix.source.scope,
+    prior: fix.base.rows, capture: { patch: fix.patch, source: fix.source, base: fix.base },
+    rollback: [...base.manifest.rollback, ...fix.R],
+  }
+  return { rows, legs, deps: base.deps, priorBytes: base.priorBytes, artifacts: base.artifacts, manifest }
+}
+
 // 显式 --history 模式的参数闸门：argv[2] 不是 --history 时返回 null，调用方继续走原 parseArgs 的全部校验；
 // 是 --history 时只接受 [--changes] WORK，缺参、多参、未知参数、错序与叠用一律拒绝。
 export function historyCliArgs(argv, options = {}) {
@@ -307,11 +360,16 @@ export function historyCliArgs(argv, options = {}) {
   return { history: true, changes, work }
 }
 
-// node candidate-plan.mjs WORK | --changes WORK | --s1 WORK | --s1 --changes WORK | --history WORK | --history --changes WORK
+// node candidate-plan.mjs [--s1 | --history | --capture] [--changes] WORK
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const s1 = s1CliArgs(process.argv)
   const history = historyCliArgs(process.argv)
-  if (s1) {
+  if (process.argv[2] === '--capture') {
+    const { work, changes } = parseArgs([...process.argv.slice(0, 2), ...process.argv.slice(3)])
+    const plan = await buildCapturePlan(work)
+    if (changes) console.log(JSON.stringify(changeInventory(plan, { pin, sha })))
+    else console.log(JSON.stringify(plan.manifest, null, 2))
+  } else if (s1) {
     // 显式 --s1：计划与 --s1 --changes 的真实 changeInventory 都来自 buildS1Plan，不写死成功。
     const plan = await buildS1Plan(s1.work, S1_EXPECTED.scope)
     if (s1.changes) console.log(JSON.stringify(changeInventory(plan, { pin, sha })))

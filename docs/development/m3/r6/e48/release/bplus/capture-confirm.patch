@@ -1,0 +1,95 @@
+diff --git a/C/backend/src/services/capture/screenshotCaptureService.ts b/C/backend/src/services/capture/screenshotCaptureService.ts
+--- a/C/backend/src/services/capture/screenshotCaptureService.ts
++++ b/C/backend/src/services/capture/screenshotCaptureService.ts
+@@ -3,7 +3,7 @@
+ import { dirname, resolve } from 'node:path'
+ import { fileURLToPath } from 'node:url'
+ import { z } from 'zod'
+-import { Prisma } from '@prisma/client'
++import { Prisma, type TradeIngestionBatch } from '@prisma/client'
+ import { prisma } from '../../db/prisma.js'
+ import { ensureUser } from '../../utils/user.js'
+ import { assetIdentityResolver } from '../asset/assetIdentityResolver.js'
+@@ -818,6 +818,18 @@
+       import('../trade-ledger/tradeLedgerService.js'),
+       import('../trade-ledger/planExecutionService.js'),
+     ])
+-    if (selected.every(row => row.status === 'confirmed')) {
++    // A retry, a concurrent confirmation and a lost ACK must check the same receipt.
++    const checkReceipt = (prior: TradeIngestionBatch) => {
++      if (prior.userId !== capture.userId || prior.captureId !== capture.id ||
++          prior.sourceType !== 'screenshot' || prior.accountSource !== capture.accountSource ||
++          prior.confirmedBy !== input.confirmedBy || prior.positionEffectPolicy !== positionEffectPolicy) {
++        throw captureConflict('CAPTURE_CONFIRMATION_MISMATCH')
++      }
++      if (input.previewHash !== undefined &&
++          input.previewHash !== parseJson<{ previewHash?: string }>(prior.countsJson, {}).previewHash) {
++        throw captureConflict('CAPTURE_PREVIEW_STALE')
++      }
++    }
++    if (selected.every(row => row.status === 'confirmed')) {
+       // An ACK retry may carry the original preview, but not a new selection or effect policy.
+       const key = sha256({ captureId: capture.id, rowIds: selected.map(row => row.id).sort(), positionEffectPolicy })
+@@ -824,11 +836,10 @@
+       const prior = await prisma.tradeIngestionBatch.findUnique({
+         where: { userId_idempotencyKey: { userId: capture.userId, idempotencyKey: `capture-confirm:${capture.id}:${key}` } },
+       })
+-      if (prior?.status !== 'confirmed') throw captureConflict('CAPTURE_ALREADY_CONFIRMED')
+-      if (input.previewHash !== undefined && input.previewHash !== snapshot &&
+-          input.previewHash !== parseJson<{ previewHash?: string }>(prior.countsJson, {}).previewHash) {
+-        throw captureConflict('CAPTURE_PREVIEW_STALE')
+-      }
++      if (!prior || !['confirmed', 'reconciled'].includes(prior.status)) {
++        throw captureConflict('CAPTURE_ALREADY_CONFIRMED')
++      }
++      checkReceipt(prior)
+     }
+     const { batch } = await tradeLedgerService.stageScreenshotConfirmation({
+       userId: capture.userId,
+@@ -847,6 +858,9 @@
+       planMatchSuggestions: { ingestionBatchId: batch.id, results: [] },
+     })
+-    if (batch.status === 'confirmed') return replay()
++    if (batch.status === 'confirmed' || batch.status === 'reconciled') {
++      checkReceipt(batch)
++      return replay()
++    }
+
+     try {
+       const confirmation = await prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+@@ -1187,7 +1201,10 @@
+       return { ...confirmation, planMatchSuggestions }
+     } catch (error) {
+       const stored = await prisma.tradeIngestionBatch.findUnique({ where: { id: batch.id } })
+-      if (stored?.status === 'confirmed' && stored.inputHash === batch.inputHash) return replay()
++      if (stored && ['confirmed', 'reconciled'].includes(stored.status) && stored.inputHash === batch.inputHash) {
++        checkReceipt(stored)
++        return replay()
++      }
+       await prisma.tradeIngestionBatch.updateMany({
+         where: { id: batch.id, status: 'preview_ready' },
+         data: { status: 'failed', errorJson: JSON.stringify({ code: 'INGESTION_CONFIRMATION_FAILED' }) },
+diff --git a/R/backend/dist/routes/capture.js b/R/backend/dist/routes/capture.js
+--- a/R/backend/dist/routes/capture.js
++++ b/R/backend/dist/routes/capture.js
+@@ -65,6 +65,7 @@
+         return screenshotCaptureService.confirm({
+             captureId: request.params.id,
+             userId: body.userId || 'default',
++            previewHash: body.previewHash,
+             rowIds: body.rowIds,
+             confirmed: body.confirmed === true,
+             confirmedBy: body.confirmedBy,
+diff --git a/R/backend/dist/services/capture/screenshotCaptureService.js b/R/backend/dist/services/capture/screenshotCaptureService.js
+--- a/R/backend/dist/services/capture/screenshotCaptureService.js
++++ b/R/backend/dist/services/capture/screenshotCaptureService.js
+@@ -769,6 +769,9 @@
+                 planMatchSuggestions: { ingestionBatchId: prior.id, results: [] },
+             };
+         }
++        // Only C can verify its mutable preview against the original intake basis.
++        if (input.previewHash !== undefined || selected.some(row => parseJson(row.diffJson, {})?.intakeBasis !== undefined))
++            throw conflict();
+         const [{ transactionService }, { tradeLedgerService }, { planExecutionService }] = await Promise.all([
+             import('../transaction/transactionService.js'),
+             import('../trade-ledger/tradeLedgerService.js'),

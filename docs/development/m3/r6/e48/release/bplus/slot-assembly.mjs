@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { deflateRawSync } from 'node:zlib'
 import { read, sha } from '../../integration/plan.mjs'
-import { buildPlan } from './candidate-plan.mjs'
+import { buildCapturePlan, buildPlan } from './candidate-plan.mjs'
 import { S1_DELTA_SHA, S1_EXPECTED, S1_SEALED_FILES, s1DeltaDigest } from './s1-assembly.mjs'
 
 const prior = 'fa5d3fee62e592750c0f06afe4b346a96f45854e6cf047334c6e8fac1c18480d'
@@ -85,12 +85,18 @@ export function selectHistory(control) {
 
 // control 缺省即旧 107：取件、常量与生成文本逐字节不变；S1 只经 control 受控传入计划与行。
 export async function assembly(work, scope, inputHash, control) {
-  const s1 = control !== undefined
+  const capture = control != null && Object.hasOwn(control, 'capture')
+  if (capture) {
+    assert(Object.getPrototypeOf(control) === Object.prototype && Reflect.ownKeys(control).length === 1 &&
+      control.capture === true, 'capture must use the pinned plan')
+    assert.equal(inputHash, 'a5fc0132de029cbe86a9685ba8d49f27dbfe8035b5f584410cde28d1d92a3fdf', 'capture input manifest')
+  }
+  const s1 = control !== undefined && !capture
   // 历史修订槽位只认显式 control.history === true；未知取值与多余键由 selectHistory 拒绝。
   const history = s1 && control !== null && typeof control === 'object'
     && Object.prototype.hasOwnProperty.call(control, 'history')
   if (history) selectHistory(control)
-  const plan = s1 ? control.plan : await buildPlan(work)
+  const plan = capture ? await buildCapturePlan(work) : s1 ? control.plan : await buildPlan(work)
   const { priorBytes, rows, artifacts, manifest } = plan
   assert.equal(scope, manifest.source)
   if (s1) {
@@ -99,16 +105,16 @@ export async function assembly(work, scope, inputHash, control) {
   }
   assert.match(inputHash, /^[0-9a-f]{64}$/)
   assert.equal(sha(priorBytes), prior)
-  const rowsTarget = history ? historyRows.sha256 : s1 ? S1_EXPECTED.rows.sha256 : target
+  const rowsTarget = capture ? manifest.contract.rows.sha256 : history ? historyRows.sha256 : s1 ? S1_EXPECTED.rows.sha256 : target
   assert.equal(manifest.contract.rows.sha256, rowsTarget)
   const base = JSON.parse(priorBytes)
   const delta = deltaOf(base, rows)
-  assert.deepEqual([delta.remove.length, delta.replace.length], s1 ? [24, 97] : [24, 89])
+  assert.deepEqual([delta.remove.length, delta.replace.length], capture ? [24, 101] : s1 ? [24, 97] : [24, 89])
   if (s1) assert.equal(s1DeltaDigest(delta), history ? historyDeltaSha : S1_DELTA_SHA,
     history ? 'history delta digest' : 'S1 delta digest')
   assert.deepEqual(reconstruct(base, delta, manifest.contract.rows), rows)
   // 历史修订的宿主侧回执核准：626 槽位、107 前身、126 前像、目标行表、delta 计数与 N/R 逐行全等。
-  let sealedFiles = s1 ? S1_SEALED_FILES : 625
+  let sealedFiles = capture ? manifest.capture.source.files : s1 ? S1_SEALED_FILES : 625
   if (history) {
     const { s1RowsDigest } = await import('./s1-assembly.mjs')
     const { HISTORY_FILES, HISTORY_SCOPE } = await import('./history-assembly.mjs')
@@ -139,15 +145,19 @@ export async function assembly(work, scope, inputHash, control) {
   const rollback = manifest.rollback.map(({ path, before, after }) => {
     const original = base.find(r => r.path === path)
     assert.deepEqual(original.R, before)
+    assert.deepEqual(rows.find(r => r.path === path).R, after)
+    if (capture && !artifacts.has(path)) {
+      // The old HTTP route is shared with N; the old service is in kit/delta.
+      return { path, before, from: original.N?.sha256 === before.sha256 ? 'N' : 'delta' }
+    }
     // source-kit.py retains a delta only when the prior R reuses neither N nor C.
     for (const role of ['N', 'C']) assert.notEqual(original[role]?.sha256, before.sha256, path)
-    assert.deepEqual(rows.find(r => r.path === path).R, after)
     const bytes = artifacts.get(path)
     const item = { path, before, content: bytes.toString('utf8') }
     assert.deepEqual(checkRollback(read(work + '/d47/final/check13/rollback/N/' + path, before.sha256), after, item), bytes)
     return item
   })
-  assert.equal(rollback.length, 2)
+  assert.equal(rollback.length, capture ? 4 : 2)
   const payload = Buffer.from(JSON.stringify({ delta, rollback, slots: manifest.slots }))
   assert(payload.length < 128 * 1024)
   const compressed = deflateRawSync(payload).toString('base64')
@@ -177,14 +187,24 @@ const slots = JSON.parse(packed)
 const original = read(root+'ledger.json','${prior}')
 const rows = reconstruct(JSON.parse(original), slots.delta, ${JSON.stringify(manifest.contract.rows)})${deltaCheck}
 const patches = new Map(slots.rollback.map(item => [item.path, item]))
-assert.equal(patches.size, 2)
+assert.equal(patches.size, ${rollback.length})
 const plan = JSON.parse(read('/work/bp/phase-read-manifest.json','${inputHash}'))
 assert.equal(plan.scope, '${scope}')
 const required = (slots.slots.C.kib4 + slots.slots.R.kib4 + 16 * 1024) * 1024
 assert(space() > required, 'combined install reserve')`)
+  const staged = capture ? `
+          const item = patches.get(name)
+          const pre = root+(item.from ?? 'delta')+'/'+name
+          if (item.from) {
+            const file = '/work/R/'+name
+            assert.equal(fs.realpathSync(file),file)
+            const stat = fs.lstatSync(file)
+            assert(stat.isFile() && stat.nlink === 1 && stat.size === R.bytes)
+            item.content = read(file,R.sha256).toString('utf8')
+          }` : `
+          const pre = root+'delta/'+name`
   script = once(script, '        copy(root+source,dir,name,R)', `        if (patches.has(name)) {
-          assert.equal(source,'delta')
-          const pre = root+'delta/'+name
+          assert.equal(source,'delta')${staged}
           assert.equal(fs.realpathSync(pre), pre)
           assert(fs.lstatSync(pre).isFile())
           const bytes = checkRollback(fs.readFileSync(pre),R,patches.get(name))
