@@ -1,4 +1,4 @@
-import importlib.util, os, shutil, sys, tempfile, unittest
+import importlib.util, inspect, io, os, shutil, socket, sys, tempfile, unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import bplus_sources as b
@@ -385,9 +385,16 @@ class History(unittest.TestCase):
         self.assertEqual(b._mode([]), [])
         self.assertEqual(b._mode(['--bundle-s1']), ['--bundle-s1'])
         self.assertEqual(b._mode(['--bundle-history']), ['--bundle-history'])
+        self.assertEqual(b._mode(['--export-history']), ['--export-history'])
         for bad in (['--bundle'], ['--bundle-history', 'x'],
                     ['--BUNDLE-HISTORY'], ['--bundle-s1', '--bundle-history'],
-                    ['x'], ['--bundle-history', '--bundle-history']):
+                    ['x'], ['--bundle-history', '--bundle-history'],
+                    ['--export'], ['--export-history', 'x'],
+                    ['--EXPORT-HISTORY'], ['--export-history', '--export-history'],
+                    ['--bundle-history', '--export-history'],
+                    ['--export-history', '--bundle-s1'],
+                    ['--export-history', '--bundle-history'],
+                    ['--export-history', ''], ['']):
             self.refused(lambda: b._mode(bad), 'args')
 
     def test_module_pins(self):
@@ -607,6 +614,172 @@ class HistoryInputs(unittest.TestCase):
         os.remove(self.patch)
         os.link(extra, self.patch)
         self.refused(self.mod.h_inputs, 'file')
+
+
+class Export(unittest.TestCase):
+    # 受控导出纯闸门：八字段摘要全核、原 tar 字节全核与 stdout 类型闸门；全部在任何写出
+    # 之前完成，只用内存夹具，不动盘、不起进程、不调 git。
+
+    def refused(self, fn, reason):
+        with self.assertRaises(old.Refused) as ctx:
+            fn()
+        self.assertEqual(ctx.exception.args[0], reason)
+
+    def good(self):
+        return dict(b.H_EXPORT)
+
+    def test_pins(self):
+        self.assertEqual(sorted(b.H_EXPORT), ['archiveBytes', 'archiveSha256',
+            'manifestSha256', 'schema', 'sourceBytes', 'sourceCount',
+            'sourceSha256', 'supportCount'])
+        self.assertEqual(b.H_EXPORT, {
+            'schema': 'fams.s1.history.sources.v1',
+            'sourceCount': 626,
+            'supportCount': 22,
+            'sourceBytes': 13837370,
+            'sourceSha256': '127726a3004ac7952adca5dece9017b62675344abd3db4fc4420492e103419e3',
+            'archiveBytes': 15790080,
+            'manifestSha256': '51ecb8c2986c7980449608df56c36fdef9842ab45153bafbb429eb2e1199fb8f',
+            'archiveSha256': '0063dc7893b7f2bd558477f030603fd40641eb42d9f68148ced187c0671018f1'})
+        self.assertEqual(b.H_EXPORT['archiveBytes'], b.H_OUT['archiveBytes'])
+        self.assertEqual(b.H_EXPORT['manifestSha256'], b.H_OUT['manifestSha256'])
+        self.assertEqual(b.H_EXPORT['archiveSha256'], b.H_OUT['archiveSha256'])
+        self.assertNotIn('manifestSha256', b.H)
+        self.assertNotIn('archiveSha256', b.H)
+
+    def test_summary(self):
+        good = self.good()
+        self.assertIs(b.h_export_summary(good), good)
+        for key in sorted(good):
+            self.refused(
+                lambda: b.h_export_summary(dict(good, **{key: None})), 'out')
+            self.refused(
+                lambda: b.h_export_summary(
+                    {k: v for k, v in good.items() if k != key}), 'out')
+        self.refused(lambda: b.h_export_summary(dict(good, extra=1)), 'out')
+        self.refused(lambda: b.h_export_summary(dict(good, sourceCount=True)),
+                     'out')
+        self.refused(lambda: b.h_export_summary(dict(good, sourceCount=626.0)),
+                     'out')
+        self.refused(lambda: b.h_export_summary(dict(good, archiveBytes='15790080')),
+                     'out')
+        self.refused(lambda: b.h_export_summary(list(good)), 'doc')
+        self.refused(lambda: b.h_export_summary(None), 'doc')
+
+    def test_bytes(self):
+        # 长度先于摘要：短、长的内容一律按长度拒绝；长度对但内容不是原 tar 的按全 SHA 拒绝。
+        self.refused(lambda: b.h_export_bytes(b''), 'bytes')
+        self.refused(lambda: b.h_export_bytes(b'short'), 'bytes')
+        self.refused(lambda: b.h_export_bytes(b'x' * 15790081), 'bytes')
+        self.refused(lambda: b.h_export_bytes(b'\0' * 15790080), 'sha')
+        self.refused(lambda: b.h_export_bytes(bytearray(b'x')), 'doc')
+        self.refused(lambda: b.h_export_bytes('x'), 'doc')
+        self.refused(lambda: b.h_export_bytes(None), 'doc')
+
+    def test_target(self):
+        # 只认非终端的匿名管道/FIFO 与本机 AF_UNIX SOCK_STREAM；普通文件、目录、字符设备、
+        # 其他 socket 族、其他 socket 类型与坏 fd 一律不算。
+        r, w = os.pipe()
+        self.addCleanup(os.close, r)
+        self.addCleanup(os.close, w)
+        self.assertTrue(b._export_ok(r))
+        self.assertTrue(b._export_ok(w))
+        left, right = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.addCleanup(left.close)
+        self.addCleanup(right.close)
+        self.assertTrue(b._export_ok(left.fileno()))
+        self.assertTrue(b._export_ok(right.fileno()))
+        self.assertEqual(b._sock_kind(left.fileno()),
+                         (socket.AF_UNIX, socket.SOCK_STREAM))
+        # AF_UNIX + DGRAM 仍用 socketpair；Linux CPython 的 AF_INET socketpair 报 errno 95
+        # （不支持），改用各一枚未绑定 socket，不 bind、不 connect、不跳过。
+        pair = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
+        self.addCleanup(pair[0].close)
+        self.addCleanup(pair[1].close)
+        self.assertFalse(b._export_ok(pair[0].fileno()))
+        self.assertFalse(b._export_ok(pair[1].fileno()))
+        for fam, kind in ((socket.AF_INET, socket.SOCK_STREAM),
+                          (socket.AF_INET, socket.SOCK_DGRAM)):
+            loose = socket.socket(fam, kind)
+            self.addCleanup(loose.close)
+            self.assertFalse(b._export_ok(loose.fileno()))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'plain')
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT, 0o600)
+            self.addCleanup(os.close, fd)
+            self.assertFalse(b._export_ok(fd))
+            self.assertIsNone(b._sock_kind(fd))
+            dirfd = os.open(tmp, os.O_RDONLY)
+            self.addCleanup(os.close, dirfd)
+            self.assertFalse(b._export_ok(dirfd))
+        nul = os.open(os.devnull, os.O_WRONLY)
+        self.addCleanup(os.close, nul)
+        self.assertFalse(b._export_ok(nul))
+        self.assertFalse(b._export_ok(-1))
+        # 判别只用副本：原 fd 必须仍然可用。
+        self.assertTrue(b._export_ok(r))
+        self.assertTrue(b._export_ok(left.fileno()))
+
+    def test_fds(self):
+        # 逐 fd 全通过才算放行；目的 fd 缺失或不合约即整体拒绝（fail closed）。
+        r, w = os.pipe()
+        self.addCleanup(os.close, r)
+        self.addCleanup(os.close, w)
+        self.assertTrue(b._export_fds_ok((r, w)))
+        self.assertFalse(b._export_fds_ok((r, -1)))
+        self.assertFalse(b._export_fds_ok(()))
+        probe = os.open(os.devnull, os.O_RDONLY)
+        os.close(probe)
+        self.assertFalse(b._export_ok(probe))
+        self.assertFalse(b._export_fds_ok((r, probe)))
+        with tempfile.TemporaryDirectory() as tmp:
+            fd = os.open(os.path.join(tmp, 'plain'),
+                         os.O_WRONLY | os.O_CREAT, 0o600)
+            self.addCleanup(os.close, fd)
+            self.assertFalse(b._export_fds_ok((r, fd)))
+
+    def test_refusal(self):
+        # argv 含 --export-history 的任何异常只向 stderr 写固定拒绝，二进制 stdout 留空；
+        # 其他旧模式保持原样向 stdout 写 B107_BUNDLE_REFUSED。
+        saved = (sys.argv, sys.stdout, sys.stderr)
+        try:
+            for argv in (['bplus_sources.py', '--export-history'],
+                         ['bplus_sources.py', '--export-history', 'x'],
+                         ['bplus_sources.py', '--bundle-history',
+                          '--export-history'],
+                         ['x', '--export-history']):
+                out, err = io.StringIO(), io.StringIO()
+                sys.argv, sys.stdout, sys.stderr = argv, out, err
+                b._refused_output()
+                self.assertEqual(out.getvalue(), '')
+                self.assertEqual(err.getvalue(), 'B107_EXPORT_REFUSED')
+            for argv in (['bplus_sources.py'],
+                         ['bplus_sources.py', '--bundle-s1'],
+                         ['bplus_sources.py', '--bundle-history']):
+                out, err = io.StringIO(), io.StringIO()
+                sys.argv, sys.stdout, sys.stderr = argv, out, err
+                b._refused_output()
+                self.assertEqual(out.getvalue(), 'B107_BUNDLE_REFUSED')
+                self.assertEqual(err.getvalue(), '')
+        finally:
+            sys.argv, sys.stdout, sys.stderr = saved
+
+    def test_order(self):
+        # 静态顺序：目标闸门先于复建，八字段与字节全核都先于第一次 os.write。
+        src = inspect.getsource(b.export_history)
+        self.assertLess(src.index('_export_target()'),
+                        src.index('build_history('))
+        self.assertLess(src.index('h_export_summary('), src.index('os.write('))
+        self.assertLess(src.index('h_export_bytes('), src.index('os.write('))
+        self.assertIn('export_history', b.main.__code__.co_names)
+        self.assertNotIn('export_history', b.build_history.__code__.co_names)
+        # 目标闸门同时检本进程 fd1 与父进程交来的真实目的 fd3，缺 fd3 即 fail closed。
+        self.assertIn('_export_fds_ok((1, 3))', inspect.getsource(b._export_target))
+        self.assertIn('_export_target()', src)
+        src_ref = inspect.getsource(b._refused_output)
+        self.assertIn("sys.stderr.write('B107_EXPORT_REFUSED')", src_ref)
+        self.assertLess(src_ref.index("'--export-history' in sys.argv"),
+                        src_ref.index("sys.stdout.write('B107_BUNDLE_REFUSED')"))
 
 
 if __name__ == '__main__':

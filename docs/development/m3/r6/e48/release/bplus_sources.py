@@ -1,4 +1,4 @@
-import io, json, os, stat, subprocess, sys, tarfile, tempfile
+import io, json, os, socket, stat, subprocess, sys, tarfile, tempfile
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import c84_bundle as old
@@ -364,11 +364,23 @@ S1_OUT = {
     'manifestSha256': 'daf47636c7aa954d319f4abdb7f693c080820eb0c848177c5cd73df974648f8b',
     'archiveSha256': 'd9eff413a1027665dd7a5c651f78326a3ed24af282f285414eb30d1fe622948e',
 }
-MODES = ([], ['--bundle-s1'], ['--bundle-history'])
+# 受控导出八字段期望（唯一显式 --export-history）：导出前必须逐项核对的完整摘要，
+# 键集合恰好八个、类型与值全部相等；不写进 H，也不改动 H_OUT 与任何旧钉。
+H_EXPORT = {
+    'schema': H_SCHEMA,
+    'sourceCount': H['files'],
+    'supportCount': H['support'],
+    'sourceBytes': H['sourceBytes'],
+    'sourceSha256': H['scope'],
+    'archiveBytes': H_OUT['archiveBytes'],
+    'manifestSha256': H_OUT['manifestSha256'],
+    'archiveSha256': H_OUT['archiveSha256'],
+}
+MODES = ([], ['--bundle-s1'], ['--bundle-history'], ['--export-history'])
 
 
 def _mode(argv):
-    """参数闸门：只认无参、--bundle-s1 与 --bundle-history，其余一律拒绝。"""
+    """参数闸门：只认无参、--bundle-s1、--bundle-history 与 --export-history，其余一律拒绝。"""
     mode = list(argv)
     if mode not in MODES:
         raise old.Refused('args')
@@ -620,11 +632,110 @@ def build_history(raw, replacements):
         archiveSha256=old._sha(out)))
 
 
+def h_export_summary(summary):
+    """导出前摘要全核：必须恰好是已钉死的八个键，类型与值逐项相等；缺项、多项或偏差一律拒绝。"""
+    if type(summary) is not dict:
+        raise old.Refused('doc')
+    if sorted(summary) != sorted(H_EXPORT):
+        raise old.Refused('out')
+    for key in sorted(H_EXPORT):
+        want = H_EXPORT[key]
+        got = summary[key]
+        if type(got) is not type(want) or got != want:
+            raise old.Refused('out')
+    return summary
+
+
+def h_export_bytes(out):
+    """导出前字节全核：待写内容必须就是已钉死的原历史 tar，长度与全 SHA 逐项相等。"""
+    if type(out) is not bytes:
+        raise old.Refused('doc')
+    if len(out) != H_OUT['archiveBytes']:
+        raise old.Refused('bytes')
+    if old._sha(out) != H_OUT['archiveSha256']:
+        raise old.Refused('sha')
+    return out
+
+
+def _sock_kind(fd):
+    """已打开 fd 的 socket 族与类型：先复制副本再判别，副本在本函数内安全关闭，原 fd 不受
+    影响；非 socket 或不可判别一律返回 None。"""
+    try:
+        dup = os.dup(fd)
+    except OSError:
+        return None
+    try:
+        sock = socket.socket(fileno=dup)
+    except (OSError, ValueError):
+        os.close(dup)
+        return None
+    try:
+        return (sock.family, sock.type)
+    finally:
+        sock.close()
+
+
+def _export_ok(fd):
+    """导出目标纯判别：只认非终端的匿名管道/FIFO，或本机 AF_UNIX SOCK_STREAM；终端、普通
+    文件、目录、字符与块设备、其他 socket 族与其他 socket 类型一律不算，fstat 失败也不认。"""
+    try:
+        st = os.fstat(fd)
+    except OSError:
+        return False
+    if os.isatty(fd):
+        return False
+    if stat.S_ISFIFO(st.st_mode):
+        return True
+    if not stat.S_ISSOCK(st.st_mode):
+        return False
+    return _sock_kind(fd) == (socket.AF_UNIX, socket.SOCK_STREAM)
+
+
+def _export_fds_ok(fds):
+    """导出目的判别：至少给出一个 fd，且每个 fd 都必须各自通过 _export_ok；
+    缺项、空集或不合约一律整体拒绝（fail closed）。"""
+    fds = tuple(fds)
+    if not fds:
+        return False
+    for fd in fds:
+        if not _export_ok(fd):
+            return False
+    return True
+
+
+def _export_target():
+    """受控导出目标闸门：本进程 stdout fd1 与父进程交来的真实目的 fd3 都必须是私有匿名管道
+    或本机 AF_UNIX SOCK_STREAM；fd3 缺失或不合约即 fail closed。"""
+    if not _export_fds_ok((1, 3)):
+        raise old.Refused('target')
+
+
+def export_history(raw, replacements):
+    """受控导出（唯一显式 --export-history）：先过 fd1 与真实目的 fd3 的类型闸门，再复用原
+    build_history 复建已钉死历史 tar；八字段摘要、tar 长度与全 SHA 全部核对通过之后，才一次性
+    向私有管道写出原字节。不压缩、不写盘、不写路径；任何偏差都在写出之前拒绝，不外吐原文或
+    部分数据。"""
+    _export_target()
+    out, summary = build_history(raw, replacements)
+    h_export_summary(summary)
+    h_export_bytes(out)
+    total = len(out)
+    done = 0
+    while done < total:
+        step = os.write(1, memoryview(out)[done:])
+        if step <= 0:
+            raise old.Refused('write')
+        done += step
+
+
 def main():
     mode = _mode(sys.argv[1:])
     blob = sys.stdin.buffer.read(old.RAW_BYTES + old.LIMIT + 1)
     raw = blob[:old.RAW_BYTES]
     payload = old._parse_payload(blob[old.RAW_BYTES:])
+    if mode == ['--export-history']:
+        export_history(raw, payload)
+        return
     if mode == ['--bundle-history']:
         out, summary = build_history(raw, payload)
     else:
@@ -632,9 +743,18 @@ def main():
     sys.stdout.write(json.dumps(summary))
 
 
+def _refused_output():
+    """拒绝输出：凡 argv 含 --export-history 的异常只向 stderr 写固定拒绝，二进制 stdout 留空；
+    其他旧模式保持原样向 stdout 写 B107_BUNDLE_REFUSED。"""
+    if '--export-history' in sys.argv:
+        sys.stderr.write('B107_EXPORT_REFUSED')
+        return
+    sys.stdout.write('B107_BUNDLE_REFUSED')
+
+
 if __name__ == '__main__':
     try:
         main()
     except Exception:
-        sys.stdout.write('B107_BUNDLE_REFUSED')
+        _refused_output()
         sys.exit(1)

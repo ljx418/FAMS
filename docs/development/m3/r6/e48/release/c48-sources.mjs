@@ -2,16 +2,18 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { readFileSync, realpathSync, statSync } from 'node:fs'
+import { fstatSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 // --bundle-s1 reuses the --bundle-b107 raw materials, argument checks and summary-only output.
 // --bundle-history reuses the same 126 rebuild and only adds the pinned history-guard patch.
+// --export-history reuses that same pinned history tar and only hands its raw bytes to a private pipe.
 const bundleHistory = process.argv[2] === '--bundle-history'
+const exportHistory = process.argv[2] === '--export-history'
 const bundleS1 = process.argv[2] === '--bundle-s1'
-const bundle107 = bundleS1 || bundleHistory || process.argv[2] === '--bundle-b107'
+const bundle107 = bundleS1 || bundleHistory || exportHistory || process.argv[2] === '--bundle-b107'
 const bundle84 = bundle107 || process.argv[2] === '--bundle-c84'
 const c84 = bundle84 || process.argv[2] === '--c84'
 const current = c84 || process.argv[2] === '--c60'
@@ -26,6 +28,18 @@ assert.equal(digest(list), current
   ? 'c03d2ad406d6c94f2ea333958d0ad17a6fc19eaf483b31ee3120c68c71b9ed09'
   : '340224e68f9261d4a824d43e8fbedab2ffdff9547423923974c538c700a9a168', 'unrecognized candidate input list')
 const kit = '101367e4f664e610d911a1b1570406dd6b6db71a826736e390aa7ef0f086357e'
+
+// 受控导出目标闸门（第一道筛）：显式拒终端，显式拒普通文件、目录、字符与块设备，
+// 只放行 FIFO 或 socket。Node 不查 socket 族，权威的 AF_UNIX SOCK_STREAM 判别由
+// 受信 Python 在构建前对真实目的 fd3 与本进程 fd1 各自完成；缺 fd3 即 fail closed。
+// 闸门在产出任何字节之前执行。
+function exportTarget() {
+  assert(!process.stdout.isTTY, 'history export refused: terminal')
+  const st = fstatSync(1)
+  assert(!st.isFile() && !st.isDirectory() && !st.isCharacterDevice()
+    && !st.isBlockDevice(), 'history export refused: file')
+  assert(st.isFIFO() || st.isSocket(), 'history export refused: target')
+}
 
 function checkedInputs(root) {
   assert(isAbsolute(root) && realpathSync(root) === root, 'expected a canonical isolated root')
@@ -121,6 +135,27 @@ async function review(root, show) {
     if (bundle84) {
       const py = bundle107 ? 'bplus_sources.py' : 'c84_bundle.py'
       const script = fileURLToPath(new URL('./' + py, import.meta.url))
+      if (exportHistory) {
+        // 受控导出：复用同一 126+历史修订复建管线，只把已钉死历史 tar 的原字节交到私有匿名
+        // 管道；不压缩、不写盘、不写路径，压缩由父进程收件后独立完成。子进程任何非零退出、
+        // 错误模式、额外参数或短/坏内容都只得到一句拒绝，不外吐原文，也不外吐部分数据。
+        // stdio 第四项把本进程真实目的 fd1 以子进程 fd3 交给受信 Python 复检；子进程非零即拒绝。
+        exportTarget()
+        let tar
+        try {
+          tar = execFileSync('/usr/bin/python3', ['-ISB', script, '--export-history'], {
+            ...options, stdio: ['pipe', 'pipe', 'pipe', 1],
+            input: Buffer.concat([archive, Buffer.from(JSON.stringify(replacements))]),
+            maxBuffer: 16 * 1024 * 1024,
+          })
+        } catch {
+          throw new Error('history export refused')
+        }
+        assert.equal(tar.length, 15790080, 'history export refused: bytes')
+        assert.equal(digest(tar), '0063dc7893b7f2bd558477f030603fd40641eb42d9f68148ced187c0671018f1',
+          'history export refused: sha')
+        return tar
+      }
       const flag = bundleHistory ? '--bundle-history' : (bundleS1 ? '--bundle-s1' : null)
       const summary = JSON.parse(execFileSync('/usr/bin/python3',
         flag ? ['-ISB', script, flag] : ['-ISB', script], {
