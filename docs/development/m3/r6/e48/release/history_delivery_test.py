@@ -517,5 +517,324 @@ class Parcel(Base):
             hd.save_delivery(file_fd, self.objects)
 
 
+class Assembly(Base):
+    """assembly_manifest / assembly_materials over a synthetic eight-row kit."""
+
+    HEAD = ("d47/bundle/manifest/bundle.json",
+            "d47/bundle/payload/C.tar.xz",
+            "e48/plan-a-integration/k11-source.delta.xz")
+    TOOLS = ("bplus-verify.mjs", "phase-read-manifest.json", "bplus-assemble.mjs",
+             "d47f-linkaudit.mjs", "bplus-check.sh")
+
+    def asm_content(self, name):
+        """The 127 bytes that belong at one installation path."""
+        return ("127:" + name).encode()
+
+    def asm_old(self, name):
+        """The superseded 107 bytes for the same file name."""
+        return ("107:" + name).encode()
+
+    def asm_kit(self, mutate=None):
+        """A private root holding the eight installation inputs at their 127 paths."""
+        root = Path(tempfile.mkdtemp(dir=self.tmp.name))
+        os.chmod(root, hd.DIR_MODE)
+        names = list(self.HEAD) + [hd.ASSEMBLY_TO_DIR + "/" + tool for tool in self.TOOLS]
+        for name in names:
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(self.asm_content(name))
+            if name.startswith(hd.ASSEMBLY_SOURCE_PREFIX):
+                os.chmod(path, 0o400)
+        if mutate:
+            mutate(root)
+        return root
+
+    def asm_plan(self, **overrides):
+        """The 127 plan: fixed scope, batch, driver and the five pinned tool digests."""
+        tools = {tool: pst.sha(self.asm_content(hd.ASSEMBLY_TO_DIR + "/" + tool))
+                 for tool in self.TOOLS}
+        document = {"scope": hd.ASSEMBLY_SCOPE, "batch": hd.ASSEMBLY_BATCH,
+                    "driver": tools[self.TOOLS[-1]], "tools": tools}
+        document.update(overrides)
+        return document
+
+    def asm_rows(self, head=None, tail=None):
+        """The 107 table rows: current head digests and superseded tail digests."""
+        names = list(self.HEAD if head is None else head)
+        rows = [(pst.sha(self.asm_content(name)), name) for name in names]
+        for tool in (self.TOOLS if tail is None else tail):
+            name = hd.ASSEMBLY_FROM_DIR + "/" + tool
+            rows.append((pst.sha(self.asm_old(name)), name))
+        return rows
+
+    def asm_home(self, rows=None, document=None, raw=None, plan_raw=None):
+        """A module home holding the two pinned files; the pins follow what is written."""
+        home = Path(tempfile.mkdtemp(dir=self.tmp.name))
+        (home / "bplus").mkdir()
+        if raw is None:
+            rows = self.asm_rows() if rows is None else rows
+            raw = "".join(digest + "  " + name + "\n"
+                          for digest, name in rows).encode()
+        (home / hd.ASSEMBLY_INPUTS).write_bytes(raw)
+        if plan_raw is None:
+            document = self.asm_plan() if document is None else document
+            plan_raw = json.dumps(document).encode()
+        (home / hd.ASSEMBLY_PLAN).write_bytes(plan_raw)
+        return home
+
+    def asm_pinned(self, home, lines=8, rows=8, head=3):
+        """Pin the module to this home and to the digests of the two files it holds."""
+        inputs = (home / hd.ASSEMBLY_INPUTS).read_bytes()
+        document = (home / hd.ASSEMBLY_PLAN).read_bytes()
+        return mock.patch.multiple(
+            hd, HERE=home, TABLE_LINES=lines, ASSEMBLY_ROWS=rows, ASSEMBLY_HEAD=head,
+            ASSEMBLY_INPUTS_SHA=pst.sha(inputs), ASSEMBLY_INPUTS_BYTES=len(inputs),
+            ASSEMBLY_PLAN_SHA=pst.sha(document), ASSEMBLY_PLAN_BYTES=len(document))
+
+    def test_manifest_structure(self):
+        home = self.asm_home()
+        raw = (home / hd.ASSEMBLY_INPUTS).read_bytes()
+        expected = list(self.HEAD) + [hd.ASSEMBLY_TO_DIR + "/" + tool for tool in self.TOOLS]
+        with self.asm_pinned(home):
+            data = hd.assembly_manifest()
+            self.assertEqual(data, hd.assembly_manifest())
+            rows = hd._parse_table(data, "manifest")
+        self.assertIs(type(data), bytes)
+        self.assertTrue(data.endswith(b"\n"))
+        self.assertNotIn(b"\r", data)
+        self.assertEqual(data.count(b"\n"), 8)
+        self.assertEqual(data.split(b"\n")[:3], raw.split(b"\n")[:3])
+        self.assertNotIn(hd.ASSEMBLY_FROM_DIR.encode(), data)
+        self.assertEqual([name for _, name in rows], expected)
+        tools = self.asm_plan()["tools"]
+        for offset, tool in enumerate(self.TOOLS):
+            self.assertEqual(rows[3 + offset][0], tools[tool])
+        for digest, name in rows:
+            self.assertEqual(digest, pst.sha(self.asm_content(name)))
+            self.assertTrue(hd.ps._valid_name(name))
+
+    def test_manifest_touches_nothing(self):
+        home = self.asm_home()
+        before = sorted(str(p.relative_to(home)) for p in home.rglob("*"))
+        with self.asm_pinned(home):
+            hd.assembly_manifest()
+        after = sorted(str(p.relative_to(home)) for p in home.rglob("*"))
+        self.assertEqual(before, after)
+
+    def test_manifest_pins(self):
+        home = self.asm_home()
+        for name, value in (("ASSEMBLY_INPUTS_SHA", "0" * 64),
+                            ("ASSEMBLY_PLAN_SHA", "0" * 64),
+                            ("ASSEMBLY_INPUTS_BYTES", 1),
+                            ("ASSEMBLY_PLAN_BYTES", 1),
+                            ("ASSEMBLY_ROWS", 7),
+                            ("ASSEMBLY_HEAD", 4),
+                            ("ASSEMBLY_TAIL", 4)):
+            with self.asm_pinned(home):
+                with mock.patch.object(hd, name, value):
+                    with self.assertRaises(ValueError, msg=name):
+                        hd.assembly_manifest()
+
+    def test_plan_fields(self):
+        tools = self.asm_plan()["tools"]
+        cases = [("scope", {"scope": "OTHER"}),
+                 ("scope missing", {"scope": None}),
+                 ("batch", {"batch": 126}),
+                 ("batch text", {"batch": "127"}),
+                 ("batch bool", {"batch": True}),
+                 ("driver", {"driver": "0" * 64}),
+                 ("driver short", {"driver": "abc"}),
+                 ("driver number", {"driver": 127}),
+                 ("driver other tool", {"driver": tools[self.TOOLS[0]]}),
+                 ("driver tool missing",
+                  {"tools": dict({t: tools[t] for t in self.TOOLS[:-1]},
+                                 **{"bplus-check.cmd": tools[self.TOOLS[-1]]})}),
+                 ("tools list", {"tools": sorted(tools)}),
+                 ("tools short", {"tools": {t: tools[t] for t in self.TOOLS[:4]}}),
+                 ("tools extra", {"tools": dict(tools, **{"extra.mjs": "0" * 64})}),
+                 ("tool digest upper",
+                  {"tools": dict(tools, **{self.TOOLS[0]: tools[self.TOOLS[0]].upper()})}),
+                 ("tool digest short",
+                  {"tools": dict(tools, **{self.TOOLS[0]: tools[self.TOOLS[0]][:63]})}),
+                 ("tool name path",
+                  {"tools": dict({t: tools[t] for t in self.TOOLS[1:]},
+                                 **{"sub/x.mjs": "0" * 64})})]
+        for label, overrides in cases:
+            home = self.asm_home(document=self.asm_plan(**overrides))
+            with self.asm_pinned(home):
+                with self.assertRaises(ValueError, msg=label):
+                    hd.assembly_manifest()
+
+    def test_plan_bytes(self):
+        for label, raw in (("not json", b"{"), ("not utf8", b"\xff\xfe"), ("empty", b"")):
+            home = self.asm_home(plan_raw=raw)
+            with self.asm_pinned(home):
+                with self.assertRaises(ValueError, msg=label):
+                    hd.assembly_manifest()
+
+    def test_tail_rules(self):
+        tail = [hd.ASSEMBLY_FROM_DIR + "/" + tool for tool in self.TOOLS]
+        head = [(pst.sha(self.asm_content(name)), name) for name in self.HEAD]
+
+        def old(name):
+            return pst.sha(self.asm_old(name))
+
+        moved = [(old(hd.ASSEMBLY_TO_DIR + "/" + tool), hd.ASSEMBLY_TO_DIR + "/" + tool)
+                 for tool in self.TOOLS]
+        nested = hd.ASSEMBLY_FROM_DIR + "/sub/x.mjs"
+        unknown = hd.ASSEMBLY_FROM_DIR + "/other.mjs"
+        overlap = hd.ASSEMBLY_TO_DIR + "/" + self.TOOLS[0]
+        cases = [("parent", head + moved),
+                 ("nested", head + [(old(nested), nested)]
+                  + [(old(name), name) for name in tail[1:]]),
+                 ("unknown", head + [(old(unknown), unknown)]
+                  + [(old(name), name) for name in tail[1:]]),
+                 ("duplicate", head + [(old(tail[0]), tail[0])] * 2
+                  + [(old(name), name) for name in tail[1:4]]),
+                 ("head overlap", head[:2] + [(old(overlap), overlap)]
+                  + [(old(name), name) for name in tail])]
+        for label, rows in cases:
+            home = self.asm_home(rows=rows)
+            with self.asm_pinned(home):
+                with self.assertRaises(ValueError, msg=label):
+                    hd.assembly_manifest()
+
+    def test_row_counts(self):
+        rows = self.asm_rows()
+        extra = rows + [(pst.sha(b"x"), "d47/bundle/payload/extra.tar.xz")]
+        for label, lines, kept in (("short", 7, rows[:7]), ("long", 9, extra)):
+            home = self.asm_home(rows=kept)
+            with self.asm_pinned(home, lines=lines):
+                with self.assertRaises(ValueError, msg=label):
+                    hd.assembly_manifest()
+
+    def test_inputs_shape(self):
+        rows = self.asm_rows()
+        text = "".join(digest + "  " + name + "\n" for digest, name in rows)
+        digest, name = rows[0]
+        rest = rows[1:]
+
+        def encode(pairs):
+            return "".join(d + "  " + n + "\n" for d, n in pairs).encode()
+
+        cases = [("single space", text.replace("  ", " ").encode()),
+                 ("crlf", text.replace("\n", "\r\n").encode()),
+                 ("no tail", text[:-1].encode()),
+                 ("not utf8", text.encode() + b"\xff\n"),
+                 ("duplicate", encode(rows[:3] + [rows[0]] + rows[4:])),
+                 ("absolute", encode([(digest, "/abs/x")] + rest)),
+                 ("parent", encode([(digest, "a/../x")] + rest)),
+                 ("upper", encode([(digest.upper(), name)] + rest)),
+                 ("short", encode([(digest[:63], name)] + rest))]
+        for label, raw in cases:
+            home = self.asm_home(raw=raw)
+            with self.asm_pinned(home):
+                with self.assertRaises(ValueError, msg=label):
+                    hd.assembly_manifest()
+
+    def test_materials(self):
+        home = self.asm_home()
+        root = self.asm_kit()
+        expected = list(self.HEAD) + [hd.ASSEMBLY_TO_DIR + "/" + tool for tool in self.TOOLS]
+        before = sorted(str(p.relative_to(root)) for p in root.rglob("*"))
+        with self.asm_pinned(home):
+            files = hd.assembly_materials(root)
+            self.assertEqual(files, hd.assembly_materials(root))
+            manifest = hd.assembly_manifest()
+        after = sorted(str(p.relative_to(root)) for p in root.rglob("*"))
+        self.assertEqual(before, after)
+        self.assertEqual(list(files), expected)
+        for name in expected:
+            self.assertIs(type(files[name]), bytes)
+            self.assertEqual(files[name], self.asm_content(name))
+        self.assertEqual(manifest.decode("utf-8").split("\n")[:-1],
+                         [pst.sha(files[name]) + "  " + name for name in expected])
+
+    def test_materials_rejections(self):
+        home = self.asm_home()
+        tail = hd.ASSEMBLY_TO_DIR + "/" + self.TOOLS[0]
+
+        def mixed(root):
+            path = root / tail
+            path.unlink()
+            path.write_bytes(self.asm_old(tail))
+            os.chmod(path, 0o400)
+
+        def swapped(root):
+            path = root / tail
+            path.unlink()
+            path.write_bytes(self.asm_content(self.HEAD[1]))
+            os.chmod(path, 0o400)
+
+        def linked(root):
+            real = root / "real.bin"
+            real.write_bytes(self.asm_content(tail))
+            path = root / tail
+            path.unlink()
+            path.symlink_to(real)
+
+        def missing(root):
+            (root / tail).unlink()
+
+        def directory(root):
+            path = root / tail
+            path.unlink()
+            path.mkdir()
+
+        def writable(root):
+            os.chmod(root / tail, 0o600)
+
+        def hardlinked(root):
+            os.link(root / tail, root / "extra.bin")
+
+        for mutate in (mixed, swapped, linked, missing, directory, writable, hardlinked):
+            root = self.asm_kit(mutate)
+            with self.asm_pinned(home):
+                with self.assertRaises(ValueError, msg=mutate.__name__):
+                    hd.assembly_materials(root)
+
+    def test_d47_links_and_old_batches_are_allowed(self):
+        home = self.asm_home()
+        root = self.asm_kit()
+        os.link(root / self.HEAD[0], root / "d47-extra.bin")
+        stale = hd.ASSEMBLY_FROM_DIR + "/" + self.TOOLS[0]
+        (root / stale).parent.mkdir(parents=True, exist_ok=True)
+        (root / stale).write_bytes(self.asm_old(stale))
+        (root / "old-batch").mkdir()
+        (root / "old-batch" / "stale.bin").write_bytes(b"stale")
+        with self.asm_pinned(home):
+            files = hd.assembly_materials(root)
+        self.assertEqual(len(files), 8)
+        self.assertEqual(files[self.HEAD[0]], self.asm_content(self.HEAD[0]))
+        self.assertNotIn(stale, files)
+
+    def test_root_rules(self):
+        home = self.asm_home()
+        root = self.asm_kit()
+        link = Path(self.tmp.name) / "root-link"
+        link.symlink_to(root)
+        real_uid = os.getuid()
+        with self.asm_pinned(home):
+            for bad in (link, root / self.HEAD[0], "d47", None, 1.5, True):
+                with self.assertRaises(ValueError, msg=repr(bad)):
+                    hd.assembly_materials(bad)
+            for mode in (0o755, 0o750, 0o775, 0o720, 0o701):
+                wide = self.asm_kit()
+                os.chmod(wide, mode)
+                with self.assertRaises(ValueError, msg=oct(mode)):
+                    hd.assembly_materials(wide)
+            with mock.patch.object(hd.os, "getuid", lambda: real_uid + 1):
+                with self.assertRaises(ValueError):
+                    hd.assembly_materials(self.asm_kit())
+
+    def test_size_budget(self):
+        home = self.asm_home()
+        root = self.asm_kit()
+        with self.asm_pinned(home):
+            with mock.patch.object(hd, "ASSEMBLY_LIMIT", 16):
+                with self.assertRaises(ValueError):
+                    hd.assembly_materials(root)
+
+
 if __name__ == "__main__":
     unittest.main()

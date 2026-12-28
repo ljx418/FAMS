@@ -1,13 +1,14 @@
 """Offline delivery of the pinned 127 source tar and the planner recompute materials.
 
-Standard library only and no CLI. pack_delivery and receive_delivery never touch disk;
-save_delivery and load_delivery are the only landing path and take a borrowed
-directory handle, never a path.
+Standard library only and no CLI. pack_delivery and receive_delivery never write to disk
+(they do read the original files); save_delivery and load_delivery are the only landing
+path and take a borrowed directory handle, never a path.
 pack_delivery needs the full work root, because planner_support.pack fills the expected
 remainder from the original tree. receive_delivery needs only the 40 read-only base
 materials plus the three objects and never requires the expanded original directory.
 Both ends verify the same 40 base materials before anything is returned.
 """
+import json
 import lzma
 import os
 import stat
@@ -315,3 +316,159 @@ def load_delivery(directory_fd):
     _directory_info(directory_fd)
     ps._check(_entry_names(directory_fd) == sorted(OBJECTS), "delivery object set")
     return {name: _read_object(directory_fd, name) for name in OBJECTS}
+
+# ---- 127 实装最小输入清单与只读取件：唯一信任源是两份清单自身的摘要 ----
+# The 107 input table is the only path authority and the 127 plan only supplies the five
+# tool digests: no outside digest and no outside path list is ever accepted.
+ASSEMBLY_INPUTS = "bplus/assembly-107.inputs.sha256"
+ASSEMBLY_INPUTS_SHA = "45af2a93a58f4609ab7c9b046cc4e8c14cb0d9d49c15b8236ab5e737078bf124"
+ASSEMBLY_INPUTS_BYTES = 2954
+ASSEMBLY_PLAN = "bplus/assembly-127.json"
+ASSEMBLY_PLAN_SHA = "9ebfe633b8b2e104bbac118094b538ac6cb7198cef045b9aceccd37db522d488"
+ASSEMBLY_PLAN_BYTES = 1999
+ASSEMBLY_ROWS = 27
+ASSEMBLY_HEAD = 22
+ASSEMBLY_TAIL = 5
+ASSEMBLY_FROM_DIR = "e48/plan-a-integration/source-107"
+ASSEMBLY_TO_DIR = "e48/plan-a-integration/source-127"
+ASSEMBLY_SCOPE = "OFFLINE_ASSEMBLY_ONLY"
+ASSEMBLY_BATCH = 127
+# The declared driver must be exactly the pinned bplus-check.sh digest, nothing else.
+ASSEMBLY_DRIVER_TOOL = "bplus-check.sh"
+# e48 sources must be read-only single-link files; d47 old volumes may carry hard links.
+ASSEMBLY_SOURCE_PREFIX = "e48/"
+ASSEMBLY_LIMIT = 230 * 1024 * 1024
+
+
+def _assembly_inputs():
+    """The pinned 107 input table, verified by its own digest: exactly 27 strict rows."""
+    data = ps._read_pinned(HERE / ASSEMBLY_INPUTS, ASSEMBLY_INPUTS_SHA, ASSEMBLY_INPUTS_BYTES,
+                           label="assembly inputs")
+    rows = _parse_table(data, "assembly inputs")
+    ps._check(len(rows) == ASSEMBLY_ROWS, "assembly inputs rows")
+    return rows
+
+
+def _assembly_tools():
+    """The pinned 127 plan, verified by its own digest: scope, batch, driver, tool set."""
+    data = ps._read_pinned(HERE / ASSEMBLY_PLAN, ASSEMBLY_PLAN_SHA, ASSEMBLY_PLAN_BYTES,
+                           label="assembly plan")
+    try:
+        plan = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise ValueError("assembly plan encoding") from None
+    ps._check(type(plan) is dict, "assembly plan type")
+    ps._check(plan.get("scope") == ASSEMBLY_SCOPE, "assembly plan scope")
+    batch = plan.get("batch")
+    ps._check(type(batch) is int and batch == ASSEMBLY_BATCH, "assembly plan batch")
+    tools = plan.get("tools")
+    ps._check(type(tools) is dict and len(tools) == ASSEMBLY_TAIL, "assembly plan tools")
+    for name, digest in tools.items():
+        ps._check(type(name) is str and name and "/" not in name and ps._valid_name(name),
+                  "assembly plan tool name")
+        ps._check(type(digest) is str and len(digest) == 64
+                  and all(char in ps.HEX for char in digest), "assembly plan tool digest")
+    driver = plan.get("driver")
+    ps._check(type(driver) is str and len(driver) == 64
+              and all(char in ps.HEX for char in driver), "assembly plan driver")
+    ps._check(driver == tools.get(ASSEMBLY_DRIVER_TOOL), "assembly plan driver pin")
+    return tools
+
+
+def _assembly_pairs():
+    """The 27 installation inputs as (digest, relative path) in manifest order."""
+    rows = _assembly_inputs()
+    tools = _assembly_tools()
+    ps._check(len(rows) == ASSEMBLY_HEAD + ASSEMBLY_TAIL, "assembly row split")
+    pairs = []
+    seen = set()
+    for digest, name in rows[:ASSEMBLY_HEAD]:
+        ps._check(name not in seen, "assembly duplicate path: " + name)
+        seen.add(name)
+        pairs.append((digest, name))
+    tail = []
+    for _, name in rows[ASSEMBLY_HEAD:]:
+        parent, slash, base = name.rpartition("/")
+        ps._check(slash == "/" and parent == ASSEMBLY_FROM_DIR and base and "/" not in base,
+                  "assembly tail path: " + name)
+        ps._check(base not in tail, "assembly tail duplicate: " + base)
+        ps._check(base in tools, "assembly tail tool: " + base)
+        tail.append(base)
+    ps._check(len(tail) == ASSEMBLY_TAIL, "assembly tail rows")
+    ps._check(sorted(tail) == sorted(tools), "assembly tool set")
+    for base in tail:
+        name = ASSEMBLY_TO_DIR + "/" + base
+        ps._check(name not in seen, "assembly duplicate path: " + name)
+        seen.add(name)
+        pairs.append((tools[base], name))
+    ps._check(len(pairs) == ASSEMBLY_ROWS, "assembly pairs")
+    return pairs
+
+
+def assembly_manifest():
+    """The 127 installation inputs as SHA256SUMS bytes: 27 lines, two spaces, LF.
+
+    The first 22 lines are the 107 table lines themselves; the last five keep the 107
+    tail order, move from source-107 to source-127 and carry the 127 tool digests.
+    """
+    return "".join(digest + "  " + name + "\n"
+                   for digest, name in _assembly_pairs()).encode("utf-8")
+
+
+def _private_root(work):
+    """A canonical absolute real directory of mine alone: owner and exact 0700."""
+    try:
+        root = ps._canonical_root(work)
+        info = root.stat()
+    except TypeError:
+        raise ValueError("work root type") from None
+    except OSError:
+        raise ValueError("work root unreadable") from None
+    ps._check(info.st_uid == os.getuid(), "work root owner")
+    ps._check(stat.S_IMODE(info.st_mode) == DIR_MODE, "work root mode")
+    return root
+
+
+def _read_material(root, name, digest, strict, used):
+    """One installation input: regular, mine, metadata before and after, budget, digest."""
+    path = root / name
+    try:
+        info = path.lstat()
+    except OSError:
+        raise ValueError("material unreadable: " + name) from None
+    ps._check(stat.S_ISREG(info.st_mode), "material type: " + name)
+    ps._check(info.st_uid == os.getuid(), "material owner: " + name)
+    if strict:
+        ps._check(info.st_nlink == 1, "material links: " + name)
+        ps._check((stat.S_IMODE(info.st_mode) & 0o222) == 0, "material writable: " + name)
+    ps._check(used + info.st_size < ASSEMBLY_LIMIT, "material size budget: " + name)
+    before = (info.st_ino, info.st_dev, info.st_size, info.st_mtime_ns, info.st_ctime_ns,
+              info.st_nlink, stat.S_IMODE(info.st_mode), info.st_uid)
+    data = ps._read_pinned(path, digest, info.st_size, label="material " + name)
+    try:
+        later = path.lstat()
+    except OSError:
+        raise ValueError("material unreadable: " + name) from None
+    after = (later.st_ino, later.st_dev, later.st_size, later.st_mtime_ns, later.st_ctime_ns,
+             later.st_nlink, stat.S_IMODE(later.st_mode), later.st_uid)
+    ps._check(after == before, "material changed while reading: " + name)
+    return data
+
+
+def assembly_materials(work):
+    """Verify the 27 installation inputs in a private root; return {relative path: bytes}.
+
+    Nothing is written and the directory is never changed: the caller lands the returned
+    mapping in a new root and reads it back. Every byte is checked against the pinned 127
+    digest, so a mixed tree is refused instead of being handed on.
+    """
+    root = _private_root(work)
+    files = {}
+    used = 0
+    for digest, name in _assembly_pairs():
+        data = _read_material(root, name, digest, name.startswith(ASSEMBLY_SOURCE_PREFIX), used)
+        used += len(data)
+        files[name] = data
+    ps._check(len(files) == ASSEMBLY_ROWS, "materials paths")
+    ps._check(used < ASSEMBLY_LIMIT, "materials total")
+    return files
