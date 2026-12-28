@@ -274,6 +274,159 @@ function transitionTriplet(pin, group, topLedger) {
   return gaps
 }
 
+// ---- 同花顺跨批成交连续性：期望只来自独立 pins，响应只被核验 ----
+const CONTINUITY_SCOPE = 'volatile-history-readback-only'
+const CONTINUITY_KEYS = ['auditDigest', 'draftCount', 'fillIds', 'historicalFees',
+  'historicalPairs', 'orderIds', 'reportSha256', 'reviewBatches']
+const PAIR_KEYS = ['batch', 'child', 'filled', 'parent']
+const HISTORICAL_SCOPE = 'historical_fill_audit'
+const nonNegInt = value => Number.isSafeInteger(value) && value >= 0
+const posInt = value => Number.isSafeInteger(value) && value > 0
+const idList = value => Array.isArray(value) && value.every(id) &&
+  new Set(value).size === value.length
+const pairShape = pair => isRecord(pair) &&
+  isDeepStrictEqual(Object.keys(pair).sort(), PAIR_KEYS) &&
+  id(pair.parent) && id(pair.child) && id(pair.batch) && posInt(pair.filled)
+const pairKey = pair => JSON.stringify([pair.parent, pair.child, pair.batch, pair.filled])
+const tripleKey = pair => JSON.stringify([pair.parent, pair.child, pair.batch])
+// 历史标识与配对键不得用 latest 的任意大小写顶替。
+const latestAlias = value => typeof value === 'string' && value.toLowerCase() === 'latest'
+// 唯一豁免：每行自身的顶层 displayNote，且仅当它是字符串时才算明确非业务。
+const DISPLAY_NOTE = 'displayNote'
+const withoutNote = row => {
+  const rest = { ...row }
+  if (typeof rest[DISPLAY_NOTE] === 'string') delete rest[DISPLAY_NOTE]
+  return rest
+}
+
+// 草案投影与已核摘要存档按顺序及全部业务字段深比较；不扩展任何其他豁免。
+function sameProjection(left, right) {
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false
+    for (let n = 0; n < left.length; n++) if (!sameProjection(left[n], right[n])) return false
+    return true
+  }
+  if (isRecord(left) || isRecord(right)) {
+    if (!isRecord(left) || !isRecord(right)) return false
+    const a = withoutNote(left), b = withoutNote(right)
+    const keys = Object.keys(a).sort()
+    if (!isDeepStrictEqual(keys, Object.keys(b).sort())) return false
+    return keys.every(key => sameProjection(a[key], b[key]))
+  }
+  return isDeepStrictEqual(left, right)
+}
+
+// 空行或仅含 displayNote 的行一律拒绝，即使两份投影一致。
+function hasEmptyRow(value) {
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      if (isRecord(item) && Object.keys(withoutNote(item)).length === 0) return true
+      if (hasEmptyRow(item)) return true
+    }
+    return false
+  }
+  if (isRecord(value)) return Object.values(value).some(hasEmptyRow)
+  return false
+}
+
+// 每一条差异必须是有非空字符串 scope 的对象，且不得是历史成交审计范围。
+const diffRowOk = row => isRecord(row) && typeof row.scope === 'string' &&
+  row.scope.trim() !== '' && row.scope !== HISTORICAL_SCOPE
+
+function sameIds(got, want) {
+  return Array.isArray(got) && got.every(id) && new Set(got).size === got.length &&
+    isDeepStrictEqual([...got].sort(), [...want].sort())
+}
+
+function samePairs(got, want) {
+  if (!Array.isArray(got) || got.length !== want.length || !got.every(pairShape)) return false
+  const keys = got.map(pairKey).sort()
+  const triples = got.map(tripleKey)
+  return new Set(triples).size === triples.length && new Set(keys).size === keys.length &&
+    isDeepStrictEqual(keys, want.map(pairKey).sort())
+}
+
+// 期望闸门：八键恰好齐备、标识有效唯一、规模与非负整数成立、配对不自反且落在预期单表与批表。
+function continuityPins(pins) {
+  const pin = pins?.tonghuashun
+  const c = pin?.continuity
+  if (pin?.account !== 'tonghuashun' || !isRecord(c) ||
+    !isDeepStrictEqual(Object.keys(c).sort(), CONTINUITY_KEYS)) return ['CONTINUITY_PINS']
+  if (!digest(c.reportSha256) || !digest(c.auditDigest)) return ['CONTINUITY_PIN_DIGEST']
+  if (!idList(c.reviewBatches) || !idList(c.orderIds) || !idList(c.fillIds))
+    return ['CONTINUITY_PIN_IDS']
+  if (!nonNegInt(c.historicalFees) || !nonNegInt(c.draftCount)) return ['CONTINUITY_PIN_NUMBERS']
+  if (c.reviewBatches.length < 2 || c.fillIds.length < 3 || c.draftCount < 1 ||
+    !Array.isArray(c.historicalPairs) || c.historicalPairs.length < 1)
+    return ['CONTINUITY_PIN_SCALE']
+  if (c.reviewBatches.some(latestAlias) || c.orderIds.some(latestAlias) ||
+    c.fillIds.some(latestAlias) || c.historicalPairs.some(pair => isRecord(pair) &&
+      (latestAlias(pair.parent) || latestAlias(pair.child) || latestAlias(pair.batch))))
+    return ['CONTINUITY_PIN_LATEST']
+  const orders = new Set(c.orderIds)
+  const batches = new Set(c.reviewBatches)
+  const seen = new Set()
+  for (const pair of c.historicalPairs) {
+    if (!pairShape(pair) || pair.parent === pair.child || !orders.has(pair.parent) ||
+      !orders.has(pair.child) || !batches.has(pair.batch)) return ['CONTINUITY_PIN_PAIRS']
+    const key = tripleKey(pair)
+    if (seen.has(key)) return ['CONTINUITY_PIN_PAIRS']
+    seen.add(key)
+  }
+  return []
+}
+
+// 只核具名业务字段；全报文其余展示字段的差异不算故障。
+function continuityProjection(report, pin, c) {
+  const gaps = []
+  if (account(report) !== pin.account) gaps.push('CHANNEL')
+  if (hasEmptyRow(report)) gaps.push('ROW_EMPTY')
+  const audit = report?.volatilityAudit
+  if (!isRecord(audit)) {
+    gaps.push('AUDIT_MISSING')
+    return gaps
+  }
+  if (audit.denied !== undefined) gaps.push('AUDIT_DENIED')
+  if (audit.digest !== c.auditDigest) gaps.push('AUDIT_DIGEST')
+  if (audit.frozen !== 0 || audit.reserved !== 0 || audit.reservedFees !== 0)
+    gaps.push('AUDIT_FROZEN')
+  if (audit.historicalFees !== c.historicalFees) gaps.push('AUDIT_FEES')
+  const sources = audit.sources
+  if (!isRecord(sources)) {
+    gaps.push('AUDIT_SOURCES')
+  } else {
+    if (!sameIds(sources.reviewBatches, c.reviewBatches)) gaps.push('AUDIT_BATCHES')
+    if (!sameIds(sources.orderIds, c.orderIds)) gaps.push('AUDIT_ORDERS')
+    if (!sameIds(sources.fillIds, c.fillIds)) gaps.push('AUDIT_FILLS')
+    // 本次只验历史无再次对账：两份投影的对账标识都必须为空表。
+    if (!Array.isArray(sources.reconciliationIds) || sources.reconciliationIds.length !== 0)
+      gaps.push('AUDIT_RECONCILIATION_IDS')
+  }
+  const aliasIn = list => Array.isArray(list) && list.some(latestAlias)
+  if (aliasIn(sources?.reviewBatches) || aliasIn(sources?.orderIds) || aliasIn(sources?.fillIds) ||
+    (Array.isArray(audit.historicalPairs) && audit.historicalPairs.some(pair => isRecord(pair) &&
+      (latestAlias(pair.parent) || latestAlias(pair.child) || latestAlias(pair.batch)))))
+    gaps.push('LATEST_ALIAS')
+  if (!samePairs(audit.historicalPairs, c.historicalPairs)) gaps.push('AUDIT_PAIRS')
+  const recon = report?.reconciliation
+  if (!isRecord(recon) || !isRecord(recon.confirmedFacts)) {
+    gaps.push('RECONCILIATION')
+  } else if (recon.confirmedFacts.historicalFillsAlreadyIncludedInSnapshot !== true ||
+    recon.confirmedFacts.doNotReplayHistoricalFills !== true) {
+    gaps.push('REPLAY_FLAGS')
+  }
+  if (!isRecord(recon) || !Array.isArray(recon.reconciliationDifferences) ||
+    !recon.reconciliationDifferences.every(diffRowOk))
+    gaps.push('RECONCILIATION_DIFF')
+  const drafts = report?.manualOrderDrafts?.actionableOrders
+  if (!Array.isArray(drafts) || drafts.length !== c.draftCount || !drafts.every(isRecord))
+    gaps.push('DRAFT_ORDERS')
+  const boundary = report?.executionBoundary
+  if (boundary?.canCreateOrder !== false || boundary?.autoTradeUnlocked !== false)
+    gaps.push('EXECUTION_BOUNDARY')
+  return gaps
+}
+
 export function inspect(pins, record) {
   const gaps = []
   if (!digest(pins?.ledger) || !digest(pins?.backend) ||
@@ -298,10 +451,51 @@ export function inspect(pins, record) {
   return { scope:'projection-identity-only', matched:gaps.length === 0, gaps }
 }
 
+// 严格路由：原三路 inspect 先通过，才核同花顺连续性；projection-identity-only 不能充连续性。
+export function inspectContinuity(pins, record) {
+  let base
+  try {
+    base = inspect(pins, record)
+  } catch {
+    base = { matched:false, gaps:['BUILD'] }
+  }
+  if (!base.matched) {
+    return { scope:CONTINUITY_SCOPE, matched:false, gaps:[...base.gaps] }
+  }
+  const pin = pins?.tonghuashun
+  const pinGaps = continuityPins(pins)
+  if (pinGaps.length) {
+    return { scope:CONTINUITY_SCOPE, matched:false,
+      gaps:pinGaps.map(code => 'tonghuashun:' + code) }
+  }
+  const c = pin.continuity
+  let problems
+  try {
+    const d = JSON.parse(record?.tonghuashun?.detail?.body)
+    if (typeof d?.reportJson !== 'string') problems = ['INVALID_PAYLOAD']
+    else {
+      const stored = JSON.parse(d.reportJson)
+      if (sha256(d.reportJson) !== c.reportSha256) problems = ['REPORT_DIGEST']
+      else if (!isRecord(d.report) || !isRecord(stored)) problems = ['INVALID_PAYLOAD']
+      else problems = [
+        ...continuityProjection(d.report, pin, c).map(code => 'tonghuashun:report:' + code),
+        ...continuityProjection(stored, pin, c).map(code => 'tonghuashun:stored:' + code),
+        ...(sameProjection(d.report, stored) ? [] : ['PROJECTION_MISMATCH']),
+      ]
+    }
+  } catch {
+    problems = ['INVALID_PAYLOAD']
+  }
+  const gaps = problems.map(code => code.startsWith('tonghuashun:') ? code
+    : 'tonghuashun:' + code)
+  return { scope:CONTINUITY_SCOPE, matched:gaps.length === 0, gaps }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    if (process.argv.length !== 3 || process.stdin.isTTY) throw Error()
-    const path = process.argv[2]
+    const continuity = process.argv[2] === '--continuity'
+    if (process.argv.length !== (continuity ? 4 : 3) || process.stdin.isTTY) throw Error()
+    const path = process.argv[continuity ? 3 : 2]
     if (!fs.lstatSync(path).isFile() || fs.statSync(path).size > 16384) throw Error()
     const pins = JSON.parse(fs.readFileSync(path, 'utf8'))
     let size = 0
@@ -311,11 +505,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       if (size > 32 * 1024 * 1024) throw Error()
       chunks.push(chunk)
     }
-    const result = inspect(pins, JSON.parse(Buffer.concat(chunks).toString('utf8')))
+    const record = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    const result = continuity ? inspectContinuity(pins, record) : inspect(pins, record)
     console.log(JSON.stringify(result))
     if (!result.matched) process.exitCode = 1
   } catch {
-    console.error('Invalid input. Usage: node readback.mjs PINS.json < RESPONSES.json')
+    console.error(process.argv[2] === '--continuity'
+      ? 'Invalid input. Usage: node readback.mjs --continuity PINS.json < RESPONSES.json'
+      : 'Invalid input. Usage: node readback.mjs PINS.json < RESPONSES.json')
     process.exitCode = 2
   }
 }

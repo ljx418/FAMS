@@ -679,6 +679,17 @@ E48_WORK="$W" node --experimental-import-meta-resolve --test dependencies.test.m
 
 **12 月 28 日 06:38 · 工具验收。** G1 初稿自测 9/9，独验 60 个反例中 16 个误收、1 个抛错。修订自测 14/14，另修普通复盘操作 ID 接受别名。合并后独立运行 15/15，无跳过；54 个过渡反例、6 个混用反例和 4 个操作 ID 别名全部拒绝。用原支付宝详情及候选源码生成的工作流、HTML 做离线对照通过，另一侧为结构样本。另以[同花顺原详情](../regression/MATRIX.md#vol-archive)核得 `tonghuashun:CHANNEL`。两组均不计同版 HTTP 或当期首办。
 
+<a id="readback127"></a>
+
+### 127 两路历史读回：严格核跨批，不重办
+
+本目录用 `node readback.mjs --continuity PINS.json < RESPONSES.json`。省略选项仍只验原范围。严格核验先要求两路按上述合同通过，再核同花顺 `report` 与解析后的 `reportJson`。只接受 `scope=volatile-history-readback-only`、`matched=true`、空缺口且退出 0。**不适用于尚有待对账项、新计划首办或下单。**
+
+- `pins.tonghuashun.continuity` 恰含 `reportSha256`、`auditDigest`、`reviewBatches`、`orderIds`、`fillIds`、`historicalPairs`、`historicalFees`、`draftCount`。从事前固定的公开存档、批次、历史成交、费用和草案清单取值。至少两批、三笔、一个父子配对和一条草案；配对含 `parent/child/batch/filled`，同一父子批不能改数量再计一次。ID 不可用 latest 代替。
+- 仅验证已含在快照且禁止重放的成交；不能再次对账和冻结、预留，不得产生交易权限。两份投影按字段和数组顺序比较，只忽略记录上的字符串 `displayNote`；空对象行拒绝。两份都须对上独立摘要和清单，不能用条数相同替代内容一致。
+- **摘要对象是公开字符串**。首次用库内字符串核公开响应，支付宝报 `REPORT_DIGEST`，未进入同花顺严格校验。详情对非交易级报告使用 `projectReviewReportForPublic`；库内摘要不能替代公开摘要。定向复核从独立封存行走原公开投影，固定 UTF-8 字节，断言与内部原文不同且两路仍遮蔽交易精度。共享投影函数的验证只证接线相符，不等于第三方原件或脱敏完整性证明。
+- [359 和 658](bplus/README.md#dist126) 的 127 隔离增量核验：各自独立合成账本，原测试临时追加取证，不改候选或验收断言。取 Fastify 注入实际返回的详情、工作流与 HTML，离线 CLI 合并核原 ID。两案三端一致、计数不变、模型请求 0；同花顺 2 批、3 成交、1 对父子、1 草案，支付宝冻结且无可执行单。另逐一改变方向、配对批次、重放标志、费用、成交标识、交易权限，6/6 被拒。不是同一实装服务、真实账户、C → R → C 或最终 E 结果。
+
 ## 文件和运行边界
 
 - [原卷、工具、产物和七份回执摘要](evidence.json)：23 个已封存输入卷合计 233,670,416 字节、88,934 个条目，含后端和前端依赖各 6 分卷及两份 vendor 卷；安装后链接审计 5 个、逃逸 0、无属主异常。中间 v4 原始检查与 Q8 最终层分别核验。新空根实测说明私有完整输入可装；**不是公开 Git 单独可重建的证明**。

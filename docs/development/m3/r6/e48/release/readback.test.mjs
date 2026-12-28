@@ -524,3 +524,367 @@ test('ordinary pins refuse the latest alias for operation ids on both channels',
     }
   }
 })
+
+// ---- 同花顺跨批成交连续性：期望只来自独立 pins，响应只被核验 ----
+import { inspectContinuity } from './readback.mjs'
+
+const C_BATCHES = ['hx-0606', 'hx-0607']
+const C_ORDERS = ['d-a-parent', 'd-b-child', 'd-b-parent']
+const C_FILLS = ['t-a-buy', 't-b-buy', 't-b-sell']
+const C_PAIRS = [{ parent:'d-b-parent', child:'d-b-child', batch:'hx-0607', filled:100 }]
+const C_FEES = 1500
+const C_DRAFTS = 2
+const C_AUDIT = 'e'.repeat(64)
+const SILENT_C = /hx-0606|hx-0607|d-a-parent|d-b-parent|d-b-child|t-a-buy|t-b-buy|t-b-sell|draft-1|draft-2|d-other|position_snapshot|非业务展示/
+
+function continuityReport(spec) {
+  return {
+    decisionSummary:{ portfolioActionSummary:{ account:'tonghuashun' } },
+    volatilityAudit:{
+      digest:C_AUDIT,
+      sources:{ reviewBatches:[...spec.batches], orderIds:[...spec.orders], fillIds:[...spec.fills],
+        reconciliationIds:[] },
+      historicalPairs:spec.pairs.map(pair => ({ ...pair })),
+      historicalFees:spec.fees, frozen:0, reserved:0, reservedFees:0,
+    },
+    reconciliation:{
+      confirmedFacts:{ historicalFillsAlreadyIncludedInSnapshot:true, doNotReplayHistoricalFills:true },
+      reconciliationDifferences:[{ scope:'position_snapshot', detail:'display-only' }],
+    },
+    manualOrderDrafts:{ actionableOrders:Array.from({ length:spec.drafts },
+      (_, n) => ({ id:'draft-' + (n + 1) })) },
+    executionBoundary:{ canCreateOrder:false, autoTradeUnlocked:false },
+  }
+}
+
+function continuitySample(over = {}) {
+  const spec = {
+    batches: over.batches || C_BATCHES, orders: over.orders || C_ORDERS,
+    fills: over.fills || C_FILLS, pairs: over.pairs || C_PAIRS,
+    fees: over.fees === undefined ? C_FEES : over.fees,
+    drafts: over.drafts === undefined ? C_DRAFTS : over.drafts,
+  }
+  const { pins, record } = sample()
+  const report = continuityReport(spec)
+  const reportJson = JSON.stringify(report)
+  pins.tonghuashun = { ...pins.tonghuashun, continuity:{
+    reportSha256:sha256(reportJson), auditDigest:C_AUDIT,
+    reviewBatches:[...spec.batches], orderIds:[...spec.orders], fillIds:[...spec.fills],
+    historicalPairs:spec.pairs.map(pair => ({ ...pair })),
+    historicalFees:spec.fees, draftCount:spec.drafts } }
+  change(record.tonghuashun.detail, d => { d.report = report; d.reportJson = reportJson })
+  return { pins, record, spec }
+}
+
+function expectContinuityGap(code, mutate, options = {}) {
+  const { pins, record } = continuitySample()
+  const doc = JSON.parse(record.tonghuashun.detail.body)
+  mutate(doc, pins, record)
+  if (options.reseal !== false) {
+    doc.reportJson = JSON.stringify(doc.report)
+    pins.tonghuashun.continuity.reportSha256 = sha256(doc.reportJson)
+  }
+  if (options.detail !== false) record.tonghuashun.detail.body = JSON.stringify(doc)
+  const result = inspectContinuity(pins, record)
+  assert(!result.matched, code)
+  assert.equal(result.scope, 'volatile-history-readback-only')
+  const want = options.projection === null ? 'tonghuashun:' + code
+    : 'tonghuashun:' + (options.projection || 'report') + ':' + code
+  assert(result.gaps.includes(want), code + ' -> ' + result.gaps.join(','))
+  assert.doesNotMatch(JSON.stringify(result), SILENT_C)
+  return result
+}
+
+function expectPinGap(code, mutate) {
+  const { pins, record } = continuitySample()
+  mutate(pins.tonghuashun.continuity, pins)
+  const result = inspectContinuity(pins, record)
+  assert(!result.matched, code)
+  assert.deepEqual(result.gaps, ['tonghuashun:' + code], code + ' -> ' + result.gaps.join(','))
+  assert.equal(result.scope, 'volatile-history-readback-only')
+  assert.doesNotMatch(JSON.stringify(result), SILENT_C)
+}
+
+test('continuity accepts the pinned history chain on both projections', () => {
+  const { pins, record } = continuitySample()
+  assert.deepEqual(inspectContinuity(pins, record),
+    { scope:'volatile-history-readback-only', matched:true, gaps:[] })
+  assert.deepEqual(inspect(pins, record),
+    { scope:'projection-identity-only', matched:true, gaps:[] })
+})
+
+test('continuity ignores display-only fields and allows more batches, fills and pairs', () => {
+  const { pins, record } = continuitySample()
+  change(record.tonghuashun.detail, d => {
+    d.displayNote = '非业务展示'
+    d.report.displayNote = '非业务展示'
+    d.report.volatilityAudit.displayNote = '非业务展示'
+    d.report.reconciliation.confirmedFacts.displayNote = '非业务展示'
+    d.report.manualOrderDrafts.actionableOrders[0].displayNote = '非业务展示'
+    d.report.executionBoundary.displayNote = '非业务展示'
+  })
+  assert.deepEqual(inspectContinuity(pins, record).gaps, [])
+  const wide = continuitySample({
+    batches:['hx-0606', 'hx-0607', 'hx-0608'],
+    orders:['d-a-parent', 'd-b-child', 'd-b-parent', 'd-c-parent', 'd-c-child'],
+    fills:['t-a-buy', 't-b-buy', 't-b-sell', 't-c-buy', 't-c-sell'],
+    pairs:[{ parent:'d-b-parent', child:'d-b-child', batch:'hx-0607', filled:100 },
+      { parent:'d-c-parent', child:'d-c-child', batch:'hx-0608', filled:200 }],
+    fees:2500, drafts:3,
+  })
+  assert.deepEqual(inspectContinuity(wide.pins, wide.record).gaps, [])
+})
+
+test('continuity routes on the base inspect and never accepts projection-identity-only', () => {
+  const { pins, record } = continuitySample()
+  record.backend = 'f'.repeat(64)
+  assert.deepEqual(inspectContinuity(pins, record),
+    { scope:'volatile-history-readback-only', matched:false, gaps:['BUILD'] })
+  const alias = continuitySample()
+  alias.pins.tonghuashun.reviewId = 'latest'
+  const aliased = inspectContinuity(alias.pins, alias.record)
+  assert.deepEqual(aliased.gaps, ['tonghuashun:EXPECTATION'])
+  assert.equal(aliased.scope, 'volatile-history-readback-only')
+  const channel = continuitySample()
+  change(channel.record.tonghuashun.detail, d => {
+    d.report.decisionSummary.portfolioActionSummary.account = 'alipay'
+    d.reportJson = JSON.stringify(d.report)
+  })
+  const crossed = inspectContinuity(channel.pins, channel.record)
+  assert(crossed.gaps.includes('tonghuashun:CHANNEL'))
+  assert(!crossed.gaps.some(code => code.includes(':report:') || code.includes(':stored:')))
+  assert.doesNotThrow(() => inspectContinuity(undefined, undefined))
+  assert.equal(inspectContinuity(undefined, undefined).matched, false)
+})
+
+test('continuity pins must be exactly the eight keys with valid unique ids and scale', () => {
+  for (const [code, mutate] of [
+    ['CONTINUITY_PINS', (c, pins) => { delete pins.tonghuashun.continuity }],
+    ['CONTINUITY_PINS', (c, pins) => { pins.tonghuashun.continuity = null }],
+    ['CONTINUITY_PINS', (c, pins) => { pins.tonghuashun.continuity = [] }],
+    ['CONTINUITY_PINS', (c, pins) => { pins.tonghuashun.continuity = 'x' }],
+    ['CONTINUITY_PINS', c => { c.extra = 1 }],
+    ['CONTINUITY_PINS', c => { delete c.draftCount }],
+    ['CONTINUITY_PIN_DIGEST', c => { c.reportSha256 = 'E'.repeat(64) }],
+    ['CONTINUITY_PIN_DIGEST', c => { c.auditDigest = 'e'.repeat(63) }],
+    ['CONTINUITY_PIN_IDS', c => { c.reviewBatches = ['hx-0606', 'hx-0606'] }],
+    ['CONTINUITY_PIN_IDS', c => { c.orderIds = ['d a parent', 'd-b-child', 'd-b-parent'] }],
+    ['CONTINUITY_PIN_IDS', c => { c.fillIds = ['t-a-buy', 't-a-buy', 't-b-buy'] }],
+    ['CONTINUITY_PIN_NUMBERS', c => { c.historicalFees = -1 }],
+    ['CONTINUITY_PIN_NUMBERS', c => { c.historicalFees = 1.5 }],
+    ['CONTINUITY_PIN_NUMBERS', c => { c.draftCount = '2' }],
+    ['CONTINUITY_PIN_SCALE', c => { c.reviewBatches = ['hx-0606'] }],
+    ['CONTINUITY_PIN_SCALE', c => { c.fillIds = ['t-a-buy', 't-b-buy'] }],
+    ['CONTINUITY_PIN_SCALE', c => { c.historicalPairs = [] }],
+    ['CONTINUITY_PIN_SCALE', c => { c.draftCount = 0 }],
+    ['CONTINUITY_PIN_PAIRS', c => { c.historicalPairs = [{ ...c.historicalPairs[0],
+      parent:'d-b-child', child:'d-b-child' }] }],
+    ['CONTINUITY_PIN_PAIRS', c => { c.historicalPairs = [{ ...c.historicalPairs[0],
+      parent:'d-unknown' }] }],
+    ['CONTINUITY_PIN_PAIRS', c => { c.historicalPairs = [{ ...c.historicalPairs[0],
+      child:'d-unknown' }] }],
+    ['CONTINUITY_PIN_PAIRS', c => { c.historicalPairs = [{ ...c.historicalPairs[0],
+      batch:'hx-0608' }] }],
+    ['CONTINUITY_PIN_PAIRS', c => { c.historicalPairs = [{ ...c.historicalPairs[0],
+      filled:0 }] }],
+    ['CONTINUITY_PIN_PAIRS', c => { c.historicalPairs = [{ ...c.historicalPairs[0],
+      extra:1 }] }],
+    ['CONTINUITY_PIN_PAIRS', c => { c.historicalPairs = [c.historicalPairs[0],
+      { ...c.historicalPairs[0] }] }],
+    ['CONTINUITY_PIN_PAIRS', c => { c.historicalPairs = [null] }],
+  ]) expectPinGap(code, mutate)
+})
+
+test('continuity refuses a denied, frozen, mismatched or missing audit on both projections', () => {
+  for (const [code, mutate] of [
+    ['AUDIT_MISSING', d => { delete d.report.volatilityAudit }],
+    ['AUDIT_MISSING', d => { d.report.volatilityAudit = null }],
+    ['AUDIT_DENIED', d => { d.report.volatilityAudit.denied = 'REASON' }],
+    ['AUDIT_DENIED', d => { d.report.volatilityAudit.denied = null }],
+    ['AUDIT_DIGEST', d => { d.report.volatilityAudit.digest = 'f'.repeat(64) }],
+    ['AUDIT_FROZEN', d => { d.report.volatilityAudit.frozen = 1 }],
+    ['AUDIT_FROZEN', d => { d.report.volatilityAudit.reserved = 1 }],
+    ['AUDIT_FROZEN', d => { d.report.volatilityAudit.reservedFees = 1 }],
+    ['AUDIT_FEES', d => { d.report.volatilityAudit.historicalFees = C_FEES + 1 }],
+    ['AUDIT_SOURCES', d => { delete d.report.volatilityAudit.sources }],
+    ['AUDIT_BATCHES', d => { d.report.volatilityAudit.sources.reviewBatches = ['hx-0606', 'hx-0608'] }],
+    ['AUDIT_BATCHES', d => { d.report.volatilityAudit.sources.reviewBatches = ['hx-0606'] }],
+    ['AUDIT_BATCHES', d => { d.report.volatilityAudit.sources.reviewBatches = ['hx-0606', 'hx-0607', 'hx-0607'] }],
+    ['AUDIT_ORDERS', d => { d.report.volatilityAudit.sources.orderIds = ['d-a-parent', 'd-b-parent', 'd-other'] }],
+    ['AUDIT_ORDERS', d => { d.report.volatilityAudit.sources.orderIds = ['d-a-parent', 'd-b-parent'] }],
+    ['AUDIT_ORDERS', d => { d.report.volatilityAudit.sources.orderIds = ['d-a-parent', 'd-b-parent', 'd-b-parent'] }],
+    ['AUDIT_FILLS', d => { d.report.volatilityAudit.sources.fillIds = ['t-a-buy', 't-b-buy'] }],
+    ['AUDIT_FILLS', d => { d.report.volatilityAudit.sources.fillIds = ['t-a-buy', 't-b-buy', 't-b-buy'] }],
+    ['AUDIT_PAIRS', d => { d.report.volatilityAudit.historicalPairs =
+      [{ parent:'d-b-child', child:'d-b-parent', batch:'hx-0607', filled:100 }] }],
+    ['AUDIT_PAIRS', d => { d.report.volatilityAudit.historicalPairs =
+      [{ parent:'d-b-parent', child:'d-b-child', batch:'hx-0606', filled:100 }] }],
+    ['AUDIT_PAIRS', d => { d.report.volatilityAudit.historicalPairs =
+      [{ parent:'d-b-parent', child:'d-b-child', batch:'hx-0607', filled:200 }] }],
+    ['AUDIT_PAIRS', d => { d.report.volatilityAudit.historicalPairs = [] }],
+    ['AUDIT_PAIRS', d => { d.report.volatilityAudit.historicalPairs = [
+      { parent:'d-b-parent', child:'d-b-child', batch:'hx-0607', filled:100 },
+      { parent:'d-b-parent', child:'d-b-child', batch:'hx-0607', filled:100 }] }],
+    ['AUDIT_PAIRS', d => { d.report.volatilityAudit.historicalPairs = [
+      { parent:'d-b-parent', child:'d-b-child', batch:'hx-0607', filled:100, extra:1 }] }],
+  ]) expectContinuityGap(code, mutate)
+})
+
+test('continuity refuses replay flags, historical differences, draft drift and execution flags', () => {
+  for (const [code, mutate] of [
+    ['RECONCILIATION', d => { delete d.report.reconciliation }],
+    ['RECONCILIATION', d => { delete d.report.reconciliation.confirmedFacts }],
+    ['REPLAY_FLAGS', d => { d.report.reconciliation.confirmedFacts.historicalFillsAlreadyIncludedInSnapshot = false }],
+    ['REPLAY_FLAGS', d => { d.report.reconciliation.confirmedFacts.doNotReplayHistoricalFills = false }],
+    ['REPLAY_FLAGS', d => { delete d.report.reconciliation.confirmedFacts.doNotReplayHistoricalFills }],
+    ['RECONCILIATION_DIFF', d => { d.report.reconciliation.reconciliationDifferences.push({ scope:'historical_fill_audit' }) }],
+    ['RECONCILIATION_DIFF', d => { d.report.reconciliation.reconciliationDifferences = null }],
+    ['DRAFT_ORDERS', d => { d.report.manualOrderDrafts.actionableOrders.pop() }],
+    ['DRAFT_ORDERS', d => { d.report.manualOrderDrafts.actionableOrders.push({ id:'draft-3' }) }],
+    ['DRAFT_ORDERS', d => { d.report.manualOrderDrafts.actionableOrders = null }],
+    ['DRAFT_ORDERS', d => { d.report.manualOrderDrafts.actionableOrders = ['draft-1', 'draft-2'] }],
+    ['EXECUTION_BOUNDARY', d => { d.report.executionBoundary.canCreateOrder = true }],
+    ['EXECUTION_BOUNDARY', d => { d.report.executionBoundary.autoTradeUnlocked = true }],
+    ['EXECUTION_BOUNDARY', d => { delete d.report.executionBoundary }],
+  ]) expectContinuityGap(code, mutate)
+})
+
+test('continuity pins the original reportJson and checks the stored projection on its own', () => {
+  expectContinuityGap('REPORT_DIGEST', d => { d.reportJson += ' ' },
+    { reseal:false, projection:null })
+  const { pins, record } = continuitySample()
+  const doc = JSON.parse(record.tonghuashun.detail.body)
+  const stored = JSON.parse(doc.reportJson)
+  stored.volatilityAudit.historicalFees = 1
+  doc.reportJson = JSON.stringify(stored)
+  record.tonghuashun.detail.body = JSON.stringify(doc)
+  pins.tonghuashun.continuity.reportSha256 = sha256(doc.reportJson)
+  const result = inspectContinuity(pins, record)
+  assert(!result.matched)
+  assert.deepEqual(result.gaps,
+    ['tonghuashun:stored:AUDIT_FEES', 'tonghuashun:PROJECTION_MISMATCH'])
+  assert.doesNotMatch(JSON.stringify(result), SILENT_C)
+})
+
+test('continuity CLI keeps the base mode and never echoes records', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(),'readback-continuity-'))
+  const filename = path.join(dir,'pins.json')
+  t.after(() => fs.rmSync(dir, {recursive:true,force:true}))
+  const { pins, record } = continuitySample()
+  fs.writeFileSync(filename, JSON.stringify(pins), {flag:'wx',mode:0o600})
+  const script = fileURLToPath(new URL('readback.mjs', import.meta.url))
+  const run = (input, args) => {
+    const r = spawnSync(process.execPath, [script, ...args], {input, encoding:'utf8', timeout:5000})
+    assert.doesNotMatch(r.stdout + r.stderr, SILENT_C)
+    assert.doesNotMatch(r.stdout + r.stderr, /never-log-this/)
+    return r
+  }
+  const ok = run(JSON.stringify(record), ['--continuity', filename])
+  assert.equal(ok.status, 0)
+  assert.deepEqual(JSON.parse(ok.stdout),
+    { scope:'volatile-history-readback-only', matched:true, gaps:[] })
+  const base = run(JSON.stringify(record), [filename])
+  assert.equal(base.status, 0)
+  assert.equal(JSON.parse(base.stdout).scope, 'projection-identity-only')
+  const broken = continuitySample()
+  change(broken.record.tonghuashun.detail, d => { d.report.volatilityAudit.historicalFees = 1 })
+  const failed = run(JSON.stringify(broken.record), ['--continuity', filename])
+  assert.equal(failed.status, 1)
+  assert.equal(JSON.parse(failed.stdout).matched, false)
+  assert.equal(run('never-log-this', ['--continuity', filename]).status, 2)
+  assert.equal(run(JSON.stringify(record), ['--continuity']).status, 2)
+  assert.equal(run(JSON.stringify(record), [filename, filename]).status, 2)
+  assert.equal(run(JSON.stringify(record), ['--continuity', path.join(dir,'missing.json')]).status, 2)
+})
+
+// ---- 草案投影与已核摘要存档的业务深比较（本次修正） ----
+// 只改 detail.body 解析出的 d.report：reportJson 与 pins 一律不动。
+function expectDraftDrift(extra, mutate) {
+  const { pins, record } = continuitySample()
+  change(record.tonghuashun.detail, d => { mutate(d.report) })
+  const result = inspectContinuity(pins, record)
+  assert(!result.matched, extra)
+  assert.equal(result.scope, 'volatile-history-readback-only')
+  const want = ['tonghuashun:PROJECTION_MISMATCH']
+  if (extra) want.push('tonghuashun:report:' + extra)
+  for (const code of want) assert(result.gaps.includes(code), code + ' -> ' + result.gaps.join(','))
+  assert.doesNotMatch(JSON.stringify(result), SILENT_C)
+  return result
+}
+
+test('the six draft-only drifts both projections used to accept are now refused', () => {
+  for (const [extra, mutate] of [
+    [null, r => { r.manualOrderDrafts.actionableOrders[0].id = 'changed' }],
+    ['ROW_EMPTY', r => { r.manualOrderDrafts.actionableOrders[0] = {} }],
+    [null, r => { r.manualOrderDrafts.actionableOrders[0].quantity = 123 }],
+    [null, r => { r.manualOrderDrafts.actionableOrders[0].side = 'changed' }],
+    ['RECONCILIATION_DIFF', r => { r.reconciliation.reconciliationDifferences.push(null) }],
+    ['AUDIT_RECONCILIATION_IDS', r => { r.volatilityAudit.sources.reconciliationIds = ['altered'] }],
+  ]) expectDraftDrift(extra, mutate)
+})
+
+test('the draft projection and the stored archive are compared in order and field by field', () => {
+  for (const mutate of [
+    r => { r.volatilityAudit.historicalFees = 1 },
+    r => { r.volatilityAudit.digest = 'f'.repeat(64) },
+    r => { r.volatilityAudit.historicalPairs[0].filled = 101 },
+    r => { r.reconciliation.reconciliationDifferences[0].scope = 'other_scope' },
+    r => { r.manualOrderDrafts.actionableOrders.reverse() },
+    r => { r.manualOrderDrafts.actionableOrders[1] = { ...r.manualOrderDrafts.actionableOrders[0] } },
+    r => { r.executionBoundary.canCreateOrder = true },
+    r => { r.executionBoundary.planDraftOnly = false },
+  ]) expectDraftDrift(null, mutate)
+})
+
+test('empty or display-note-only rows are refused even when both projections agree', () => {
+  // expectContinuityGap 的 mutate 入参是整个 detail 文档，投影字段须经 d.report 读取。
+  for (const mutate of [
+    d => { d.report.manualOrderDrafts.actionableOrders[0] = {} },
+    d => { d.report.manualOrderDrafts.actionableOrders[0] = { displayNote:'非业务展示' } },
+    d => { d.report.reconciliation.reconciliationDifferences.push({}) },
+    d => { d.report.reconciliation.reconciliationDifferences.push({ displayNote:'非业务展示' }) },
+  ]) expectContinuityGap('ROW_EMPTY', mutate)
+})
+
+test('only a string display note is exempt from the projection comparison', () => {
+  const { pins, record } = continuitySample()
+  change(record.tonghuashun.detail, d => {
+    d.report.manualOrderDrafts.actionableOrders[0].displayNote = { text:'非业务展示' }
+  })
+  const drift = inspectContinuity(pins, record)
+  assert(!drift.matched)
+  assert(drift.gaps.includes('tonghuashun:PROJECTION_MISMATCH'))
+  const both = continuitySample()
+  change(both.record.tonghuashun.detail, d => {
+    d.report.manualOrderDrafts.actionableOrders[0].displayNote = { text:'非业务展示' }
+    d.reportJson = JSON.stringify(d.report)
+  })
+  both.pins.tonghuashun.continuity.reportSha256 =
+    sha256(JSON.parse(both.record.tonghuashun.detail.body).reportJson)
+  assert.deepEqual(inspectContinuity(both.pins, both.record).gaps, [])
+})
+
+test('history ids never take a latest alias and repeated parent-child-batch keys are refused', () => {
+  // 投影侧回调同样入参为整个 detail 文档；钉侧 expectPinGap 入参才是 continuity 对象，不随之改。
+  for (const [code, mutate] of [
+    ['LATEST_ALIAS', d => { d.report.volatilityAudit.sources.reviewBatches = ['hx-0606', 'LATEST'] }],
+    ['LATEST_ALIAS', d => { d.report.volatilityAudit.sources.orderIds = ['d-a-parent', 'd-b-child', 'Latest'] }],
+    ['LATEST_ALIAS', d => { d.report.volatilityAudit.sources.fillIds = ['t-a-buy', 't-b-buy', 'latest'] }],
+    ['LATEST_ALIAS', d => { d.report.volatilityAudit.historicalPairs =
+      [{ parent:'latest', child:'d-b-child', batch:'hx-0607', filled:100 }] }],
+    ['AUDIT_RECONCILIATION_IDS', d => { d.report.volatilityAudit.sources.reconciliationIds = ['r-1'] }],
+    ['AUDIT_RECONCILIATION_IDS', d => { delete d.report.volatilityAudit.sources.reconciliationIds }],
+    ['AUDIT_RECONCILIATION_IDS', d => { d.report.volatilityAudit.sources.reconciliationIds = null }],
+    ['RECONCILIATION_DIFF', d => { d.report.reconciliation.reconciliationDifferences.push({ scope:'' }) }],
+    ['RECONCILIATION_DIFF', d => { d.report.reconciliation.reconciliationDifferences.push({ scope:'  ' }) }],
+    ['RECONCILIATION_DIFF', d => { d.report.reconciliation.reconciliationDifferences.push({ scope:7 }) }],
+    ['RECONCILIATION_DIFF', d => { d.report.reconciliation.reconciliationDifferences.push('position_snapshot') }],
+  ]) expectContinuityGap(code, mutate)
+  expectPinGap('CONTINUITY_PIN_LATEST', c => { c.reviewBatches = ['hx-0606', 'latest'] })
+  expectPinGap('CONTINUITY_PIN_LATEST', c => { c.orderIds = ['d-a-parent', 'd-b-child', 'LATEST'] })
+  expectPinGap('CONTINUITY_PIN_LATEST', c => { c.fillIds = ['t-a-buy', 't-b-buy', 'LaTeSt'] })
+  expectPinGap('CONTINUITY_PIN_LATEST', c => { c.historicalPairs =
+    [{ ...c.historicalPairs[0], batch:'latest' }] })
+  expectPinGap('CONTINUITY_PIN_PAIRS', c => { c.historicalPairs = [c.historicalPairs[0],
+    { ...c.historicalPairs[0], filled:200 }] })
+})
