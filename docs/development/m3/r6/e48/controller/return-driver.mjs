@@ -33,6 +33,206 @@ const OLD_MARKERS = ['e48-b107-control-ncrc', 'E48_B107_CONTROL', "phase: 'e48-r
 const HIST_OUT_MARKERS = ["phase: 'e48-hist-return-n'", 'E48_HIST_RETURN_N']
 const HIST_PLAN_MODULE = '../release/bplus/candidate-plan.mjs'
 
+// HIST 写门准入定位：只在 withHistoryReturnDriver 成品里、于两个唯一锚点注入只读小快照；
+// withReturnDriver 不传 admission，B107 产物逐字节不变；不新增工具与导出。
+// 只读、整体 try/catch 不掩盖主错，只打一行 E48_HIST_ADMISSION + JSON；叶值仅布尔/数字/固定枚举/null。
+const ADMISSION_LABEL = 'E48_HIST_ADMISSION'
+const ADMISSION_REGION_SIG = 'async function startVersion(cookie, version, leg, restored = null) {'
+const ADMISSION_START_VARIANTS = [
+  'const command = await restartOnce(cookie, version)',
+  'const command = await restartOnce(cookie,version)',
+]
+const ADMISSION_SETTLE_VARIANTS = [
+  'const done = await settle(cookie, command.body.commandId)',
+  'const done = await settle(cookie,command.body.commandId)',
+]
+const ADMISSION_HEAD = [
+  'const e48AdmErr = ["EACCES", "EBUSY", "ENOENT", "EPERM", "EAGAIN", "ETIMEDOUT", "writer_admission_busy", "cleanup_pending", "WRITER_ADMISSION_UNSAFE", "WRITER_ADMISSION_CONFLICT", "WRITER_ADMISSION_UNKNOWN"]',
+  'const e48AdmCode = (e48AdmV) => {',
+  '  const e48AdmC = e48AdmV !== null && typeof e48AdmV === "object" ? e48AdmV.code : e48AdmV',
+  '  if (e48AdmC === null || e48AdmC === undefined) return null',
+  '  return typeof e48AdmC === "string" && e48AdmErr.indexOf(e48AdmC) >= 0 ? e48AdmC : "other"',
+  '}',
+  'const e48AdmNum = (e48AdmV) => {',
+  '  if (typeof e48AdmV === "number") return Number.isFinite(e48AdmV) ? e48AdmV : null',
+  '  if (typeof e48AdmV === "string" && /^[0-9]+$/.test(e48AdmV)) {',
+  '    const e48AdmN = Number(e48AdmV)',
+  '    return Number.isSafeInteger(e48AdmN) ? e48AdmN : null',
+  '  }',
+  '  return null',
+  '}',
+  'const e48AdmLegs = ["initial", "C-failed-return-N", "N-before-C"]',
+  'const e48AdmPids = []',
+  'let e48AdmProbed = false',
+  'const e48Adm = {',
+  '  stage: e48AdmStage,',
+  '  leg: typeof leg === "string" && e48AdmLegs.indexOf(leg) >= 0 ? leg : "other",',
+  '  restored: typeof restored === "string" && restored.length > 0,',
+  '  gatePresent: null, gateSize: null, gateNlink: null, gateBusy: null, gateKnown: null, gateError: null,',
+  '  closed: null, dbMatches: null, procCount: null,',
+  '  lockPresent: null, lockPid: null, lockPidLive: null,',
+  '  regPresent: null, regPid: null, regPidLive: null, regMatchesLock: null,',
+  '  ports: null, portsError: null',
+  '}',
+  'try {',
+  '  const e48AdmG = typeof gateState === "function" ? gateState() : null',
+  '  if (e48AdmG !== null && typeof e48AdmG === "object") {',
+  '    const e48AdmSt = e48AdmG.stat',
+  '    if (e48AdmSt !== null && typeof e48AdmSt === "object") {',
+  '      e48Adm.gatePresent = true',
+  '      e48Adm.gateSize = e48AdmNum(e48AdmSt.size)',
+  '      e48Adm.gateNlink = e48AdmNum(e48AdmSt.nlink)',
+  '    } else {',
+  '      e48Adm.gatePresent = false',
+  '    }',
+  '    const e48AdmPb = e48AdmG.probe',
+  '    if (e48AdmPb !== null && typeof e48AdmPb === "object") {',
+  '      if (typeof e48AdmPb.busy === "boolean") e48Adm.gateBusy = e48AdmPb.busy',
+  '      if (typeof e48AdmPb.known === "boolean") e48Adm.gateKnown = e48AdmPb.known',
+  '      if (e48AdmPb.error !== null && e48AdmPb.error !== undefined) e48Adm.gateError = e48AdmCode(e48AdmPb.error)',
+  '    }',
+  '  }',
+  '} catch (e) {}',
+  'try {',
+  '  e48Adm.closed = typeof fs === "object" && fs !== null && typeof fs.existsSync === "function" ? fs.existsSync("/etc/fams/paused-batch1-approved.d/legacy-task-exit.json") === true : null',
+  '} catch (e) {}',
+  'try {',
+  '  e48Adm.dbMatches = typeof APP_DB === "string" && typeof APP_BACKEND === "string" ? APP_DB === APP_BACKEND + "/prisma/dev.db" : null',
+  '} catch (e) {}',
+  'try {',
+  '  const e48AdmPs = typeof backendProcesses === "function" ? backendProcesses() : null',
+  '  if (Array.isArray(e48AdmPs)) {',
+  '    e48AdmProbed = true',
+  '    for (const e48AdmP of e48AdmPs) {',
+  '      if (e48AdmP !== null && typeof e48AdmP === "object" && Number.isSafeInteger(e48AdmP.pid) && e48AdmP.pid > 0) e48AdmPids.push(e48AdmP.pid)',
+  '    }',
+  '    e48Adm.procCount = e48AdmPids.length',
+  '  }',
+  '} catch (e) {}',
+  'try {',
+  '  const e48AdmW = typeof writerRecord === "function" ? writerRecord() : null',
+  '  if (e48AdmW !== null && typeof e48AdmW === "object") {',
+  '    e48Adm.lockPresent = e48AdmW.present === true',
+  '    const e48AdmR = e48AdmW.record',
+  '    if (e48AdmR !== null && typeof e48AdmR === "object" && Number.isSafeInteger(e48AdmR.pid) && e48AdmR.pid > 0) e48Adm.lockPid = e48AdmR.pid',
+  '  }',
+  '} catch (e) {}',
+  'try {',
+  '  const e48AdmRec = typeof pidRecords === "function" ? pidRecords() : null',
+  '  const e48AdmBk = e48AdmRec !== null && typeof e48AdmRec === "object" ? e48AdmRec.backend : null',
+  '  if (e48AdmBk !== null && typeof e48AdmBk === "object") {',
+  '    const e48AdmV = e48AdmBk.pid',
+  '    e48Adm.regPresent = typeof e48AdmV === "string" && e48AdmV.length > 0',
+  '    if (e48Adm.regPresent && /^[0-9]+$/.test(e48AdmV)) {',
+  '      const e48AdmN = Number(e48AdmV)',
+  '      if (Number.isSafeInteger(e48AdmN) && e48AdmN > 0) e48Adm.regPid = e48AdmN',
+  '    }',
+  '  }',
+  '} catch (e) {}',
+  'try {',
+  '  const e48AdmBp = typeof backendPort === "function" ? backendPort() : null',
+  '  if (Array.isArray(e48AdmBp)) e48Adm.ports = e48AdmBp.length',
+  '  else if (e48AdmBp !== null && typeof e48AdmBp === "object" && e48AdmBp.error !== null && e48AdmBp.error !== undefined) e48Adm.portsError = e48AdmCode(e48AdmBp.error)',
+  '} catch (e) {}',
+  'e48Adm.lockPidLive = e48Adm.lockPid === null || !e48AdmProbed ? null : e48AdmPids.indexOf(e48Adm.lockPid) >= 0',
+  'e48Adm.regPidLive = e48Adm.regPid === null || !e48AdmProbed ? null : e48AdmPids.indexOf(e48Adm.regPid) >= 0',
+  'e48Adm.regMatchesLock = e48Adm.regPid === null || e48Adm.lockPid === null ? null : e48Adm.regPid === e48Adm.lockPid',
+]
+const ADMISSION_EMIT = 'console.log("' + ADMISSION_LABEL + ' " + JSON.stringify(e48Adm))'
+// 锚点一：restartOnce 之前——初始 N 与回退 N 都过 startVersion，同一锚点各采一次前置态。
+const ADMISSION_PRE = [
+  'try {',
+  '  if (version === "N") {',
+  '    const e48AdmStage = "pre"',
+  ...ADMISSION_HEAD,
+  '    ' + ADMISSION_EMIT,
+  '  }',
+  '} catch (e) {}',
+]
+// N 的最终状态不是 succeeded 时才采失败态，PID 仅作诊断。
+const ADMISSION_POST = [
+  'try {',
+  '  const e48AdmBody = done !== null && typeof done === "object" && done.body !== null && typeof done.body === "object" ? done.body : null',
+  '  const e48AdmEff = e48AdmBody !== null && e48AdmBody.effects !== null && typeof e48AdmBody.effects === "object" && e48AdmBody.effects.backend !== null && typeof e48AdmBody.effects.backend === "object" ? e48AdmBody.effects.backend.pid : null',
+  '  const e48AdmStatusRaw = e48AdmBody !== null && typeof e48AdmBody.status === "string" ? e48AdmBody.status : null',
+  '  const e48AdmOk = e48AdmStatusRaw === "succeeded"',
+  '  if (version === "N" && !e48AdmOk) {',
+  '    const e48AdmStage = "post"',
+  ...ADMISSION_HEAD,
+  '    e48Adm.cmdPid = null',
+  '    try {',
+  '      if (command !== null && typeof command === "object" && command.body !== null && typeof command.body === "object" && Number.isSafeInteger(command.body.pid) && command.body.pid > 0) e48Adm.cmdPid = command.body.pid',
+  '    } catch (e) {}',
+  '    e48Adm.effPid = Number.isSafeInteger(e48AdmEff) && e48AdmEff > 0 ? e48AdmEff : null',
+  '    e48Adm.cmdPidLive = e48Adm.cmdPid === null || !e48AdmProbed ? null : e48AdmPids.indexOf(e48Adm.cmdPid) >= 0',
+  '    e48Adm.effPidLive = e48Adm.effPid === null || !e48AdmProbed ? null : e48AdmPids.indexOf(e48Adm.effPid) >= 0',
+  '    e48Adm.regMatchesCmd = e48Adm.regPid === null || e48Adm.cmdPid === null ? null : e48Adm.regPid === e48Adm.cmdPid',
+  '    const e48AdmStats = ["succeeded", "failed", "completed", "pending", "running", "queued", "aborted", "cleanup_pending"]',
+  '    e48Adm.status = e48AdmStatusRaw === null ? null : (e48AdmStats.indexOf(e48AdmStatusRaw) >= 0 ? e48AdmStatusRaw : "other")',
+  '    let e48AdmHit = null',
+  '    let e48AdmHits = 0',
+  '    let e48AdmOther = false',
+  '    if (e48AdmBody !== null) {',
+  '      for (const e48AdmKey of ["code", "error", "errorCode", "reason", "failure"]) {',
+  '        const e48AdmRaw = e48AdmBody[e48AdmKey]',
+  '        const e48AdmCd = e48AdmRaw !== null && typeof e48AdmRaw === "object" ? e48AdmRaw.code : e48AdmRaw',
+  '        if (typeof e48AdmCd === "string" && e48AdmCd.length > 0) {',
+  '          e48AdmHits += 1',
+  '          if (e48AdmErr.indexOf(e48AdmCd) >= 0) { if (e48AdmHit === null) e48AdmHit = e48AdmCd } else { e48AdmOther = true }',
+  '        }',
+  '      }',
+  '    }',
+  '    e48Adm.code = e48AdmHit !== null ? e48AdmHit : (e48AdmOther ? "other" : null)',
+  '    e48Adm.codeHits = e48AdmHits',
+  '    ' + ADMISSION_EMIT,
+  '  }',
+  '} catch (e) {}',
+]
+
+// 准入定位：只在 startVersion 体内认唯一一对锚点（两种空格都认），以顶格 } 或下一顶格函数声明为界；缺/重拒绝，其它函数不碰。
+const admissionRegion = (text) => {
+  const lines = text.split(NL)
+  const at = lines.findIndex((l) => l.trim() === ADMISSION_REGION_SIG)
+  assert.ok(at >= 0, 'ADMISSION_REGION: startVersion')
+  let end = at + 1
+  while (end < lines.length && lines[end] !== '}' &&
+    !/^(?:export\s+)?(?:async\s+)?function\s/.test(lines[end])) end += 1
+  assert.ok(end < lines.length, 'ADMISSION_REGION: end')
+  return {
+    head: lines.slice(0, at + 1).join(NL) + NL,
+    region: lines.slice(at + 1, end).join(NL),
+    tail: NL + lines.slice(end).join(NL),
+  }
+}
+const admissionAnchor = (region, variants) => {
+  const hits = []
+  for (const variant of variants) {
+    let at = region.indexOf(variant)
+    while (at >= 0) {
+      hits.push({ at: at, variant: variant })
+      at = region.indexOf(variant, at + variant.length)
+    }
+  }
+  assert.equal(hits.length, 1, 'ANCHOR_NOT_UNIQUE: ' + (hits.length > 0 ? hits[0].variant : variants[0]))
+  const at = hits[0].at
+  const pad = region.slice(region.lastIndexOf(NL, at - 1) + 1, at)
+  const indent = /^[ \t]*$/.test(pad) && pad.length > 0 ? pad : ' '
+  return { at: at, variant: hits[0].variant, pad: pad, indent: indent }
+}
+const admissionInject = (text, pre, post) => {
+  const parts = admissionRegion(text)
+  const a = admissionAnchor(parts.region, ADMISSION_START_VARIANTS)
+  const b = admissionAnchor(parts.region, ADMISSION_SETTLE_VARIANTS)
+  assert.ok(b.at >= a.at + a.variant.length, 'ADMISSION_ORDER')
+  const blockA = pre.map((l) => (l.length > 0 ? a.indent + l : l)).join(NL)
+  const blockB = post.map((l) => (l.length > 0 ? b.indent + l : l)).join(NL)
+  return parts.head +
+    parts.region.slice(0, a.at) + blockA + NL + a.pad + a.variant +
+    parts.region.slice(a.at + a.variant.length, b.at + b.variant.length) +
+    NL + blockB + parts.region.slice(b.at + b.variant.length) +
+    parts.tail
+}
+
 const firstFileSource = (patch) => {
   assert.ok(Buffer.isBuffer(patch), 'PATCH_NOT_BUFFER')
   const added = patch.toString('utf8').split(NL).slice(3, 3 + FIRST_LINES)
@@ -303,7 +503,7 @@ function e48DbWindows(deps) {
 // 共用内核：补丁取件、物理恢复块注入与全部锚点改写只此一份；旧 B107 与历史修订版只在预算、
 // 首段移动数与身份签名上不同，其余产物文本逐字节相同。
 const generate = (text, options) => {
-  const { budget, firstMoves, receiptIn, receiptOut, consoleIn, consoleOut } = options
+  const { budget, firstMoves, receiptIn, receiptOut, consoleIn, consoleOut, admission } = options
   const patch = read(fileURLToPath(new URL(PATCH_REL, import.meta.url)), PATCH_PIN)
   const body = extract(firstFileSource(patch))
   assert.ok(body.some((l) => /SIGNAL_SOURCES\.includes/.test(l)), 'SIGNAL_SOURCES_USE')
@@ -514,6 +714,7 @@ const generate = (text, options) => {
     "  need('return-n failed position', receipt.lifecycle[2].failed === true &&" + NL +
     "    receipt.lifecycle[2].status === 'failed')")
   out = once(out, consoleIn, consoleOut)
+  if (admission === true) out = admissionInject(out, ADMISSION_PRE, ADMISSION_POST)
   return out
 }
 
@@ -576,6 +777,7 @@ export async function withHistoryReturnDriver(text, work, expectedManifest) {
     receiptOut: HIST_RECEIPT_OUT,
     consoleIn: HIST_CONSOLE_IN,
     consoleOut: HIST_CONSOLE_OUT,
+    admission: true,
   })
   // 回读产物：内嵌清单与首段移动断言必须正是已核重算的值；新旧签名互不串台。
   const manifestLine = out.split(NL).map((l) => l.trim()).find((l) => l.startsWith('const manifest = { budget: '))
@@ -591,6 +793,13 @@ export async function withHistoryReturnDriver(text, work, expectedManifest) {
   for (const marker of OLD_MARKERS) {
     assert.equal(out.split(marker).length - 1, 0, 'OUTPUT_IDENTITY_MIXED: ' + marker)
   }
+  // 准入回读：startVersion 体内仍恰一对锚点、两处各发一行；函数体外零注入（stopVersion 等一律不碰）。
+  const admParts = admissionRegion(out)
+  admissionAnchor(admParts.region, ADMISSION_START_VARIANTS)
+  admissionAnchor(admParts.region, ADMISSION_SETTLE_VARIANTS)
+  assert.equal(admParts.region.split(ADMISSION_EMIT).length - 1, 2, 'ADMISSION_EMIT')
+  assert.equal(admParts.head.split(ADMISSION_LABEL).length - 1 +
+    admParts.tail.split(ADMISSION_LABEL).length - 1, 0, 'ADMISSION_OUTSIDE_START_VERSION')
   return out
 }
 

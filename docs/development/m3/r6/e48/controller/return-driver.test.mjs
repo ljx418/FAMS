@@ -5,7 +5,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, rmSync, rmdirSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, rmdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -617,4 +617,324 @@ test('清单不符严格拒绝：整体深比，浅层相同而深层改动也�
   deep.contract.rows.sha256 = '0'.repeat(64)
   await assert.rejects(() => withHistoryReturnDriver(HIST_DRIVER, HIST_WORK, deep), /HISTORY_MANIFEST/)
   await assert.rejects(() => withHistoryReturnDriver(HIST_DRIVER, HIST_WORK, {}), /HISTORY_MANIFEST/)
+})
+
+// —— HIST 写门准入定位快照（新增；原测试一字未改）——
+const ADMISSION_LABEL = 'E48_HIST_ADMISSION'
+const ADMISSION_ANCHOR_START = 'const command = await restartOnce(cookie, version)'
+const ADMISSION_ANCHOR_SETTLE = 'const done = await settle(cookie, command.body.commandId)'
+const ADMISSION_START_VARIANTS = [ADMISSION_ANCHOR_START, 'const command = await restartOnce(cookie,version)']
+const ADMISSION_SETTLE_VARIANTS = [ADMISSION_ANCHOR_SETTLE, 'const done = await settle(cookie,command.body.commandId)']
+const ADMISSION_EMIT = 'console.log("' + ADMISSION_LABEL + ' " + JSON.stringify(e48Adm))'
+const MODULE_URL = new URL('../controller/return-driver.mjs', import.meta.url)
+const moduleSource = () => readFileSync(MODULE_URL, 'utf8')
+
+test('原 B107 产物逐字节不变：准入快照只走 HIST', () => {
+  const out = generate()
+  assert.equal(createHash('sha256').update(out).digest('hex'),
+    '2e1e417e1e6968f312189496d6964b9759815bdd8e7dc3c63ceab3ab2fb1beee', 'B107_BYTES')
+  for (const trace of ['E48_HIST_ADMISSION', 'e48Adm', 'ADMISSION_']) {
+    assert.equal(count(out, trace), 0, 'B107_TOUCHED: ' + trace)
+  }
+})
+
+test('模块静态：导出仍只三处，admission 只由 withHistoryReturnDriver 传入，定位限定 startVersion 体内', () => {
+  const src = moduleSource()
+  assert.equal(count(src, 'export '), 3, 'EXPORT_COUNT')
+  assert.ok(src.includes('export function withReturnDriver(text, budget)'))
+  assert.ok(src.includes('export async function withHistoryReturnDriver(text, work, expectedManifest)'))
+  assert.ok(src.includes('export { e48DbWindows }'))
+  assert.equal(count(src, 'admission: true'), 1, 'ADMISSION_ONLY_HIST')
+  const b107 = src.slice(src.indexOf('export function withReturnDriver'),
+    src.indexOf('export async function withHistoryReturnDriver'))
+  assert.equal(count(b107, 'admission'), 0, 'B107_MUST_NOT_PASS_ADMISSION')
+  assert.ok(src.includes('if (admission === true)'))
+  for (const token of ['ADMISSION_REGION_SIG', 'ADMISSION_START_VARIANTS', 'ADMISSION_SETTLE_VARIANTS',
+    'ADMISSION_ORDER', 'ADMISSION_OUTSIDE_START_VERSION']) {
+    assert.ok(src.includes(token), 'STATIC_TOKEN: ' + token)
+  }
+})
+
+const histPlan = async () => {
+  const { buildHistoryPlan } = await import('../release/bplus/candidate-plan.mjs')
+  return buildHistoryPlan(HIST_WORK)
+}
+const histOut = async (text = HIST_DRIVER) => {
+  const withHistoryReturnDriver = await histDriver()
+  const plan = await histPlan()
+  return withHistoryReturnDriver(text, HIST_WORK, plan.manifest)
+}
+// 从成品里按阶段取出注入块：外层 try 到外层 catch，锚点与缩进均不参与定位。
+const blockOf = (out, stage) => {
+  const lines = out.split(NL)
+  const at = lines.findIndex((l) => l.trim() === 'const e48AdmStage = "' + stage + '"')
+  assert.ok(at >= 0, 'STAGE_NOT_FOUND: ' + stage)
+  let from = at
+  while (from >= 0 && lines[from].trim() !== 'try {') from -= 1
+  assert.ok(from >= 0, 'OUTER_TRY_NOT_FOUND: ' + stage)
+  const emit = lines.findIndex((l, i) => i > at && l.trim() === ADMISSION_EMIT)
+  assert.ok(emit > at, 'EMIT_NOT_FOUND: ' + stage)
+  assert.equal(lines[emit + 1].trim(), '}', 'BLOCK_CLOSE: ' + stage)
+  assert.equal(lines[emit + 2].trim(), '} catch (e) {}', 'OUTER_CATCH: ' + stage)
+  return lines.slice(from, emit + 3).join(NL)
+}
+const runBlock = (block, env) => {
+  const names = Object.keys(env)
+  const logs = []
+  const fake = { log: (...args) => { logs.push(args.join(' ')) } }
+  const fn = new Function(...names, 'console', block)
+  let threw = null
+  try { fn(...names.map((n) => env[n]), fake) } catch (e) { threw = e }
+  return { logs: logs, threw: threw }
+}
+
+const svRegion = (out, nextSig) => {
+  const from = out.indexOf('async function startVersion(cookie, version, leg, restored = null) {')
+  const to = out.indexOf(nextSig)
+  assert.ok(from >= 0 && to > from, 'SV_REGION: ' + nextSig)
+  return out.slice(from, to)
+}
+const REAL_TAIL = [
+  'async function stopVersion(cookie, label) {',
+  '  const command = await restartOnce(cookie, label)',
+  '  const done = await settle(cookie, command.body.commandId)',
+  '  return { label: label, commandId: done.body.commandId }',
+  '}',
+].join(NL)
+const realDriver = () => HIST_DRIVER
+  .split('  ' + ADMISSION_ANCHOR_START)
+  .join('  const command = await restartOnce(cookie,version)' + NL +
+    '  assert.equal(command.status, 202, JSON.stringify(command.body))') + NL + REAL_TAIL
+
+test('历史准入注入：两锚点各一次、前置先于 restartOnce、后置后于 settle，且只读、只在 N 上发', { skip: HIST_SKIP }, async () => {
+  const out = await histOut()
+  assert.equal(syntaxError(out), null)
+  assert.equal(count(out, ADMISSION_ANCHOR_START), 1)
+  assert.equal(count(out, ADMISSION_ANCHOR_SETTLE), 1)
+  assert.equal(count(out, ADMISSION_EMIT), 2)
+  assert.equal(count(out, 'const e48AdmStage = "pre"'), 1)
+  assert.equal(count(out, 'const e48AdmStage = "post"'), 1)
+  assert.ok(out.indexOf('const e48AdmStage = "pre"') < out.indexOf(ADMISSION_ANCHOR_START), 'PRE_BEFORE_RESTART')
+  assert.ok(out.indexOf(ADMISSION_ANCHOR_SETTLE) < out.indexOf('const e48AdmStage = "post"'), 'POST_AFTER_SETTLE')
+  assert.equal(count(out, 'if (version === "N") {'), 1)
+  assert.equal(count(out, 'if (version === "N" && !e48AdmOk) {'), 1)
+  assert.equal(count(out, '  ' + ADMISSION_ANCHOR_START), 1, 'START_INDENT_KEPT')
+  assert.equal(count(out, '  ' + ADMISSION_ANCHOR_SETTLE), 1, 'SETTLE_INDENT_KEPT')
+  assert.equal(count(svRegion(out, 'async function diagnose() {'), ADMISSION_EMIT), 2, 'EMIT_IN_START_VERSION')
+  assert.equal(count(out.slice(out.indexOf('async function diagnose() {')), ADMISSION_EMIT), 0, 'EMIT_OUTSIDE')
+  for (const block of [blockOf(out, 'pre'), blockOf(out, 'post')]) {
+    for (const forbidden of ['await', 'setTimeout', 'setInterval', 'unlink', 'writeFile', 'mkdir',
+      'rmSync', 'chmod', 'rename', 'exec', 'spawn', 'kill', 'release', 'acquire', 'retry',
+      'while (', 'process.exit']) {
+      assert.equal(count(block, forbidden), 0, 'NOT_READ_ONLY: ' + forbidden)
+    }
+    for (const helper of ['typeof gateState === "function"', 'typeof writerRecord === "function"',
+      'typeof backendProcesses === "function"', 'typeof backendPort === "function"',
+      'typeof pidRecords === "function"',
+      'fs.existsSync("/etc/fams/paused-batch1-approved.d/legacy-task-exit.json")',
+      'APP_BACKEND + "/prisma/dev.db"']) {
+      assert.equal(count(block, helper), 1, 'PROBE_MISSING: ' + helper)
+    }
+    for (const marker of [...HIST_OLD_MARKERS, 'E48_HIST_CONTROL', 'e48-hist-control-ncrc',
+      "phase: 'e48-hist-return-n'", 'E48_HIST_RETURN_N', 'E48_PRESTART', 'returnNPath',
+      'target.budget', 'evidence.observer.probes', 'const manifest = { budget: ',
+      ADMISSION_ANCHOR_START, ADMISSION_ANCHOR_SETTLE]) {
+      assert.equal(count(block, marker), 0, 'MARKER_POLLUTION: ' + marker)
+    }
+  }
+})
+
+test('历史准入降级：夹具无助手、助手全抛错都不得抛出也不得掩盖主错，仍只打一行', { skip: HIST_SKIP }, async () => {
+  const out = await histOut()
+  const blocks = [['pre', blockOf(out, 'pre')], ['post', blockOf(out, 'post')]]
+  const bare = { version: 'N', leg: 'initial', restored: null,
+    done: { body: { status: 'failed' } }, command: { body: { pid: 4242 } } }
+  const boom = () => { throw new Error('boom') }
+  const hostile = { ...bare, gateState: boom, backendProcesses: boom, writerRecord: boom,
+    pidRecords: boom, backendPort: boom, fs: { existsSync: boom },
+    APP_DB: '/srv/x/prisma/dev.db', APP_BACKEND: '/srv/x' }
+  for (const [name, env] of [['BARE', bare], ['HOSTILE', hostile]]) {
+    for (const [stage, block] of blocks) {
+      const r = runBlock(block, env)
+      assert.equal(r.threw, null, name + ':' + stage + ':MUST_NOT_THROW')
+      assert.equal(r.logs.length, 1, name + ':' + stage + ':SINGLE_LINE')
+      assert.ok(r.logs[0].startsWith(ADMISSION_LABEL + ' '), name + ':' + stage + ':LABEL')
+      assert.equal(r.logs[0].split(NL).length, 1, name + ':' + stage + ':ONE_LINE')
+      JSON.parse(r.logs[0].slice(ADMISSION_LABEL.length + 1))
+    }
+  }
+  const okEnv = { ...bare, done: { body: { status: 'succeeded', effects: { backend: { pid: 4242 } } } } }
+  assert.equal(runBlock(blocks[1][1], okEnv).logs.length, 0, 'SUCCESS_N_MUST_BE_SILENT')
+  // 成功只看 status：非 succeeded 时即便已有后端 pid 也照采
+  const pidOnly = { ...bare, done: { body: { status: 'failed', effects: { backend: { pid: 4242 } } } } }
+  assert.equal(runBlock(blocks[1][1], pidOnly).logs.length, 1, 'PID_IS_NOT_SUCCESS')
+  // 探针失败：未核实存活一律 null，不得假装不存活
+  const unprobed = runBlock(blocks[1][1], { ...hostile,
+    writerRecord: () => ({ present: true, record: { pid: 4242 } }),
+    pidRecords: () => ({ backend: { pid: '4242' } }),
+    command: { body: { pid: 4242 } },
+    done: { body: { status: 'failed', effects: { backend: { pid: 4242 } } } } })
+  assert.equal(unprobed.logs.length, 1, 'UNPROBED_SINGLE_LINE')
+  const unprobedSnap = JSON.parse(unprobed.logs[0].slice(ADMISSION_LABEL.length + 1))
+  assert.equal(unprobedSnap.procCount, null, 'PROBE_FAILED_COUNT')
+  for (const key of ['lockPidLive', 'regPidLive', 'cmdPidLive', 'effPidLive']) {
+    assert.equal(unprobedSnap[key], null, 'UNVERIFIED_ALIVE_MUST_BE_NULL: ' + key)
+  }
+  for (const [stage, block] of blocks) {
+    assert.equal(runBlock(block, { ...hostile, version: 'C' }).logs.length, 0, 'NON_N_MUST_BE_SILENT: ' + stage)
+  }
+})
+
+test('历史准入防泄露：叶值只有布尔/数字/固定枚举/null，路径、nonce、账户与自由错误一律不落', { skip: HIST_SKIP }, async () => {
+  const out = await histOut()
+  const enums = new Set(['pre', 'post', 'other'])
+  for (const name of ['e48AdmErr', 'e48AdmLegs', 'e48AdmStats']) {
+    const raw = out.split('const ' + name + ' = ')[1].split(']')[0] + ']'
+    for (const v of JSON.parse(raw)) enums.add(v)
+  }
+  const secrets = ['/srv/secret', 'acc-12345', 'NONCE-9f8e', 'alice@bank', 'permission denied', 'cmd-9f8e']
+  const env = {
+    version: 'N',
+    leg: 'initial',
+    restored: '/srv/secret/acc-12345/backend/dist',
+    fs: { existsSync: () => true },
+    APP_DB: '/srv/secret/acc-12345/prisma/dev.db',
+    APP_BACKEND: '/srv/secret/acc-12345',
+    gateState: () => ({ stat: { size: '4096', nlink: '2', ino: '987654' }, probe: { busy: true, known: true } }),
+    backendProcesses: () => [{ pid: 4242, pgid: 4240, startTime: 1798454626427 },
+      { pid: 5151, pgid: 5150, startTime: 1798454626428 }],
+    writerRecord: () => ({ present: true, record: { pid: 4242, nonce: 'NONCE-9f8e' } }),
+    pidRecords: () => ({ backend: { pid: '4242', identity: 'alice@bank' } }),
+    backendPort: () => [{ port: 4000 }, { port: 4001 }],
+    command: { body: { pid: 4242, commandId: 'cmd-9f8e' } },
+    done: { body: { status: 'failed', error: 'writer_admission_busy',
+      reason: { message: 'permission denied for alice@bank at /srv/secret' },
+      effects: { backend: { pid: 5151 } } } },
+  }
+  const snaps = {}
+  for (const stage of ['pre', 'post']) {
+    const r = runBlock(blockOf(out, stage), env)
+    assert.equal(r.threw, null, 'MUST_NOT_THROW: ' + stage)
+    assert.equal(r.logs.length, 1, 'SINGLE_LINE: ' + stage)
+    const line = r.logs[0]
+    assert.equal(line.split(NL).length, 1, 'ONE_LINE: ' + stage)
+    for (const s of secrets) assert.ok(!line.includes(s), 'LEAK: ' + stage + ':' + s)
+    const snap = JSON.parse(line.slice(ADMISSION_LABEL.length + 1))
+    assert.equal(snap.stage, stage)
+    snaps[stage] = snap
+    for (const [key, value] of Object.entries(snap)) {
+      if (value === null) continue
+      const t = typeof value
+      if (t === 'boolean') continue
+      if (t === 'number') { assert.ok(Number.isFinite(value), 'NON_FINITE: ' + key); continue }
+      assert.equal(t, 'string', 'LEAF_TYPE: ' + key)
+      assert.ok(enums.has(value), 'FREE_TEXT: ' + key + '=' + value)
+    }
+  }
+  const post = snaps.post
+  assert.equal(post.gatePresent, true)
+  assert.equal(post.gateSize, 4096)
+  assert.equal(post.gateNlink, 2)
+  assert.equal(post.gateBusy, true)
+  assert.equal(post.gateKnown, true)
+  assert.equal(post.gateError, null)
+  assert.equal(post.closed, true)
+  assert.equal(post.dbMatches, true)
+  assert.equal(post.procCount, 2)
+  assert.equal(post.ports, 2)
+  assert.equal(post.portsError, null)
+  assert.equal(post.lockPresent, true)
+  assert.equal(post.lockPid, 4242)
+  assert.equal(post.lockPidLive, true)
+  assert.equal(post.regPresent, true)
+  assert.equal(post.regPid, 4242)
+  assert.equal(post.regPidLive, true)
+  assert.equal(post.regMatchesLock, true)
+  assert.equal(post.cmdPid, 4242)
+  assert.equal(post.cmdPidLive, true)
+  assert.equal(post.effPid, 5151)
+  assert.equal(post.effPidLive, true)
+  assert.equal(post.regMatchesCmd, true)
+  assert.equal(post.status, 'failed')
+  assert.equal(post.code, 'writer_admission_busy')
+  assert.equal(post.codeHits, 1)
+  assert.equal(post.restored, true)
+  assert.equal(post.leg, 'initial')
+  assert.equal(snaps.pre.cmdPid, undefined)
+  assert.equal(snaps.pre.status, undefined)
+  // 门探测异常白名单：三个写者准入码原样保留，未知归 other，自由文本不落
+  const preBlock = blockOf(out, 'pre')
+  for (const code of ['WRITER_ADMISSION_UNSAFE', 'WRITER_ADMISSION_CONFLICT', 'WRITER_ADMISSION_UNKNOWN']) {
+    const s = JSON.parse(runBlock(preBlock, { ...env, gateState: () => ({ stat: null, probe: { error: code } }) })
+      .logs[0].slice(ADMISSION_LABEL.length + 1))
+    assert.equal(s.gateError, code, 'WHITELIST: ' + code)
+    assert.equal(s.gatePresent, false)
+    assert.equal(s.gateBusy, null)
+    assert.equal(s.gateKnown, null)
+  }
+  const unknown = runBlock(preBlock, { ...env, gateState: () => ({ stat: null, probe: { error: 'SOMETHING_ELSE' } }) })
+  assert.equal(JSON.parse(unknown.logs[0].slice(ADMISSION_LABEL.length + 1)).gateError, 'other')
+  assert.ok(!unknown.logs[0].includes('SOMETHING_ELSE'), 'UNKNOWN_CODE_LEAK')
+})
+
+test('历史准入锚点：只在 startVersion 体内认唯一一对，缺/重严格拒绝，函数体外同形行不计数', { skip: HIST_SKIP }, async () => {
+  const withHistoryReturnDriver = await histDriver()
+  const plan = await histPlan()
+  const real = realDriver()
+  const dropFirst = (text, needle, to) => {
+    const i = text.indexOf(needle)
+    return text.slice(0, i) + to + text.slice(i + needle.length)
+  }
+  const dupFirst = (text, needle) => {
+    const i = text.indexOf(needle)
+    return text.slice(0, i) + needle + NL + '  ' + needle + text.slice(i + needle.length)
+  }
+  const cases = [
+    [HIST_DRIVER.split(ADMISSION_ANCHOR_START).join('const command = await restartOnce(cookie)'), 'restartOnce'],
+    [HIST_DRIVER.split(ADMISSION_ANCHOR_SETTLE).join('const done = await settle(cookie, command.body.id)'), 'settle'],
+    [dupFirst(HIST_DRIVER, ADMISSION_ANCHOR_START), 'restartOnce'],
+    [dupFirst(HIST_DRIVER, ADMISSION_ANCHOR_SETTLE), 'settle'],
+    [dropFirst(real, ADMISSION_ANCHOR_SETTLE, 'const done = await settle(cookie, command.body.id)'), 'settle'],
+    [dupFirst(real, 'const command = await restartOnce(cookie,version)'), 'restartOnce'],
+  ]
+  for (const [text, token] of cases) {
+    await assert.rejects(() => withHistoryReturnDriver(text, HIST_WORK, plan.manifest), (e) => {
+      const m = String(e && e.message)
+      return m.startsWith('ANCHOR_NOT_UNIQUE: ') && m.includes(token)
+    })
+  }
+})
+
+test('夹具与真实脚本差异：锚点按精确子串定位，改缩进后注入仍各一次且整块跟随缩进', { skip: HIST_SKIP }, async () => {
+  const reindented = HIST_DRIVER
+    .split('  ' + ADMISSION_ANCHOR_START).join('      ' + ADMISSION_ANCHOR_START)
+    .split('  ' + ADMISSION_ANCHOR_SETTLE).join('      ' + ADMISSION_ANCHOR_SETTLE)
+  assert.equal(count(reindented, ADMISSION_ANCHOR_START), 1)
+  assert.equal(count(reindented, ADMISSION_ANCHOR_SETTLE), 1)
+  const out = await histOut(reindented)
+  assert.equal(syntaxError(out), null)
+  assert.equal(count(out, ADMISSION_EMIT), 2)
+  assert.equal(count(out, '      ' + ADMISSION_ANCHOR_START), 1, 'REINDENT_START')
+  assert.equal(count(out, '      ' + ADMISSION_ANCHOR_SETTLE), 1, 'REINDENT_SETTLE')
+  assert.equal(count(out, '      const e48AdmStage = "pre"'), 1, 'BLOCK_FOLLOWS_INDENT_PRE')
+  assert.equal(count(out, '      const e48AdmStage = "post"'), 1, 'BLOCK_FOLLOWS_INDENT_POST')
+})
+
+test('真实形状对照：restartOnce 无空格、settle 前有断言行、stopVersion 内另有同形 settle 行', { skip: HIST_SKIP }, async () => {
+  const real = realDriver()
+  assert.equal(count(real, 'const command = await restartOnce(cookie,version)'), 1)
+  assert.equal(count(real, ADMISSION_ANCHOR_START), 0)
+  assert.equal(count(real, ADMISSION_ANCHOR_SETTLE), 2)
+  const out = await histOut(real)
+  assert.equal(syntaxError(out), null)
+  assert.equal(count(out, ADMISSION_EMIT), 2)
+  assert.equal(count(out, ADMISSION_ANCHOR_SETTLE), 2, 'STOPVERSION_SETTLE_KEPT')
+  assert.equal(count(out, 'const command = await restartOnce(cookie,version)'), 1, 'NOSPACE_ANCHOR_KEPT')
+  assert.equal(count(svRegion(out, 'async function stopVersion(cookie, label) {'), ADMISSION_EMIT), 2, 'EMIT_IN_START_VERSION')
+  const rest = out.slice(out.indexOf('async function stopVersion(cookie, label) {'))
+  assert.equal(count(rest, ADMISSION_EMIT), 0, 'STOPVERSION_UNTOUCHED')
+  assert.equal(count(rest, 'e48Adm'), 0, 'STOPVERSION_NO_INJECT')
+  assert.ok(out.indexOf('const e48AdmStage = "pre"') <
+    out.indexOf('const command = await restartOnce(cookie,version)'), 'PRE_BEFORE_RESTART')
+  assert.ok(out.indexOf(ADMISSION_ANCHOR_SETTLE) < out.indexOf('const e48AdmStage = "post"'), 'POST_AFTER_SETTLE')
 })

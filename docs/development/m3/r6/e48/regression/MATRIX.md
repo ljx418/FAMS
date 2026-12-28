@@ -169,6 +169,22 @@
 
 - **18:57 · 134 退出。** [134](../controller/README.md#return-n-134) 三段装配已核，初始 N 的写者准入被拒。单元已释放，S/E/G1 加固定预留 149,132 KiB，另计 D 3,892；下次暂存前先回收已核重复件，不能按 548 + 8 + 192 KiB 上界直接再开。
 
+- **19:06 · 135 写门定位预算。** 在 G1 原窗的独占目录内另取 2 件，原 80 KiB，增量上限 32。按 Git、引用、属主、单链接、租约和身份核对后（可见描述符无命中，两个受限 PID 未读取），释放另外 33 件临时输入 296 KiB（288 → 92、176 → 76），保留直接引用及回执。S/E/G1 加 468 合计 148,916 KiB；本批先只算量，按至多 424 工具 + 8 父目录 + 192 日志，连同 32 预留峰值 149,572，距本批硬上限仅 4 KiB。暂存前必须等交件、按实际块数重核，合计严格低于 149,576。D 仍为 3,892 / 4,096，保留原 6,072 安全余量。不动未知转储、原 134 目录或生产。Windows 只读复核 5 根 258,444，旧根设备号和编号相符；343 MiB 另计，单根及余量后只多 940 KiB，不是启动授权。重测试仍走原 D47f 单锁合成账本，内核峰值预停与交换、任务、退出检查不变。
+
+<details>
+<summary>临时输入恢复索引（Git a232f34b，权限 0644）</summary>
+
+恢复至 G1 的 `review/` 下对应相对位置，先查空位与余量；只取原像，不覆盖已有文件。
+
+- `inputs-s1-126/r6/` 对应 Git `docs/development/m3/r6/`，按相对路径：`e48/controller/prepare.mjs`、`e48/controller/profile.mjs`、`e48/integration/plan.mjs`、`e48/regression/matrix.mjs`、`e48/performance/compat/admission.json`、`e48/performance/compat/candidate.json`、`e48/performance/reads/candidate.json`、`e48/regression/position/s1-history/alipayTransitionAnalysis.patch`、`e48/regression/position/s1-history/alipayTransitionSource.ts`、`e48/regression/position/s1-history/r6alipayAnalysis.test.patch`、`e48/regression/position/s1-history/s1-source.test.mjs`、`retirement/transaction/bundle/tools/d47f-contract.mjs`、`retirement/transaction/bundle/tools/d47f-layer.mjs`。
+- `inputs-s1-126/` 其余：`alipayTransitionAnalysis.patch` 取同版 `e48/regression/position/s1-history/`，下列取 `e48/release/`：`bplus-check.mjs`、`bplus-verify.mjs`、`sealed-candidate.mjs`、`bplus/candidate-plan.mjs`、`bplus/slot-assembly.mjs`。
+- `inputs-guard/` 对应同版 `e48/`：`controller/ack-audit.mjs`、`controller/bplus-handoff.mjs`、`controller/bplus-profile.json`、`controller/group-stop.mjs`、`controller/verify.mjs`、`navigation/bplus-audit.mjs`、`navigation/bplus-intents.mjs`、`navigation/bplus-pages.mjs`、`navigation/bplus-position-audit.mjs`、`navigation/browser-watch.mjs`、`navigation/intent-audit.mjs`、`navigation/intent-details.mjs`、`navigation/page-probe.mjs`、`release/bplus/assembly-107.json`。
+- 19:19 原窗上一包 `returnhist-127/` 的 `controller/bplus-handoff.mjs`、`release/bplus-check.mjs` 另退 64 KiB（92 → 28）。两件取双方已核 Git `c344adf9` 下的 `docs/development/m3/r6/e48/` 同相对路径，原权限 0600；租约与内容核对通过。保留不同字节的测试件和 `d906f8cd` 回执。135 含用量上界修正为 149,508 KiB。
+
+</details>
+
+- **19:29 · [135 退出](../controller/README.md#return-n-135)。** 实占交件 108 KiB、工具 412 KiB，计费预检 149,492 KiB。单元峰值 3,737,780,224 字节，采样最多 79 任务，交换 0、资源事件 0，未见新增转储标记。退出后 S / E / G1 分别 15,760 / 126,968 / 6,168，加 468 后合计 149,364 KiB。至严格上限相差 212 KiB，下次重项先核增量和回收，不挪用专存或安全余量。
+
 <a id="review-id-scope"></a>
 ### 已指定的复盘不用“最新”代替
 
