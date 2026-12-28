@@ -4,20 +4,25 @@
 
 2026-12-17 · 生产事实仍以 M1-R 为准。模块化单体，按包替换。[R2](R2.md) 与 [R3](R3.md) 为独立候选；[R4 隔离验收](R4.md) 已通过，[R5 隔离验收](R5.md) 通过，[R6a](R6.md) 集成中，生产切换另审。
 
-**2026-12-26**：[B+ 解释边界](#bplus-boundary)按[方案 A](R6.md#r6-fast)进入隔离实施，未验收；[R6 当前阻塞与接续顺序](R6.md#r6-plan)优先于[12 月 21 日复审](R6.md#r6-reset-20261221)。下方设计、验收标准与历史证据分列。公开检出优先阅读[独立域图](domains.html)与 [R6](R6.md)；实时队列、私有基线和部分源码引用须在完整本机工作树查看。
+> **12 月 28 日 · R6a 集成中，未批准切换。** [本轮接续](R6.md#r6-next-goal) · [127 源码与旧引用对照](R6.md#handoff127) · [发布前必须满足的条件](ROLLOUT.md#r6-human)。[B+ 解释边界](#bplus-boundary)沿用[方案 A](R6.md#r6-fast)，下列 R0、R1 材料是设计依据，不是当前候选的实测结论。
 
 [L0 → L1 → L2 交互架构](../architecture/fams-development-overview-v2.html#target) · [独立 L0 图](domains.html) · [Archify 图源](domains.architecture.json) · [现状底图](../architecture/fams-architecture-panorama.html) · [迁移与双向追踪](CONTRACTS.md) · [扩展指南](EXTENSIONS.md) · [连续性](CONTINUITY.md)
 
 | 审阅顺序 | 交付物 | 结论 |
 |---|---|---|
-| 1 | [基线与业务矩阵](BASELINE.md) · [离线核验](check-reviews.mjs) | 双路历史回执一致，保存同机六件差异。运行时基线 ≠ Git |
+| 1 | [R0 基线与验收边界](#r0-public) · [本版双路读回合同](r6/e48/release/README.md#readback127) | 历史读回不代表当期首办；运行时基线不等于 Git |
 | 2 | [波动](VOL.md) · [仓位](POS.md) · [任务恢复](RECOVERY.md) | 合成条件能产出非零草案。生产仍是零操作；存在价量校验缺陷和遗留套件失败 |
 | 3 | [工程审计](AUDIT.md) · [实施与验收](ROLLOUT.md) | 复用仓储事务与策略计算；先隔离任务，再收敛事实、工作流、策略、发布 |
-| 4 | [研究分工和接口](RESEARCH.md) | 本期五支为永久组合、波动、行业 ETF、十五五龙头、QQQ。保留历史红利队列，不挪用其授权 |
+| 4 | [五支研究计划](ROLLOUT.md#research-handoff) · [隔离接口验收](R5.md) | 本期五支为永久组合、波动、行业 ETF、十五五龙头、QQQ。保留历史红利队列，不挪用其授权 |
 
+<a id="r0-public"></a>
 ## R0 验收判定
 
-依据[PRD](../../FAMS_INVESTMENT_PLATFORM_PRD.md)、[现行目标](../../FAMS_PLATFORM_TARGET_ARCHITECTURE.md)、[统一排期](../../FAMS_COORDINATED_RESEARCH_ENGINEERING_PLAN_2026-11-22.md)、[工作流索引](../../workflows/REGISTRY.md)。阶段编号为交付路径，不重编原 S、FIP 或实验 ID。
+**从 Git 审阅。** R0 用当时的安装基线 M2 和 M1-R 六项增量核对两路原报告，不能据此还原现役。先读[续办与回退约束](CONTINUITY.md)，再查[支付宝三类入口](R6.md#alipay-intent)、[同花顺存量边界](r6/e48/regression/MATRIX.md#vol-archive)和[当前重建输入](r6/e48/release/README.md#receiver127)。旧设计附件保留本机源码、测试行号和原工作流链接，[取件表](R6.md#handoff127)区分哪些能随版核验。
+
+**仅完整工作树。** `BASELINE.md`、`check-reviews.mjs`、原报告及下列 R0 测试不随公开检出交付。以下命令是历史复现记录，不是 127 安装步骤。
+
+依据[PRD](../../FAMS_INVESTMENT_PLATFORM_PRD.md)、[现行目标](../../FAMS_PLATFORM_TARGET_ARCHITECTURE.md)、[统一排期与阶段映射](ROLLOUT.md#stage-map)、[工作流索引](../../workflows/REGISTRY.md)。阶段编号为交付路径，不重编原 S、FIP 或实验 ID。
 
 - 生产负责人复核同 ID 源报告；仓位、波动 Codex 分别补齐 12、9 项；恢复负责人补齐 3 项；总控按 RECOVERY.md 的隔离命名空间复跑全部 24 项。挂载白名单仅代码与依赖，禁用网络，临时库及 96 MiB 临时根退出即清。将该文件命令块中最终 node 命令换为以下两行即可复核：
 
@@ -82,8 +87,8 @@ node --experimental-strip-types --test --test-concurrency=1 tests/m3r0-volatilit
 ### 交互与一致性
 
 1. **日常复盘**：截图 → client 结构化行 → command 解渠道 → workflow 调 ledger 对账。无差异复用，估值变化只更新估值，事实差异按内容确认一次。ledger 在 data 同一事务中保存来源键、事实和回执。runtime 只跟踪任务，不先宣告业务成功。读取同一快照后释放锁，再取 market、调用 decision，落报告前比较事实、策略和行情时点；变化则保留旧报告为历史，要求重算。
-2. **波动**：普通单、条件单、部分成交、实际可卖和现金预约 → 保护核心与父子顺序 → 计算锚、网格、费用和极端同时成交 → 人工草稿。成交反馈是另一条用户输入，经来源核对后才改库存、批次与预约；历史锚、许可和外单不继承。对照 [每日复盘](../../workflows/WORKFLOW-broker-volatility-daily-review.md)。
-3. **仓位**：按现金/金/债/股区分当期 S1 10/20/42.5/27.5 与长期 10/30/30/30，严格偏离超过 3 个百分点只触发复核，不纳入系统外补仓资金；穿透快照、现金流调整净值、阶段目标、历史申赎 → 分桶偏离和风险预算 → 逐批开放、费用、到账和再配置。实际净到账消耗唯一批次余额，旧计划失效不抹去成交。对照 [仓位建议](../../workflows/WORKFLOW-current-portfolio-advice.md)。
+2. **波动**：普通单、条件单、部分成交、实际可卖和现金预约 → 保护核心与父子顺序 → 计算锚、网格、费用和极端同时成交 → 人工草稿。成交反馈是另一条用户输入，经来源核对后才改库存、批次与预约；历史锚、许可和外单不继承。对照 [波动复盘设计与纪律](VOL.md)。
+3. **仓位**：按现金/金/债/股区分当期 S1 10/20/42.5/27.5 与长期 10/30/30/30，严格偏离超过 3 个百分点只触发复核，不纳入系统外补仓资金；穿透快照、现金流调整净值、阶段目标、历史申赎 → 分桶偏离和风险预算 → 逐批开放、费用、到账和再配置。实际净到账消耗唯一批次余额，旧计划失效不抹去成交。对照 [仓位建议与执行约束](POS.md)。
 4. **策略研究**：lab 仅接收获准的点时研究输入；RRG 排名、估值、股指和 FiveD-R 归 models。回测版本记录成分可见时刻、信号日、成交假设、费用、基准、训练与未曝光窗。promotion 比较带模型和不带模型的差异，记录未参与原因。通过 release 读取批准版本后，账户另行确认应用。生产只接受版本化证据，不能调用研究任务隐式再训练。
 5. **升级与异常**：终端丢回执时查询原键；已提交仅返回原结果，已证实回滚才按原键重试。租约过期不证明未提交。取消是请求，必须读回终态；未知只隔离对应对象。旧适配器保留到所有消费者能读旧版本且不再产生双写。
 
@@ -121,7 +126,7 @@ node --experimental-strip-types --test --test-concurrency=1 tests/m3r0-volatilit
 
 2026-12-17：独立架构审查依据 investmentPolicyService.ts 的确认与事务边界，指出原模型只有政策读取，现由 web-policy 确认版本差异、policy-transaction 比较原版本后提交；回测引擎不拥有封存写权，backtest-archive 改由 archive 接收工件；主图缺少的用户交互→研究等关系由合同反向汇总，生成时核对全量域对。R3 已验证并发激活仅成功一次；R5 仍需实测工件损坏及退役读取。
 
-独立 UX 审查复现窄屏缩字、返回遗失合同、键盘焦点丢失，已改为双列、保存来源接口和下钻后移焦。[浏览器回归](../architecture/check-r1-view.mjs)与 [Archify 视觉记录](domains.visual-check.html)仅验设计交付，不是生产验收。生成和校验入口：在仓库根运行 `node docs/development/architecture/refresh-overview.mjs`，再以本机 Chromium 设置 ARCHIFY_CHROME 运行上述回归。
+独立 UX 审查复现窄屏缩字、返回遗失合同、键盘焦点丢失，已改为双列、保存来源接口和下钻后移焦。[浏览器回归](../architecture/check-r1-view.mjs)与 本机 Archify 视觉记录 `domains.visual-check.html`仅验设计交付，不是生产验收。生成和校验入口：在仓库根运行 `node docs/development/architecture/refresh-overview.mjs`，再以本机 Chromium 设置 ARCHIFY_CHROME 运行上述回归。
 
 1. 对照原图选一个旧实体和一条边，经迁移矩阵定位新组件、责任人、原因和回归依据。
 2. 选择 R4 和支付宝复盘，进入工作流 → 支付宝过渡 → 净值风险门，经“过渡计算”进入执行端，再返回原合同。切换同花顺核对父腿和预算。

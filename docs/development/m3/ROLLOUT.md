@@ -1,6 +1,6 @@
 # M3-R1 第三稿：实施与验收计划
 
-> 2026-12-26 · **第三稿已获批，[R2](R2.md) 后推进至 [R3 隔离验收](R3.md)，[R4 隔离验收](R4.md) 已通过，[R5](R5.md) 隔离验收通过，[R6a E48](R6.md#r6-plan) 按[方案 A 任务包](R6.md#r6-fast)启动 [B+](#r6-bplus) 隔离开发，未同版全验，未授权生产切换。** M1、M2 已完成；[检查点](../../FAMS_PLATFORM_COORDINATION_CHECKPOINT.md) 11:06:51 CST 所载第二稿仅作输入。[R0](BASELINE.md) 的 24 项专项含两项缺陷复现，旧套件原有 8 项未过，R4 已修复并复验 19/19。以[工程审计](AUDIT.md)、[独立复审](PRD_REVIEW.md)和[现状映射](../architecture/CURRENT_SOURCE_MAP.md)定差距，不以目标图推断已实现。
+> 2026-12-26 · **第三稿已获批，[R2](R2.md) 后推进至 [R3 隔离验收](R3.md)，[R4 隔离验收](R4.md) 已通过，[R5](R5.md) 隔离验收通过，[R6a E48](R6.md#r6-plan) 按[方案 A 任务包](R6.md#r6-fast)启动 [B+](#r6-bplus) 隔离开发，未同版全验，未授权生产切换。** M1、M2 已完成；本机检查点 11:06:51 CST 所载第二稿仅作输入。[R0](README.md#r0-public) 的 24 项专项含两项缺陷复现，旧套件原有 8 项未过，R4 已修复并复验 19/19。以[工程审计](AUDIT.md)、[独立复审](PRD_REVIEW.md)和[现状映射](../architecture/CURRENT_SOURCE_MAP.md)定差距，不以目标图推断已实现。
 
 ## 工程量与出门条件
 
@@ -18,9 +18,10 @@
 
 按 8 小时/人日，**立项时 R2–R6 合计 47–73，连同 M5 为 81–125，计入 M4 已估部分共 86–134.75 人日**。这不是当前剩余量；R2–R5 已隔离验收，[R6 余量与选项](R6.md#r6-plan)按未交结果重估。含工程实现、隔离回归、复核、演练、交件；不含审批及到件等待、生产窗口等待、未知修复、采购、迁库、经济试验或前向观察。并行不减总劳动量。
 
+<a id="stage-map"></a>
 ## 派包约定
 
-- 按[总计划](../../FAMS_COORDINATED_RESEARCH_ENGINEERING_PLAN_2026-11-22.md)执行。R2 对应 M3.1、M3.2，R3 至 R6 分别对应 M3.3 至 M3.6；不是新增审查轮次。每段先交最小纵切，再做受影响回归。M4 独立并行，M3 不等待研究成功；M5 仅在 M3 通过、M4 五支及贡献和晋级回退结论齐备、经原阶段门确认后排期。明确不晋级也是结论，有逐项证据并经裁决的“不足”可结项，单纯等件不算完成。
+- 沿用 11 月 22 日总计划的阶段映射。R2 对应 M3.1、M3.2，R3 至 R6 分别对应 M3.3 至 M3.6；不是新增审查轮次。每段先交最小纵切，再做受影响回归。M4 独立并行，M3 不等待研究成功；M5 仅在 M3 通过、M4 五支及贡献和晋级回退结论齐备、经原阶段门确认后排期。明确不晋级也是结论，有逐项证据并经裁决的“不足”可结项，单纯等件不算完成。
 - 表中主责是交付责任，不是在线会话或派工许可。当前 R6 依据[执行分工](../EXECUTION_ROUTING.md)由 Codex 负责架构、监督和验收，MiniMax Code M4 单窗实施、自测和修复，Antigravity 只读先设计后复看。平台工程负责启动、注册、共享应用服务与公共契约；跨包同文件串行交还。生产共享服务写权仍仅归获准的生产维护执行人。L0 处理冲突及阶段验收，不另设签字人。
 - 路径相对 `backend/src/`，A/ = `platform/account-context/`，I/ = `services/investment-workflow/`，R/ = `services/review/`，F/ = `frontend/src/`（仓库根起算）。表中箭头为施工顺序，非当前调用证明。所有文件是落点，不是本次写入范围。
 - 每包交同一份可追溯记录：基线提交及脏差异、改动路径和哈希、输入与时钟标识、命令/环境、通过失败跳过数、旧新差分、回退前后同 ID 读回、负责人和未验项。附表中专项证据，公开仅留脱敏摘要。沿用原 A1–A7 适用门槛及阶段人验，不按每包重复申请。
@@ -73,7 +74,7 @@ R4a 后先固化 WorkflowSpec（流程 ID、版、能力、输入输出、处理
 | 包 / 主责 / 人日 | 目标组件与当前缺口 | 依赖与施工 | 验证和专项交付 | 失败回滚 |
 |---|---|---|---|---|
 | R5a 规则与目录 / 策略工程负责人 / 4–6 | `strategy:catalog` `strategy:policy` `strategy:engine` `strategy:risk`｜四处归一与多份名单可能漂移 | R4d → 从 `I/accountScopeResolver.ts` 提取纯归一规则 → `I/assetStrategyAssignmentService.ts`、`I/investmentWorkflowService.ts`、`I/rotationVolatilityStrategyService.ts` 逐个转接 → `I/strategyAssignmentResolver.ts` 核归属 | 四调用方旧新差分，覆盖前导零、多市场、同码跨篮子、歧义和旧 C4；交兼容导出清单及分配不变证明 | 逐调用方退回旧导出，不重写持仓键或旧策略映射 |
-| R5b 资格接口 / 平台工程，研究负责人核用途 / 3–5 | `research:promotion` `strategy:policy` `ops:auth`｜研究合格、发布、账户激活未逐层证明 | R5a、[研究接口](RESEARCH.md) → `platform/strategy-release/validate.ts`、`platform/strategy-release/reader.ts` 核身份 → `A/volatilityAdapter.ts` 核用途隔离（不导入研究参数） → `services/position/positionAdviceService.ts` 输出参与状态 | 产品五支与波动分别以冻结合同和合成反例测错版、错用途、未来可得、截尾、到期、缺资格；交输入摘要、版本、限制及账户零变更差分。无真实授权包标未验，不重算 | 撤新消费者，未知资格降为观察或阻断，不借历史版本补位 |
+| R5b 资格接口 / 平台工程，研究负责人核用途 / 3–5 | `research:promotion` `strategy:policy` `ops:auth`｜研究合格、发布、账户激活未逐层证明 | R5a、[研究分工](#research-handoff) → `platform/strategy-release/validate.ts`、`platform/strategy-release/reader.ts` 核身份 → `A/volatilityAdapter.ts` 核用途隔离（不导入研究参数） → `services/position/positionAdviceService.ts` 输出参与状态 | 产品五支与波动分别以冻结合同和合成反例测错版、错用途、未来可得、截尾、到期、缺资格；交输入摘要、版本、限制及账户零变更差分。无真实授权包标未验，不重算 | 撤新消费者，未知资格降为观察或阻断，不借历史版本补位 |
 | R5c 实验与封存 / 研究接口工程负责人 / 4–6 | `research:experiment` `research:backtest` `research:archive`｜删除链可影响历史，能看不等于可复算 | R5a 后与 R5b 并行 → `services/portfolio-backtest/portfolioStrategyRegistry.ts` 绑定 ExperimentSpec 和 ResultSpec → `routes/portfolioBacktest.ts` 独立只读投影 → `F/pages/ResearchHistoryWorkspace.tsx` 选择读器 | 对照 `backend/prisma/schema.prisma` 的级联删除链，用合成封存件验证新增带单位指标与图表、未知版本降级、缺值非零填充、坏摘要拒读。交退役前后 ID/摘要、零重算和依赖清单 | 停候选登记，保留旧读器和证据，策略只标退役不级联删 |
 | R5d 模型与来源 / 模型工程负责人 / 3–5 | `model:market` `model:exposure` `model:valuation` `model:index` `model:fivd` `model:rrg` `model:quality`｜最新审计不证明适用版本，展示不证明决策消费 | R5b、R5c → `services/analysis/analysisService.ts` 限定证据 → `services/allocation/fundExposureSnapshotService.ts`、`services/valuation/valueAssessmentService.ts`、`routes/relativeRotation.ts` 及 `services/dividend-low-vol/dividendLowVolFivdRAdapter.ts` 接版本化 ModelSpec、DataSourceSpec | 固定点时输入，在隔离回测消费者与生产解释适配器中注入同一合成模型，交来源、观测/可得/决策时间、模型版本、单位、用途及对照；前视、错标的或缺源拒绝，不跑经济回测 | 撤新模型和来源注册，旧解释标明未参与；不改活动参数 |
 
@@ -137,9 +138,10 @@ R4a 后先固化 WorkflowSpec（流程 ID、版、能力、输入输出、处理
 
 记录：候选摘要、场景号、预期/实见、证据链接、通过/失败/未验和限制。任一关键失败或未验退回对应项，保留 N。**体验验收不是生产批准**：只有明确批准该摘要和范围才允许切换。随后由唯一维护执行人提供正常启动、双路新 ID 与独立读回、历史读回、无重复效果、下一次启动和完整业务周期记录；现场报告另列，不用合成结果补签。
 
+<a id="research-handoff"></a>
 ## M4 五策略研究
 
-与 M3 共享 M2 基线，不依赖 R6。本轮仅设计；以下是[研究负责人原估算](RESEARCH.md)的分项预算，**不是取数或试验授权**。沿用原席位，身份见研究文档。先由各支交目标、实证、差距、选项、许可及成本，研究负责人汇总供用户逐支审阅，再冻结获准范围。首收永久与 ETF 原输入，波动同步核接口，其余到件即独立接续。每行缺件时停该支推断，交缺件清单，不用替代样本。
+与 M3 共享 M2 基线，不依赖 R6。本轮仅设计；以下是研究负责人原估算（本机 `RESEARCH.md`）的分项预算，**不是取数或试验授权**。已交付的[研究与发布接口](R5.md)和[扩展合同](EXTENSIONS.md)是工程能力，不是策略资格。先由各支交目标、实证、差距、选项、许可及成本，研究负责人汇总供用户逐支审阅，再冻结获准范围。首收永久与 ETF 原输入，波动同步核接口，其余到件即独立接续。每行缺件时停该支推断，交缺件清单，不用替代样本。
 
 | 原队列 / 责任 / 人时 | 组件和首件缺口 | 到件后核对顺序、交件与停止条件 |
 |---|---|---|
