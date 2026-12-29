@@ -833,6 +833,16 @@ E48_WORK="$W" node --experimental-import-meta-resolve --test dependencies.test.m
 **12 月 28 日 06:38 · 工具验收。** G1 初稿自测 9/9，独验 60 个反例中 16 个误收、1 个抛错。修订自测 14/14，另修普通复盘操作 ID 接受别名。合并后独立运行 15/15，无跳过；54 个过渡反例、6 个混用反例和 4 个操作 ID 别名全部拒绝。用原支付宝详情及候选源码生成的工作流、HTML 做离线对照通过，另一侧为结构样本。另以[同花顺原详情](../regression/MATRIX.md#vol-archive)核得 `tonghuashun:CHANNEL`。两组均不计同版 HTTP 或当期首办。
 
 <a id="linked-history-144"></a>
+<a id="channel-receipts"></a>
+### 151 · 首次与重复回执，只读核对
+
+**只处理已获准且已采集的回执。** 在本目录用 `node readback.mjs --channel-receipts PINS.json < RESPONSES.json`。沿用上节摘要与大小限制、[四份读回](#operation-links)及 [151 装配版本](#receiver151)。两路各在独立期望里加 `requestSha256`（原 POST 正文 UTF-8 字节），另在响应组提供 `first` 和 `repeat`，格式同上节，方法 POST，带原文字符串 `requestBody`。两次正文均须符合事前摘要。材料留私有区，不给脚本传密钥、会话头或真实库。
+
+- 首次须明确 `reused:false`，同参回执为 `true`。任务、复盘和读回逐一对应。支付宝原过渡专用 `/api/v1/positions/allocation-plan/default/review`，核持仓和专账或原任务引用，不作计划。申请新计划的一键路径 `/api/v1/daily-reviews/alipay-one-click/run` 另核嵌套任务、复盘与原键。两种意图不能互换。
+- 同花顺 `/api/v1/daily-reviews/run` 核实际受理、请求键、确认摘要、确认人和时刻、任务两份只读记录与仅草案边界。HTTP 200 但仍待确认不通过。
+- 退出 0 且 `scope=first-and-repeat-receipts-only` 只证这组传输记录相符。时效、独立来源与资格、落库增量、改约束拒绝、历史成交和真实切换另验。未决只按原键查询，严禁为补齐回执重发。首办没有第二份回执时不能以历史代替。
+- 12 月 29 日自测：`node --test readback.test.mjs bplus/candidate-plan.test.mjs`，断网 44/44；含确认冲突、只读边界、前版、错键及命令行不回显反例。**没有发送新业务请求，没有当期正例。**
+
 ### 144 同一份回执核对任务与成交
 
 在本目录执行 `node readback.mjs --linked-history PINS.json < RESPONSES.json`。沿用[任务读回](#operation-links)的两路四份响应，并对**同一份**券商详情要求[历史成交清单](#readback127)。只认本次 [144 清单](bplus/assembly-144.json)原件，期望和响应的 `ledger`、`backend` 分别对应 `plan.contract.rows.sha256`、`plan.C.digest`。期望必须预先独立固定，响应对应的实际服务身份另核，填写摘要不能证明部署。不能把两份局部分别通过的记录合并签收。

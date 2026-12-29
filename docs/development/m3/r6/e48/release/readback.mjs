@@ -564,19 +564,28 @@ export function inspectOperations(pins, record) {
 
 // Require both checks on the very same responses. Matching labels independently
 // supplied by the caller are not proof that this is the reviewed build.
-export function inspectLinkedHistory(pins, record) {
-  return linkedHistoryFor(pins, record, './bplus/assembly-144.json',
-    '51a4272c5b4cfc62f27b336577c31e36e205878a3bdd8733a203eed0bd89b2ae')
+function history(links, pins, record) {
+  const result = links.matched ? checkContinuity(pins, record) : links
+  return { ...result, scope: 'linked-history-only' }
 }
 
-export function inspectChannelHistory(pins, record) {
-  return linkedHistoryFor(pins, record, './bplus/assembly-151.json',
+export function inspectLinkedHistory(pins, record) {
+  const links = verifiedLinks(pins, record, './bplus/assembly-144.json',
+    '51a4272c5b4cfc62f27b336577c31e36e205878a3bdd8733a203eed0bd89b2ae')
+  return history(links, pins, record)
+}
+
+function channelLinks(pins, record) {
+  return verifiedLinks(pins, record, './bplus/assembly-151.json',
     '8f800431ed77eb5d21169ac7f6394262d10bdee9385229a134063e4a3081a043')
 }
 
-function linkedHistoryFor(pins, record, receipt, digest) {
-  const scope = 'linked-history-only'
-  const mismatch = { scope, matched:false, gaps:['BUILD'] }
+export function inspectChannelHistory(pins, record) {
+  return history(channelLinks(pins, record), pins, record)
+}
+
+function verifiedLinks(pins, record, receipt, digest) {
+  const mismatch = { matched:false, gaps:['BUILD'] }
   try {
     const bytes = fs.readFileSync(new URL(receipt, import.meta.url))
     if (sha256(bytes) !== digest) return mismatch
@@ -585,15 +594,96 @@ function linkedHistoryFor(pins, record, receipt, digest) {
   } catch {
     return mismatch
   }
-  const links = inspectOperations(pins, record)
-  const result = links.matched ? checkContinuity(pins, record) : links
-  return { ...result, scope }
+  return inspectOperations(pins, record)
+}
+
+// Passive transport proof only: neither submit a request nor infer freshness,
+// uniqueness of stored effects or new-plan eligibility from a pair of replies.
+function checkRunReceipt(pin, group, response, reused) {
+  const transition = pin.sessionType === TRANSITION_SESSION
+  const broker = pin.account === 'tonghuashun'
+  const path = transition ? '/api/v1/positions/allocation-plan/default/review'
+    : broker ? '/api/v1/daily-reviews/run' : '/api/v1/daily-reviews/alipay-one-click/run'
+  if (response?.method !== 'POST' || response.path !== path || response.status !== 200 ||
+      response.redirected !== false || typeof response.contentType !== 'string' ||
+      response.contentType.split(';')[0].trim().toLowerCase() !== 'application/json' ||
+      typeof response.body !== 'string') return 'RUN_RESPONSE'
+  if (!digest(pin.requestSha256) || typeof response.requestBody !== 'string' ||
+      sha256(response.requestBody) !== pin.requestSha256) return 'RUN_REQUEST'
+  const req = JSON.parse(response.requestBody), body = JSON.parse(response.body)
+  if (!isRecord(req) || !isRecord(body) || body.reused !== reused) return 'RUN_REUSE'
+  const operation = JSON.parse(group.detail.body).operation
+  const input = JSON.parse(operation.inputJson)
+  if (transition) {
+    if (req.analysisOnly !== true || req.unchanged !== true || req.portfolioId !== input.portfolioId ||
+        !digest(req.portfolioSha256) || ('ledgerId' in req) === ('reuseFromOperationId' in req) ||
+        ('ledgerId' in req ? req.ledgerId !== input.ledgerId || !digest(req.ledgerSha256)
+          : !id(req.reuseFromOperationId) || req.reuseFromOperationId.toLowerCase() === 'latest' ||
+            req.reuseFromOperationId === pin.operationId) ||
+        body.operationId !== pin.operationId || body.reviewId !== pin.reviewId) return 'TRANSITION_RECEIPT'
+    return
+  }
+  if ((req.userId ?? 'default') !== pin.userId || (req.sessionType ?? 'manual') !== pin.sessionType ||
+      typeof req.idempotencyKey !== 'string' || !req.idempotencyKey.trim() ||
+      req.idempotencyKey !== operation.idempotencyKey) return 'RUN_BINDING'
+  if (!broker) {
+    const { review, operation: op } = body
+    if (body.started !== true || req.portfolioChangedSinceLastCapture !== false ||
+        op?.id !== pin.operationId || op.userId !== pin.userId || op.idempotencyKey !== req.idempotencyKey ||
+        review?.id !== pin.reviewId || review.operationId !== op.id ||
+        review.userId !== pin.userId || review.sessionType !== pin.sessionType ||
+        op.status !== 'completed' || review.status !== 'completed') return 'ADVICE_RECEIPT'
+    return
+  }
+  const confirmation = req.confirmation
+  const boundary = body.executionBoundary
+  if (req.brokerWorkflow === false || body.kind !== 'workflow_run' ||
+      body.schemaVersion !== 'fams.volatility-workflow.v1' ||
+      !['queued','running','completed'].includes(body.status) ||
+      ![body.id, body.operationId, body.operation_id].every(v => v === pin.operationId) ||
+      body.reviewId !== pin.reviewId || body.idempotencyKey !== req.idempotencyKey ||
+      body.preflight?.singleConfirmationAccepted !== true ||
+      confirmation?.confirmed !== true || confirmation.acknowledgedDraftOnly !== true ||
+      !digest(confirmation.checkHash) || confirmation.checkHash !== body.preflight.confirmationRequest?.checkHash ||
+      typeof confirmation.confirmedBy !== 'string' || !confirmation.confirmedBy.trim() ||
+      typeof confirmation.confirmedAt !== 'string' || !Number.isFinite(Date.parse(confirmation.confirmedAt)))
+    return 'BROKER_RECEIPT'
+  const accepted = { confirmedBy:confirmation.confirmedBy.trim(), confirmedAt:confirmation.confirmedAt,
+    checkHash:confirmation.checkHash }
+  for (const saved of [input, JSON.parse(group.operation.body).input]) {
+    if (!isDeepStrictEqual(saved.oneClickContext?.singleConfirmation, accepted)) return 'BROKER_CONFIRMATION'
+    if (!isDeepStrictEqual(saved.oneClickContext?.executionBoundary, boundary)) return 'BROKER_BOUNDARY'
+  }
+  if (boundary?.mode !== 'monitor_and_draft_only' || boundary.planDraftOnly !== true ||
+      boundary.userMustExecuteInBroker !== true || boundary.formalTradingUnlocked !== false ||
+      boundary.autoTradeUnlocked !== false || boundary.canCreateOrder !== false ||
+      boundary.orderCreateAllowed !== false || boundary.brokerConnectionAvailable !== false) return 'BROKER_BOUNDARY'
+}
+
+export function inspectChannelReceipts(pins, record) {
+  const scope = 'first-and-repeat-receipts-only'
+  const { gaps } = channelLinks(pins, record)
+  if (!gaps.length) {
+    for (const channel of channels) {
+      for (const slot of ['first', 'repeat']) {
+        try {
+          const group = record[channel]
+          const error = checkRunReceipt(pins[channel], group, group[slot], slot === 'repeat')
+          if (error) gaps.push(channel + ':' + slot + ':' + error)
+        } catch {
+          gaps.push(channel + ':' + slot + ':INVALID_RECEIPT')
+        }
+      }
+    }
+  }
+  return { scope, matched: !gaps.length, gaps }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const mode = process.argv[2]
   const verify = mode === '--linked-history' ? inspectLinkedHistory
     : mode === '--channel-history' ? inspectChannelHistory
+    : mode === '--channel-receipts' ? inspectChannelReceipts
     : mode === '--operations' ? inspectOperations : mode === '--continuity' ? inspectContinuity : inspect
   const index = verify === inspect ? 2 : 3
   try {
@@ -613,7 +703,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.log(JSON.stringify(result))
     if (!result.matched) process.exitCode = 1
   } catch {
-    console.error('Invalid input. Usage: node readback.mjs [--continuity|--operations|--linked-history|--channel-history] PINS.json < RESPONSES.json')
+    console.error('Invalid input. Usage: node readback.mjs [--continuity|--operations|--linked-history|--channel-history|--channel-receipts] PINS.json < RESPONSES.json')
     process.exitCode = 2
   }
 }

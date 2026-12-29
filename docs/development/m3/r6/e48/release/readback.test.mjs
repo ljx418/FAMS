@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { inspect, inspectLinkedHistory, inspectChannelHistory, inspectOperations } from './readback.mjs'
+import { inspect, inspectLinkedHistory, inspectChannelHistory, inspectChannelReceipts, inspectOperations } from './readback.mjs'
 
 // Structural controls, never used as business or production evidence.
 function sample() {
@@ -285,19 +285,36 @@ test('operation readback rejects conflicting or placeholder capture bindings, ev
   assert.deepEqual(inspectOperations(pins,record).gaps, ['alipay:OPERATION_RESULT'])
 })
 
-test('operations CLI refuses changed transition authority without exposing the task', t => {
-  const {pins, record} = operationSample(transitionSample())
+function receiptCli(t, mode, pins) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(),'readback-ops-'))
   t.after(() => fs.rmSync(dir,{recursive:true,force:true}))
   const filename = path.join(dir,'pins.json')
   fs.writeFileSync(filename, JSON.stringify(pins), {flag:'wx',mode:0o600})
-  const run = input => {
-    const r = spawnSync(process.execPath, [fileURLToPath(new URL('readback.mjs', import.meta.url)), '--operations', filename],
+  return input => {
+    const r = spawnSync(process.execPath, [fileURLToPath(new URL('readback.mjs', import.meta.url)), mode, filename],
       {input,encoding:'utf8',timeout:5000})
     assert.doesNotMatch(r.stdout+r.stderr, SILENT)
-    assert.doesNotMatch(r.stdout+r.stderr, /never-log-this|capture-a|o-tonghuashun/)
+    assert.doesNotMatch(r.stdout+r.stderr, /private-receipt-|never-log-this|capture-a|o-tonghuashun/)
     return r
   }
+}
+
+test('run receipt CLI emits only the verdict and refuses malformed or partial input', t => {
+  const { pins, record } = pairedReceipts(true)
+  const run = receiptCli(t, '--channel-receipts', pins)
+  const ok = run(JSON.stringify(record))
+  assert.equal(ok.status, 0)
+  assert.deepEqual(JSON.parse(ok.stdout), {scope:'first-and-repeat-receipts-only', matched:true, gaps:[]})
+  delete record.tonghuashun.repeat
+  const refused = run(JSON.stringify(record))
+  assert.equal(refused.status, 1)
+  assert.deepEqual(JSON.parse(refused.stdout).gaps, ['tonghuashun:repeat:RUN_RESPONSE'])
+  assert.equal(run('never-log-this').status, 2)
+})
+
+test('operations CLI refuses changed transition authority without exposing the task', t => {
+  const {pins, record} = operationSample(transitionSample())
+  const run = receiptCli(t, '--operations', pins)
   const ok = run(JSON.stringify(record))
   assert.equal(ok.status,0)
   assert.equal(JSON.parse(ok.stdout).scope, 'review-operation-links-only')
@@ -690,6 +707,116 @@ function linkedSample(transition = false, batch = 144) {
   }
   return operationSample({ pins, record })
 }
+
+function pairedReceipts(transition = false) {
+  const { pins, record } = linkedSample(transition, 151)
+  for (const channel of ['alipay', 'tonghuashun']) {
+    const p = pins[channel], group = record[channel], broker = channel === 'tonghuashun'
+    const analysis = !broker && transition
+    const idempotencyKey = 'private-receipt-' + channel
+    const { reviewId, operationId, userId, sessionType } = p
+    const checkHash = sha256('confirmed-bundle')
+    const confirmation = { confirmed:true, acknowledgedDraftOnly:true, confirmedAt:T_UTC, confirmedBy:'user', checkHash }
+    const boundary = { mode:'monitor_and_draft_only', planDraftOnly:true, userMustExecuteInBroker:true,
+      formalTradingUnlocked:false, autoTradeUnlocked:false, canCreateOrder:false, orderCreateAllowed:false,
+      brokerConnectionAvailable:false }
+    const req = analysis ? { portfolioId:'capture-a', ledgerId:'capture-b', ledgerSha256:sha256('capture-b'),
+      portfolioSha256:sha256('portfolio'),
+      analysisOnly:true, unchanged:true } : { userId, sessionType, idempotencyKey,
+        ...(broker ? { confirmation } : { portfolioChangedSinceLastCapture:false }) }
+    const requestBody = JSON.stringify(req)
+    p.requestSha256 = sha256(requestBody)
+    change(group.detail, d => { d.operation.idempotencyKey = idempotencyKey })
+    if (broker) for (const res of [group.detail, group.operation]) change(res, d => {
+      const input = d.input ?? JSON.parse(d.operation.inputJson)
+      input.oneClickContext = {singleConfirmation:{confirmedBy:'user', confirmedAt:T_UTC, checkHash},
+        executionBoundary:boundary}
+      if (!d.input) d.operation.inputJson = JSON.stringify(input)
+    })
+    const path = analysis ? '/api/v1/positions/allocation-plan/default/review'
+      : broker ? '/api/v1/daily-reviews/run' : '/api/v1/daily-reviews/alipay-one-click/run'
+    for (const reused of [false, true]) {
+      const result = analysis ? { operationId, reviewId } : broker
+        ? { kind:'workflow_run', schemaVersion:'fams.volatility-workflow.v1', status:reused ? 'completed' : 'queued',
+          id:operationId, operationId, operation_id:operationId, reviewId, idempotencyKey, executionBoundary:boundary,
+          preflight:{singleConfirmationAccepted:true, confirmationRequest:{checkHash}} }
+        : { started:true, review:{ id:reviewId, operationId, userId, sessionType, status:'completed' },
+          operation:{ id:operationId, userId, idempotencyKey, status:'completed' } }
+      group[reused ? 'repeat' : 'first'] = { method:'POST', path, redirected:false, status:200,
+        requestBody, contentType:'application/json', body:JSON.stringify({ ...result, reused }) }
+    }
+  }
+  return { pins, record }
+}
+
+test('first and repeat are bound to separate intents and the same two operation links', () => {
+  for (const transition of [false, true]) {
+    const {pins, record} = pairedReceipts(transition)
+    assert.deepEqual(inspectChannelReceipts(pins, record),
+      {scope:'first-and-repeat-receipts-only', matched:true, gaps:[]})
+    for (const channel of ['alipay','tonghuashun']) for (const slot of ['first','repeat']) {
+      for (const mutate of [
+        r => { r.path = '/api/v1/daily-reviews/latest' },
+        r => { r.status = 409 },
+        r => { r.redirected = true },
+        r => { r.requestBody += ' ' },
+        r => { r.body = '{' },
+        r => change(r, b => { b.reused = !b.reused }),
+        r => change(r, b => { if (b.review) b.review.operationId = 'other'; else b.operationId = 'other' }),
+      ]) {
+        const copy = structuredClone(record)
+        mutate(copy[channel][slot])
+        assert.equal(inspectChannelReceipts(pins, copy).matched, false)
+      }
+    }
+    change(record.tonghuashun.operation, op => { op.result.reviewId = pins.alipay.reviewId })
+    assert(!inspectChannelReceipts(pins, record).matched)
+  }
+})
+
+test('recorded consent must agree with the command on both GETs, even when IDs match', () => {
+  const {pins,record} = pairedReceipts(true)
+  change(record.tonghuashun.operation, op => { op.input.oneClickContext.singleConfirmation.confirmedBy = 'other' })
+  assert(inspectChannelReceipts(pins,record).gaps.includes('tonghuashun:first:BROKER_CONFIRMATION'))
+  change(record.tonghuashun.detail, row => {
+    const input = JSON.parse(row.operation.inputJson)
+    input.oneClickContext.executionBoundary.autoTradeUnlocked = true
+    row.operation.inputJson = JSON.stringify(input)
+  })
+  assert(inspectChannelReceipts(pins,record).gaps.includes('tonghuashun:repeat:BROKER_BOUNDARY'))
+})
+
+test('a named prior transition may not alias latest or the resulting operation', () => {
+  for (const reuseFromOperationId of ['prior-id', 'LATEST', 'self']) {
+    const {pins,record} = pairedReceipts(true)
+    const group = record.alipay
+    const req = JSON.parse(group.first.requestBody)
+    delete req.ledgerId
+    delete req.ledgerSha256
+    req.reuseFromOperationId = reuseFromOperationId === 'self' ? pins.alipay.operationId : reuseFromOperationId
+    group.first.requestBody = group.repeat.requestBody = JSON.stringify(req)
+    pins.alipay.requestSha256 = sha256(group.first.requestBody)
+    assert.equal(inspectChannelReceipts(pins,record).matched, reuseFromOperationId === 'prior-id')
+  }
+})
+
+test('confirmation, key or boundary drift cannot become accepted by returning 200', () => {
+  for (const mutate of [
+    b => { b.kind = 'workflow_confirmation_required' },
+    b => { b.executionBoundary.canCreateOrder = true },
+    b => { b.preflight.confirmationRequest.checkHash = sha256('another') },
+    b => { b.idempotencyKey = 'other' },
+  ]) {
+    const {pins,record} = pairedReceipts()
+    change(record.tonghuashun.first, mutate)
+    assert(!inspectChannelReceipts(pins, record).matched)
+  }
+  const {pins,record} = pairedReceipts()
+  change(record.alipay.first, b => { b.started = false })
+  assert(!inspectChannelReceipts(pins,record).matched)
+  assert(!inspectChannelReceipts(pins,linkedSample(false,151).record).matched)
+  assert.deepEqual(inspectChannelReceipts(linkedSample(false,144).pins,record).gaps, ['BUILD'])
+})
 
 test('channel receipt requires the new ledger even though backend code is identical', () => {
   for (const transition of [false, true]) {
