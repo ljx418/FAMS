@@ -1,0 +1,9 @@
+diff --git a/C/frontend/src/components/investment-workflow/SbAccountWorkspace.tsx b/C/frontend/src/components/investment-workflow/SbAccountWorkspace.tsx
+--- a/C/frontend/src/components/investment-workflow/SbAccountWorkspace.tsx
++++ b/C/frontend/src/components/investment-workflow/SbAccountWorkspace.tsx
+@@ -552,3 +552,4 @@
+     <header><h2>账户与策略仓</h2><Space wrap>
+-      <Select aria-label="账户" value={account||undefined} placeholder="选择已授权账户" allowClear onChange={value=>{
++      <Select aria-label="账户" value={account||undefined} placeholder="选择已授权账户" allowClear
++        transitionName={mode === 'assignment' ? '' : undefined} onChange={value=>{
+         invalidateScope()

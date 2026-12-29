@@ -31,6 +31,16 @@ test('capture slots reject caller plans and wrong phase bytes before loading any
   assert.throws(() => captureVerifyVariant(Buffer.from('unsealed')), /127 verifier/)
 })
 
+test('the transition build and 185 must reject each other before accessing the work root', async () => {
+  const old = captureInputFor('reanchor')
+  const next = captureInputFor('transition')
+  assert.notEqual(next, old)
+  await assert.rejects(assembly(null, null, old, { capture: 'transition' }), /capture input manifest/)
+  await assert.rejects(assembly(null, null, next, { capture: 'reanchor' }), /capture input manifest/)
+  assert.throws(() => capturePhase(Buffer.from('{}'), 'transition'), /127 input manifest/)
+  assert.throws(() => captureVerifyVariant(Buffer.from('unsealed'), 'transition'), /127 verifier/)
+})
+
 test('reconstruct the same sorted rows without writing the source ledger', () => {
   assert.deepEqual(reconstruct(base, { ...delta, replace: [...delta.replace].reverse() }, expected), next)
   assert.equal(JSON.stringify(base), original)

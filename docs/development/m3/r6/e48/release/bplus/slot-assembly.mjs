@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { deflateRawSync } from 'node:zlib'
 import { read, sha } from '../../integration/plan.mjs'
-import { buildCapturePlan, buildCaptureRowPlan, buildChannelPlan, buildSleevePlan, buildReanchorPlan, buildPlan, captureInputFor } from './candidate-plan.mjs'
+import { buildCapturePlan, buildCaptureRowPlan, buildChannelPlan, buildSleevePlan, buildReanchorPlan, buildTransitionPlan, buildPlan, captureInputFor } from './candidate-plan.mjs'
 import { S1_DELTA_SHA, S1_EXPECTED, S1_SEALED_FILES, s1DeltaDigest } from './s1-assembly.mjs'
 
 const prior = 'fa5d3fee62e592750c0f06afe4b346a96f45854e6cf047334c6e8fac1c18480d'
@@ -92,7 +92,8 @@ export async function assembly(work, scope, inputHash, control) {
       'capture must use the pinned plan')
     const mode = Object.getOwnPropertyDescriptor(control, 'capture').value
     assert.equal(inputHash, captureInputFor(mode), 'capture input manifest')
-    capturePlan = mode === 'reanchor' ? buildReanchorPlan : mode === 'sleeves' ? buildSleevePlan
+    capturePlan = mode === 'transition' ? buildTransitionPlan
+      : mode === 'reanchor' ? buildReanchorPlan : mode === 'sleeves' ? buildSleevePlan
       : mode === 'channel' ? buildChannelPlan : mode === 'row' ? buildCaptureRowPlan : buildCapturePlan
   }
   const s1 = control !== undefined && !capture
@@ -113,12 +114,12 @@ export async function assembly(work, scope, inputHash, control) {
   assert.equal(manifest.contract.rows.sha256, rowsTarget)
   const base = JSON.parse(priorBytes)
   const delta = deltaOf(base, rows)
-  assert.deepEqual([delta.remove.length, delta.replace.length], capture ? [24, capturePlan === buildReanchorPlan ? 104 : 101] : s1 ? [24, 97] : [24, 89])
+  assert.deepEqual([delta.remove.length, delta.replace.length], capture ? [24, manifest.reanchor ? 104 : 101] : s1 ? [24, 97] : [24, 89])
   if (s1) assert.equal(s1DeltaDigest(delta), history ? historyDeltaSha : S1_DELTA_SHA,
     history ? 'history delta digest' : 'S1 delta digest')
   assert.deepEqual(reconstruct(base, delta, manifest.contract.rows), rows)
   // 历史修订的宿主侧回执核准：626 槽位、107 前身、126 前像、目标行表、delta 计数与 N/R 逐行全等。
-  let sealedFiles = capture ? manifest.capture.source.files : s1 ? S1_SEALED_FILES : 625
+  let sealedFiles = capture ? (manifest.transition?.files ?? manifest.capture.source.files) : s1 ? S1_SEALED_FILES : 625
   if (history) {
     const { s1RowsDigest } = await import('./s1-assembly.mjs')
     const { HISTORY_FILES, HISTORY_SCOPE } = await import('./history-assembly.mjs')

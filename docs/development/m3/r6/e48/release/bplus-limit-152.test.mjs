@@ -31,16 +31,16 @@ const capacityOkAt = (used, sizes, staging, limit) => {
   }
 }
 
-test('193 MiB 减 6072 余量得 191560 KiB 严格上限；旧 152 MiB 的 149576 作为基数保留', () => {
-  assert.equal(BPLUS_TOTAL_KIB, 197632)
+test('194 MiB 减 6072 余量得 192584 KiB 严格上限；旧 152 MiB 的 149576 作为基数保留', () => {
+  assert.equal(BPLUS_TOTAL_KIB, 198656)
   assert.equal(BPLUS_RESERVE_KIB, 6072)
-  assert.equal(BPLUS_LIMIT_KIB, 191560)
+  assert.equal(BPLUS_LIMIT_KIB, 192584)
   assert.equal(BPLUS_DRIVER, SEALED_DRIVER)
   assert.equal(K11, 141384)
   assert.equal(OLD_TOTAL_KIB, 155648)
   assert.equal(OLD_LIMIT_KIB, 149576)
-  assert.equal(BPLUS_TOTAL_KIB - OLD_TOTAL_KIB, 41984)
-  assert.equal(BPLUS_LIMIT_KIB - OLD_LIMIT_KIB, 41984)
+  assert.equal(BPLUS_TOTAL_KIB - OLD_TOTAL_KIB, 43008)
+  assert.equal(BPLUS_LIMIT_KIB - OLD_LIMIT_KIB, 43008)
   assert.ok(BPLUS_LIMIT_KIB < BPLUS_TOTAL_KIB)
 })
 
@@ -90,10 +90,11 @@ for (const [mib, limit, last, batch] of [
   [173, 171080, 170419, 'source-201'],
   [179, 177224, 176563, 'source-212'],
   [188, 186440, 185779, 'source-234'],
+  [193, 191560, 190899, 'source-240'],
 ]) {
   test(mib + ' MiB 旧线保留原拒绝点，只有 B+ 完整计费增加容量', () => {
     assert.equal(mib * 1024 - BPLUS_RESERVE_KIB, limit)
-    assert.equal(BPLUS_LIMIT_KIB - limit, (193 - mib) * 1024)
+    assert.equal(BPLUS_LIMIT_KIB - limit, (194 - mib) * 1024)
     for (const staging of [0, 92, 528]) {
       assert.equal(capacityOkAt(last - staging, G1, staging, limit), true)
       assert.equal(capacityOkAt(last + 1 - staging, G1, staging, limit), false)
@@ -102,13 +103,13 @@ for (const [mib, limit, last, batch] of [
   })
 }
 
-test('193 MiB 严格值：B+ 完整计费 191559 通过、191560 拒绝', () => {
+test('194 MiB 严格值：B+ 完整计费 192583 通过、192584 拒绝', () => {
   for (const staging of [0, 92, 528]) {
-    assert.equal(peakKiB(190899 - staging, G1, staging), 191559)
-    assert.equal(peakKiB(190900 - staging, G1, staging), 191560)
+    assert.equal(peakKiB(191923 - staging, G1, staging), 192583)
+    assert.equal(peakKiB(191924 - staging, G1, staging), 192584)
     for (const batch of ['source-107', 'source-157', 'source-999']) {
-      assert.equal(capacityOk(190899 - staging, G1, staging, batch, BPLUS_DRIVER), true)
-      assert.equal(capacityOk(190900 - staging, G1, staging, batch, BPLUS_DRIVER), false)
+      assert.equal(capacityOk(191923 - staging, G1, staging, batch, BPLUS_DRIVER), true)
+      assert.equal(capacityOk(191924 - staging, G1, staging, batch, BPLUS_DRIVER), false)
     }
   }
   assert.equal(capacityOk(148915, G1, 0, 'source-107', BPLUS_DRIVER), true)

@@ -316,7 +316,42 @@ function reanchorDelta() {
   return edit
 }
 
+function transitionDelta() {
+  const edit = JSON.parse(local('transition-review.json', '8182020cb3886f171bf3984a3670b52e9ca3ebc42ff01092edb8fcbd8965a2f5'))
+  const payload = Buffer.concat([
+    local('transition-review.patch', '36b07c8cff2c31bd992767e635d0cd4db68e9b517414461d132dcfc8392a09a1'),
+    local('position-select.patch', '6e7046eb9c76b87c90e748035a134bdb68cd50174b5f2d8c6237b8c5102a650b'),
+  ])
+  assert.equal(sha(payload), edit.patch)
+  assert.deepEqual(edit.sources.map(s => s.path), [
+    'C/frontend/src/components/investment-workflow/SbAccountWorkspace.tsx',
+    'C/frontend/src/pages/DailyReviews.tsx',
+    'C/frontend/src/components/review/TransitionReview.tsx',
+  ])
+  assert.equal(edit.sources[2].before, null)
+  return { edit, payload }
+}
+
+// Run the unmodified 185 source checks before adding the three UI files.
+// Reversing the manifest must recover the exact sealed phase, not just its scope.
+function previousPhase(delivery, edit, expected) {
+  assert.deepEqual(delivery.transition, { base: edit.base.source, patch: edit.patch })
+  assert.equal(delivery.scope, edit.scope)
+  const phase = structuredClone(delivery)
+  delete phase.transition
+  phase.scope = edit.base.source
+  for (const item of edit.sources) {
+    const path = item.path.slice(2)
+    assert.equal(phase.overlay[path].hash, item.after.sha256)
+    if (path === 'frontend/src/pages/DailyReviews.tsx') phase.overlay[path].hash = item.before.sha256
+    else delete phase.overlay[path]
+  }
+  assert.equal(sha(JSON.stringify(phase)), expected, 'transition must derive from sealed 185')
+  return phase
+}
+
 export function captureInputFor(mode) {
+  if (mode === 'transition') return transitionDelta().edit.phase
   if (mode === 'reanchor') return reanchorDelta().phase
   if (mode === 'sleeves') return sleeveDelta().phase
   if (mode === 'channel') return reviewDelta().phase
@@ -351,6 +386,18 @@ function captureDelta(mode) {
 export function capturePhase(original, mode = true) {
   assert(Buffer.isBuffer(original))
   assert.equal(sha(original), '98fae4eab1324b50c690a04104694e4e922584ead5ab34d79288f1a6ca5093fd', '127 input manifest')
+  if (mode === 'transition') {
+    const { edit } = transitionDelta()
+    const phase = JSON.parse(capturePhase(original, 'reanchor'))
+    assert.equal(phase.scope, edit.base.source)
+    for (const item of edit.sources) phase.overlay[item.path.slice(2)] = { hash: item.after.sha256 }
+    phase.transition = { base: phase.scope, patch: edit.patch }
+    phase.scope = edit.scope
+    previousPhase(phase, edit, captureInputFor('reanchor'))
+    const result = Buffer.from(JSON.stringify(phase))
+    assert.equal(sha(result), edit.phase)
+    return result
+  }
   if (mode === 'reanchor') {
     const edit = reanchorDelta()
     const phase = JSON.parse(capturePhase(original, 'sleeves'))
@@ -476,6 +523,28 @@ function linkReanchor(edit, payload, git, verify, names, checkScope) {
   checkScope(plan.scope)
 }
 
+function applyTransition(edit, payload, git, verify, names, checkScope) {
+  assert.equal(sha(payload), edit.patch)
+  for (const item of edit.sources) {
+    assert.equal(names.has(item.path), item.before !== null)
+    if (item.before) verify(item.path, item.before)
+    else {
+      assert.equal(fs.realpathSync(path.dirname(item.path)), path.resolve(path.dirname(item.path)))
+      assert.equal(fs.lstatSync(item.path, { throwIfNoEntry: false }), undefined)
+    }
+  }
+  for (const args of [['--check'], []]) {
+    const result = git(['--whitespace=error-all', ...args], payload)
+    assert(!result.error && !result.signal && result.status === 0, 'transition UI patch rejected')
+  }
+  for (const item of edit.sources) {
+    verify(item.path, item.after)
+    names.add(item.path)
+  }
+  assert.equal(names.size, edit.files)
+  checkScope(edit.scope)
+}
+
 export function captureVerifyVariant(history, mode = true) {
   assert(Buffer.isBuffer(history))
   assert.equal(sha(history), '994a123be2e6223c4e0eb75f8d3b654cc07c5c40a54f836aec3ebb9500b6c841', '127 verifier')
@@ -488,6 +557,26 @@ export function captureVerifyVariant(history, mode = true) {
     const parts = text.split(from)
     assert.equal(parts.length, 2, 'missing or repeated verifier anchor')
     return parts.join(to)
+  }
+  if (mode === 'transition') {
+    const { edit: { base, scope, patch, sources, files, phase }, payload } = transitionDelta()
+    const prior = captureInputFor('reanchor')
+    const old = captureVerifyVariant(history, 'reanchor').toString()
+    const edit = JSON.stringify({ base, scope, patch, sources, files })
+    const start = 'async function verify() {'
+    // Finish every 626-file predecessor assertion before growing the inventory.
+    const end = "  fs.renameSync('R', '/work/R')"
+    assert(!old.includes('sealedPageDelta') && !old.includes('delivery'))
+    let current = once(old, prior, phase)
+    current = once(current, start, [
+      String(previousPhase), String(applyTransition), 'const delivery = plan',
+      'const sealedPageDelta = ' + edit, start,
+      '  const plan = previousPhase(delivery, sealedPageDelta, "' + prior + '")',
+    ].join('\n'))
+    current = once(current, end, end + '\n  applyTransition(sealedPageDelta, Buffer.from("' +
+      payload.toString('base64') + '", "base64"), git, verify, names, checkScope)')
+    return Buffer.from(once(current, 'await runBundle({ plan, self, completeRuntime })',
+      'await runBundle({ plan: delivery, self, completeRuntime })'))
   }
   const phase = "fs.readFileSync('/work/bp/phase-read-manifest.json')"
   let script = once(history.toString(), 'const plan = JSON.parse(' + phase + ')',
@@ -588,6 +677,20 @@ export async function buildChannelPlan(work) {
   const { source: page, patch: pagePatch } = edit
   assert.deepEqual({ source: base.manifest.source, rows: base.manifest.contract.rows }, edit.base)
   assert.equal(page.files, base.manifest.capture.source.files)
+  return buildPageDelta(base, edit, page.scope, { channel: { patch: pagePatch, source: page, base: edit.base } })
+}
+
+export async function buildTransitionPlan(work) {
+  assert.equal(arguments.length, 1, 'buildTransitionPlan takes only the work root')
+  const base = await buildReanchorPlan(work)
+  const { edit } = transitionDelta()
+  assert.deepEqual({ source: base.manifest.source, rows: base.manifest.contract.rows }, edit.base)
+  assert.equal(edit.files, base.manifest.capture.source.files + 1)
+  const { patch, sources, files } = edit
+  return buildPageDelta(base, edit, edit.scope, { transition: { patch, sources, files, base: edit.base } })
+}
+
+async function buildPageDelta(base, edit, source, change) {
   const trees = treesOf(base.rows)
   const old = new Map([...trees.C].filter(([path]) => path.startsWith('frontend/dist/')))
   assert(edit.C.length && edit.C.every(item => item.path.startsWith('frontend/dist/')))
@@ -606,8 +709,8 @@ export async function buildChannelPlan(work) {
   }
   assert.deepEqual([summary.rows, summary.legs, slots, budget], [edit.rows, edit.legs, edit.slots, edit.budget])
   const manifest = {
-    ...base.manifest, ...layers, contract: summary, slots, budget, source: page.scope,
-    prior: edit.base.rows, channel: { patch: pagePatch, source: page, base: edit.base },
+    ...base.manifest, ...layers, contract: summary, slots, budget, source,
+    prior: edit.base.rows, ...change,
   }
   return { ...base, rows, legs, manifest }
 }
@@ -671,13 +774,14 @@ export function historyCliArgs(argv, options = {}) {
   return { history: true, changes, work }
 }
 
-// node candidate-plan.mjs [--s1 | --history | --capture | --capture-row | --channel | --sleeves | --reanchor] [--changes] WORK
+// node candidate-plan.mjs [--s1 | --history | --capture | --capture-row | --channel | --sleeves | --reanchor | --transition] [--changes] WORK
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const s1 = s1CliArgs(process.argv)
   const history = historyCliArgs(process.argv)
-  if (['--capture', '--capture-row', '--channel', '--sleeves', '--reanchor'].includes(process.argv[2])) {
+  if (['--capture', '--capture-row', '--channel', '--sleeves', '--reanchor', '--transition'].includes(process.argv[2])) {
     const { work, changes } = parseArgs([...process.argv.slice(0, 2), ...process.argv.slice(3)])
-    const plan = process.argv[2] === '--reanchor' ? await buildReanchorPlan(work)
+    const plan = process.argv[2] === '--transition' ? await buildTransitionPlan(work)
+      : process.argv[2] === '--reanchor' ? await buildReanchorPlan(work)
       : process.argv[2] === '--sleeves' ? await buildSleevePlan(work)
       : process.argv[2] === '--channel' ? await buildChannelPlan(work)
       : await deriveCapture(work, process.argv[2] === '--capture-row' ? 'row' : true)

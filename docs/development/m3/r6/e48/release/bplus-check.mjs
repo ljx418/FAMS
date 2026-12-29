@@ -348,7 +348,7 @@ async function prepare(work, space, pkg, mode) {
     : sealedS1Assembly ? await captureS1(work, plan, checks) : null
   if (sealedCaptureAssembly) {
     const { capturePhase, captureVerifyVariant } = await import('./bplus/candidate-plan.mjs')
-    const revision = reanchorAssembly ? 'reanchor' : sleeveAssembly ? 'sleeves' : channelAssembly ? 'channel' : captureRowAssembly ? 'row' : true
+    const revision = transitionAssembly ? 'transition' : reanchorAssembly ? 'reanchor' : sleeveAssembly ? 'sleeves' : channelAssembly ? 'channel' : captureRowAssembly ? 'row' : true
     Object.assign(plan, JSON.parse(capturePhase(Buffer.from(JSON.stringify(plan)), revision)))
     s1.verify = captureVerifyVariant(s1.verify, revision)
     s1.control = { capture: revision }
@@ -651,7 +651,8 @@ const reanchorLive = option === '--sealed-reanchor-intents' || reanchorPosition
 const reanchorMatrix = option === '--sealed-reanchor-matrix'
 const reanchorHandoff = nativeVolume !== null || rehearsal !== null || option === '--sealed-reanchor-receipts' || reanchorReturnN || reanchorIntentCheck || reanchorLive || reanchorMatrix
 const reanchorCache = option === '--sealed-reanchor-verified-assembly' || reanchorHandoff
-const reanchorAssembly = option === '--sealed-reanchor-assembly' || reanchorCache
+const transitionAssembly = option === '--sealed-transition-assembly'
+const reanchorAssembly = transitionAssembly || option === '--sealed-reanchor-assembly' || reanchorCache
 const sleeveCache = reanchorCache || option === '--sealed-sleeves-verified-assembly' || sleeveHandoff
 const sleeveAssembly = reanchorAssembly || option === '--sealed-sleeves-assembly' || sleeveCache
 const channelCache = option === '--sealed-channel-verified-assembly' || channelHandoff || sleeveCache
@@ -659,7 +660,7 @@ const channelAssembly = option === '--sealed-channel-assembly' || channelCache |
 const captureHandoff = option === '--sealed-capture-receipts' || captureReturnN || captureIntentCheck || captureLive || captureRowHandoff || channelHandoff || sleeveHandoff || reanchorHandoff
 const captureRowAssembly = option === '--sealed-capture-row-assembly' || captureRowHandoff || channelAssembly
 const sealedCaptureAssembly = option === '--sealed-capture-assembly' || captureHandoff || captureRowAssembly
-const firstCaptureBatch = reanchorMatrix ? 192 : reanchorPosition ? 191 : reanchorLive ? 190
+const firstCaptureBatch = transitionAssembly ? 240 : reanchorMatrix ? 192 : reanchorPosition ? 191 : reanchorLive ? 190
   : reanchorIntentCheck ? 189 : reanchorHandoff ? 188 : reanchorAssembly ? 185 : sleevePosition ? 180 : sleeveLive ? 179
   : sleeveIntentCheck ? 178 : sleeveReturnN ? 177 : sleeveHandoff ? 176
   : sleeveAssembly ? 175 : channelPosition ? 156 : channelLive ? 155
@@ -691,6 +692,7 @@ assert(pageMode || s1Page || historyPage || captureIntentCheck || captureLive ||
   '--sealed-display', '--sealed-binding', '--sealed-assembly',
   '--sealed-handoff', '--sealed-receipts', '--sealed-prestart',
   '--sealed-start-fault', '--sealed-return-n', S1_ASSEMBLY_OPTION,
+  '--sealed-transition-assembly',
   '--sealed-reanchor-assembly', '--sealed-reanchor-verified-assembly',
   '--sealed-reanchor-ram', '--sealed-reanchor-ram-return-n',
   '--sealed-reanchor-volume', '--sealed-reanchor-volume-return-n', ...volumeCases,

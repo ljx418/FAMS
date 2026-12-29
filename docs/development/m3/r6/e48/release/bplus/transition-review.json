@@ -1,0 +1,510 @@
+{
+  "base": {
+    "source": "99bf9ea2bef13d2659294ebbe0d134051dcf378e944250a9ecf5e3ae6e9121a4",
+    "rows": {
+      "sha256": "19ca08abac7c800a66730974e7a19bcd6bd84174c8ea8445ba6b1a36111694e2",
+      "bytes": 1117446
+    }
+  },
+  "patch": "75eca95e3ac3576f722d6670aeea0717c16ed005941d6336a29a9a119101bb79",
+  "sources": [
+    {
+      "path": "C/frontend/src/components/investment-workflow/SbAccountWorkspace.tsx",
+      "before": {
+        "sha256": "9e06dfd034d459c5bf170d9ed2b6866143c24b5a68a5daaf2db6cdc8713bff88",
+        "bytes": 91186
+      },
+      "after": {
+        "sha256": "f14dc42a4d909159d7a232afc78bc4091811c29becf7b5e6b695d5b32396ca2c",
+        "bytes": 91250
+      }
+    },
+    {
+      "path": "C/frontend/src/pages/DailyReviews.tsx",
+      "before": {
+        "sha256": "c40c286f87bfbda953979b30ec1df1a021e7e4a343816e2fed23a119f6f3207a",
+        "bytes": 117710
+      },
+      "after": {
+        "sha256": "0150b56fea25356a2e4987005bad77997186a51a2c2ca0999dc67c7877121d54",
+        "bytes": 120302
+      }
+    },
+    {
+      "path": "C/frontend/src/components/review/TransitionReview.tsx",
+      "before": null,
+      "after": {
+        "sha256": "f9fa27c44fa08cf69a00722a84d637f65cdcc0e319750f419b50b4e0ec72e6f7",
+        "bytes": 9843
+      }
+    }
+  ],
+  "scope": "86ec3889da77092fe02701c909560b0c66ff71f07363fcd367a87ba9a259bc9c",
+  "files": 627,
+  "phase": "bf01cc684cc3462c76f72988d0d97ae7bb53b4441e2b5068cf4be38553e91ce8",
+  "C": [
+    {
+      "path": "frontend/dist/assets/ActualPerformance-BNgbmpQ1.js",
+      "before": null,
+      "after": {
+        "sha256": "2a5dff01e296348654c1ff8662456ef19dcb885bc257363a2043a4bf91b44fab",
+        "bytes": 24816
+      }
+    },
+    {
+      "path": "frontend/dist/assets/ActualPerformance-c3cJkqB5.js",
+      "before": {
+        "sha256": "b67562c6db424231a159bf38c2f5dcd02b753d1f7861949f03b30ca5c281fb06",
+        "bytes": 24816
+      },
+      "after": null
+    },
+    {
+      "path": "frontend/dist/assets/Analysis-DbjqbK9z.js",
+      "before": null,
+      "after": {
+        "sha256": "6c926589b440c663556ca570cba37382104b7a2f64b9bc5138440ad0dd628dd7",
+        "bytes": 172299
+      }
+    },
+    {
+      "path": "frontend/dist/assets/Analysis-DvTwpeh6.js",
+      "before": {
+        "sha256": "d5729429e31258687de27d76a52bc291c1323ce591ce05548b49cfce416b1991",
+        "bytes": 172299
+      },
+      "after": null
+    },
+    {
+      "path": "frontend/dist/assets/Assets-BhZ1NhXZ.js",
+      "before": {
+        "sha256": "f632099aea87c671e2bed15d58ccd289c3310ffb90125313cc3088c894a640c2",
+        "bytes": 43396
+      },
+      "after": null
+    },
+    {
+      "path": "frontend/dist/assets/Assets-D5QlR0fg.js",
+      "before": null,
+      "after": {
+        "sha256": "7aeb87a642c9492955346482fe048e0f7d6da388d64ae312e35385772922f661",
+        "bytes": 43396
+      }
+    },
+    {
+      "path": "frontend/dist/assets/Backtest-DBnz36NP.js",
+      "before": {
+        "sha256": "9897a3ffa177db5c48474c8de125ce8a5add80f498fb5ea8f0bfb289f0cc04be",
+        "bytes": 204083
+      },
+      "after": null
+    },
+    {
+      "path": "frontend/dist/assets/Backtest-DoZYExrI.js",
+      "before": null,
+      "after": {
+        "sha256": "a499a2d69c63fc8367548a3282ed63b70eb121d433bb12c7e1e97be17355b17a",
+        "bytes": 204083
+      }
+    },
+    {
+      "path": "frontend/dist/assets/DailyReviews-B_ayxxy5.js",
+      "before": null,
+      "after": {
+        "sha256": "f00d82d71fab55f67eb4b399af8f8ca68df509b5fd894592a1dde4ce7381bc72",
+        "bytes": 174440
+      }
+    },
+    {
+      "path": "frontend/dist/assets/DailyReviews-CyQbxw__.js",
+      "before": {
+        "sha256": "0c8337b005e3c5e901d61b1d9b674807fcece95fa8ab06fb62d23945fb567435",
+        "bytes": 166524
+      },
+      "after": null
+    },
+    {
+      "path": "frontend/dist/assets/DividendLowVol-C8Cyo8cC.js",
+      "before": {
+        "sha256": "51f3d0f1ce1684800bd5f2f738980532c2d8acfe6af7046e554eee8dd74629d7",
+        "bytes": 95290
+      },
+      "after": null
+    },
+    {
+      "path": "frontend/dist/assets/DividendLowVol-CLiVWgzq.js",
+      "before": null,
+      "after": {
+        "sha256": "a5124cc595526890e28df2ee82890923cb5bdc68d6ec2ffb154831cefa17c1d0",
+        "bytes": 95290
+      }
+    },
+    {
+      "path": "frontend/dist/assets/FundDetail-CpobciQQ.js",
+      "before": {
+        "sha256": "b705b3c5ad5d1b1b79664926d0827547e4f0e84401ff0baaa2ecc9c3a97dfe47",
+        "bytes": 7888
+      },
+      "after": null
+    },
+    {
+      "path": "frontend/dist/assets/FundDetail-DS9dbv9M.js",
+      "before": null,
+      "after": {
+        "sha256": "5cc169a5cc35ff132ef7e8f9b134ecda20f6989eb3ff95b5132f5afa2c10e9af",
+        "bytes": 7888
+      }
+    },
+    {
+      "path": "frontend/dist/assets/InvestmentPolicy-NUFRBmhj.js",
+      "before": null,
+      "after": {
+        "sha256": "1926f3152d96af9cdeb1fe3ae214f6326c303e170fcfcac5cccb715e02d41aba",
+        "bytes": 19475
+      }
+    },
+    {
+      "path": "frontend/dist/assets/InvestmentPolicy-eqqj7gAs.js",
+      "before": {
+        "sha256": "e4c16fe1c87e8a51ab72a1f6fcba723cad1f8434d3156a845e82fb1f4ec94e51",
+        "bytes": 19475
+      },
+      "after": null
+    },
+    {
+      "path": "frontend/dist/assets/Operations-CZ6kfHK-.js",
+      "before": null,
+      "after": {
+        "sha256": "b1ed580f6b9d6e820166c9934572078d33f480b46d1773bb45012940d556ebbd",
+        "bytes": 146799
+      }
+    },
+    {
+      "path": "frontend/dist/assets/Operations-kjGGZBkn.js",
+      "before": {
+        "sha256": "2ec72a5bbbc434f53b0caf6d4bb8b182f2121bf4c0e720cb969ae7b4f029a3fc",
+        "bytes": 146799
+      },
+      "after": null
+    },
+    {
+      "path": "frontend/dist/assets/PlainLanguageHelp-BVBvgLP2.js",
+      "before": null,
+      "after": {
+        "sha256": "944d1de15ec260c23ee5421ad24bae9fda3f8ba7051b31d5b8f4a4506fe0cab5",
+        "bytes": 687
+      }
+    },
+    {
+      "path": "frontend/dist/assets/PlainLanguageHelp-RzwaaDq7.js",
+      "before": {
+        "sha256": "cbefe81f239efbc41d04ff0611d4fbf21841c17fe4e2fb3db87c198b9ef7c675",
+        "bytes": 687
+      },
+      "after": null
+    },
+    {
+      "path": "frontend/dist/assets/PositionStrategyAssignmentPanel-B4laVB66.js",
+      "before": {
+        "sha256": "76b933fbe1c68a7a7484e8acc35e22036ac0b00ff039e7d6bcd61d01028fa894",
+        "bytes": 5866
+      },
+      "after": null
+    },
+    {
+      "path": "frontend/dist/assets/PositionStrategyAssignmentPanel-CYPOAek3.js",
+      "before": null,
+      "after": {
+        "sha256": "9f091d63fc990b0ee3844a95a9f7de9058c01f44d73657efa667716f6afabb43",
+        "bytes": 5866
+      }
+    },
+    {
+      "path": "frontend/dist/assets/Positions-DQCnGlsS.js",
+      "before": {
+        "sha256": "7f467526fdc827dd950626303becb74b56ef2516c2133b3262d5d09ea01edb7f",
+        "bytes": 75803
+      },
+      "after": null
+    },
+    {
+      "path": "frontend/dist/assets/Positions-xLKsxJf0.js",
+      "before": null,
+      "after": {
+        "sha256": "1e7e492d52b6fc964ec4b9747807fd2fb4401164060da79a7b4a1807eb450eb1",
+        "bytes": 75803
+      }
+    },
+    {
+      "path": "frontend/dist/assets/RelativeRotation-CO0a68P4.js",
+      "before": {
+        "sha256": "ae9b2b80f3ee5407bcb7e3c0ff0d2f2d2846d64a55641035d940e1538668bb71",
+        "bytes": 117738
+      },
+      "after": null
+    },
+    {
+      "path": "frontend/dist/assets/RelativeRotation-C_QAyWdT.js",
+      "before": null,
+      "after": {
+        "sha256": "46e3d89c6063e9a88552ec21c5b5a6016f6d56269dc1c8e00ac847bb91f2b83a",
+        "bytes": 117738
+      }
+    },
+    {
+      "path": "frontend/dist/assets/ResearchHistoryWorkspace-BmVKTh1t.js",
+      "before": {
+        "sha256": "598a9493f95d7b94ae77f93106886ea33fa8fee653965c4ffa5b92ade7718495",
+        "bytes": 37254
+      },
+      "after": null
+    },
+    {
+      "path": "frontend/dist/assets/ResearchHistoryWorkspace-DuuoGffx.js",
+      "before": null,
+      "after": {
+        "sha256": "7d2f1be0d251d980a47a1508e497d3df699ff70036468f75ef144e53a27e193d",
+        "bytes": 37254
+      }
+    },
+    {
+      "path": "frontend/dist/assets/SbAccountWorkspace-BQLLmVPI.js",
+      "before": {
+        "sha256": "391b0bf89cb769eea1e33f0059dfcea49774dcb6223cb067e8ae94fa6b6f4b3a",
+        "bytes": 317729
+      },
+      "after": null
+    },
+    {
+      "path": "frontend/dist/assets/SbAccountWorkspace-CcRda2mu.js",
+      "before": null,
+      "after": {
+        "sha256": "1c33fb556134bf7f1bb6fa48643be8619013b33dd6ef0ac3a9a2cd79f52ed1dd",
+        "bytes": 317771
+      }
+    },
+    {
+      "path": "frontend/dist/assets/StockAnalysis-BsJCqEo8.js",
+      "before": null,
+      "after": {
+        "sha256": "46f552d15bc1fe1da970d8a5ce53d64cb635333031e69ee981fb2e8ad8de0cc1",
+        "bytes": 16628
+      }
+    },
+    {
+      "path": "frontend/dist/assets/StockAnalysis-CBx_54yi.js",
+      "before": {
+        "sha256": "79f11cb693b6da0cfeb996aa35fcfec6da66074ca1f222a0e039c36a993403af",
+        "bytes": 16628
+      },
+      "after": null
+    },
+    {
+      "path": "frontend/dist/assets/StockDetailModal-2888E5xi.js",
+      "before": null,
+      "after": {
+        "sha256": "cd774416e864e7208f751764bfcaca6b7aae651be0f33e2a36bec1a54be78f7a",
+        "bytes": 14463
+      }
+    },
+    {
+      "path": "frontend/dist/assets/StockDetailModal-CUtC_6Pf.js",
+      "before": {
+        "sha256": "0b59fc47b052c7a1430327b22cc6421cec73939eddeb3a3da55a8fc71f80f124",
+        "bytes": 14463
+      },
+      "after": null
+    },
+    {
+      "path": "frontend/dist/assets/StrategyLanding-RY1kIsh_.js",
+      "before": null,
+      "after": {
+        "sha256": "a93ccb9087a310e9aa1b1e59f7f49a5e66b421d76bc03c5e1f840f86703d876d",
+        "bytes": 7270
+      }
+    },
+    {
+      "path": "frontend/dist/assets/StrategyLanding-fRL7pRVj.js",
+      "before": {
+        "sha256": "872cb8a9176ef41734757ca04a8c2f32fa6849c0b591f998916dfad11bbe56c8",
+        "bytes": 7270
+      },
+      "after": null
+    },
+    {
+      "path": "frontend/dist/assets/UserGuide-CEw8eq0t.js",
+      "before": {
+        "sha256": "7782fdf48974812d26d6738fcfb3efae1980d72d4c6159f3cb5b97e643898efe",
+        "bytes": 23798
+      },
+      "after": null
+    },
+    {
+      "path": "frontend/dist/assets/UserGuide-CqmTyRzt.js",
+      "before": null,
+      "after": {
+        "sha256": "72e2cc175a823f4c2be440369ae7e8ae1cedcf25ac84b0e6396e376b63dc88cf",
+        "bytes": 23798
+      }
+    },
+    {
+      "path": "frontend/dist/assets/analysisService-C6yvHCIL.js",
+      "before": {
+        "sha256": "8b34561b0469a878483131270e6a27c37f32299b7e7cce556036661c15704c16",
+        "bytes": 16193
+      },
+      "after": null
+    },
+    {
+      "path": "frontend/dist/assets/analysisService-vAMDGI7i.js",
+      "before": null,
+      "after": {
+        "sha256": "264392f0788bbe3e29c36cd2d173dbf399c8a62905ff858c0b8c367c51eff78c",
+        "bytes": 16193
+      }
+    },
+    {
+      "path": "frontend/dist/assets/index-BhXptk6c.js",
+      "before": {
+        "sha256": "86c8ee2d3a0ff3cfc5e0ebfa466b7920f4234bc49b0302bdc4971da63ff3218d",
+        "bytes": 238180
+      },
+      "after": null
+    },
+    {
+      "path": "frontend/dist/assets/index-DK7gbvdu.css",
+      "before": {
+        "sha256": "b2f30b719a758e9e283fb5b37617304141ee0af154802b7f41a801ffde8325a3",
+        "bytes": 80640
+      },
+      "after": null
+    },
+    {
+      "path": "frontend/dist/assets/index-DORKqFS6.css",
+      "before": null,
+      "after": {
+        "sha256": "009f53da9e96abdae3b40264bf9ac9960f9442c876391d672783836eac4c6d4e",
+        "bytes": 81023
+      }
+    },
+    {
+      "path": "frontend/dist/assets/index-eEcMSO0H.js",
+      "before": null,
+      "after": {
+        "sha256": "841b5e95ad3e9c0c6943c04cea79756aa0a277dec4a54086426233357e0ffd2f",
+        "bytes": 238180
+      }
+    },
+    {
+      "path": "frontend/dist/assets/stockService-CSmiTs7c.js",
+      "before": null,
+      "after": {
+        "sha256": "3a699ca887a435beece2a042ec7172a0222075a9ac77d54e2ca907707aeec36c",
+        "bytes": 24457
+      }
+    },
+    {
+      "path": "frontend/dist/assets/stockService-D8bCdvWB.js",
+      "before": {
+        "sha256": "531b2db2ae1c4cb80cc087ffc7363d071924b5173988ac8b484b11b8d4df91a3",
+        "bytes": 24457
+      },
+      "after": null
+    },
+    {
+      "path": "frontend/dist/index.html",
+      "before": {
+        "sha256": "b9660704d0a374ef6bffcd6f9148c8038b8c3ff7dc4d5ce30040c981390d576d",
+        "bytes": 933
+      },
+      "after": {
+        "sha256": "3c48d6e4a973154d31df502b4a824bfe0103fd4a6af84b758c3fab6f49294a8d",
+        "bytes": 933
+      }
+    }
+  ],
+  "frontend": {
+    "files": 62,
+    "bytes": 6084017,
+    "digest": "1ae81e4cd94fefdbc1ec822913e5c5141372dd9292e006a309042169e25e525f"
+  },
+  "rows": {
+    "sha256": "c16e5f6ee3e2e6a493f5d49f6cd3c3a156df239eb9bcbeff976ae11fa15e3fbf",
+    "bytes": 1117446
+  },
+  "legs": [
+    {
+      "from": "N",
+      "to": "C",
+      "digest": "565b53848b72dc6c9c545699e21c8b6b95998ca747fc32fb7c8e9920e7ec2f5c",
+      "actions": 1994,
+      "create": 379,
+      "replace": 637,
+      "remove": 978,
+      "reuse": 0,
+      "retain": 39,
+      "last": "frontend/dist/index.html"
+    },
+    {
+      "from": "C",
+      "to": "R",
+      "digest": "e908d818d5987d846a4f877537807c49f0fd7865e3bdf9a388df9d626344667e",
+      "actions": 1951,
+      "create": 979,
+      "replace": 637,
+      "remove": 335,
+      "reuse": 39,
+      "retain": 43,
+      "last": "frontend/dist/index.html"
+    },
+    {
+      "from": "R",
+      "to": "C",
+      "digest": "74124a259d37db8f69a7e9f46696209bbe9cf563424620c6fc89c2aebda3e1c6",
+      "actions": 1951,
+      "create": 335,
+      "replace": 637,
+      "remove": 979,
+      "reuse": 43,
+      "retain": 39,
+      "last": "frontend/dist/index.html"
+    }
+  ],
+  "slots": {
+    "N": {
+      "files": 2759,
+      "hash": "916293da656a46cb94e36733da0cdb3eed6a8e8292ec8ae14ff04123a283b5d2",
+      "kib4": 38528
+    },
+    "C": {
+      "files": 2160,
+      "hash": "5366aadce62b9846e346ceb07e21f702f53fb450b5e60d147645f094b3548d98",
+      "kib4": 38672
+    },
+    "R": {
+      "files": 2804,
+      "hash": "14de57fb2485460b1e3c7648b689f8421bf331713f987bc680d4d8b4eb36afa9",
+      "kib4": 41988
+    },
+    "add": {
+      "files": 62,
+      "hash": "883072934dd47af030936bb9e604ce6d643443c47d10e392fb8bed12a26d02a7",
+      "kib4": 3956
+    },
+    "save": {
+      "files": 17,
+      "hash": "f2d6baf78d46afe382d4497e710599a679b84b22bf3a0996ea073791099e99dc",
+      "kib4": 496
+    }
+  },
+  "budget": {
+    "kib": 62344,
+    "consolidated": 574,
+    "retained": 43,
+    "moves": [
+      574,
+      653,
+      617
+    ]
+  }
+}
