@@ -32,6 +32,7 @@ function edit(bytes,tag,change) {
 for (const [target, other, live, position] of [
   ['CAP137', 'CAP144', process.env.E48_CAPTURE_LIVE, process.env.E48_CAPTURE_POSITION],
   ['CAP144', 'CAP137', process.env.E48_CAPTURE_ROW_LIVE, process.env.E48_CAPTURE_ROW_POSITION],
+  ['CAP151', 'CAP144', process.env.E48_CHANNEL_LIVE, process.env.E48_CHANNEL_POSITION],
 ]) {
   if (live) test(target + ': changed tab reads and missing pending keys are not live evidence', async () => {
     const { checkCaptureLive } = await import('./history-live.mjs')

@@ -1,4 +1,4 @@
-// HIST 127、CAP137、CAP144 复用浏览器动作；每版只接受自己实测的预检，
+// HIST 127、CAP137、CAP144、CAP151 复用浏览器动作；每版只接受自己实测的预检，
 // 不读任何版本目录、不借旧票据、不回退旧预检。
 // 派生控制副本按限定名暂存，copy 到临时 tools 原名时再验摘要；本批十一件原工具必须保留。
 // 打包、布局、预算、浏览器配置与首事件保护与页面预检底座逐字同形，只把 profile 换成 chromium。
@@ -25,6 +25,10 @@ const capturePreflights = Object.freeze({
   }),
   CAP144: Object.freeze({
     tag: 'bpcheck147-', sha: '43ffbda400a33a17ac73944919b7cc996aba4e3a72951a76c755907880b08914', bytes: 126103,
+    result: HISTORY_LIVE_PREFLIGHT.result,
+  }),
+  CAP151: Object.freeze({
+    tag: 'bpcheck154-', sha: 'a84298042c1a9095006cecafb88f4a16a6e026d63e76d3ae30d0ae47a10b2bfc', bytes: 126226,
     result: HISTORY_LIVE_PREFLIGHT.result,
   }),
 })
@@ -54,7 +58,7 @@ export function checkHistoryLivePreflight(work) {
 }
 
 export function checkCaptureLivePreflight(work, target = 'CAP137') {
-  assert(isCaptureTarget(target), 'unknown capture preflight')
+  assert(isCaptureTarget(target) && Object.hasOwn(capturePreflights, target), 'unknown capture preflight')
   return checkPreflight(work, target, capturePreflights[target])
 }
 
@@ -76,6 +80,18 @@ function checkLive(bytes, target) {
   return result
 }
 
+// A retained SPA tab can still report the previous document's networkidle
+// before the new route issues any reads. Drain this visit, not just the queue.
+export function bindVisitReads(tab) {
+  tab = once(tab, 'async function flush() {', 'async function flush(calls = []) {')
+  tab = once(tab, 'if (!seen.size && !tasks.size) return',
+    'if (!seen.size && !tasks.size && calls.every(n => n > 0)) return')
+  tab = once(tab, "throw Error('unresolved responses: '+seen.size+' / '+tasks.size)",
+    "throw Error('unresolved responses: '+seen.size+' / '+tasks.size+' calls='+JSON.stringify(calls))")
+  return once(tab, 'await flush()\n    assert(visit.calls.every',
+    'await flush(visit.calls)\n    assert(visit.calls.every')
+}
+
 function livePageTools(work, files, intents, ledger, identity) {
   const root = work + '/e48/plan-a-integration/'
   // live 共用底料：明确选 browser-35；不取任何 source-* 版本目录，slots 一律取本批内存字节。
@@ -91,7 +107,8 @@ function livePageTools(work, files, intents, ledger, identity) {
   }
   adapt(sources, ledger, identity)
   // 沿用已核 live 调整：旧 buy 夹具是过期人工复核而非新建议；C 端锁定执行边界。
-  const old = sources['live-tab.mjs'].toString()
+  const tab = sources['live-tab.mjs'].toString()
+  const old = identity === 'CAP151' && intents ? bindVisitReads(tab) : tab
   const card = once(old, "await advice.getByText('复盘状态待核',{exact:true}).waitFor()",
     "await advice.getByText(client==='C'?'本轮已记录，但未放行可核对草案':'复盘状态待核',{exact:true}).waitFor()")
   sources['live-tab.mjs'] = Buffer.from(once(card,

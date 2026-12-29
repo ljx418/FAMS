@@ -54,6 +54,29 @@ test('137 与 144 预检等长但不可交换；持仓入口拒绝旧批号', {
     assert.throws(() => withCapturePositionSession(work, {}, '149', target), /unknown capture position/)
   }
   assert.throws(() => withCapturePositionSession(work, {}, '148', 'CAP144'), assert.AssertionError)
+  assert.throws(() => withCapturePositionSession(work, {}, '155', 'CAP151'), assert.AssertionError)
+})
+
+test('151 预检与 144 不互认：重命名不改变来源', {
+  skip: !process.env.E48_CHANNEL_WORK && '需要 147 和 154 的原始预检',
+}, async t => {
+  const { checkCaptureLivePreflight, checkCaptureLive } = await import('./history-live.mjs')
+  const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const { tmpdir } = await import('node:os')
+  const work = process.env.E48_CHANNEL_WORK
+  const dir = mkdtempSync(join(tmpdir(), 'channel-preflight-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  mkdirSync(join(dir, 'e48'))
+  const current = checkCaptureLivePreflight(work, 'CAP151')
+  const prior = checkCaptureLivePreflight(work, 'CAP144')
+  assert.notEqual(current.sha, prior.sha)
+  for (const [target, expected, other] of [['CAP151', current, prior], ['CAP144', prior, current]]) {
+    const bytes = readFileSync(join(work, 'e48', other.file))
+    writeFileSync(join(dir, 'e48', expected.file), bytes)
+    assert.throws(() => checkCaptureLivePreflight(dir, target), assert.AssertionError)
+    assert.throws(() => checkCaptureLive(bytes, target))
+  }
 })
 
 const pendingLine = value => 'E48_PENDING ' + JSON.stringify(value)
@@ -71,6 +94,33 @@ const liveResult = (over = {}) => ({
   hash: 'a'.repeat(64), profile: 'chromium', code: 0, samples: 2, minInstallFree: 1, minProfileFree: 1,
   peakBrowserRssBytes: 1, visits: 19, held: 7, documents: 13, identities: 2, lookupLegs: 3,
   reloads: 6, resolved: 3, crossChannelLocked: 2, rollbackFocus: 'verify', ...over,
+})
+
+test('保留页必须等本次读取齐全；空队列、部分读取及页面错误都不能冒充就绪', async () => {
+  const { bindVisitReads } = await import('./history-live.mjs')
+  const { runInNewContext } = await import('node:vm')
+  const tab = bindVisitReads(read('./live-tab.mjs'))
+  const flush = tab.slice(tab.indexOf('  async function flush('), tab.indexOf('  async function still()'))
+  assert.match(tab, /await flush\(visit\.calls\)\n    assert\(visit\.calls\.every/)
+  function run(onTick, clean = () => {}) {
+    let now = 0
+    const calls = [0, 0, 0]
+    const seen = new Map()
+    return runInNewContext('(async () => {' + flush + '; await flush(calls); return Date.now() })()', {
+      calls, seen, clean, tasks: new Set(), Date: { now: () => now },
+      delay(ms) { now += ms; onTick(now, calls, seen) },
+    }, { timeout: 500 })
+  }
+  const late = (now, calls, seen) => {
+    if (now === 160) calls[0]++
+    if (now === 240) calls[1]++
+    if (now === 320) { calls[2]++; seen.set('pending', true) }
+    if (now === 400) seen.clear()
+  }
+  assert.equal(await run(late), 400)
+  await assert.rejects(run(() => {}), /unresolved responses.*calls=\[0,0,0\]/)
+  await assert.rejects(run((now, calls) => { calls[0] = 1 }), /calls=\[1,0,0\]/)
+  await assert.rejects(run(late, () => assert.fail('page error')), /page error/)
 })
 
 test('live 常量：批号下限、支持入口、固定预检钉与固定底料', () => {

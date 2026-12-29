@@ -1,11 +1,11 @@
-// R6a 仅 B+ 的 S+E+G1 完整计费区：152 MiB 基数 + 8 MiB 交接 + 2 MiB 页面验收。
-// 共 162 MiB，严格低于 159816 KiB；扣减余量 6072 与分类范围不变。见 regression/MATRIX.md#budget162。
+// R6a 仅 B+ 的 S+E+G1 完整计费区：152 MiB 基数 + 8 MiB 交接 + 3 MiB 页面验收与首错留存。
+// 共 163 MiB，严格低于 160840 KiB；扣减余量 6072 与分类范围不变。见 regression/MATRIX.md#budget163。
 // 只对 bplus-check.sh 驱动的 source-100..999（含 107 --verify）生效；其它调用保留原上限。
 // 本模块不接收任何调用方传入的限额，只有 BPLUS_LIMIT_KIB 这一个上限常量。
 import assert from 'node:assert/strict'
 
 export const BPLUS_DRIVER = 'bplus-check.sh'
-export const BPLUS_TOTAL_KIB = 152 * 1024 + 10 * 1024
+export const BPLUS_TOTAL_KIB = 152 * 1024 + 11 * 1024
 export const BPLUS_RESERVE_KIB = 6072
 export const BPLUS_LIMIT_KIB = BPLUS_TOTAL_KIB - BPLUS_RESERVE_KIB
 
