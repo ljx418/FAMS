@@ -5,9 +5,75 @@ import { fileURLToPath } from 'node:url'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { inspect, inspectLinkedHistory, inspectChannelHistory, inspectChannelReceipts, inspectOperations } from './readback.mjs'
+import { inspect, inspectLinkedHistory, inspectChannelHistory, inspectChannelReceipts, inspectOperations, inspectValidationInputs } from './readback.mjs'
 
 // Structural controls, never used as business or production evidence.
+function validationSample(change = () => {}) {
+  const files = {}, images = {}, inputs = [], day = '2026-01-01'
+  const observed = { providedDateCST: day }
+  const declaration = {
+    kind: 'user_validation_evidence_continuity', version: 1, source: 'current_user_message',
+    scope: 'FAMS_M3_R6_isolated_validation_only', approvedEvidenceDayCST: day,
+    holdingsUnchanged: true, unchangedObservationIncludes: 'quantities_only_where_evidenced',
+    valuation: 'as_observed_not_current_price', tonghuashunCaptureClock: null,
+    expiresOn: ['superseding_submission', 'user_change_or_revocation', 'end_of_validation', 'contradictory_facts'],
+    alipayUnitsInferred: false, rollForwardCaptureTime: false, renewOrderOrConsentWindow: false,
+    productionWrite: false, issuePlanPermission: false, trade: false,
+  }
+  for (const accountId of ['alipay', 'tonghuashun']) {
+    const ap = accountId === 'alipay', sourceSha256 = sha256(accountId), imageClock = ap ? '09:30' : null
+    images[accountId] = Buffer.from(accountId).toString('base64')
+    observed[accountId] = { sha256: sourceSha256, visibleTime: imageClock, rows: ap ? [[], []] : [[]] }
+    inputs.push({ accountSource: accountId, sourceSha256, reportedDateCST: day, imageClock,
+      imageCalendarDate: null, extraction: { documentType: ap ? 'fund_portfolio' : 'holding', rows: [
+        { rowType: 'account_summary', fields: { accountId } },
+        { rowType: 'holding', fields: ap ? { accountId, valueBasis: 'market_value_total' } : { accountId, quantity: 1 } },
+      ] } })
+  }
+  change(declaration, inputs)
+  files['observation.json'] = JSON.stringify(observed)
+  files['clarification-1.json'] = JSON.stringify({ parentSha256: sha256(files['observation.json']) })
+  files['preview-input.json'] = JSON.stringify(inputs)
+  declaration.artifacts = Object.fromEntries(Object.entries(files).map(([key, raw]) => [key, sha256(raw)]))
+  files['clarification-2.json'] = JSON.stringify(declaration)
+  const pins = { use: 'r6_validation', active: true, conflictFree: true,
+    currentDeclarationSha256: sha256(files['clarification-2.json']) }
+  return [pins, { files, images }]
+}
+
+test('a dated holding sample survives midnight but cannot pass the channel receipt gate', () => {
+  const [pins, record] = validationSample()
+  assert.deepEqual(inspectValidationInputs(pins, record), {
+    matched: true, scope: 'isolated_holdings_only', observationDay: '2026-01-01',
+    currentReview: false, planAuthority: false, allowWrites: false, gaps: [],
+  })
+  assert.equal(inspectChannelReceipts(pins, record).matched, false)
+  for (const patch of [{ use: 'production' }, { active: false }, { conflictFree: undefined },
+    { currentDeclarationSha256: 'b'.repeat(64) }])
+    assert.equal(inspectValidationInputs({ ...pins, ...patch }, record).matched, false)
+  for (const name of Object.keys(record.files)) {
+    const other = structuredClone(record)
+    other.files[name] += ' '
+    assert.equal(inspectValidationInputs(pins, other).matched, false)
+  }
+  record.images.tonghuashun = record.images.alipay
+  assert.deepEqual(inspectValidationInputs(pins, record).gaps, ['IMAGE'])
+})
+
+test('a replacement declaration cannot silently refresh time, infer units, or authorize writes', () => {
+  for (const change of [
+    d => { d.trade = true },
+    d => { d.renewOrderOrConsentWindow = true },
+    d => { d.expiresOn.pop() },
+    d => { d.issuePlanPermission = true },
+    d => { d.approvedEvidenceDayCST = '2026-01-02' },
+    (_, groups) => { groups[1].imageClock = '15:00' },
+    (_, groups) => { groups[0].extraction.rows[1].fields.quantity = 1 },
+    (_, groups) => { groups[1].extraction.rows[1].fields.accountId = 'alipay' },
+    (_, groups) => { groups[1] = groups[0] },
+  ]) assert.equal(inspectValidationInputs(...validationSample(change)).matched, false)
+})
+
 function sample() {
   const pins = { ledger:'a'.repeat(64), backend:'b'.repeat(64) }
   const record = { ...pins }

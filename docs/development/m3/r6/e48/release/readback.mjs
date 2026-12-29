@@ -719,9 +719,64 @@ export function inspectChannelReceipts(pins, record) {
   return { scope, matched: !gaps.length, gaps }
 }
 
+// A standing declaration pins a dated validation sample, never a current run receipt.
+export function inspectValidationInputs(pins, record) {
+  const result = (gap, day) => ({
+    matched: !gap, scope: 'isolated_holdings_only', observationDay: day ?? null,
+    currentReview: false, planAuthority: false, allowWrites: false, gaps: gap ? [gap] : [],
+  })
+  if (pins?.use !== 'r6_validation' || pins.active !== true || pins.conflictFree !== true ||
+      !digest(pins.currentDeclarationSha256)) return result('INACTIVE')
+  const files = record?.files
+  const name = 'clarification-2.json'
+  const source = ['observation.json', 'clarification-1.json', 'preview-input.json']
+  if (!isRecord(files) || !isDeepStrictEqual(Object.keys(files).sort(), [name, ...source].sort()) ||
+      !Object.values(files).every(s => typeof s === 'string') ||
+      sha256(files[name]) !== pins.currentDeclarationSha256) return result('DECLARATION')
+  try {
+    const d = JSON.parse(files[name])
+    if (d.kind !== 'user_validation_evidence_continuity' || d.version !== 1 ||
+        d.scope !== 'FAMS_M3_R6_isolated_validation_only' || d.source !== 'current_user_message' ||
+        d.holdingsUnchanged !== true || d.unchangedObservationIncludes !== 'quantities_only_where_evidenced' ||
+        d.valuation !== 'as_observed_not_current_price' || d.tonghuashunCaptureClock !== null ||
+        !isDeepStrictEqual(d.expiresOn, ['superseding_submission', 'user_change_or_revocation',
+          'end_of_validation', 'contradictory_facts']) ||
+        !['alipayUnitsInferred','rollForwardCaptureTime','renewOrderOrConsentWindow',
+          'productionWrite','issuePlanPermission','trade'].every(k => d[k] === false)) return result('SCOPE')
+    const hashes = Object.fromEntries(source.map(k => [k, sha256(files[k])]))
+    if (!isDeepStrictEqual(d.artifacts, hashes)) return result('SOURCE')
+    const [observation, prior, inputs] = source.map(k => JSON.parse(files[k]))
+    const day = observation.providedDateCST
+    if (day !== d.approvedEvidenceDayCST || !canonicalUtc(day + 'T00:00:00.000Z') ||
+        prior.parentSha256 !== hashes['observation.json'] || !Array.isArray(inputs) ||
+        inputs.length !== channels.length) return result('SOURCE')
+    for (const account of channels) {
+      const seen = observation[account], image = record.images?.[account]
+      if (typeof image !== 'string' || !image) return result('IMAGE')
+      const bytes = Buffer.from(image, 'base64')
+      if (bytes.toString('base64') !== image || sha256(bytes) !== seen.sha256) return result('IMAGE')
+      const group = inputs.find(g => g.accountSource === account)
+      const ap = account === 'alipay'
+      if (!group || group.sourceSha256 !== seen.sha256 || group.reportedDateCST !== day ||
+          group.imageClock !== seen.visibleTime || group.imageCalendarDate !== null ||
+          (ap ? !/^([01]\d|2[0-3]):[0-5]\d$/.test(group.imageClock) : group.imageClock !== null) ||
+          group.extraction.documentType !== (ap ? 'fund_portfolio' : 'holding')) return result('PROVENANCE')
+      const [summary, ...rows] = group.extraction.rows
+      if (summary.rowType !== 'account_summary' || summary.fields.accountId !== account ||
+          rows.length !== (ap ? seen.rows.length - 1 : seen.rows.length) || !rows.length ||
+          rows.some(r => r.rowType !== 'holding' || r.fields.accountId !== account ||
+            (ap && (r.fields.valueBasis !== 'market_value_total' || r.fields.quantity != null)))) return result('ROWS')
+    }
+    return result(null, day)
+  } catch {
+    return result('INVALID_INPUTS')
+  }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const mode = process.argv[2]
   const verify = mode === '--linked-history' ? inspectLinkedHistory
+    : mode === '--validation-inputs' ? inspectValidationInputs
     : mode === '--channel-history' ? inspectChannelHistory
     : mode === '--channel-receipts' ? inspectChannelReceipts
     : mode === '--operations' ? inspectOperations : mode === '--continuity' ? inspectContinuity : inspect
@@ -743,7 +798,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.log(JSON.stringify(result))
     if (!result.matched) process.exitCode = 1
   } catch {
-    console.error('Invalid input. Usage: node readback.mjs [--continuity|--operations|--linked-history|--channel-history|--channel-receipts] PINS.json < RESPONSES.json')
+    console.error('Invalid input. Usage: node readback.mjs [--validation-inputs|--continuity|--operations|--linked-history|--channel-history|--channel-receipts] PINS.json < RESPONSES.json')
     process.exitCode = 2
   }
 }

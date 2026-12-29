@@ -857,6 +857,16 @@ E48_WORK="$W" node --experimental-import-meta-resolve --test dependencies.test.m
 **12 月 28 日 06:38 · 工具验收。** G1 初稿自测 9/9，独验 60 个反例中 16 个误收、1 个抛错。修订自测 14/14，另修普通复盘操作 ID 接受别名。合并后独立运行 15/15，无跳过；54 个过渡反例、6 个混用反例和 4 个操作 ID 别名全部拒绝。用原支付宝详情及候选源码生成的工作流、HTML 做离线对照通过，另一侧为结构样本。另以[同花顺原详情](../regression/MATRIX.md#vol-archive)核得 `tonghuashun:CHANNEL`。两组均不计同版 HTTP 或当期首办。
 
 <a id="linked-history-144"></a>
+<a id="validation-inputs"></a>
+### 151 · 跨日验收输入（不是业务回执）
+
+`node readback.mjs --validation-inputs PINS.json < INPUTS.json`。仅供本轮私有、断网验收。调用方先核对最新声明、无取代材料及事实冲突、尚在本轮；条件变化立即停用原 pin，不能拿上一轮的“有效”判断代替本次复核。脚本不查询聊天或真实账户。
+
+- 独立期望：`use=r6_validation`、`active=true`、`conflictFree=true`、最新有效声明的 `currentDeclarationSha256`。不能从被验输入反填。私有标准输入 `files` 的四个键为 `observation.json`、`clarification-1.json`、`preview-input.json`、`clarification-2.json`，值为原文件 UTF-8 文本，含末尾换行；`images` 两个键 `alipay` 和 `tonghuashun`，值为原件标准 Base64。限于管道传入，不外发、不输出原文。
+- 新声明绑定观察、前次声明和逐行输入的原字节，逐渠道核图、观察日及时间精度。只回传样本匹配状态和原观察日。不是 OCR、实时行情或余额核算，不替代确认人、业务资格、委托时限或下节的首办回执。
+- 12 月 29 日 Codex 自测：候选 C 的 14 个编译依赖逐件比对，隔离空库及匹配用标的目录，原图经 Fastify 注入 multipart → 提取 → 预览。两路均分文无差，全部行可预览；同图复用同 ID、同预览，未确认，批次入账、交易、持仓、快照、操作、外部委托观察均无新增。保留分钟精度及缺失的批次时钟，行内观察日不补批次时刻。未测真实账户、未保存临时 ID 作续办。
+- 同一私有原件通过输入模式；撤回、矛盾、换声明、换图及改提取内容均拒绝。原专账净到账按导入键而非文件排列重建，摘要与同户原报告相同，少任一笔均不匹配。历史券商分仓与实持分验，不做重放。合并 `node --test readback.test.mjs bplus/candidate-plan.test.mjs` 首次重复导入，修正后 50/50。不是独立签收或业务首办。
+
 <a id="channel-receipts"></a>
 ### 151 · 首次与重复回执，只读核对
 
