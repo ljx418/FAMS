@@ -517,6 +517,15 @@ class Parcel(Base):
             hd.save_delivery(file_fd, self.objects)
 
 
+class ReanchorSource(unittest.TestCase):
+    def test_reject_wrong_inputs_before_assembly(self):
+        length = hd.OBJECTS["source.tar.xz"][0]
+        with mock.patch.object(ps, "_read_pinned", side_effect=AssertionError("read plan")):
+            for value in (None, b"wrong", bytes(length), bytearray(length)):
+                with self.assertRaisesRegex(ValueError, "history source"):
+                    hd.reanchor_source(value)
+
+
 class Assembly(Base):
     """assembly_manifest / assembly_materials over a synthetic eight-row kit."""
 

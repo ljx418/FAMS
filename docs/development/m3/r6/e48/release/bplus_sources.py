@@ -555,8 +555,15 @@ def apply_history(files, spec, patch):
     if type(spec) is not dict or type(files) is not dict or not files:
         raise old.Refused('doc')
     h_gate(patch, spec)
+    return _apply_pinned_sources(files, spec, patch, prefixed=False)
+
+
+def _apply_pinned_sources(files, spec, patch, *, prefixed):
+    """Apply only the C entries of a verified patch, then re-hash the full tree."""
     keys = []
     for name, pre, post in spec['targets']:
+        if not old._safe_name(name) or '.git' in name or any(c in name for c in '*?['):
+            raise old.Refused('name')
         key = 'C/' + name
         if key in keys:
             raise old.Refused('name')
@@ -571,7 +578,9 @@ def apply_history(files, spec, patch):
     inputs = {name: post for name, pre, post in spec['targets']}
     args = [GIT, 'apply', '--no-index', '-p1']
     args += ['--include=' + key for key in keys]
-    args += ['--directory=C', '--whitespace=error']
+    if not prefixed:
+        args.append('--directory=C')
+    args.append('--whitespace=error-all' if prefixed else '--whitespace=error')
     _guard_tmp()
     with tempfile.TemporaryDirectory(dir='/tmp') as root:
         for key in keys:

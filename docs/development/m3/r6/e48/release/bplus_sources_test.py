@@ -31,6 +31,15 @@ class Scope(unittest.TestCase):
         b.apply_layer(files, doc, patch, False)
         return files
 
+    def test_prefixed_changes_only_candidate_sources(self):
+        spec = dict(targets=[('a.ts', old._sha(b'old\n'), old._sha(b'new\n'))],
+                    files=625, prior=625, support=0, scope=self.scope,
+                    sourceBytes=sum(map(len, self.expected.values())))
+        patch = PATCH.replace(b'/a.ts', b'/C/a.ts') + PATCH.replace(b'/a.ts', b'/R/a.ts')
+        files = dict(self.files)
+        self.assertEqual(b._apply_pinned_sources(files, spec, patch, prefixed=True), self.scope)
+        self.assertEqual(files, self.expected)
+
     def test_apply(self):
         files = self.apply(PATCH, self.doc)
         self.assertEqual(len(files), 625)
@@ -234,6 +243,15 @@ class History(unittest.TestCase):
             'sourceBytes': sum(len(self.expected[n]) for n in keys),
         }
         self.before = {n: old._sha(self.files[n]) for n in self.files}
+
+    def test_prefixed_targets_rejected_before_scratch(self):
+        for name in ('../escape', 'a/.git/x', 'a/*.ts', '/absolute'):
+            spec = dict(self.spec, targets=[(name, '', '')])
+            self.refused(lambda: b._apply_pinned_sources(self.files, spec, self.patch,
+                                                         prefixed=True), 'name')
+        self.files['C/' + self.names[0]] = b'other version'
+        self.refused(lambda: b._apply_pinned_sources(self.files, self.spec, self.patch,
+                                                     prefixed=True), 'preimage')
 
     def refused(self, fn, reason):
         with self.assertRaises(old.Refused) as ctx:

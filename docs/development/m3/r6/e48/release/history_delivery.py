@@ -1,18 +1,22 @@
 """Offline delivery of the pinned 127 source tar and the planner recompute materials.
 
-Standard library only and no CLI. pack_delivery and receive_delivery never write to disk
+No CLI. pack_delivery and receive_delivery never write to disk
 (they do read the original files); save_delivery and load_delivery are the only landing
 path and take a borrowed directory handle, never a path.
 pack_delivery needs the full work root, because planner_support.pack fills the expected
 remainder from the original tree. receive_delivery needs only the 40 read-only base
 materials plus the three objects and never requires the expanded original directory.
 Both ends verify the same 40 base materials before anything is returned.
+The separate reanchor_source step uses Git in private scratch to produce the
+185 C source archive in memory. It does not alter the 127 delivery contract.
 """
+import io
 import json
 import lzma
 import os
 import stat
 import sys
+import tarfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -353,6 +357,7 @@ REANCHOR_PLAN = "bplus/assembly-185.json"
 REANCHOR_PLAN_SHA = "5648bdafe25b312c68b23546a04ee3b3e0b5afc3f4dedb09dd01a5d5fdf266f8"
 REANCHOR_PLAN_BYTES = 10349
 REANCHOR_TO_DIR = "e48/plan-a-integration/source-185"
+REANCHOR_SOURCE_SHA = "50262019bacb3388740f6c13b2f6d0fbb2ef0452f03d282adc91e346c790aafd"
 # The declared driver must be exactly the pinned bplus-check.sh digest, nothing else.
 ASSEMBLY_DRIVER_TOOL = "bplus-check.sh"
 # e48 sources must be read-only single-link files; d47 old volumes may carry hard links.
@@ -508,3 +513,54 @@ def assembly_materials(work, *, capture=False):
     ps._check(len(files) == ASSEMBLY_ROWS, "materials paths")
     ps._check(used < ASSEMBLY_LIMIT, "materials total")
     return files
+
+
+def reanchor_source(history):
+    """Return the 185 C source tar from receive_delivery's verified 127 tar.
+
+    No work-tree or deployment writes. The existing patcher needs an isolated
+    private /tmp. Historical build helpers and R binaries stay in their kits.
+    """
+    ps._check(type(history) is bytes and len(history) == OBJECTS["source.tar.xz"][0]
+              and ps._sha(history) == OBJECTS["source.tar.xz"][1], "history source")
+    import bplus_sources as src
+
+    pinned = ps._read_pinned(HERE / REANCHOR_PLAN, REANCHOR_PLAN_SHA,
+                             REANCHOR_PLAN_BYTES, label="assembly plan")
+    plan = json.loads(pinned)["plan"]
+    with tarfile.open(fileobj=io.BytesIO(history), mode="r:") as tar:
+        original = src.old._collect(tar)
+    files = {k: v for k, v in original.items() if k.startswith("C/")}
+    ps._check(len(files) == src.H["files"], "history count")
+    scope = src.H["scope"]
+    total = src.H["sourceBytes"]
+    for key, parts in (
+        ("capture", ("capture-confirm.patch", "capture-row.patch")),
+        ("channel", ("review-channel.patch",)),
+        ("sleeves", ("review-sleeves.patch",)),
+        ("reanchor", ("reanchor-link.patch",)),
+    ):
+        step = plan[key]
+        ps._check(scope == step["base"]["source"], "source chain")
+        patch = b"".join(src._read(part) for part in parts)
+        ps._check(ps._sha(patch) == step["patch"], "source patch")
+        edits = step["sources"] if key == "reanchor" else [step["source"]]
+        targets = []
+        for edit in edits:
+            name = edit["path"]
+            ps._check(name in files and len(files[name]) == edit["before"]["bytes"], "source file")
+            targets.append((name[2:], edit["before"]["sha256"], edit["after"]["sha256"]))
+            total += edit["after"]["bytes"] - edit["before"]["bytes"]
+        expected = plan["source"] if key == "reanchor" else step["source"]["scope"]
+        spec = dict(targets=targets, prior=len(files), files=len(files), support=0,
+                    sourceBytes=total, scope=expected)
+        scope = src._apply_pinned_sources(files, spec, patch, prefixed=True)
+
+    tree = {name[2:]: content for name, content in files.items()}
+    listing = src.h_manifest(tree)
+    ps._check(ps._sha(listing) == plan["source"], "source listing")
+    name = "fams-source.sha256"
+    result = src.old._write({**tree, name: listing})
+    src.old._audit(result, tree, listing, name)
+    ps._check(ps._sha(result) == REANCHOR_SOURCE_SHA, "source archive")
+    return result
