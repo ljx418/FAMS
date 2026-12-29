@@ -28,6 +28,15 @@ export function evidence() {
 
 // Never coerce a v9fs file index to a JS Number. Adjacent Windows IDs can
 // round to the same Number while referring to different objects.
+// A RAM rehearsal uses an empty private directory prepared by the operator.
+// Never accept an arbitrary mount path or promote this to deployment timing.
+export function rehearsalRoot(id, name) {
+  assert(typeof id === 'string' && /^[1-9]\d\d$/.test(id) && Number(id) >= 199, 'VOLUME_BATCH')
+  assert(typeof name === 'string' && /^fams-r6-e48-\d{3}-[A-Za-z0-9]{6}$/.test(name) &&
+    name.startsWith('fams-r6-e48-' + id + '-'), 'VOLUME_NAME')
+  return '/dev/shm/' + name
+}
+
 export function identity(st) {
   assert.equal(typeof st.dev,'bigint')
   assert.equal(typeof st.ino,'bigint')

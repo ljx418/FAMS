@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { read, sha } from '../integration/plan.mjs'
 import fs from 'node:fs'
+import { rehearsalRoot } from './volume-admission.mjs'
 import { matrixInputs } from '../release/matrix.mjs'
 import { profile } from './profile.mjs'
 import { buildPlan } from '../release/bplus/candidate-plan.mjs'
@@ -361,6 +362,7 @@ export function volumeHandoffUpdates(updates, mode) {
 // runtime 与控制器里指向旧位置的两处，以及三处扫描的逻辑占用与实占校验，全部改到这一个父目录；
 // pin 只用来核对现实，不是授权。锚点一律取 V1 已生成的 replacement，不另写一份。
 const MOUNTED_ROOT = '/work/e48-volume'
+const MOUNTED_WEB = MOUNTED_ROOT + '/target/frontend/dist'
 export function assertMountedPin(pin) {
   assert(Array.isArray(pin) && pin.length === 2, 'MOUNTED_PIN')
   for (const part of pin) {
@@ -514,7 +516,7 @@ const MOUNTED_COMPACT = [
 ]
 const MOUNTED_RUNTIME = [
   ["  const dist=base?'/tmp/target/frontend/dist':cwd+'/dist'",
-    "  const dist=base?'" + MOUNTED_ROOT + "/target/frontend/dist':cwd+'/dist'", 1, 'line'],
+    "  const dist=base?'" + MOUNTED_WEB + "':cwd+'/dist'", 1, 'line'],
 ]
 const MOUNTED_CONTROL_RETURN = [
   ["'/tmp/target/backend/dist'", "'" + MOUNTED_ROOT + "/target/backend/dist'", 1, 'fragment'],
@@ -774,6 +776,17 @@ async function joinKernel(context, work, space, files, withReceipts, withPrestar
     controller = Buffer.from(fixed, 'utf8')
   }
   // 单一父挂载外层接线：仅 mounted 分支，在两支 controller 改完之后、用 sha(controller) 装配外层之前插入一次。
+  if (mounted !== null && context.identity === 'CAP185') {
+    // The page proxy is copied from continuation-36, outside the runtime module table.
+    const before = 'fb6d98147199b1b5de2d1b567e1783e8d234277daecfefdcaa121092a66e1c75'
+    const original = read(root + '/continuation-36/proxy-assets.mjs', before)
+    const proxy = Buffer.from(sub(original.toString(), "const dist = '/tmp/target/frontend/dist'",
+      "const dist = '" + MOUNTED_WEB + "'"))
+    execFileSync(process.execPath, ['--input-type=module', '--check'], { input:proxy })
+    const body = sub(controller.toString(), '"$prev/proxy-assets.mjs"', '"$E48_PROBE/proxy-assets.mjs"', 3)
+    controller = Buffer.from(sub(body, before, sha(proxy)))
+    files['proxy-assets.mjs'] = proxy
+  }
   if (mounted !== null) controller = mountedVolumeController(controller, mounted)
   const assemble = files['bplus-assemble.mjs']
   const exported = Buffer.from(assemble.toString() + `
@@ -991,6 +1004,37 @@ export async function joinChannelMountedHandoff(work, space, files, mode, pin) {
 export async function joinSleeveMountedHandoff(work, space, files, mode, pin) {
   assert.equal(arguments.length, 5, 'MOUNTED_ARGS')
   return mountedCapture('CAP175', work, space, files, mode, pin)
+}
+
+
+export async function joinReanchorRehearsal(work, space, files, mode, id, name) {
+  const root = rehearsalRoot(id, name)
+  const st = fs.lstatSync(root, {bigint:true})
+  assert(st.isDirectory() && fs.realpathSync(root) === root &&
+    st.uid === BigInt(process.getuid()) && (st.mode & 0o7777n) === 0o700n, 'VOLUME_OWNER')
+  assert(fs.statfsSync(root).type === 0x01021994 &&
+    st.dev === fs.statSync('/dev/shm', {bigint:true}).dev, 'RAM_ONLY')
+  assert.deepEqual(fs.readdirSync(root), [], 'VOLUME_BUSY')
+  const pin = [String(st.dev), String(st.ino)]
+  await joinReanchorMountedHandoff(work, space, files, mode, pin)
+  // Bind only after unshare. The inner controller checks the same pin again.
+  const anchor = 'mount --make-rprivate /'
+  const alias = [
+    anchor,
+    '[[ "$(stat -c %d:%i:%a:%u ' + root + ')" == ' + pin.join(':') + ':700:0 ]]',
+    '[[ "$(stat -f -c %T ' + root + ')" == tmpfs ]]',
+    'mount -t tmpfs -o size=1m,mode=0700,nosuid,nodev,noexec tmpfs /run',
+    'mkdir /run/fams-e48-volume',
+    'mount --bind ' + root + ' /run/fams-e48-volume',
+    'mount --make-private /run/fams-e48-volume',
+    'mount -o remount,bind,rw,nosuid,nodev,noexec /run/fams-e48-volume',
+  ].join('\n')
+  let script = sub(files['bplus-check.sh'].toString(), anchor, alias)
+  // Preserve the 1792 MiB combined budget: 1446 build + 256 controller + 89 volume + 1 alias.
+  script = sub(script, 'size=1536m,', 'size=1446m,')
+  script = sub(script, '== 1610612736 ]]', '== 1516240896 ]]')
+  execFileSync('/bin/bash', ['-n'], { input:script })
+  files['bplus-check.sh'] = Buffer.from(script)
 }
 
 export async function joinReanchorMountedHandoff(work, space, files, mode, pin) {

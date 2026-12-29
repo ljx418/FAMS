@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import test from 'node:test'
+import { rehearsalRoot } from './volume-admission.mjs'
 import { read, sha } from '../integration/plan.mjs'
 import { absentAdvice, assertKernelFlags, assertMountedPin, controlRuntime, historyContext, historyReturnNMode,
   HISTORY_RETURN_N_OPTION, joinHistoryHandoff, joinHistoryMountedHandoff, joinHistoryReturnNHandoff,
@@ -14,6 +15,18 @@ import { HISTORY_GUARD_MARK } from './observe.mjs'
 import { verifyReceiptHistory } from './bplus-receipts.mjs'
 import { verifyContinuation } from './continuation-audit.mjs'
 import { controlManifest, decode, isCandidate } from './verify.mjs'
+
+test('mounted rehearsal binds a fresh batch and a private RAM name only', () => {
+  const name = 'fams-r6-e48-199-Q4s2Af'
+  assert.equal(rehearsalRoot('199', name), '/dev/shm/' + name)
+  for (const id of ['198', '200', '0199', '199 ', 199]) {
+    assert.throws(() => rehearsalRoot(id, name))
+  }
+  for (const other of [name + '/', name + '\n', '../' + name, '/dev/shm/' + name,
+    name.slice(0,-1), 'fams-r6-e48-199-..test', name + ';', undefined]) {
+    assert.throws(() => rehearsalRoot('199', other))
+  }
+})
 
 const target = 'B107'
 const current = controlManifest(target)
@@ -609,6 +622,16 @@ for (const [target, join, other] of [
       assert.deepEqual([...control.matchAll(/await e48HistoryGuard\('([^']+)'/g)].map(m => m[1]), [mode])
       assert.equal(control.includes('E48_HIST_CUSTODY'), mode === 'return')
       assert.equal(Object.hasOwn(files, 'proxy-scope.mjs'), mode === 'return')
+      assert.equal(Object.hasOwn(files, 'proxy-assets.mjs'), target === 'CAP185')
+      if (target === 'CAP185') {
+        for (const key of ['runtime-k11.mjs','proxy-assets.mjs']) {
+          assert(files[key].includes('/work/e48-volume/target/frontend/dist'), key)
+          assert(!files[key].includes('/tmp/target/frontend/dist'), key)
+        }
+        assert(script.includes(sha(files['proxy-assets.mjs'])))
+        assert(script.includes('cp "$E48_PROBE/proxy-assets.mjs" "$tools/proxy-assets.mjs"'))
+        assert(!script.includes('$prev/proxy-assets.mjs'))
+      }
     }
   })
 }

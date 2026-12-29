@@ -5,8 +5,8 @@ import { reconcile } from '../release/slots-prepare.mjs'
 import { verifyInflight } from './inflight-audit.mjs'
 import { decode } from './verify.mjs'
 
-export function verifyAck(bytes,summary,target='K11L') {
-  const inflight=verifyInflight(bytes,summary,target)
+export function verifyAck(bytes,summary,target='K11L',mount) {
+  const inflight=verifyInflight(bytes,summary,target,mount)
   const {receipt}=decode(bytes,target)
   const order=[],events=[]
   let committed

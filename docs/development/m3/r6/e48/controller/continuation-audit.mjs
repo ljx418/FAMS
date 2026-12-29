@@ -47,9 +47,9 @@ function timeline(bytes,profile) {
   return {entries,committed}
 }
 
-export function verifyContinuation(bytes, profile='K11LR') {
+export function verifyContinuation(bytes, profile='K11LR',mount) {
   const spec=controlManifest(profile)
-  const manual=verifyAck(bytes,spec.slots,profile)
+  const manual=verifyAck(bytes,spec.slots,profile,mount)
   const {entries,committed}=timeline(bytes,profile)
   const [c,old,r,next,first,second]=entries
   const ids=[c.id,c.batch,r.id,r.batch,committed.id,committed.operationId]

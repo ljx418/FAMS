@@ -7,8 +7,8 @@ import { verifyCompact } from '../release/compact-audit.mjs'
 import { reconcile } from '../release/slots-prepare.mjs'
 import { decode } from './verify.mjs'
 
-export function verifyInflight(bytes,summary,target='K11L') {
-  const exercise=verifyCompact(bytes,summary,target)
+export function verifyInflight(bytes,summary,target='K11L',mount) {
+  const exercise=verifyCompact(bytes,summary,target,mount)
   const {receipt}=decode(bytes,target)
   const [start,stop]=receipt.lifecycle.slice(2,4)
   const events=[], states=[]
