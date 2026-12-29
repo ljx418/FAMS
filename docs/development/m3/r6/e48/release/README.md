@@ -16,8 +16,8 @@
 | N | 2759 | `916293da656a46cb94e36733da0cdb3eed6a8e8292ec8ae14ff04123a283b5d2` | 723 / 308 / 24 |
 | C | 2160 | `5366aadce62b9846e346ceb07e21f702f53fb450b5e60d147645f094b3548d98` | 779 / 348 / 27 |
 | R | 2804 | `14de57fb2485460b1e3c7648b689f8421bf331713f987bc680d4d8b4eb36afa9` | 725 / 310 / 24 |
-| add | 62 | `883072934dd47af030936bb9e604ce6d643443c47d10e392fb8bed12a26d02a7` | undefined |
-| save | 17 | `f2d6baf78d46afe382d4497e710599a679b84b22bf3a0996ea073791099e99dc` | undefined |
+| add | 62 | `883072934dd47af030936bb9e604ce6d643443c47d10e392fb8bed12a26d02a7` | 不适用：相对 N 新增或替换的 R 文件 |
+| save | 17 | `f2d6baf78d46afe382d4497e710599a679b84b22bf3a0996ea073791099e99dc` | 不适用：被替换前保存的 N 原件 |
 
 - 先核[双路隔离读回、长期持仓与写前退 N](bplus/README.md#pair242)，再核[页面和重启](../navigation/README.md#received242)。这些不是实账首办。原策略和风险冻结不变，新签发单列。
 - 从 [627 件源码](#source242)独立校验、重算 `buildTransitionPlan` 与各层 JS，再以 [dependencies.mjs](dependencies.mjs) 核可达图及实际外部包。首次未启用父 URL 解析，错误定位到文档目录；Node 22 加 `--experimental-import-meta-resolve` 后，按各真实依赖根复核。三层的完整图结果与[旧记录](#freeze185)逐字段相同；仍有各一处离线研究开发引用、C 五处测试源码引用，不在上述正常可达入口。以 [source-kit.py](source-kit.py) 复验依赖，核 ABI、三份 Prisma 引擎、Rollup、Msgpackr 和 esbuild。无外部下载。
