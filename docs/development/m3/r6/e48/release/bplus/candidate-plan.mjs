@@ -307,7 +307,17 @@ function sleeveDelta() {
   return edit
 }
 
+function reanchorDelta() {
+  const edit = JSON.parse(local('reanchor-link.json', '9893e591c6ab75723b4a66bc1541e8fa1ba82efac696bb71a15e3377588ea8ac'))
+  assert.deepEqual(edit.sources.map(s => s.path), ['dailyReviewService', 'volatilityWorkflowService']
+    .map(name => 'C/backend/src/services/review/' + name + '.ts'))
+  assert.deepEqual(edit.prior, [edit.sources[0].before.sha256, null])
+  local('reanchor-link.patch', edit.patch)
+  return edit
+}
+
 export function captureInputFor(mode) {
+  if (mode === 'reanchor') return reanchorDelta().phase
   if (mode === 'sleeves') return sleeveDelta().phase
   if (mode === 'channel') return reviewDelta().phase
   if (mode === true) return 'a5fc0132de029cbe86a9685ba8d49f27dbfe8035b5f584410cde28d1d92a3fdf'
@@ -341,6 +351,21 @@ function captureDelta(mode) {
 export function capturePhase(original, mode = true) {
   assert(Buffer.isBuffer(original))
   assert.equal(sha(original), '98fae4eab1324b50c690a04104694e4e922584ead5ab34d79288f1a6ca5093fd', '127 input manifest')
+  if (mode === 'reanchor') {
+    const edit = reanchorDelta()
+    const phase = JSON.parse(capturePhase(original, 'sleeves'))
+    assert.equal(phase.scope, edit.base.source)
+    for (const [i, source] of edit.sources.entries()) {
+      const name = source.path.slice(2)
+      assert.equal(phase.overlay[name]?.hash ?? null, edit.prior[i])
+      phase.overlay[name] = { ...phase.overlay[name], hash: source.after.sha256 }
+    }
+    phase.reanchor = { base: phase.scope, patch: edit.patch }
+    phase.scope = edit.scope
+    const result = Buffer.from(JSON.stringify(phase))
+    assert.equal(sha(result), edit.phase)
+    return result
+  }
   if (mode === 'sleeves') {
     const edit = sleeveDelta()
     const phase = JSON.parse(capturePhase(original, 'channel'))
@@ -432,10 +457,30 @@ function correctPage(page, payload, git, verify, names, checkScope) {
   checkScope(plan.scope)
 }
 
+// Runs inside the isolated verifier after checking the entire sleeves tree.
+function linkReanchor(edit, payload, git, verify, names, checkScope) {
+  assert.equal(names.size, edit.files)
+  assert.equal(plan.reanchor.base, edit.base.source)
+  assert.equal(plan.scope, edit.scope)
+  assert.equal(sha(payload), plan.reanchor.patch)
+  for (const file of edit.sources) {
+    assert(names.has(file.path))
+    assert.equal(plan.overlay[file.path.slice(2)].hash, file.after.sha256)
+    verify(file.path, file.before)
+  }
+  for (const args of [['--check'], []]) {
+    const result = git(['--whitespace=error-all', ...args], payload)
+    assert(!result.error && !result.signal && result.status === 0, 'reanchor link patch rejected')
+  }
+  for (const file of edit.sources) verify(file.path, file.after)
+  checkScope(plan.scope)
+}
+
 export function captureVerifyVariant(history, mode = true) {
   assert(Buffer.isBuffer(history))
   assert.equal(sha(history), '994a123be2e6223c4e0eb75f8d3b654cc07c5c40a54f836aec3ebb9500b6c841', '127 verifier')
-  const sleeves = mode === 'sleeves' ? sleeveDelta() : null
+  const reanchor = mode === 'reanchor' ? reanchorDelta() : null
+  const sleeves = mode === 'sleeves' || reanchor ? sleeveDelta() : null
   const channel = mode === 'channel' || !!sleeves
   const { fix: { source, patch, R }, payload } = captureDelta(channel ? 'row' : mode)
   const captureInput = captureInputFor(mode)
@@ -447,7 +492,8 @@ export function captureVerifyVariant(history, mode = true) {
   const phase = "fs.readFileSync('/work/bp/phase-read-manifest.json')"
   let script = once(history.toString(), 'const plan = JSON.parse(' + phase + ')',
     'const phaseBytes = ' + phase + '\nassert.equal(sha(phaseBytes), "' + captureInput + '")\nconst plan = JSON.parse(phaseBytes)')
-  const added = [source, ...(sleeves ? [sleeves.source] : [])].map(s => JSON.stringify(s.path.slice(2)))
+  const added = [source, ...(sleeves ? [sleeves.source] : []), ...(reanchor ? [reanchor.sources[1]] : [])]
+    .map(s => JSON.stringify(s.path.slice(2)))
   script = once(script, 'plan.s1.module.name].sort()', 'plan.s1.module.name, ' + added.join(', ') + '].sort()')
   script = once(script, '        checkScope(plan.scope)\n        let historyBytes',
     '        checkScope(plan.capture.base)\n        let historyBytes')
@@ -472,6 +518,19 @@ export function captureVerifyVariant(history, mode = true) {
         .replace('plan.channel.patch', 'plan.sleeves.patch').replace('review channel', 'review sleeves')
       const tail = '  checkScope(plan.sleeves.base)'
       correction += '\n' + once(pageVerifier, tail, tail + '\n' + apply) + '\n' + reportVerifier
+      if (reanchor) {
+        // Only dailyReviewService was already present in the original overlay.
+        const daily = reanchor.sources[0]
+        script = once(script, overlay, '      else if (name === ' + JSON.stringify(daily.path.slice(2)) +
+          ') assert.equal(plan.overlay[name].hash, ' + JSON.stringify(daily.after.sha256) + ')\n' + overlay)
+        const data = local('reanchor-link.patch', reanchor.patch).toString('base64')
+        const { files, scope, sources, base } = reanchor
+        const start = '  checkScope(plan.reanchor.base)'
+        const reportStep = reportVerifier.replaceAll('plan.scope', 'plan.reanchor.base')
+        const link = '  linkReanchor(' + JSON.stringify({ files, scope, sources, base }) +
+          ', Buffer.from("' + data + '", "base64"), git, verify, names, checkScope)'
+        correction = once(correction, reportVerifier, once(reportStep, start, start + '\n' + link)) + '\n' + linkReanchor
+      }
     } else correction += '\n' + correctPage
   }
   script = once(script, anchor, anchor + '\n' + correction + '\n        correctCapture(' +
@@ -562,6 +621,25 @@ export async function buildSleevePlan(work) {
   assert.equal(edit.source.files, base.manifest.channel.source.files)
   const prefix = 'backend/dist/services/review/dailyReviewHtmlService.'
   assert.deepEqual(edit.C.map(r => r.path).sort(), ['d.ts.map', 'js', 'js.map'].map(ext => prefix + ext))
+  return buildReviewDelta(base, edit, edit.source.scope, {
+    sleeves: { patch: edit.patch, source: edit.source, base: edit.base },
+  })
+}
+
+export async function buildReanchorPlan(work) {
+  assert.equal(arguments.length, 1, 'buildReanchorPlan takes only the work root')
+  const base = await buildSleevePlan(work)
+  const edit = reanchorDelta()
+  assert.deepEqual({ source: base.manifest.source, rows: base.manifest.contract.rows }, edit.base)
+  assert.equal(edit.files, base.manifest.sleeves.source.files)
+  assert.deepEqual(edit.C.map(r => r.path).sort(), edit.sources.flatMap(s => ['d.ts.map', 'js', 'js.map']
+    .map(ext => s.path.replace('C/backend/src/', 'backend/dist/').slice(0, -2) + ext)))
+  return buildReviewDelta(base, edit, edit.scope, {
+    reanchor: { patch: edit.patch, sources: edit.sources, base: edit.base },
+  })
+}
+
+async function buildReviewDelta(base, edit, source, change) {
   const trees = treesOf(base.rows)
   const prior = new Map([...trees.C].filter(([path]) => inScope(path)))
   const next = applyChanges(prior, edit.C)
@@ -574,8 +652,7 @@ export async function buildSleevePlan(work) {
   for (const role of ['N', 'R']) assert.deepEqual(layers[role], base.manifest[role])
   assert.deepEqual([summary.rows, summary.legs, slots, budget], [edit.rows, edit.legs, edit.slots, edit.budget])
   const manifest = {
-    ...base.manifest, ...layers, contract: summary, slots, budget, source: edit.source.scope,
-    prior: edit.base.rows, sleeves: { patch: edit.patch, source: edit.source, base: edit.base },
+    ...base.manifest, ...layers, contract: summary, slots, budget, source, prior: edit.base.rows, ...change,
   }
   return { ...base, rows, legs, manifest }
 }
@@ -594,13 +671,14 @@ export function historyCliArgs(argv, options = {}) {
   return { history: true, changes, work }
 }
 
-// node candidate-plan.mjs [--s1 | --history | --capture | --capture-row | --channel | --sleeves] [--changes] WORK
+// node candidate-plan.mjs [--s1 | --history | --capture | --capture-row | --channel | --sleeves | --reanchor] [--changes] WORK
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const s1 = s1CliArgs(process.argv)
   const history = historyCliArgs(process.argv)
-  if (['--capture', '--capture-row', '--channel', '--sleeves'].includes(process.argv[2])) {
+  if (['--capture', '--capture-row', '--channel', '--sleeves', '--reanchor'].includes(process.argv[2])) {
     const { work, changes } = parseArgs([...process.argv.slice(0, 2), ...process.argv.slice(3)])
-    const plan = process.argv[2] === '--sleeves' ? await buildSleevePlan(work)
+    const plan = process.argv[2] === '--reanchor' ? await buildReanchorPlan(work)
+      : process.argv[2] === '--sleeves' ? await buildSleevePlan(work)
       : process.argv[2] === '--channel' ? await buildChannelPlan(work)
       : await deriveCapture(work, process.argv[2] === '--capture-row' ? 'row' : true)
     if (changes) console.log(JSON.stringify(changeInventory(plan, { pin, sha })))

@@ -593,6 +593,19 @@ export function inspectSleeveHistory(pins, record) {
   return history(sleeveLinks(pins, record), pins, record)
 }
 
+// Scope approved for the original workflows: never substitute an issuance for an analysis.
+export function inspectOriginalHistory(pins, record) {
+  const links = verifiedLinks(pins, record, './bplus/assembly-185.json',
+    '5648bdafe25b312c68b23546a04ee3b3e0b5afc3f4dedb09dd01a5d5fdf266f8')
+  if (links.matched && pins.alipay.sessionType !== TRANSITION_SESSION)
+    return { scope:'linked-history-only', matched:false, gaps:['alipay:ORIGINAL_TRANSITION_REQUIRED'] }
+  return history(links, pins, record)
+}
+
+export function inspectOriginalReceipts(pins, record) {
+  return checkReceipts(inspectOriginalHistory(pins, record), pins, record)
+}
+
 function verifiedLinks(pins, record, receipt, digest) {
   const mismatch = { matched:false, gaps:['BUILD'] }
   try {
@@ -853,6 +866,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     : mode === '--channel-receipts' ? inspectChannelReceipts
     : mode === '--sleeves-history' ? inspectSleeveHistory
     : mode === '--sleeves-receipts' ? inspectSleeveReceipts
+    : mode === '--original-history' ? inspectOriginalHistory
+    : mode === '--original-receipts' ? inspectOriginalReceipts
     : mode === '--operations' ? inspectOperations : mode === '--continuity' ? inspectContinuity : inspect
   const index = verify === inspect ? 2 : 3
   try {
@@ -872,7 +887,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.log(JSON.stringify(result))
     if (!result.matched) process.exitCode = 1
   } catch {
-    console.error('Invalid input. Usage: node readback.mjs [--validation-inputs|--continuity|--operations|--linked-history|--channel-history|--channel-receipts|--sleeves-history|--sleeves-receipts] PINS.json < RESPONSES.json')
+    console.error('Invalid input. Usage: node readback.mjs [--validation-inputs|--continuity|--operations|--linked-history|--channel-history|--channel-receipts|--sleeves-history|--sleeves-receipts|--original-history|--original-receipts] PINS.json < RESPONSES.json')
     process.exitCode = 2
   }
 }

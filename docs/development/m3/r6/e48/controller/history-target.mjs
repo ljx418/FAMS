@@ -111,6 +111,9 @@ const captures = Object.freeze({
   CAP175: Object.freeze({ batch: 175, receiptPath: '../release/bplus/assembly-175.json',
     receiptSha: 'd4fedc599ee47f750f3545ed06b3b03a3fe2326e0395ab6b1a49a800ea03ebd2',
     ...channelAssets }),
+  CAP185: Object.freeze({ batch: 185, receiptPath: '../release/bplus/assembly-185.json',
+    receiptSha: '5648bdafe25b312c68b23546a04ee3b3e0b5afc3f4dedb09dd01a5d5fdf266f8',
+    ...channelAssets }),
 })
 
 export const isCaptureTarget = target => typeof target === 'string' && Object.hasOwn(captures, target)
@@ -133,9 +136,16 @@ export function captureReceipt(target = 'CAP137') {
   assert.equal(receipt.serviceStarted, false)
   assert.equal(receipt.switchTested, false)
   assert.deepEqual(plan.capture.base, { source: HISTORY_TABLE.source, rows: HISTORY_TABLE.contract.rows })
-  if (target === 'CAP175') {
-    const previous = captureReceipt('CAP151').plan
-    assert.deepEqual(plan.sleeves.base, { source: previous.source, rows: previous.contract.rows })
+  if (target === 'CAP175' || target === 'CAP185') {
+    const linked = target === 'CAP185'
+    const previous = captureReceipt(linked ? 'CAP175' : 'CAP151').plan
+    const edit = linked ? plan.reanchor : plan.sleeves
+    assert.deepEqual(edit.base, { source: previous.source, rows: previous.contract.rows })
+    if (linked) {
+      assert.deepEqual(plan.sleeves, previous.sleeves)
+      assert.deepEqual(plan.capture, previous.capture)
+      assert.deepEqual(plan.rollback, previous.rollback)
+    }
     assert.deepEqual(plan.prior, previous.contract.rows)
     assert.deepEqual(plan.channel, previous.channel)
     assert.deepEqual(plan.R, previous.R)

@@ -1,0 +1,40 @@
+diff --git a/C/backend/src/services/review/dailyReviewService.ts b/C/backend/src/services/review/dailyReviewService.ts
+--- a/C/backend/src/services/review/dailyReviewService.ts
++++ b/C/backend/src/services/review/dailyReviewService.ts
+@@ -812,6 +812,23 @@
+           status: 'queued',
+         },
+       })
++      // Publish both child IDs before a queued worker can claim the continuation.
++      // The budget fence validated the resolved gate in this same transaction.
++      if (continuation) {
++        const parent = explicitPrevious
++        if (!parent?.operationId || !parent.reportJson)
++          throw Object.assign(Error('REVIEW_BUDGET_UNRESOLVED'), { statusCode: 409 })
++        const report = JSON.parse(parent.reportJson)
++        const linked = await tx.dailyReviewRun.updateMany({
++          where: { id: parent.id, userId: input.userId, operationId: parent.operationId,
++            status: 'reanchor_resolved', reportJson: parent.reportJson },
++          data: { reportJson: JSON.stringify({ ...report, reanchorGate: {
++            ...report.reanchorGate, continuationReviewId: createdReview.id, continuationOperationId: createdOperation.id,
++          } }) },
++        })
++        if (linked.count !== 1)
++          throw Object.assign(Error('REANCHOR_DECISION_CONFLICT'), { statusCode: 409 })
++      }
+       return { operation: createdOperation, review: createdReview, reused: false }
+     })
+     if (receipt.reused) return receipt
+diff --git a/C/backend/src/services/review/volatilityWorkflowService.ts b/C/backend/src/services/review/volatilityWorkflowService.ts
+--- a/C/backend/src/services/review/volatilityWorkflowService.ts
++++ b/C/backend/src/services/review/volatilityWorkflowService.ts
+@@ -667,7 +667,8 @@
+         continuationOperationId: continuation.operation?.id || null,
+       },
+     }
+-    if (!resolved || !currentGate.continuationOperationId) await prisma.dailyReviewRun.update({
++    // Pre-fix continuations can have a committed child but no parent backlink.
++    if (continuation.reused && (!resolved || !currentGate.continuationOperationId)) await prisma.dailyReviewRun.update({
+       where: { id: review.id, userId, status: 'reanchor_resolved', reportJson: JSON.stringify(resolvedReport) },
+       data: { reportJson: JSON.stringify(finalReport) },
+     })

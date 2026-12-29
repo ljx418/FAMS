@@ -19,7 +19,7 @@ const expected = ({ indexC: entry = indexC, C = 9372225, R = 8412382 } = {}) => 
 
 // Match the web payload from each sealed manifest, never the K11 fallback.
 export function sealedWebTargets() {
-  return new Set(['B107', S1_CONTROL_TARGET, HISTORY_CONTROL_TARGET, 'CAP137', 'CAP144', 'CAP151', 'CAP175'])
+  return new Set(['B107', S1_CONTROL_TARGET, HISTORY_CONTROL_TARGET, 'CAP137', 'CAP144', 'CAP151', 'CAP175', 'CAP185'])
 }
 
 // 严格取本版 web 字段：必须是非数组对象，indexC 为 sha256 摘要，C 与 R 为正安全整数。

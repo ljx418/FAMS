@@ -349,6 +349,10 @@ SLEEVE_PLAN = "bplus/assembly-175.json"
 SLEEVE_PLAN_SHA = "d4fedc599ee47f750f3545ed06b3b03a3fe2326e0395ab6b1a49a800ea03ebd2"
 SLEEVE_PLAN_BYTES = 9159
 SLEEVE_TO_DIR = "e48/plan-a-integration/source-175"
+REANCHOR_PLAN = "bplus/assembly-185.json"
+REANCHOR_PLAN_SHA = "5648bdafe25b312c68b23546a04ee3b3e0b5afc3f4dedb09dd01a5d5fdf266f8"
+REANCHOR_PLAN_BYTES = 10349
+REANCHOR_TO_DIR = "e48/plan-a-integration/source-185"
 # The declared driver must be exactly the pinned bplus-check.sh digest, nothing else.
 ASSEMBLY_DRIVER_TOOL = "bplus-check.sh"
 # e48 sources must be read-only single-link files; d47 old volumes may carry hard links.
@@ -378,6 +382,9 @@ def _assembly_tools(capture):
     elif type(capture) is str and capture == "sleeves":
         path, sha, size = SLEEVE_PLAN, SLEEVE_PLAN_SHA, SLEEVE_PLAN_BYTES
         expected, directory = 175, SLEEVE_TO_DIR
+    elif type(capture) is str and capture == "reanchor":
+        path, sha, size = REANCHOR_PLAN, REANCHOR_PLAN_SHA, REANCHOR_PLAN_BYTES
+        expected, directory = 185, REANCHOR_TO_DIR
     else:
         ps._check(type(capture) is str and capture == "row", "assembly capture flag")
         path, sha, size, expected, directory = ROW_PLAN, ROW_PLAN_SHA, ROW_PLAN_BYTES, 144, ROW_TO_DIR
@@ -435,7 +442,7 @@ def _assembly_pairs(capture):
 
 
 def assembly_manifest(*, capture=False):
-    """The 127 (default), 137 (True), 144 ("row"), 151 ("channel") or 175 ("sleeves") SHA256SUMS bytes.
+    """The 127 (default), 137 (True), 144 ("row"), 151 ("channel") 175 ("sleeves") or 185 ("reanchor") SHA256SUMS bytes.
 
     The first 22 lines are the 107 table lines themselves; the last five keep the 107
     tail order and use the selected receipt's directory and tool digests.
@@ -489,7 +496,7 @@ def assembly_materials(work, *, capture=False):
 
     Nothing is written and the directory is never changed: the caller lands the returned
     mapping in a new root and reads it back. The default is 127; capture=True selects
-    the 137 tools, "row" selects 144, "channel" selects 151, "sleeves" selects 175. No cross-version fallback.
+    the 137 tools, "row" selects 144, "channel" selects 151, "sleeves" selects 175 and "reanchor" selects 185. No cross-version fallback.
     """
     root = _private_root(work)
     files = {}

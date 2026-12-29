@@ -5,7 +5,8 @@ import { fileURLToPath } from 'node:url'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { inspect, inspectLinkedHistory, inspectChannelHistory, inspectChannelReceipts, inspectSleeveHistory, inspectSleeveReceipts, inspectOperations, inspectValidationInputs } from './readback.mjs'
+import { inspect, inspectLinkedHistory, inspectChannelHistory, inspectChannelReceipts, inspectSleeveHistory, inspectSleeveReceipts,
+  inspectOriginalHistory, inspectOriginalReceipts, inspectOperations, inspectValidationInputs } from './readback.mjs'
 
 // Structural controls, never used as business or production evidence.
 function validationSample(change = () => {}) {
@@ -985,6 +986,25 @@ test('confirmation, key or boundary drift cannot become accepted by returning 20
   assert.deepEqual(inspectChannelReceipts(linkedSample(false,144).pins,record).gaps, ['BUILD'])
 })
 
+test('185 requires the transition, matching build, history and both receipts', () => {
+  const sample = pairedReceipts(true, 185)
+  const prior = pairedReceipts(true, 175)
+  const issuance = pairedReceipts(false, 185)
+  for (const validate of [inspectOriginalHistory, inspectOriginalReceipts]) {
+    assert.deepEqual(validate(sample.pins, sample.record).gaps, [])
+    assert.deepEqual(validate(prior.pins, prior.record).gaps, ['BUILD'])
+    assert.deepEqual(validate(issuance.pins, issuance.record).gaps, ['alipay:ORIGINAL_TRANSITION_REQUIRED'])
+    assert(!validate(sample.pins, prior.record).matched)
+  }
+  const { pins, record } = sample
+  const changed = structuredClone(pins)
+  changed.tonghuashun.continuity.reportSha256 = 'd'.repeat(64)
+  assert(!inspectOriginalReceipts(changed, record).matched)
+  record.tonghuashun.repeat.status = 409
+  assert(inspectOriginalHistory(pins, record).matched)
+  assert(!inspectOriginalReceipts(pins, record).matched)
+})
+
 test('175 and 151 cannot borrow history or first/repeat evidence from one another', () => {
   for (const transition of [false, true]) {
     const current = pairedReceipts(transition, 175)
@@ -1278,6 +1298,13 @@ test('continuity CLI keeps the base mode and never echoes records', t => {
   for (const mode of ['--sleeves-history', '--sleeves-receipts']) {
     assert.equal(run(JSON.stringify(sleeves.record), [mode, currentPath]).status, 0)
     assert.equal(run(JSON.stringify(channel.record), [mode, channelPath]).status, 1)
+  }
+  const linked185 = pairedReceipts(true, 185)
+  const path185 = path.join(dir, '185.json')
+  fs.writeFileSync(path185, JSON.stringify(linked185.pins), {flag:'wx',mode:0o600})
+  for (const mode of ['--original-history', '--original-receipts']) {
+    assert.equal(run(JSON.stringify(linked185.record), [mode, path185]).status, 0)
+    assert.equal(run(JSON.stringify(sleeves.record), [mode, currentPath]).status, 1)
   }
   delete linked.record.alipay.operation
   assert.equal(joint().status, 1)

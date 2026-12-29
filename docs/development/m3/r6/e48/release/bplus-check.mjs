@@ -347,7 +347,7 @@ async function prepare(work, space, pkg, mode) {
     : sealedS1Assembly ? await captureS1(work, plan, checks) : null
   if (sealedCaptureAssembly) {
     const { capturePhase, captureVerifyVariant } = await import('./bplus/candidate-plan.mjs')
-    const revision = sleeveAssembly ? 'sleeves' : channelAssembly ? 'channel' : captureRowAssembly ? 'row' : true
+    const revision = reanchorAssembly ? 'reanchor' : sleeveAssembly ? 'sleeves' : channelAssembly ? 'channel' : captureRowAssembly ? 'row' : true
     Object.assign(plan, JSON.parse(capturePhase(Buffer.from(JSON.stringify(plan)), revision)))
     s1.verify = captureVerifyVariant(s1.verify, revision)
     s1.control = { capture: revision }
@@ -451,7 +451,10 @@ async function prepare(work, space, pkg, mode) {
     const mod = await import('../controller/bplus-handoff.mjs')
     await mod.joinS1Handoff(work, space, files, sealedS1Receipts)
   }
-  if (sleeveReturnN) {
+  if (reanchorReturnN) {
+    const { joinReanchorReturnNHandoff } = await import('../controller/bplus-handoff.mjs')
+    await joinReanchorReturnNHandoff(work, space, files, id)
+  } else if (sleeveReturnN) {
     const { joinSleeveReturnNHandoff } = await import('../controller/bplus-handoff.mjs')
     await joinSleeveReturnNHandoff(work, space, files, id)
   } else if (channelReturnN) {
@@ -464,29 +467,32 @@ async function prepare(work, space, pkg, mode) {
     const { joinCaptureReturnNHandoff } = await import('../controller/bplus-handoff.mjs')
     await joinCaptureReturnNHandoff(work, space, files, id)
   } else if (captureHandoff) {
-    const { joinCaptureHandoff, joinCaptureRowHandoff, joinChannelHandoff, joinSleeveHandoff } = await import('../controller/bplus-handoff.mjs')
-    if (sleeveHandoff) await joinSleeveHandoff(work, space, files)
+    const { joinCaptureHandoff, joinCaptureRowHandoff, joinChannelHandoff, joinSleeveHandoff, joinReanchorHandoff } = await import('../controller/bplus-handoff.mjs')
+    if (reanchorHandoff) await joinReanchorHandoff(work, space, files)
+    else if (sleeveHandoff) await joinSleeveHandoff(work, space, files)
     else if (channelHandoff) await joinChannelHandoff(work, space, files)
     else if (captureRowHandoff) await joinCaptureRowHandoff(work, space, files)
     else await joinCaptureHandoff(work, space, files)
-    if (sleeveIntentCheck || sleeveLive || channelIntentCheck || channelLive || captureIntentCheck || captureRowIntentCheck || captureLive || captureRowLive) {
-      const { assertCapturePageTools, assertCaptureRowPageTools, assertChannelPageTools, assertSleevePageTools } = await import('../navigation/history-page-target.mjs')
-      if (sleeveHandoff) assertSleevePageTools(files)
+    if (reanchorIntentCheck || reanchorLive || sleeveIntentCheck || sleeveLive || channelIntentCheck || channelLive || captureIntentCheck || captureRowIntentCheck || captureLive || captureRowLive) {
+      const { assertCapturePageTools, assertCaptureRowPageTools, assertChannelPageTools, assertSleevePageTools, assertReanchorPageTools } = await import('../navigation/history-page-target.mjs')
+      if (reanchorHandoff) assertReanchorPageTools(files)
+      else if (sleeveHandoff) assertSleevePageTools(files)
       else if (channelHandoff) assertChannelPageTools(files)
       else if (captureRowHandoff) assertCaptureRowPageTools(files)
       else assertCapturePageTools(files)
-      if (sleeveLive || channelLive || captureLive || captureRowLive) {
+      if (reanchorLive || sleeveLive || channelLive || captureLive || captureRowLive) {
         const { withCaptureLive } = await import('../navigation/history-live.mjs')
-        const target = sleeveHandoff ? 'CAP175' : channelHandoff ? 'CAP151' : captureRowHandoff ? 'CAP144' : 'CAP137'
-        const position = capturePosition || captureRowPosition || channelPosition || sleevePosition
+        const target = reanchorHandoff ? 'CAP185' : sleeveHandoff ? 'CAP175' : channelHandoff ? 'CAP151' : captureRowHandoff ? 'CAP144' : 'CAP137'
+        const position = capturePosition || captureRowPosition || channelPosition || sleevePosition || reanchorPosition
         withCaptureLive(work, files, !position, target)
         if (position) {
           const { withCapturePositionSession } = await import('../navigation/bplus-position.mjs')
           withCapturePositionSession(work, files, id, target)
         }
       } else {
-        const { withCaptureIntentCheck, withCaptureRowIntentCheck, withChannelIntentCheck, withSleeveIntentCheck } = await import('../navigation/bplus-pages.mjs')
-        if (sleeveIntentCheck) withSleeveIntentCheck(work, files, id)
+        const { withCaptureIntentCheck, withCaptureRowIntentCheck, withChannelIntentCheck, withSleeveIntentCheck, withReanchorIntentCheck } = await import('../navigation/bplus-pages.mjs')
+        if (reanchorIntentCheck) withReanchorIntentCheck(work, files, id)
+        else if (sleeveIntentCheck) withSleeveIntentCheck(work, files, id)
         else if (channelIntentCheck) withChannelIntentCheck(work, files, id)
         else if (captureRowIntentCheck) withCaptureRowIntentCheck(work, files, id)
         else withCaptureIntentCheck(work, files, id)
@@ -611,14 +617,22 @@ const sleeveIntentCheck = option === '--sealed-sleeves-intent-check'
 const sleevePosition = option === '--sealed-sleeves-position-session'
 const sleeveLive = option === '--sealed-sleeves-intents' || sleevePosition
 const sleeveHandoff = option === '--sealed-sleeves-receipts' || sleeveReturnN || sleeveIntentCheck || sleeveLive
-const sleeveCache = option === '--sealed-sleeves-verified-assembly' || sleeveHandoff
-const sleeveAssembly = option === '--sealed-sleeves-assembly' || sleeveCache
+const reanchorReturnN = option === '--sealed-reanchor-return-n'
+const reanchorIntentCheck = option === '--sealed-reanchor-intent-check'
+const reanchorPosition = option === '--sealed-reanchor-position-session'
+const reanchorLive = option === '--sealed-reanchor-intents' || reanchorPosition
+const reanchorHandoff = option === '--sealed-reanchor-receipts' || reanchorReturnN || reanchorIntentCheck || reanchorLive
+const reanchorCache = option === '--sealed-reanchor-verified-assembly' || reanchorHandoff
+const reanchorAssembly = option === '--sealed-reanchor-assembly' || reanchorCache
+const sleeveCache = reanchorCache || option === '--sealed-sleeves-verified-assembly' || sleeveHandoff
+const sleeveAssembly = reanchorAssembly || option === '--sealed-sleeves-assembly' || sleeveCache
 const channelCache = option === '--sealed-channel-verified-assembly' || channelHandoff || sleeveCache
 const channelAssembly = option === '--sealed-channel-assembly' || channelCache || sleeveAssembly
-const captureHandoff = option === '--sealed-capture-receipts' || captureReturnN || captureIntentCheck || captureLive || captureRowHandoff || channelHandoff || sleeveHandoff
+const captureHandoff = option === '--sealed-capture-receipts' || captureReturnN || captureIntentCheck || captureLive || captureRowHandoff || channelHandoff || sleeveHandoff || reanchorHandoff
 const captureRowAssembly = option === '--sealed-capture-row-assembly' || captureRowHandoff || channelAssembly
 const sealedCaptureAssembly = option === '--sealed-capture-assembly' || captureHandoff || captureRowAssembly
-const firstCaptureBatch = sleevePosition ? 180 : sleeveLive ? 179
+const firstCaptureBatch = reanchorPosition ? 191 : reanchorLive ? 190
+  : reanchorIntentCheck ? 189 : reanchorHandoff ? 188 : reanchorAssembly ? 185 : sleevePosition ? 180 : sleeveLive ? 179
   : sleeveIntentCheck ? 178 : sleeveReturnN ? 177 : sleeveHandoff ? 176
   : sleeveAssembly ? 175 : channelPosition ? 156 : channelLive ? 155
   : channelIntentCheck ? 154 : channelReturnN ? 153 : channelHandoff ? 152
@@ -649,6 +663,9 @@ assert(pageMode || s1Page || historyPage || captureIntentCheck || captureLive ||
   '--sealed-display', '--sealed-binding', '--sealed-assembly',
   '--sealed-handoff', '--sealed-receipts', '--sealed-prestart',
   '--sealed-start-fault', '--sealed-return-n', S1_ASSEMBLY_OPTION,
+  '--sealed-reanchor-assembly', '--sealed-reanchor-verified-assembly',
+  '--sealed-reanchor-receipts', '--sealed-reanchor-return-n', '--sealed-reanchor-intent-check',
+  '--sealed-reanchor-intents', '--sealed-reanchor-position-session',
   '--sealed-sleeves-assembly', '--sealed-sleeves-verified-assembly',
   '--sealed-sleeves-receipts', '--sealed-sleeves-return-n', '--sealed-sleeves-intent-check',
   '--sealed-sleeves-intents', '--sealed-sleeves-position-session',

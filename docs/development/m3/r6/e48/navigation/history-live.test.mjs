@@ -56,6 +56,7 @@ test('137 与 144 预检等长但不可交换；持仓入口拒绝旧批号', {
   assert.throws(() => withCapturePositionSession(work, {}, '148', 'CAP144'), assert.AssertionError)
   assert.throws(() => withCapturePositionSession(work, {}, '155', 'CAP151'), assert.AssertionError)
   assert.throws(() => withCapturePositionSession(work, {}, '179', 'CAP175'), assert.AssertionError)
+  assert.throws(() => withCapturePositionSession(work, {}, '190', 'CAP185'), assert.AssertionError)
 })
 
 for (const [latest, previous] of [['CAP151', 'CAP144'], ['CAP175', 'CAP151']])

@@ -47,6 +47,10 @@ const candidates = new Map([
     inventory: 'ae92b6d850c1a4351edb5c6dbd1ca8bd87dbf172b009afb417939e10800c5ef3',
     review: 'a035b6015a08714d43249cc397140cc055c1c7e1c4ff1b7fc9bb93b3b5aac78b',
   }],
+  ['185', {
+    inventory: 'e2717c3a11b4a46beaabf65592962d85c476ac006a62252233e7c48a9f8afed4',
+    review: '1ab7aa5c89c40c2bd2920e6e7b79770830e965e7b98473ad11e608b33cedcb4d',
+  }],
 ])
 
 async function prepare(expected) {

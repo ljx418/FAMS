@@ -5,7 +5,7 @@ import { read, sha } from '../integration/plan.mjs'
 import { absentAdvice, assertKernelFlags, assertMountedPin, controlRuntime, historyContext, historyReturnNMode,
   HISTORY_RETURN_N_OPTION, joinHistoryHandoff, joinHistoryMountedHandoff, joinHistoryReturnNHandoff,
   joinCaptureMountedHandoff, joinCaptureRowMountedHandoff, joinCaptureReturnNHandoff, joinHistoryVolumeHandoff,
-  joinChannelMountedHandoff, joinSleeveMountedHandoff,
+  joinChannelMountedHandoff, joinSleeveMountedHandoff, joinReanchorMountedHandoff,
   mountedHandoffUpdates, mountedVolumeController, mountedVolumeFragment,
   returnDriverKind, volumeHandoffUpdates } from './bplus-handoff.mjs'
 import { HISTORY_ASSEMBLY_RECEIPT, HISTORY_ASSEMBLY_RECEIPT_SHA, HISTORY_CONTROL_TARGET,
@@ -584,6 +584,7 @@ test('mounted handoff: only normal and return, and the pin is two exact decimal 
 for (const [target, join, other] of [
   ['CAP151', joinChannelMountedHandoff, 'CAP175'],
   ['CAP175', joinSleeveMountedHandoff, 'CAP151'],
+  ['CAP185', joinReanchorMountedHandoff, 'CAP175'],
 ]) {
   test(target + ' mounted handoff keeps both history guards, the volume identity and the return boundary', {
     skip: process.env.E48_WORK && process.env.E48_SPACE ? false : 'no isolated assembly provided',

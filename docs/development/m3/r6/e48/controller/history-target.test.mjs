@@ -129,7 +129,15 @@ test('CAP144 binds the revised C to its own receipt, labels, slots and tools', a
   assert.deepEqual(sleeves.plan.slots.R, channel.plan.slots.R)
   assert.notDeepEqual(sleeves.plan.C, channel.plan.C)
   assert.throws(() => assertHistoryToolDigests(sleeves.tools, channel.tools))
-  for (const [target, foreign] of [['CAP144', 'CAP151'], ['CAP151', 'CAP144'], ['CAP175', 'CAP151'], ['CAP151', 'CAP175']]) {
+  const linked = captureReceipt('CAP185')
+  assert.equal(linked.batch, 185)
+  assert.deepEqual(linked.plan.reanchor.base, { source:sleeves.plan.source, rows:sleeves.plan.contract.rows })
+  assert.deepEqual(linked.plan.sleeves, sleeves.plan.sleeves)
+  assert.deepEqual(captureControlTarget('CAP185').web, newWeb.web)
+  for (const role of ['N', 'R']) assert.deepEqual(linked.plan[role], sleeves.plan[role])
+  assert.notDeepEqual(linked.plan.C, sleeves.plan.C)
+  assert.throws(() => assertHistoryToolDigests(linked.tools, sleeves.tools))
+  for (const [target, foreign] of [['CAP185', 'CAP175'], ['CAP175', 'CAP185'], ['CAP144', 'CAP151'], ['CAP151', 'CAP144'], ['CAP175', 'CAP151'], ['CAP151', 'CAP175']]) {
     const current = evidence(target), other = evidence(foreign)
     assert.equal(assertCaptureAssemblyEvidence(current, target), current)
     for (const key of Object.keys(current)) {

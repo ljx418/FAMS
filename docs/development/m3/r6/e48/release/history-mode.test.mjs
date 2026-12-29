@@ -71,11 +71,12 @@ test('recovery 闸门先于任何取件与复算，裸路径不得绕过闸门',
   }
   const s1 = at('const s1 = s1CliArgs(process.argv, { changes: false })')
   const history = at('const history = historyCliArgs(process.argv, { changes: false })')
+  const reanchor = at("option === '--reanchor' ? buildReanchorPlan")
   const sleeves = at("option === '--sleeves' ? buildSleevePlan")
   const channel = at("option === '--channel' ? buildChannelPlan")
   const capture = at("option === '--capture-row' ? buildCaptureRowPlan : option === '--capture' ? buildCapturePlan : null")
   const bare = at('bareWork(capture ? [node, script, ...args] : process.argv)')
-  assert(s1 < history && history < sleeves && sleeves < channel && channel < capture && capture < bare, 'all selectors must precede the work check')
+  assert(s1 < history && history < reanchor && reanchor < sleeves && sleeves < channel && channel < capture && capture < bare, 'all selectors must precede the work check')
   for (const needle of ['await capture(work)', 'await buildPlan(work)', 'await buildS1Plan(work, S1_EXPECTED.scope)',
     'await buildHistoryPlan(work)', 'await reviewInputs(work)']) {
     assert(bare < at(needle), '裸参数闸门必须先于 ' + needle)
@@ -88,7 +89,7 @@ test('recovery：走原全量 resumeAt / 拒绝 / undo 内核并复用 plan.deps
   const imported = recoverySource.match(/import\s*\{([^{}]+)\}\s*from '\.\/candidate-plan\.mjs'/)
   assert(imported, 'missing plan imports')
   assert.deepEqual(imported[1].split(',').map(name => name.trim()).sort(),
-    ['buildCapturePlan', 'buildCaptureRowPlan', 'buildChannelPlan', 'buildHistoryPlan', 'buildPlan', 'buildS1Plan', 'buildSleevePlan', 'historyCliArgs'])
+    ['buildCapturePlan', 'buildCaptureRowPlan', 'buildChannelPlan', 'buildHistoryPlan', 'buildPlan', 'buildReanchorPlan', 'buildS1Plan', 'buildSleevePlan', 'historyCliArgs'])
   assert(recoverySource.includes(': history ? await buildHistoryPlan(work) : await buildPlan(work)'))
   assert(recoverySource.includes('const { steps, layout, compact } = s1 || history || capture ? base.deps : await reviewInputs(work)'))
   assert(recoverySource.includes('for (const { path, after } of manifest.rollback)'))
@@ -508,7 +509,8 @@ test('HIST 交接入口：同一内核、127 回执、禁 shareTools、拒旧标
     ["allowPrestart: false, allowReturnN: false,", 3],
     ["identity, target: captureControlTarget(identity),", 1],
     ["const { receiptPath, receiptSha } = captureProfile(identity)", 1],
-    ["plan: identity === 'CAP175' ? buildSleevePlan", 1],
+    ["plan: identity === 'CAP185' ? buildReanchorPlan", 1],
+    [": identity === 'CAP175' ? buildSleevePlan", 1],
     [": identity === 'CAP151' ? buildChannelPlan : identity === 'CAP144' ? buildCaptureRowPlan : buildCapturePlan,", 1],
     ["assertHistoryReceipt(receipt)", 1],
     ["assertHistoryToolDigests(digests, receipt.tools)", 2],
@@ -617,14 +619,19 @@ test('历史版页面接线：独立入口、本批交接恰好一次、未支�
     ["assert(pageMode || s1Page || historyPage || captureIntentCheck || captureLive || [undefined, '--probes', '--position',", 1],
     ["const captureIntentCheck = option === '--sealed-capture-intent-check'", 1],
     ["const captureRowHandoff = option === '--sealed-capture-row-receipts' || captureRowReturnN", 1],
-    ["const sleeveCache = option === '--sealed-sleeves-verified-assembly' || sleeveHandoff", 1],
+    ["const reanchorCache = option === '--sealed-reanchor-verified-assembly' || reanchorHandoff", 1],
+    ["const reanchorAssembly = option === '--sealed-reanchor-assembly' || reanchorCache", 1],
+    ["const reanchorHandoff = option === '--sealed-reanchor-receipts' || reanchorReturnN || reanchorIntentCheck || reanchorLive", 1],
+    ["assertReanchorPageTools(files)", 1],
+    ["withReanchorIntentCheck(work, files, id)", 1],
+    ["const sleeveCache = reanchorCache || option === '--sealed-sleeves-verified-assembly' || sleeveHandoff", 1],
     ["const sleeveHandoff = option === '--sealed-sleeves-receipts' || sleeveReturnN || sleeveIntentCheck || sleeveLive", 1],
     ["const sleevePosition = option === '--sealed-sleeves-position-session'", 1],
     ["const sleeveLive = option === '--sealed-sleeves-intents' || sleevePosition", 1],
     ["const sleeveIntentCheck = option === '--sealed-sleeves-intent-check'", 1],
     ["assertSleevePageTools(files)", 1],
     ["withSleeveIntentCheck(work, files, id)", 1],
-    ["const sleeveAssembly = option === '--sealed-sleeves-assembly' || sleeveCache", 1],
+    ["const sleeveAssembly = reanchorAssembly || option === '--sealed-sleeves-assembly' || sleeveCache", 1],
     ["const channelAssembly = option === '--sealed-channel-assembly' || channelCache || sleeveAssembly", 1],
     ["const channelCache = option === '--sealed-channel-verified-assembly' || channelHandoff || sleeveCache", 1],
     ["const channelPosition = option === '--sealed-channel-position-session'", 1],
@@ -633,17 +640,18 @@ test('历史版页面接线：独立入口、本批交接恰好一次、未支�
     ["assertChannelPageTools(files)", 1],
     ["withChannelIntentCheck(work, files, id)", 1],
     ["const captureRowAssembly = option === '--sealed-capture-row-assembly' || captureRowHandoff || channelAssembly", 1],
-    ["const revision = sleeveAssembly ? 'sleeves' : channelAssembly ? 'channel' : captureRowAssembly ? 'row' : true", 1],
+    ["const revision = reanchorAssembly ? 'reanchor' : sleeveAssembly ? 'sleeves' : channelAssembly ? 'channel' : captureRowAssembly ? 'row' : true", 1],
     ["const sealedCaptureAssembly = option === '--sealed-capture-assembly' || captureHandoff || captureRowAssembly", 1],
     ["const captureRowPosition = option === '--sealed-capture-row-position-session'", 1],
     ["const captureRowLive = option === '--sealed-capture-row-intents' || captureRowPosition", 1],
-    ["const firstCaptureBatch = sleevePosition ? 180 : sleeveLive ? 179", 1],
+    ["const firstCaptureBatch = reanchorPosition ? 191 : reanchorLive ? 190", 1],
+    ["  : reanchorIntentCheck ? 189 : reanchorHandoff ? 188 : reanchorAssembly ? 185 : sleevePosition ? 180 : sleeveLive ? 179", 1],
     ["  : sleeveIntentCheck ? 178 : sleeveReturnN ? 177 : sleeveHandoff ? 176", 1],
     ["  : sleeveAssembly ? 175 : channelPosition ? 156 : channelLive ? 155", 1],
     ["  : channelIntentCheck ? 154 : channelReturnN ? 153 : channelHandoff ? 152", 1],
     ["  : channelCache ? 151 : channelAssembly ? 150 : captureRowPosition ? 149 : captureRowLive ? 148", 1],
     ["  : captureRowIntentCheck ? 147 : captureRowReturnN ? 146 : captureRowHandoff ? 145 : captureRowAssembly ? 144", 1],
-    ["const target = sleeveHandoff ? 'CAP175' : channelHandoff ? 'CAP151' : captureRowHandoff ? 'CAP144' : 'CAP137'", 1],
+    ["const target = reanchorHandoff ? 'CAP185' : sleeveHandoff ? 'CAP175' : channelHandoff ? 'CAP151' : captureRowHandoff ? 'CAP144' : 'CAP137'", 1],
     ["withCaptureLive(work, files, !position, target)", 1],
     ["withCapturePositionSession(work, files, id, target)", 1],
     ["assertCaptureRowPageTools(files)", 1],
@@ -721,7 +729,7 @@ test('页面内核：新增历史版导出，旧导出与旧断言逐字不变',
 })
 
 test('页面预检共用内核：126 入口逐字保持，HIST 只换已核身份、账本与工具名清单', { skip: SKIP_NAV }, () => {
-  const gated = [['CaptureRow', 'CAP144'], ['Channel', 'CAP151'], ['Sleeve', 'CAP175']]
+  const gated = [['CaptureRow', 'CAP144'], ['Channel', 'CAP151'], ['Sleeve', 'CAP175'], ['Reanchor', 'CAP185']]
   for (const [needle, times] of [
     ["function withBatchPages(work, files, { intents, identity, ledger, toolNames, initialGate = false }) {", 1],
     ["export function withS126Pages(work, files, { intents = false } = {}) {", 1],

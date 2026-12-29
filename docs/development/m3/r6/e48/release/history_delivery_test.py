@@ -653,11 +653,21 @@ class Assembly(Base):
         revised = supply(144, hd.ROW_TO_DIR, hd.ROW_PLAN)
         channel = supply(151, hd.CHANNEL_TO_DIR, hd.CHANNEL_PLAN)
         sleeves = supply(175, hd.SLEEVE_TO_DIR, hd.SLEEVE_PLAN)
+        linked = supply(185, hd.REANCHOR_TO_DIR, hd.REANCHOR_PLAN)
         with self.asm_pinned(home), mock.patch.multiple(
                 hd, CAPTURE_PLAN_SHA=pst.sha(original), CAPTURE_PLAN_BYTES=len(original),
                 ROW_PLAN_SHA=pst.sha(revised), ROW_PLAN_BYTES=len(revised),
                 CHANNEL_PLAN_SHA=pst.sha(channel), CHANNEL_PLAN_BYTES=len(channel),
-                SLEEVE_PLAN_SHA=pst.sha(sleeves), SLEEVE_PLAN_BYTES=len(sleeves)):
+                SLEEVE_PLAN_SHA=pst.sha(sleeves), SLEEVE_PLAN_BYTES=len(sleeves),
+                REANCHOR_PLAN_SHA=pst.sha(linked), REANCHOR_PLAN_BYTES=len(linked)):
+            self.assertNotIn(hd.SLEEVE_TO_DIR.encode(), hd.assembly_manifest(capture="reanchor"))
+            latest = hd.assembly_materials(root, capture="reanchor")
+            for name in self.TOOLS:
+                self.assertEqual(latest[hd.REANCHOR_TO_DIR + "/" + name], f"185:{name}".encode())
+            with mock.patch.multiple(hd, REANCHOR_PLAN=hd.SLEEVE_PLAN,
+                                     REANCHOR_PLAN_SHA=pst.sha(sleeves), REANCHOR_PLAN_BYTES=len(sleeves)):
+                with self.assertRaises(ValueError):
+                    hd.assembly_manifest(capture="reanchor")
             current = hd.assembly_manifest(capture="sleeves")
             self.assertNotIn(hd.CHANNEL_TO_DIR.encode(), current)
             files = hd.assembly_materials(root, capture="sleeves")
@@ -713,7 +723,7 @@ class Assembly(Base):
             self.assertEqual(hd.assembly_materials(root), hd.assembly_materials(root, capture=False))
 
     def test_capture_route_is_explicit(self):
-        for bad in ("137", "144", 144, "151", 151, "175", 175, "SLEEVES", "CHANNEL", "false", "ROW", 1, None, [], {}):
+        for bad in ("137", "144", 144, "151", 151, "175", 175, "185", 185, "REANCHOR", "SLEEVES", "CHANNEL", "false", "ROW", 1, None, [], {}):
             with self.assertRaisesRegex(ValueError, "assembly capture flag"):
                 hd.assembly_manifest(capture=bad)
         with self.assertRaises(TypeError):
