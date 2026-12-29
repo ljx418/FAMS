@@ -462,6 +462,10 @@ export function inspectContinuity(pins, record) {
   if (!base.matched) {
     return { scope:CONTINUITY_SCOPE, matched:false, gaps:[...base.gaps] }
   }
+  return checkContinuity(pins, record)
+}
+
+function checkContinuity(pins, record) {
   const pin = pins?.tonghuashun
   const pinGaps = continuityPins(pins)
   if (pinGaps.length) {
@@ -558,9 +562,28 @@ export function inspectOperations(pins, record) {
   return { scope:'review-operation-links-only', matched:gaps.length === 0, gaps }
 }
 
+// Require both checks on the very same responses. Matching labels independently
+// supplied by the caller are not proof that this is the reviewed build.
+export function inspectLinkedHistory(pins, record) {
+  const scope = 'linked-history-only'
+  const mismatch = { scope, matched:false, gaps:['BUILD'] }
+  try {
+    const bytes = fs.readFileSync(new URL('./bplus/assembly-144.json', import.meta.url))
+    if (sha256(bytes) !== '51a4272c5b4cfc62f27b336577c31e36e205878a3bdd8733a203eed0bd89b2ae') return mismatch
+    const { plan } = JSON.parse(bytes.toString('utf8'))
+    if (pins?.ledger !== plan.contract.rows.sha256 || pins?.backend !== plan.C.digest) return mismatch
+  } catch {
+    return mismatch
+  }
+  const links = inspectOperations(pins, record)
+  const result = links.matched ? checkContinuity(pins, record) : links
+  return { ...result, scope }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const mode = process.argv[2]
-  const verify = mode === '--operations' ? inspectOperations : mode === '--continuity' ? inspectContinuity : inspect
+  const verify = mode === '--linked-history' ? inspectLinkedHistory
+    : mode === '--operations' ? inspectOperations : mode === '--continuity' ? inspectContinuity : inspect
   const index = verify === inspect ? 2 : 3
   try {
     if (process.argv.length !== index + 1 || process.stdin.isTTY || process.argv[index].startsWith('--')) throw Error()
@@ -579,7 +602,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.log(JSON.stringify(result))
     if (!result.matched) process.exitCode = 1
   } catch {
-    console.error('Invalid input. Usage: node readback.mjs [--continuity|--operations] PINS.json < RESPONSES.json')
+    console.error('Invalid input. Usage: node readback.mjs [--continuity|--operations|--linked-history] PINS.json < RESPONSES.json')
     process.exitCode = 2
   }
 }

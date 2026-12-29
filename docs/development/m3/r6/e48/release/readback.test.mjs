@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { inspect, inspectOperations } from './readback.mjs'
+import { inspect, inspectLinkedHistory, inspectOperations } from './readback.mjs'
 
 // Structural controls, never used as business or production evidence.
 function sample() {
@@ -676,6 +676,41 @@ function continuitySample(over = {}) {
   return { pins, record, spec }
 }
 
+function linkedSample(transition = false) {
+  const { pins, record } = continuitySample()
+  const { plan } = JSON.parse(fs.readFileSync(new URL('./bplus/assembly-144.json', import.meta.url), 'utf8'))
+  for (const pair of [pins, record]) {
+    pair.ledger = plan.contract.rows.sha256
+    pair.backend = plan.C.digest
+  }
+  if (transition) {
+    const alt = transitionSample()
+    pins.alipay = alt.pins.alipay
+    record.alipay = alt.record.alipay
+  }
+  return operationSample({ pins, record })
+}
+
+test('joint history cannot combine an unrelated task and a separate good audit', () => {
+  for (const transition of [false,true]) {
+    const { pins, record } = linkedSample(transition)
+    assert.deepEqual(inspectLinkedHistory(pins, record), {scope:'linked-history-only',matched:true,gaps:[]})
+    const badTask = structuredClone(record)
+    change(badTask.tonghuashun.operation, op => { op.result.reviewId = pins.alipay.reviewId })
+    const badAudit = structuredClone(record)
+    change(badAudit.tonghuashun.detail, d => { d.report.volatilityAudit.historicalFees++ })
+    assert(inspectOperations(pins, badAudit).matched)
+    assert(inspectContinuity(pins, badTask).matched)
+    assert.deepEqual(inspectLinkedHistory(pins, badTask).gaps, ['tonghuashun:OPERATION_RESULT'])
+    assert(!inspectLinkedHistory(pins, badAudit).matched)
+    for (const key of ['ledger','backend']) {
+      const wrong = { [key]:'8'.repeat(64) }
+      assert.deepEqual(inspectLinkedHistory({...pins,...wrong}, {...record,...wrong}).gaps, ['BUILD'])
+      assert.deepEqual(inspectLinkedHistory(pins, {...record,...wrong}).gaps, ['BUILD'])
+    }
+  }
+})
+
 function expectContinuityGap(code, mutate, options = {}) {
   const { pins, record } = continuitySample()
   const doc = JSON.parse(record.tonghuashun.detail.body)
@@ -895,6 +930,16 @@ test('continuity CLI keeps the base mode and never echoes records', t => {
   assert.equal(run(JSON.stringify(record), ['--continuity']).status, 2)
   assert.equal(run(JSON.stringify(record), [filename, filename]).status, 2)
   assert.equal(run(JSON.stringify(record), ['--continuity', path.join(dir,'missing.json')]).status, 2)
+  const linked = linkedSample(true)
+  const jointPath = path.join(dir, 'linked.json')
+  fs.writeFileSync(jointPath, JSON.stringify(linked.pins), {flag:'wx',mode:0o600})
+  const joint = () => run(JSON.stringify(linked.record), ['--linked-history', jointPath])
+  const success = joint()
+  assert.equal(success.status, 0)
+  assert.deepEqual(JSON.parse(success.stdout), {scope:'linked-history-only',matched:true,gaps:[]})
+  delete linked.record.alipay.operation
+  assert.equal(joint().status, 1)
+  assert.equal(run('{}', ['--linked-history', '--continuity', jointPath]).status, 2)
 })
 
 // ---- 草案投影与已核摘要存档的业务深比较（本次修正） ----

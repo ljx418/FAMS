@@ -783,6 +783,15 @@ E48_WORK="$W" node --experimental-import-meta-resolve --test dependencies.test.m
 
 **12 月 28 日 06:38 · 工具验收。** G1 初稿自测 9/9，独验 60 个反例中 16 个误收、1 个抛错。修订自测 14/14，另修普通复盘操作 ID 接受别名。合并后独立运行 15/15，无跳过；54 个过渡反例、6 个混用反例和 4 个操作 ID 别名全部拒绝。用原支付宝详情及候选源码生成的工作流、HTML 做离线对照通过，另一侧为结构样本。另以[同花顺原详情](../regression/MATRIX.md#vol-archive)核得 `tonghuashun:CHANNEL`。两组均不计同版 HTTP 或当期首办。
 
+<a id="linked-history-144"></a>
+### 144 同一份回执核对任务与成交
+
+在本目录执行 `node readback.mjs --linked-history PINS.json < RESPONSES.json`。沿用[任务读回](#operation-links)的两路四份响应，并对**同一份**券商详情要求[历史成交清单](#readback127)。只认本次 [144 清单](bplus/assembly-144.json)原件，期望和响应的 `ledger`、`backend` 分别对应 `plan.contract.rows.sha256`、`plan.C.digest`。期望必须预先独立固定，响应对应的实际服务身份另核，填写摘要不能证明部署。不能把两份局部分别通过的记录合并签收。
+
+仅当退出 0、`scope=linked-history-only`、`matched=true` 且缺口为空时通过。无草案、仍需对账或历史渠道相冲突的记录不适用，保留其实际状态。原版服务只读结果不能套用 C 的版本号。
+
+12 月 29 日自测 32/32。在 144 的断网 Fastify 和临时 Prisma 库用合成记录验证，过渡分析、普通支付宝分别与同一券商报告配对，两组通过。逐组改费用、调换任务、两侧同时换后端摘要均拒绝。[旧报告冲突](../regression/MATRIX.md#legacy-channel-144)仍拒绝。未导入真实账户、未生成建议；不抵扣业务首办或最终演练。
+
 <a id="operation-links"></a>
 
 ### 137 复盘和任务双向读回
