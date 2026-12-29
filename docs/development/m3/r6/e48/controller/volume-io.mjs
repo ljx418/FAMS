@@ -129,6 +129,58 @@ function nativeLayer(dir) {
   return {dir,files:rows.length,links:0,bytes,digest}
 }
 
+// Check the actual opened descriptor rather than resolving the same 9p
+// path separately. Keep parent pins, same-mount checks and serial renames.
+function fdHeader(target,dir=false) {
+  const fd=fs.openSync(target,fs.constants.O_NONBLOCK|fs.constants.O_NOFOLLOW|fs.constants.O_RDONLY|(dir?fs.constants.O_DIRECTORY:0))
+  try {
+    assert.equal(fs.readlinkSync('/proc/self/fd/'+fd),target,'MOVE_PATH')
+    const st=fs.fstatSync(fd,{bigint:true})
+    assert((dir ? st.isDirectory() : st.isFile() || st.isDirectory()) && String(st.dev)===volumePin[0],'MOVE_DEV')
+    if(target===volumeRoot) assert.equal(String(st.ino),volumePin[1],'MOVE_ROOT')
+    const row=fs.readFileSync('/proc/self/fdinfo/'+fd,'utf8').split(String.fromCharCode(10)).find(line=>line.startsWith('mnt_id:'))
+    assert(row,'MOVE_MNT_ID')
+    return row.slice(row.indexOf(':')+1).trim()
+  } finally { fs.closeSync(fd) }
+}
+function move(from,to) {
+  assert(volumeWithin(from) && volumeWithin(to) && path.resolve(to)===to,'MOVE_RANGE')
+  const mount=fdHeader(volumeRoot,true)
+  assert.equal(fdHeader(from),mount,'MOVE_MNT_ID')
+  assert.equal(fdHeader(path.dirname(from),true),mount,'MOVE_PARENT_FROM')
+  assert.equal(fdHeader(path.dirname(to),true),mount,'MOVE_PARENT_TO')
+  assert.equal(fs.lstatSync(to,{throwIfNoEntry:false}),undefined)
+  fs.renameSync(from,to)
+}
+
+// The normal deadline includes both reviews, their projections and the old
+// client. Keep the lost-reply fault outside that deadline, on the same clock.
+function deploymentClock(text,sub) {
+  const web = "    await web.online('C', projectionExpectation)"
+  const lost = '    const unacknowledged = await discardReply(receipt)'
+  const history = "    const rHistoryVol = await readReview(BACKEND, 'vol')"
+  const restored = "    await web.online('R', projectionExpectation)"
+  const first = '    await ledger.first()'
+  text = sub(text,web+'\n'+first,first)
+  text = sub(text,lost,`    const tick = phase => console.log('E48_DEPLOY '+JSON.stringify({phase,ns:process.hrtime.bigint().toString()}))
+    const expectedEffects = effects()
+    const current = evaluateProjectionAssociation(await projections(BACKEND, cThs.id), projectionExpectation)
+    assert(current.ok && current.unverified.length === 0)
+${web}
+    assert.equal(effects(),expectedEffects)
+    assert.deepEqual(receipt.findings,[])
+    tick('verified-C')
+${lost}
+    tick('decision-R')`)
+  text = sub(text,history,`    tick('position-R')
+${history}
+    tick('volatility-R')
+    assert.deepEqual([rHistoryBuy,rHistoryVol],history,'R_HISTORY_DRIFT')`)
+  return sub(text,restored,restored+`
+    assert.deepEqual(receipt.findings,[])
+    tick('verified-R')`)
+}
+
 function replaceBlock(text,first,last,pin,body) {
   const start=text.indexOf(first), end=text.indexOf(last,start)+last.length
   assert(start!==-1 && end>start && start===text.lastIndexOf(first),'IO_ANCHOR')
@@ -143,6 +195,9 @@ export function withNativeIO(updates,returning,sub) {
   let driver = replaceBlock(updates[slots].toString(),'function copy(dir, files) {','  return kib\n}',
     '6064595a9cb2b07d25281479e2048f83c8ad7479b11c49326367d9693717df6f',
     helpers + '\nexport {nativeScan,nativeLayer}\nfunction copy(dir,files) { nativeTree(dir,files) }\nconst inspect=nativeInspect')
+  driver = replaceBlock(driver,'function move(from, to) {','  fs.renameSync(from,to)\n}',
+    'd0bd891b7fbbd42ddbe6d65b71327781ab91124dd081ac9320eceec09f278d67',
+    fdHeader.toString()+'\n'+move.toString())
   driver = sub(driver,'if (process.argv[1] === here) {',`if (process.argv[1] === here && process.argv[2] === '--volume-tree') {
   assert.equal(process.argv.length,3)
   console.log(JSON.stringify(await volumeWorker(JSON.parse(fs.readFileSync(0,'utf8')))))
@@ -153,6 +208,7 @@ export function withNativeIO(updates,returning,sub) {
     "import { nativeLayer as layerDigest } from './slots.mjs'")
   if (returning) controller = replaceBlock(controller,'  const files = new Map()','      kib += shared.volumeKib(st, real)\n    }\n  }',
     '5dddee916f251125de35fd8d3fd283d2b7c976247bdf9d5cd486e27b815c9c12','  const {files,kib} = shared.nativeScan(dirs)')
+  if (!returning) controller = deploymentClock(controller,sub)
   for (const [key,text] of [[slots,driver],[compact,scan],[control,controller]]) {
     execFileSync(process.execPath,['--input-type=module','--check'],{input:text})
     updates[key]=Buffer.from(text)

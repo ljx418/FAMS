@@ -25,7 +25,8 @@ export function verifyInflight(bytes,summary,target='K11L',mount) {
       if(['boot','start-C','after-C-write','stop-C','start-R'].includes(phase)) states.push(phase)
     }
   }
-  assert.deepEqual(states,['boot','held','released','start-C','after-C-write','online','readback',
+  const steps = mount?.ticket === undefined ? ['after-C-write','online'] : ['online','after-C-write']
+  assert.deepEqual(states,['boot','held','released','start-C',...steps,'readback',
     'before-SIGTERM','listener-closed','responses','settled','stop-C','offline','start-R'])
   const [held,released,probe,before,during,outcome,done]=events
   assert.deepEqual(held,{point:'held',status:409,error:'writer_admission_busy',

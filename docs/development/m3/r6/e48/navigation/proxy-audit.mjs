@@ -40,7 +40,8 @@ export function sealedWebFields(target, manifest) {
   return web
 }
 
-export function audit(bytes, layout = 'copy', target = 'K11L') {
+export function audit(bytes, layout = 'copy', target = 'K11L', native = false) {
+  if (native) assert(target === 'CAP185' && layout === 'compact')
   assert(target === 'K11L' || ((target === 'K11LR' || isCandidate(target)) && layout === 'compact'))
   assert(['copy', 'slots', 'compact'].includes(layout))
   assert.equal(bytes.toString().split(/\r?\n/).some(l => l.startsWith('E48_SLOT ')), layout === 'slots')
@@ -64,7 +65,8 @@ export function audit(bytes, layout = 'copy', target = 'K11L') {
   assert.deepEqual(phases, [
     ...buildPhases(target),
     'boot', 'files', 'online', 'offline',
-    'start-C', 'h2-ths', 'after-C-write', 'files', 'online', 'stop-C', 'offline',
+    'start-C', 'h2-ths', ...(native ? ['files','online','after-C-write'] : ['after-C-write','files','online']),
+    'stop-C', 'offline',
     'start-R', 'readback-R', 'continuation-R', 'files', 'online', 'offline',
     'stop-R-start-C', 'readback-C-same-id', 'projections-C', 'h2-alipay',
     'files', 'online', 'stop-final', 'offline', 'closed',
