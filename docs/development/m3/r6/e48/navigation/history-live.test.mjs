@@ -59,9 +59,9 @@ test('137 与 144 预检等长但不可交换；持仓入口拒绝旧批号', {
   assert.throws(() => withCapturePositionSession(work, {}, '190', 'CAP185'), assert.AssertionError)
 })
 
-for (const [latest, previous] of [['CAP151', 'CAP144'], ['CAP175', 'CAP151']])
+for (const [latest, previous] of [['CAP151', 'CAP144'], ['CAP175', 'CAP151'], ['CAP185', 'CAP175']])
 test(latest + ' 与 ' + previous + ' 预检不互认：重命名不改变来源', {
-  skip: !process.env.E48_CHANNEL_WORK && '需要 147、154 和 178 的原始预检',
+  skip: !process.env.E48_CHANNEL_WORK && '需要 147、154、178 和 189 的原始预检',
 }, async t => {
   const { checkCaptureLivePreflight, checkCaptureLive } = await import('./history-live.mjs')
   const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = await import('node:fs')

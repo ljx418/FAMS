@@ -169,20 +169,27 @@ test('CAP151 页面不接受旧批、混合标签或更早的预检编号', asyn
   }
 })
 
-test('CAP175 页面不接受旧批、混合标签或更早的预检编号', async () => {
-  const { withSleeveIntentCheck } = await import('./bplus-pages.mjs')
-  const labels = ['runtime', 'input', 'rollback-runtime', 'rollback-input']
-    .map(label => '--label cap175-' + label).join('\n')
-  assert.equal(assertBatchLabels(labels, 'CAP175'), labels)
-  assert.throws(() => assertBatchLabels(labels.replaceAll('cap175-', 'cap999-'), 'CAP999'), /unknown batch identity/)
-  for (const old of ['HIST', 'CAP137', 'CAP144', 'CAP151', 'CAP999']) {
-    assert.throws(() => assertBatchLabels(labels, old))
-    assert.throws(() => assertBatchLabels(labels + '\n--label  ' + old.toLowerCase() + '-runtime', 'CAP175'))
-  }
-  for (const id of [undefined, '177', 178, '0178', '178 ']) {
-    assert.throws(() => withSleeveIntentCheck('', {}, id), /SLEEVE_PAGE_ID/)
-  }
-})
+for (const [target, entry, first, code] of [
+  ['CAP175', 'withSleeveIntentCheck', 178, /SLEEVE_PAGE_ID/],
+  ['CAP185', 'withReanchorIntentCheck', 189, /REANCHOR_PAGE_ID/],
+]) {
+  test(target + ' 页面不接受异批、混合标签或更早的预检编号', async () => {
+    const check = (await import('./bplus-pages.mjs'))[entry]
+    const prefix = target.toLowerCase() + '-'
+    const labels = ['runtime', 'input', 'rollback-runtime', 'rollback-input']
+      .map(label => '--label ' + prefix + label).join('\n')
+    assert.equal(assertBatchLabels(labels, target), labels)
+    assert.throws(() => assertBatchLabels(labels.replaceAll(prefix, 'cap999-'), 'CAP999'), /unknown batch identity/)
+    for (const other of ['HIST', 'CAP137', 'CAP144', 'CAP151', 'CAP175', 'CAP185', 'CAP999']) {
+      if (other === target) continue
+      assert.throws(() => assertBatchLabels(labels, other))
+      assert.throws(() => assertBatchLabels(labels + '\n--label  ' + other.toLowerCase() + '-runtime', target))
+    }
+    for (const id of [undefined, String(first - 1), first, '0' + first, first + ' ']) {
+      assert.throws(() => check('', {}, id), code)
+    }
+  })
+}
 
 test('CAP137 只收本版四个标签，HIST 与 CAP137 不互认', () => {
   const revised = ['input', 'runtime', 'rollback-input', 'rollback-runtime']
