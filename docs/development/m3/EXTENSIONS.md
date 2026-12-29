@@ -35,7 +35,7 @@
 | 导航、入口、样式、配置等 | 18 | 5,181 | 4,681 | +1,353 |
 
 - **可比变化。** 两侧都扣除 `backend/src/research` 后，从 515 件 / 215,753 行变为 573 件 / 227,783 行（+12,030，+5.6%）。原 515 个路径仍在，419 件内容摘要相同，96 件改变，新增 58 件。净增量的 36.8% 在工作流组，现有投资流程 13,853 行、复盘 11,831、配置规划 6,311、注册决策路由 715。不能把合并目录当成低耦合。
-- **研究从发版范围分离。** N 的该目录有 461 件 TS / 164,304 行，C 只随包 27 件 / 3,701 行。差额不是业务代码精简量，也不是历史成果已全部迁移或丢失的证据。离线研究源码、[保留依赖](r6/research.sha256)、结果库与部署包各有生命周期。历史可用性应以相同标识和版本读回判定。
+- **研究从发版范围分离。** N 的该目录有 461 件 TS / 164,304 行，C 只随包 27 件 / 3,701 行。差额不是业务代码精简量，也不是历史成果已全部迁移或丢失的证据。离线研究源码、[保留依赖](r6/research.sha256)、结果库与部署包各有生命周期。历史可用性应以相同标识和版本读回判定。 [部署路径核对](r6/e48/release/README.md#removed185)：移出 978 项全是声明和映射，原研究 350 个 JS 路径保留，25 个内容有变化。
 - **其余 26 件。** 9 件运维脚本 3,502 非空行；1 件 Prisma 模式 2,315 行；4 件公开 HTML 16,090 行（其中流程图 14,512 行）；12 件配置、包描述和锁文件 9,007 行。626 件总计 276,012 物理行、262,398 非空行，不能全作产品逻辑。未累计 npm 依赖、dist、库、图像、补丁或 N/R 副本。
 - **归类复查。** 后端服务按目录：行情组 `market-data/technical/valuation/analysis/price/relative-rotation/screener`；工作流 `investment-workflow/review/allocation` 加 `src/workflow`；回测组 `research/formal-release/portfolio-backtest/backtest/dividend-low-vol`；账户 `asset/transaction/portfolio/position/trade-ledger/volatility-sleeve/capture` 加 `platform/account-context`；策略 `strategy/investment-policy` 加 `platform/strategy-*`；运行组 `operation/alert/integrity/runtime`；解释组 `llm/external-brain/chat`。MCP 合并两处同名目录。前端按第一层目录，研究组包括 `research` 和 `qqq-*`。混合文件只归一个模块。
 
@@ -171,8 +171,25 @@ Git 对照固定在 `f61697bd` 和当时的暂存快照（原有 1,761 项差异
 1. **首办和重试。** [原路由实测](r6/e48/release/README.md#pair185)已覆盖两路隔离首次受理、同 ID 读回、重试无新增及改约束拒绝。解释模型不再是核心计算前置。不能以此声称真实账户已首办或已授权上线。
 2. **扩展的实际边界。** X1 已有 `workflow/registry.ts:56` 至 `review-diff`、`historicalReviewDiff.ts:171` 的实例，说明增加只读工作流能复用注册、归属和读器；不证明新增写工作流只改一个文件。X2–X5 的[策略资格、实验封存、模型与撤包读回](R5.md)有隔离样例。旧 `portfolioStrategyRegistry.ts` 仍有预设分支，`researchHistoryService.ts:18` 仍声明策略键联合类型；新图形需要受信渲染器。新策略正式签发已另行延期，不阻塞原双路。
 3. **耦合尚未下降。** 对照两树 TS/TSX，用 TypeScript 解析相对路径的导入、再导出、字面量动态导入和 require，跳过整条类型导入/导出，解析 .js 到 .ts/.tsx 和 index，同一对文件只计一次，不推算实际执行。扣除上述研究目录和 CSS，507→565 件，内部引用 1,328→1,543；按表跨组的引用 875→997。即使跨组占比略降，改动波及面也没有普遍缩小。[装配依赖](r6/e48/release/README.md#freeze185)另证常用服务可达脚本 308→348。候选中 `db/prisma.ts` 被 139 个源文件直接引用，不能认为数据访问已全部收口。旧清理路由依赖三个[保留的 JS](r6/legacy.sha256)，不能只带 TS 部署。
+
+   对照后端可比范围，直接引用者 132 / 362 → 139 / 408（36.5% → 34.1%），从正常服务能到达的直接引用者 109 → 116。原 132 个都还在，新增 7 个：`db/detailReads`、`routes/operation`、`services/allocation/legacyRead`、`services/review/historicalReviewDiff`、`services/review/r4VolLedger`、`services/runtime/serverAdmission`、`workflow/router`。占比下降来自分母增长，不能说已消除旧依赖。直接引用并不证明写库，更不是违规计数。
 4. **优先改哪里。** 原有两组双向引用仍在：`dailyReviewService.ts:1014` 与 `volatilityWorkflowService.ts:427`（动态导入），`SbAccountWorkspace.tsx:6` 与 `StrategyWorkspace.tsx:15`（静态导入）。可比范围中 43 件各 ≥1,000 非空行，共 93,747 行，占 41.2%。筛选服务 7,545、双策略应用服务 5,967、分析服务 5,723；前端分析页 4,629、操作页 4,069。不能把 4,846 行的 QQQ payload 当成同等复杂的控制逻辑。后续触及这两对模块时优先让共同能力单向被引用，当前不为拆文件重开已冻产品。
 5. **如何判断是否省钱。** 下次真实扩展分别记录编辑的既有业务文件数、是否修改公共启动/账本、回归耗时和返工次数；与同类改动比较。优先做到新增只读流程不改账户写路径、研究结果扩展不改双路执行、退役不丢旧链接。没有跨迭代实测，不承诺百分比或回本日期。R6 的[功能证据](r6/e48/regression/MATRIX.md#matrix222)、[性能失败](r6/e48/performance/README.md#http222)、[切换结果](r6/e48/controller/README.md#series185)分别判定。
+
+<a id="entry185"></a>
+### 哪一处依赖让账户模块变重
+
+[编译后的 JS 图](r6/e48/release/README.md#freeze185)显示：账户注册 59 → 159，工作流装配 62 → 161，完整服务 308 → 348。**不是多写了 100 个模块，也不是登录时要执行 159 个脚本。** 为定位原因，另在 N 和 C 的 `backend/src` 做上文的相对导入分析（只含 TS/TSX，保留字面量动态导入）。下表是源码可达数，含入口本身，和 JS 图的解析范围不同：
+
+| 入口 | N → C | 新可达中原已存在 | 去掉动态加载边后 N → C | 仅在 C 图中忽略台账到工作流这一对引用 |
+|---|---:|---:|---:|---:|
+| 账户注册 normalRegistration | 40 → 152 | 87 / 112 | 40 → 74 | 85 |
+| 工作流装配 platformWorkflowComposition | 43 → 154 | 85 / 111 | 43 → 76 | 87 |
+| 正常服务 normalServer | 300 → 340 | 4 / 40 | 296 → 330 | 340 |
+
+- **为什么会变大。** `platform/account-context/normalRegistration.ts:4` 引入台账读器，77 行登记。`services/review/r4VolLedger.ts:48` 和 72 行按需加载同一波动服务，52、79 行只用 `getExecutionBoundary()` 核确认摘要及执行边界。`volatilityWorkflowService.ts:169` 直接返回第 15 行冻结的对象。复用核验规则是对的，借整个服务取常量则扩大了依赖。
+- **如何复核。** 从每个入口遍历相对引用，按文件去重。仅在内存图中忽略上述一对文件间的两处动态引用，再遍历。两个窄入口各减少的 67 个文件为同一集合，其中 60 个在 N 已存在。正常服务另有路径可达，不能把两个 67 相加，也不能推导出删文件数、启动提速或节省的内存。
+- **最小后续改动。** 下次触及台账时，将不可变边界放到无服务依赖的小模块，台账和原服务共享，保留旧方法。对照原确认摘要字节、边界变化时拒绝、父腿和历史读回，再重算可达范围。表末列不含假设新文件，只是定位，不是已实施的优化。
 
 <a id="domains185"></a>
 ### 八域设计对照
