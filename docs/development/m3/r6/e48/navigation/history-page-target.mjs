@@ -9,7 +9,7 @@ import { S1_CONTROL_TARGET } from '../controller/s1-target.mjs'
 import {
   HISTORY_ASSEMBLY_RECEIPT, HISTORY_ASSEMBLY_RECEIPT_SHA, HISTORY_CONTROL_TARGET,
   HISTORY_TOOL_NAMES, assertHistoryReceipt, assertHistoryTableFile, historyControlTarget,
-  captureReceipt, captureControlTarget,
+  CAPTURE_ORDER, captureReceipt, captureControlTarget,
 } from '../controller/history-target.mjs'
 import {
   OLD_CONTROL_IDENTITY, assertBatchLabels, assertNoPreviousResidue, assertTarget, assertToolSet,
@@ -82,6 +82,9 @@ export function assertReanchorPageTools(files) {
   return verifyCaptureTools(files, 'CAP185')
 }
 
+export function assertTransitionPageTools(files) {
+  return verifyCaptureTools(files, 'CAP242')
+}
 function verifyCaptureTools(files, identity) {
   const table = captureControlTarget(identity)
   assert.deepEqual(table, controlManifest(identity))
@@ -92,7 +95,7 @@ function verifyCaptureTools(files, identity) {
   })
   const digests = verifyPageTools(files, target)
   assertNoPreviousResidue(files, identity, table, controlManifest(HISTORY_CONTROL_TARGET))
-  const order = ['CAP137', 'CAP144', 'CAP151', 'CAP175', 'CAP185']
+  const order = CAPTURE_ORDER
   assert(order.includes(identity))
   for (const old of order.slice(0, order.indexOf(identity))) {
     assertNoPreviousResidue(files, identity, table, controlManifest(old))

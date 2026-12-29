@@ -145,7 +145,7 @@ export function verifyCompact(bytes,summary,target='K11L',mount) {
   }
   assert.deepEqual(controls.checked,budget.moves.map(m=>m+1))
   assert(before>=112*2**20 && before<=256*2**20)
-  if (mount !== undefined) assert.equal(target,'CAP185')
+  if (mount !== undefined) assert(['CAP185','CAP242'].includes(target))
   const split = mount === undefined ? null : mountedHandoff(mount, events, ledger, budget, bytes)
   const stages = [0,0,0,1,1,2,2,2,3,3]
   if (split) assert.deepEqual(events.map(e=>e.allocation.journal),stages.map(n=>split.journal[n]))

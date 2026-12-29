@@ -197,7 +197,8 @@ function allocate(id) {
 }
 
 if(process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url) {
-  if(process.argv.length===4 && process.argv[2]==='--allocate-185') {
+  if(process.argv.length===4 && ['--allocate-185','--allocate-242'].includes(process.argv[2])) {
+    if(process.argv[2]==='--allocate-242') assert(Number(process.argv[3])>=253,'transition switch batch')
     console.log(allocate(process.argv[3]))
   } else {
     assert.deepEqual(process.argv.slice(2),['--observe'])

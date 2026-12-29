@@ -3,6 +3,7 @@
 // 直接调用仅用于形状与反控自测，不构成任何批次的签收。
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { CAPTURE_ORDER } from '../controller/history-target.mjs'
 
 export const sha = value => createHash('sha256').update(value).digest('hex')
 const DIGEST = /^[0-9a-f]{64}$/
@@ -305,7 +306,7 @@ export const HISTORY_LIVE_OPTIONS = Object.freeze([
 export const HISTORY_PAGE_MIN_BATCH = 129
 
 // 已核版本标签前缀：控制器不得带任何其它已核版本的标签。
-const KNOWN_LABEL_PREFIXES = Object.freeze(['b107-', 's126-', 'hist-', 'cap137-', 'cap144-', 'cap151-', 'cap175-', 'cap185-'])
+const KNOWN_LABEL_PREFIXES = Object.freeze(['b107-', 's126-', 'hist-', ...CAPTURE_ORDER.map(t => t.toLowerCase() + '-')])
 
 // 本批标签守卫：旧入口不使用本函数（保持逐字节不变），新批次入口在 assertToolSet 之外叠加。
 // 只核关心的已核版本标签：四种本批标签必须精确且各出现一次；其它旧版本、变体与重复一律拒。

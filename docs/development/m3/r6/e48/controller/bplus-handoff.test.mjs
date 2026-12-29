@@ -1,16 +1,17 @@
 import assert from 'node:assert/strict'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import { rehearsalRoot } from './volume-admission.mjs'
 import { read, sha } from '../integration/plan.mjs'
 import { absentAdvice, assertKernelFlags, assertMountedPin, controlRuntime, historyContext, historyReturnNMode,
   HISTORY_RETURN_N_OPTION, joinHistoryHandoff, joinHistoryMountedHandoff, joinHistoryReturnNHandoff,
   joinCaptureMountedHandoff, joinCaptureRowMountedHandoff, joinCaptureReturnNHandoff, joinHistoryVolumeHandoff,
-  joinChannelMountedHandoff, joinSleeveMountedHandoff, joinReanchorMountedHandoff,
+  joinChannelMountedHandoff, joinSleeveMountedHandoff, joinReanchorMountedHandoff, joinTransitionMountedHandoff,
   mountedHandoffUpdates, mountedVolumeController, mountedVolumeFragment,
   returnDriverKind, volumeHandoffUpdates } from './bplus-handoff.mjs'
 import { HISTORY_ASSEMBLY_RECEIPT, HISTORY_ASSEMBLY_RECEIPT_SHA, HISTORY_CONTROL_TARGET,
-  HISTORY_HANDOFF_OPTION, HISTORY_RECEIPTS_OPTION, captureReceipt } from './history-target.mjs'
+  HISTORY_HANDOFF_OPTION, HISTORY_RECEIPTS_OPTION, captureReceipt, captureHandoffProfile } from './history-target.mjs'
 import { HISTORY_GUARD_MARK } from './observe.mjs'
 import { verifyReceiptHistory } from './bplus-receipts.mjs'
 import { verifyContinuation } from './continuation-audit.mjs'
@@ -598,17 +599,27 @@ for (const [target, join, other] of [
   ['CAP151', joinChannelMountedHandoff, 'CAP175'],
   ['CAP175', joinSleeveMountedHandoff, 'CAP151'],
   ['CAP185', joinReanchorMountedHandoff, 'CAP175'],
+  ['CAP242', joinTransitionMountedHandoff, 'CAP185'],
 ]) {
   test(target + ' mounted handoff keeps both history guards, the volume identity and the return boundary', {
     skip: process.env.E48_WORK && process.env.E48_SPACE ? false : 'no isolated assembly provided',
   }, async () => {
     const { E48_WORK: work, E48_SPACE: space } = process.env
-    const { tools } = captureReceipt(target)
-    const dir = path.join(work, 'e48/plan-a-integration/source-' + target.slice(3))
-    const pin = ['887', '18446744073709551615']
-    for (const mode of ['normal', 'return']) {
-      const files = Object.fromEntries(Object.entries(tools)
+    const profile = captureHandoffProfile(target)
+    const load = ({ batch, tools }) => {
+      const dir = path.join(work, 'e48/plan-a-integration/source-' + batch)
+      return Object.fromEntries(Object.entries(tools)
         .map(([key, digest]) => [key, read(path.join(dir, key), digest)]))
+    }
+    const handoff = JSON.parse(read(fileURLToPath(new URL(profile.receiptPath, import.meta.url)), profile.receiptSha))
+    const pin = ['887', '18446744073709551615']
+    if (target === 'CAP242') {
+      assert.equal(handoff.batch, 243)
+      await assert.rejects(join(work, space, load(captureReceipt(target)), 'normal', pin),
+        /history tool digest: bplus-check\.sh/)
+    }
+    for (const mode of ['normal', 'return']) {
+      const files = load(handoff)
       await join(work, space, files, mode, pin)
       const script = files['handoff.sh']
       assert(script.includes('e48_mv_pin=' + pin.join(':')))
@@ -622,8 +633,9 @@ for (const [target, join, other] of [
       assert.deepEqual([...control.matchAll(/await e48HistoryGuard\('([^']+)'/g)].map(m => m[1]), [mode])
       assert.equal(control.includes('E48_HIST_CUSTODY'), mode === 'return')
       assert.equal(Object.hasOwn(files, 'proxy-scope.mjs'), mode === 'return')
-      assert.equal(Object.hasOwn(files, 'proxy-assets.mjs'), target === 'CAP185')
-      if (target === 'CAP185') {
+      const hasProxy = ['CAP185', 'CAP242'].includes(target)
+      assert.equal(Object.hasOwn(files, 'proxy-assets.mjs'), hasProxy)
+      if (hasProxy) {
         for (const key of ['runtime-k11.mjs','proxy-assets.mjs']) {
           assert(files[key].includes('/work/e48-volume/target/frontend/dist'), key)
           assert(!files[key].includes('/tmp/target/frontend/dist'), key)

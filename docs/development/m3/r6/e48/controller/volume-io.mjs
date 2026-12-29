@@ -1,4 +1,4 @@
-// Code emitted only in CAP185's private Windows rehearsal. The parent remains
+// Code emitted only in the private Windows rehearsal. The parent remains
 // synchronous at every custody boundary. No rename, journal or DB operation
 // runs in the worker pool.
 import { createHash } from 'node:crypto'

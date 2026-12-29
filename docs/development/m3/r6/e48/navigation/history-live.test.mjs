@@ -57,11 +57,12 @@ test('137 与 144 预检等长但不可交换；持仓入口拒绝旧批号', {
   assert.throws(() => withCapturePositionSession(work, {}, '155', 'CAP151'), assert.AssertionError)
   assert.throws(() => withCapturePositionSession(work, {}, '179', 'CAP175'), assert.AssertionError)
   assert.throws(() => withCapturePositionSession(work, {}, '190', 'CAP185'), assert.AssertionError)
+  assert.throws(() => withCapturePositionSession(work, {}, '248', 'CAP242'), assert.AssertionError)
 })
 
-for (const [latest, previous] of [['CAP151', 'CAP144'], ['CAP175', 'CAP151'], ['CAP185', 'CAP175']])
+for (const [latest, previous] of [['CAP151', 'CAP144'], ['CAP175', 'CAP151'], ['CAP185', 'CAP175'], ['CAP242', 'CAP185']])
 test(latest + ' 与 ' + previous + ' 预检不互认：重命名不改变来源', {
-  skip: !process.env.E48_CHANNEL_WORK && '需要 147、154、178 和 189 的原始预检',
+  skip: !process.env.E48_CHANNEL_WORK && '需要 147、154、178、189 和 247 的原始预检',
 }, async t => {
   const { checkCaptureLivePreflight, checkCaptureLive } = await import('./history-live.mjs')
   const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = await import('node:fs')
@@ -349,7 +350,7 @@ test('持仓审计与解码闸门：目标参数化，原 B107 缺省与原闸�
     }
     if (verifySource) {
       assert.equal(times(verifySource,
-        "assert(entry === 'boot' || (target === 'CAP185' && ['matrix','navigation'].includes(entry)) ||\n" +
+        "assert(entry === 'boot' || (['CAP185','CAP242'].includes(target) && ['matrix','navigation'].includes(entry)) ||\n" +
         "    ((target === 'B107' || target === HISTORY_CONTROL_TARGET || isCaptureTarget(target)) && entry === 'positions'))"), 1)
       assert.equal(times(verifySource,
         "assert(entry === 'boot' || (target === 'B107' && entry === 'positions'))"), 0)

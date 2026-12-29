@@ -123,6 +123,9 @@ const captures = Object.freeze({
     ...channelAssets }),
 })
 
+// Product order must not depend on the order used to declare the sealed receipts.
+export const CAPTURE_ORDER = Object.freeze(
+  Object.keys(captures).sort((a, b) => captures[a].batch - captures[b].batch))
 export const isCaptureTarget = target => typeof target === 'string' && Object.hasOwn(captures, target)
 
 export function captureProfile(target) {

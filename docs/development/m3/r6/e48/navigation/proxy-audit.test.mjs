@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import { S1_CONTROL_TARGET } from '../controller/s1-target.mjs'
-import { HISTORY_CONTROL_TARGET, HISTORY_TABLE } from '../controller/history-target.mjs'
+import { CAPTURE_ORDER, HISTORY_CONTROL_TARGET, HISTORY_TABLE } from '../controller/history-target.mjs'
 
 const source = readFileSync(fileURLToPath(new URL('./proxy-audit.mjs', import.meta.url)), 'utf8')
 
@@ -16,9 +16,9 @@ const grab = name => {
   return found[0].replace(/^export /, '')
 }
 
-const { sealedWebTargets, sealedWebFields } = new Function('assert', 'S1_CONTROL_TARGET', 'HISTORY_CONTROL_TARGET',
+const { sealedWebTargets, sealedWebFields } = new Function('CAPTURE_ORDER', 'assert', 'S1_CONTROL_TARGET', 'HISTORY_CONTROL_TARGET',
   grab('sealedWebTargets') + '\n' + grab('sealedWebFields')
-  + '\nreturn { sealedWebTargets, sealedWebFields }')(assert, S1_CONTROL_TARGET, HISTORY_CONTROL_TARGET)
+  + '\nreturn { sealedWebTargets, sealedWebFields }')(CAPTURE_ORDER, assert, S1_CONTROL_TARGET, HISTORY_CONTROL_TARGET)
 
 // expected() 的 K11 缺省值：必须保持原样，且不得被当作任何本版目标的期望。
 const K11_DEFAULT_INDEX_C = 'e68f56e615510a9874cb37e8b526104f19d710a97387a7235a58fa668c5b12b5'
@@ -29,10 +29,10 @@ const digest = ch => ch.repeat(64)
 const manifest = (indexC, C, R) => ({ web: { indexC, C, R } })
 const OLD_TARGETS = ['K11', 'K11L', 'K11LR', 'C48', 'C60', 'C65', 'C69', 'C73', 'C84']
 
-test('本版 web 目标集合：只有 B107、S126、HIST、CAP137、CAP144、CAP151、CAP175、CAP185，其余旧版逐字不改', () => {
+test('本版 web 目标集合：只有 B107、S126、HIST、CAP137、CAP144、CAP151、CAP175、CAP185、CAP242，其余旧版逐字不改', () => {
   assert.equal(S1_CONTROL_TARGET, 'S126')
   assert.equal(HISTORY_CONTROL_TARGET, 'HIST')
-  assert.deepEqual([...sealedWebTargets()].sort(), ['B107', 'CAP137', 'CAP144', 'CAP151', 'CAP175', 'CAP185', 'HIST', 'S126'])
+  assert.deepEqual([...sealedWebTargets()].sort(), ['B107', 'CAP137', 'CAP144', 'CAP151', 'CAP175', 'CAP185', 'CAP242', 'HIST', 'S126'])
   for (const old of OLD_TARGETS) assert.equal(sealedWebTargets().has(old), false, old)
   // 接线恰好一处，且旧的「只认 B107」写法已消失。
   assert.equal(source.split(
@@ -57,6 +57,7 @@ test('正例：本版目标各按自己的已核 web 取值，互不串用', () 
   assert.deepEqual(sealedWebFields('CAP175', channel), channel.web)
   assert.notDeepEqual(sealedWebFields('CAP175', channel), hist.web)
   assert.deepEqual(sealedWebFields('CAP185', channel), channel.web)
+  assert.deepEqual(sealedWebFields('CAP242', channel), channel.web)
   // 返回本版对象本身，不得回落成 K11 缺省。
   assert.notDeepEqual(sealedWebFields(HISTORY_CONTROL_TARGET, hist),
     { indexC: K11_DEFAULT_INDEX_C, C: K11_DEFAULT_C, R: K11_DEFAULT_R })

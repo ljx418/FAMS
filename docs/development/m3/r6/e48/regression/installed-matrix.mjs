@@ -5,6 +5,8 @@ import fs from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import { performanceInputs } from '../performance/prepare.mjs'
+import { captureReceipt } from '../controller/history-target.mjs'
+import { bindDriverPath } from '../release/sealed-candidate.mjs'
 
 // 032, 064, 071, 103 and 104 are contract migrations. The original K11 results are not
 // interchangeable with these B+ checks; see MATRIX.md#matrix185.
@@ -52,11 +54,15 @@ export async function matrixInputs(work, space) {
   return Buffer.from(cases.join('\n') + '\n')
 }
 
-export async function withInstalledMatrix(work, space, files) {
+export async function withInstalledMatrix(work, space, files, target = 'CAP185') {
+  assert(['CAP185', 'CAP242'].includes(target), 'unknown installed matrix')
+  const transition = target === 'CAP242'
   let boot = files['bplus-check.sh'].toString()
   let hand = files['handoff.sh'].toString()
-  assert.equal(sha(boot), '2f14424df2a1b7f942e5f6018049fc70f893e587574349171df00b5e628afaf8')
-  assert.equal(sha(hand), 'b80ebb42f96f3266ae8759b195315a45edaaeb83d0ffd123d678e7e811c2c2b9')
+  // The independent transition handoff was sealed with its absolute batch binding.
+  const reference = transition ? bindDriverPath(boot, '246', work, true) : boot
+  assert.equal(sha(reference), transition ? '5d77e2ee060c468c549bda938ffec2199a6bfaf1db0c24082152eb7684bba098' : '2f14424df2a1b7f942e5f6018049fc70f893e587574349171df00b5e628afaf8')
+  assert.equal(sha(hand), transition ? 'a5b54cf1951acf1496de2da00b9c73c139d1cf53a00c320657d54e0253a4a30f' : 'b80ebb42f96f3266ae8759b195315a45edaaeb83d0ffd123d678e7e811c2c2b9')
   const replace = (s, before, after) => {
     assert.equal(s.split(before).length, 2, before)
     return s.replace(before, () => after)
@@ -79,7 +85,12 @@ export async function withInstalledMatrix(work, space, files) {
     '[[ $(sha256sum /tmp/' + name + ' | cut -c1-64) == ' + sha(bytes) + ' ]]',
   ]
   const manifest = Buffer.concat([regression, timing])
-  const runner = fs.readFileSync(new URL('installed-case.sh', import.meta.url))
+  let runner = fs.readFileSync(new URL('installed-case.sh', import.meta.url))
+  const prior = captureReceipt('CAP185').result.ledger
+  const ledger = captureReceipt(target).result.ledger
+  assert(hand.includes('bind_post rows.json C/backend/tests/retire19/rows.json ' + ledger))
+  if (transition) runner = Buffer.from(replace(replace(runner.toString(), 'CAP185', target), prior, ledger))
+  assert(runner.includes('retire19/rows.json") == ' + ledger))
   const delta = fs.readFileSync(new URL('installed-fixtures.patch', import.meta.url))
   hand = replace(hand, '[[ $# = 5 && $1 = node', '[[ $# = 6 && $6 =~ ^[A-G]$ && $1 = node')
   // Preserve installation, network, tool and runtime checks. Dispatch only the

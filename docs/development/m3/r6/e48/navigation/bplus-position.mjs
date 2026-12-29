@@ -119,7 +119,7 @@ export function withHistoryPositionSession(work, files, id = null) {
 
 export function withCapturePositionSession(work, files, id, target = 'CAP137') {
   assert(isCaptureTarget(target), 'unknown capture position target')
-  const first = { CAP137: 143, CAP144: 149, CAP151: 156, CAP175: 180, CAP185: 191 }[target]
+  const first = { CAP137: 143, CAP144: 149, CAP151: 156, CAP175: 180, CAP185: 191, CAP242: 249 }[target]
   assert(historyPositionStopBatch(id) && Number(id) >= first)
   return withSession(work, files, id, target)
 }

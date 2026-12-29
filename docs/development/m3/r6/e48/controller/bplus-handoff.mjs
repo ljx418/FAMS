@@ -1175,12 +1175,21 @@ export async function joinReanchorRehearsal(work, space, files, mode, id, name) 
   files['bplus-check.sh'] = Buffer.from(script)
 }
 
-export async function joinReanchorWindows(work, space, files, mode, id, ticket, scene) {
+export function joinReanchorWindows(work, space, files, mode, id, ticket, scene) {
+  return joinWindows('CAP185', work, space, files, mode, id, ticket, scene)
+}
+
+export function joinTransitionWindows(work, space, files, mode, id, ticket, scene) {
+  assert(/^[1-9]\d{2}$/.test(id) && Number(id) >= 253, 'transition switch batch')
+  return joinWindows('CAP242', work, space, files, mode, id, ticket, scene)
+}
+
+async function joinWindows(target, work, space, files, mode, id, ticket, scene) {
   const { sequence } = await import('./windows.mjs')
   assert(['calibration-n','calibration-r',...sequence].includes(scene))
   assert.equal(mode, ['calibration-n','startup-failure'].includes(scene) ? 'return' : 'normal')
   const v = windowsVolume(id, ticket)
-  await mountedCapture('CAP185',work,space,files,mode,v.code,v.state,scene)
+  await mountedCapture(target,work,space,files,mode,v.code,v.state,scene)
   const handoff = sub(files['handoff.sh'].toString(),'bind_post(){',
     'export E48_SWITCH_SCENE='+scene+'\nbind_post(){')
   execFileSync('/bin/bash',['-n'],{input:handoff})
@@ -1212,6 +1221,10 @@ export async function joinReanchorWindows(work, space, files, mode, id, ticket, 
 export async function joinReanchorMountedHandoff(work, space, files, mode, pin) {
   assert.equal(arguments.length, 5, 'MOUNTED_ARGS')
   return mountedCapture('CAP185', work, space, files, mode, pin)
+}
+export async function joinTransitionMountedHandoff(work, space, files, mode, pin) {
+  assert.equal(arguments.length, 5, 'MOUNTED_ARGS')
+  return mountedCapture('CAP242', work, space, files, mode, pin)
 }
 
 // HIST 写前失败回退：唯一受限具名入口，withReceipts、withPrestart、fault、returnN 固定全 true；

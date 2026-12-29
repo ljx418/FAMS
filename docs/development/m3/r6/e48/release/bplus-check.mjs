@@ -453,8 +453,9 @@ async function prepare(work, space, pkg, mode) {
     await mod.joinS1Handoff(work, space, files, sealedS1Receipts)
   }
   if (nativeVolume) {
-    const { joinReanchorWindows } = await import('../controller/bplus-handoff.mjs')
-    await joinReanchorWindows(work, space, files, nativeVolume, id, process.argv[8], switchScene)
+    const { joinReanchorWindows, joinTransitionWindows } = await import('../controller/bplus-handoff.mjs')
+    const joinVolume = transitionVolume ? joinTransitionWindows : joinReanchorWindows
+    await joinVolume(work, space, files, nativeVolume, id, process.argv[8], switchScene)
   } else if (rehearsal) {
     const { joinReanchorRehearsal } = await import('../controller/bplus-handoff.mjs')
     await joinReanchorRehearsal(work, space, files, rehearsal, id, process.argv[8])
@@ -483,7 +484,7 @@ async function prepare(work, space, pkg, mode) {
       else await joinReanchorHandoff(work, space, files)
       if (reanchorMatrix) {
         const { withInstalledMatrix } = await import('../regression/installed-matrix.mjs')
-        await withInstalledMatrix(work, space, files)
+        await withInstalledMatrix(work, space, files, transitionHandoff ? 'CAP242' : 'CAP185')
       }
     }
     else if (sleeveHandoff) await joinSleeveHandoff(work, space, files)
@@ -491,15 +492,16 @@ async function prepare(work, space, pkg, mode) {
     else if (captureRowHandoff) await joinCaptureRowHandoff(work, space, files)
     else await joinCaptureHandoff(work, space, files)
     if (reanchorIntentCheck || reanchorLive || sleeveIntentCheck || sleeveLive || channelIntentCheck || channelLive || captureIntentCheck || captureRowIntentCheck || captureLive || captureRowLive) {
-      const { assertCapturePageTools, assertCaptureRowPageTools, assertChannelPageTools, assertSleevePageTools, assertReanchorPageTools } = await import('../navigation/history-page-target.mjs')
-      if (reanchorHandoff) assertReanchorPageTools(files)
+      const { assertCapturePageTools, assertCaptureRowPageTools, assertChannelPageTools, assertSleevePageTools, assertReanchorPageTools, assertTransitionPageTools } = await import('../navigation/history-page-target.mjs')
+      if (transitionHandoff) assertTransitionPageTools(files)
+      else if (reanchorHandoff) assertReanchorPageTools(files)
       else if (sleeveHandoff) assertSleevePageTools(files)
       else if (channelHandoff) assertChannelPageTools(files)
       else if (captureRowHandoff) assertCaptureRowPageTools(files)
       else assertCapturePageTools(files)
       if (reanchorLive || sleeveLive || channelLive || captureLive || captureRowLive) {
         const { withCaptureLive } = await import('../navigation/history-live.mjs')
-        const target = reanchorHandoff ? 'CAP185' : sleeveHandoff ? 'CAP175' : channelHandoff ? 'CAP151' : captureRowHandoff ? 'CAP144' : 'CAP137'
+        const target = transitionHandoff ? 'CAP242' : reanchorHandoff ? 'CAP185' : sleeveHandoff ? 'CAP175' : channelHandoff ? 'CAP151' : captureRowHandoff ? 'CAP144' : 'CAP137'
         const position = capturePosition || captureRowPosition || channelPosition || sleevePosition || reanchorPosition
         withCaptureLive(work, files, !position, target)
         if (position) {
@@ -507,12 +509,13 @@ async function prepare(work, space, pkg, mode) {
           withCapturePositionSession(work, files, id, target)
           if (navigation) {
             const { withNavigation } = await import('../navigation/paired-prepare.mjs')
-            withNavigation(work, files, sameTab)
+            withNavigation(work, files, sameTab, target)
           }
         }
       } else {
-        const { withCaptureIntentCheck, withCaptureRowIntentCheck, withChannelIntentCheck, withSleeveIntentCheck, withReanchorIntentCheck } = await import('../navigation/bplus-pages.mjs')
-        if (reanchorIntentCheck) withReanchorIntentCheck(work, files, id)
+        const { withCaptureIntentCheck, withCaptureRowIntentCheck, withChannelIntentCheck, withSleeveIntentCheck, withReanchorIntentCheck, withTransitionIntentCheck } = await import('../navigation/bplus-pages.mjs')
+        if (transitionIntentCheck) withTransitionIntentCheck(work, files, id)
+        else if (reanchorIntentCheck) withReanchorIntentCheck(work, files, id)
         else if (sleeveIntentCheck) withSleeveIntentCheck(work, files, id)
         else if (channelIntentCheck) withChannelIntentCheck(work, files, id)
         else if (captureRowIntentCheck) withCaptureRowIntentCheck(work, files, id)
@@ -639,22 +642,31 @@ const sleevePosition = option === '--sealed-sleeves-position-session'
 const sleeveLive = option === '--sealed-sleeves-intents' || sleevePosition
 const sleeveHandoff = option === '--sealed-sleeves-receipts' || sleeveReturnN || sleeveIntentCheck || sleeveLive
 const volumeCases = switchCases.map(name=>'--sealed-reanchor-volume-'+name)
-const switchScene = option === '--sealed-reanchor-volume' ? 'calibration-r'
-  : option === '--sealed-reanchor-volume-return-n' ? 'calibration-n'
-  : switchCases[volumeCases.indexOf(option)]
+const transitionVolumes = ['--sealed-reanchor-volume', '--sealed-reanchor-volume-return-n', ...volumeCases]
+  .map(name => name.replace('reanchor', 'transition'))
+const transitionVolume = transitionVolumes.includes(option)
+const switchOption = transitionVolume ? option.replace('transition', 'reanchor') : option
+const switchScene = switchOption === '--sealed-reanchor-volume' ? 'calibration-r'
+  : switchOption === '--sealed-reanchor-volume-return-n' ? 'calibration-n'
+  : switchCases[volumeCases.indexOf(switchOption)]
 const nativeVolume = !switchScene ? null
   : ['calibration-n','startup-failure'].includes(switchScene) ? 'return' : 'normal'
 const rehearsal = option === '--sealed-reanchor-ram' ? 'normal'
   : option === '--sealed-reanchor-ram-return-n' ? 'return' : null
 const reanchorReturnN = option === '--sealed-reanchor-return-n'
-const reanchorIntentCheck = option === '--sealed-reanchor-intent-check'
-const sameTab = option === '--sealed-reanchor-return'
-const navigation = option === '--sealed-reanchor-navigation' || sameTab
-const reanchorPosition = option === '--sealed-reanchor-position-session' || navigation
-const reanchorLive = option === '--sealed-reanchor-intents' || reanchorPosition
-const reanchorMatrix = option === '--sealed-reanchor-matrix'
+const transitionPosition = option === '--sealed-transition-position-session'
+const transitionLive = transitionPosition || option === '--sealed-transition-intents'
+const transitionIntentCheck = option === '--sealed-transition-intent-check'
+const reanchorIntentCheck = transitionIntentCheck || option === '--sealed-reanchor-intent-check'
+const transitionNav = option === '--sealed-transition-navigation' || option === '--sealed-transition-return'
+const sameTab = option === '--sealed-transition-return' || option === '--sealed-reanchor-return'
+const navigation = transitionNav || option === '--sealed-reanchor-navigation' || sameTab
+const reanchorPosition = transitionPosition || option === '--sealed-reanchor-position-session' || navigation
+const reanchorLive = transitionLive || option === '--sealed-reanchor-intents' || reanchorPosition
+const transitionMatrix = option === '--sealed-transition-matrix'
+const reanchorMatrix = transitionMatrix || option === '--sealed-reanchor-matrix'
 const transitionReturnN = option === '--sealed-transition-return-n'
-const transitionHandoff = transitionReturnN || option === '--sealed-transition-receipts'
+const transitionHandoff = transitionVolume || transitionNav || transitionMatrix || transitionLive || transitionReturnN || transitionIntentCheck || option === '--sealed-transition-receipts'
 const reanchorHandoff = transitionHandoff || nativeVolume !== null || rehearsal !== null || option === '--sealed-reanchor-receipts' || reanchorReturnN || reanchorIntentCheck || reanchorLive || reanchorMatrix
 const transitionCache = transitionHandoff || option === '--sealed-transition-verified-assembly'
 const reanchorCache = transitionCache || option === '--sealed-reanchor-verified-assembly' || reanchorHandoff
@@ -667,7 +679,7 @@ const channelAssembly = option === '--sealed-channel-assembly' || channelCache |
 const captureHandoff = option === '--sealed-capture-receipts' || captureReturnN || captureIntentCheck || captureLive || captureRowHandoff || channelHandoff || sleeveHandoff || reanchorHandoff
 const captureRowAssembly = option === '--sealed-capture-row-assembly' || captureRowHandoff || channelAssembly
 const sealedCaptureAssembly = option === '--sealed-capture-assembly' || captureHandoff || captureRowAssembly
-const firstCaptureBatch = transitionHandoff ? 244 : transitionCache ? 243 : transitionAssembly ? 240 : reanchorMatrix ? 192 : reanchorPosition ? 191 : reanchorLive ? 190
+const firstCaptureBatch = transitionVolume ? 253 : transitionNav ? 251 : transitionMatrix ? 250 : transitionPosition ? 249 : transitionLive ? 248 : transitionIntentCheck ? 247 : transitionHandoff ? 244 : transitionCache ? 243 : transitionAssembly ? 240 : reanchorMatrix ? 192 : reanchorPosition ? 191 : reanchorLive ? 190
   : reanchorIntentCheck ? 189 : reanchorHandoff ? 188 : reanchorAssembly ? 185 : sleevePosition ? 180 : sleeveLive ? 179
   : sleeveIntentCheck ? 178 : sleeveReturnN ? 177 : sleeveHandoff ? 176
   : sleeveAssembly ? 175 : channelPosition ? 156 : channelLive ? 155
@@ -700,7 +712,9 @@ assert(pageMode || s1Page || historyPage || captureIntentCheck || captureLive ||
   '--sealed-handoff', '--sealed-receipts', '--sealed-prestart',
   '--sealed-start-fault', '--sealed-return-n', S1_ASSEMBLY_OPTION,
   '--sealed-transition-assembly', '--sealed-transition-verified-assembly',
-  '--sealed-transition-receipts', '--sealed-transition-return-n',
+  '--sealed-transition-receipts', '--sealed-transition-return-n', '--sealed-transition-intent-check',
+  '--sealed-transition-intents', '--sealed-transition-position-session', '--sealed-transition-matrix',
+  '--sealed-transition-navigation', '--sealed-transition-return', ...transitionVolumes,
   '--sealed-reanchor-assembly', '--sealed-reanchor-verified-assembly',
   '--sealed-reanchor-ram', '--sealed-reanchor-ram-return-n',
   '--sealed-reanchor-volume', '--sealed-reanchor-volume-return-n', ...volumeCases,

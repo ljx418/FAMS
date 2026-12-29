@@ -6,6 +6,24 @@
 
 [242 复建、隔离首办与写前回退](bplus/README.md#pair242)已核。185 是上一轮封存版，不与 242 混用；原始 N 健康时间戳写入未解决，不得切换生产。
 
+<a id="freeze242"></a>
+### 242 · 本轮唯一验收版本
+
+12 月 30 日 07:00。冻结的是交付物，不是生产安装。取件基准为提交 `0cfc4d5d` 内的 [242 独立复建](bplus/assembly-242.json)（`ef08cbe9ac3d0081a0ea7354ea2442ce782d2240da99c8a11305a3e70083c1dc`）。[243 缓存核对](bplus/assembly-243.json)只换受控启动器；产品、配置、三段、业务规则不变。源码 `86ec3889da77092fe02701c909560b0c66ff71f07363fcd367a87ba9a259bc9c`，3,139 行清单 `c16e5f6ee3e2e6a493f5d49f6cd3c3a156df239eb9bcbeff976ae11fa15e3fbf`。
+
+| 层 | 完整槽文件数 | 槽摘要（SHA-256） | 解析 JS / 正常服务可达 / 外部入口 |
+|---|---:|---|---|
+| N | 2759 | `916293da656a46cb94e36733da0cdb3eed6a8e8292ec8ae14ff04123a283b5d2` | 723 / 308 / 24 |
+| C | 2160 | `5366aadce62b9846e346ceb07e21f702f53fb450b5e60d147645f094b3548d98` | 779 / 348 / 27 |
+| R | 2804 | `14de57fb2485460b1e3c7648b689f8421bf331713f987bc680d4d8b4eb36afa9` | 725 / 310 / 24 |
+| add | 62 | `883072934dd47af030936bb9e604ce6d643443c47d10e392fb8bed12a26d02a7` | undefined |
+| save | 17 | `f2d6baf78d46afe382d4497e710599a679b84b22bf3a0996ea073791099e99dc` | undefined |
+
+- 先核[双路隔离读回、长期持仓与写前退 N](bplus/README.md#pair242)，再核[页面和重启](../navigation/README.md#received242)。这些不是实账首办。原策略和风险冻结不变，新签发单列。
+- 从 [627 件源码](#source242)独立校验、重算 `buildTransitionPlan` 与各层 JS，再以 [dependencies.mjs](dependencies.mjs) 核可达图及实际外部包。首次未启用父 URL 解析，错误定位到文档目录；Node 22 加 `--experimental-import-meta-resolve` 后，按各真实依赖根复核。三层的完整图结果与[旧记录](#freeze185)逐字段相同；仍有各一处离线研究开发引用、C 五处测试源码引用，不在上述正常可达入口。以 [source-kit.py](source-kit.py) 复验依赖，核 ABI、三份 Prisma 引擎、Rollup、Msgpackr 和 esbuild。无外部下载。
+- 冻结后只在相同三槽和原样本上全验。用 [250 回归工具](../regression/installed-matrix.mjs)核 A–G，[251、252 两种导航](../navigation/paired-prepare.mjs)按各自固定轮次，另做原生同卷两次校准及六场。250 初检误把绑定 246 路径前的驱动与绑定后摘要相比，现按原规则重建可比字节，重验 222 工具不漂移。三类均已装配检查，未用旧版成绩。沿用 [B3 原例外](../../../ROLLOUT.md#r6-bplus)，N 的健康时间戳写入不作豁免。仅当技术和人工条件均满足才提交切换决策。
+- 复用[216 MiB 项目范围](../regression/MATRIX.md#budget216)及[原生同卷区](../controller/README.md#series185)。定向完成时 S/E/G1 合计 195,596 KiB，另计固定 468；WSL 1,204,424 KiB 可用。Windows 原十根身份和索引未变，实占 641,088 KiB，单根 91,136 峰值，原安全余量 712 KiB，716 MiB 内余 248 KiB。每次新增一根、一次一个重任务。保留已核合成账本、回执和工具，核实无持有者与可还原后只退役本场临时副本；首错停该路径。
+
 <a id="source242"></a>
 ### 242 · 候选源码与交接范围
 

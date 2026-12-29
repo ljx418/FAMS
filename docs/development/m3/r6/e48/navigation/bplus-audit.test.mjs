@@ -35,6 +35,7 @@ for (const [target, other, live, position] of [
   ['CAP151', 'CAP144', process.env.E48_CHANNEL_LIVE, process.env.E48_CHANNEL_POSITION],
   ['CAP175', 'CAP151', process.env.E48_SLEEVE_LIVE, process.env.E48_SLEEVE_POSITION],
   ['CAP185', 'CAP175', process.env.E48_REANCHOR_LIVE, process.env.E48_REANCHOR_POSITION],
+  ['CAP242', 'CAP185', process.env.E48_TRANSITION_LIVE, process.env.E48_TRANSITION_POSITION],
 ]) {
   if (live) test(target + ': changed tab reads and missing pending keys are not live evidence', async () => {
     const { checkCaptureLive } = await import('./history-live.mjs')

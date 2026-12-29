@@ -371,7 +371,13 @@ export function withSleeveIntentCheck(work, files, id) {
 
 export function withReanchorIntentCheck(work, files, id) {
   assert(typeof id === 'string' && /^[1-9]\d{2}$/.test(id) && Number(id) >= 189, 'REANCHOR_PAGE_ID')
-  const identity = 'CAP185'
+  return withIntentGate(work, files, 'CAP185')
+}
+export function withTransitionIntentCheck(work, files, id) {
+  assert(typeof id === 'string' && /^[1-9]\d{2}$/.test(id) && Number(id) >= 247, 'TRANSITION_PAGE_ID')
+  return withIntentGate(work, files, 'CAP242')
+}
+function withIntentGate(work, files, identity) {
   return withBatchPages(work, files, { intents: true, identity, initialGate: true,
     ledger: controlManifest(identity).contract.rows.sha256, toolNames: HISTORY_TOOL_NAMES })
 }

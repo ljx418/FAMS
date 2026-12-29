@@ -1,4 +1,4 @@
-// Offline only. Re-score the original CAP185 logs; never launches a service
+// Offline only. Re-score the original CAP185 or CAP242 logs; never launches a service
 // or a browser. A timing result is not release or business acceptance.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -7,6 +7,7 @@ import { decodeAssembly } from '../controller/verify.mjs'
 import { pages } from './guard.mjs'
 import { positionChecks } from './position-checks.mjs'
 import { browserMonitor } from './browser-audit.mjs'
+import { pairedBuild } from './paired-prepare.mjs'
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 const src = path => read(new URL(path,import.meta.url))
@@ -14,8 +15,8 @@ const asModule = bytes => 'data:text/javascript;base64,' + Buffer.from(bytes).to
 
 // Use exactly the guard loaded by the paired journey, not a K11 ledger.
 // Import the checked bytes, not an unchecked file or its relative imports.
-async function loadPlan(guard) {
-  assert.equal(sha(guard),'009c325431098745a247d551832086f08a59be88516628f7fd5234e49a0d1a12')
+async function loadPlan(guard, target) {
+  assert.equal(sha(guard),pairedBuild(target).guard)
   const code = src('plan.mjs')
   assert.equal(sha(code),'219038a14ad806082b25ccccd6d87973cb60307b0fd5b857b52564577174ec71')
   assert.equal(sha(src('position-checks.mjs')),'b38c2e45450331ec58105279065c575a4c87281cb2e9f98ed8c464b8718f4f4e')
@@ -24,20 +25,20 @@ async function loadPlan(guard) {
   return import(asModule(text))
 }
 
-export function auditNavigation(guard, pipes, expectedDigest) {
-  return audit(guard,pipes,expectedDigest,false)
+export function auditNavigation(guard, pipes, expectedDigest, target = 'CAP185') {
+  return audit(guard,pipes,expectedDigest,target,false)
 }
 
-export function auditSameTab(guard, pipes, expectedDigest) {
-  return audit(guard,pipes,expectedDigest,true)
+export function auditSameTab(guard, pipes, expectedDigest, target = 'CAP185') {
+  return audit(guard,pipes,expectedDigest,target,true)
 }
 
-async function audit(guard, pipes, expectedDigest, sameTab) {
+async function audit(guard, pipes, expectedDigest, target, sameTab) {
   assert.equal(pipes.length,sameTab?11:12)
   const pipeSet = sha(JSON.stringify(pipes.map(sha)))
   assert.equal(pipeSet,expectedDigest,'ordered original pipe digests')
-  const {plan,score} = await loadPlan(guard)
-  const wanted=plan('CAP185'), reports=[], rows=[],tids=new Set(),docs=new Set()
+  const {plan,score} = await loadPlan(guard, target)
+  const wanted=plan(target), reports=[], rows=[],tids=new Set(),docs=new Set()
   const H=o=>sha(JSON.stringify(o))
   const digest=s=>assert.match(s,/^[0-9a-f]{64}$/)
   const one=a=>{assert.equal(a.length,1);return a[0]}
@@ -51,7 +52,7 @@ async function audit(guard, pipes, expectedDigest, sameTab) {
   function readPass(pipe,index) {
     const pass = index ? (sameTab ? index : index-1) : 'check'
     const rawSha = sha(pipe)
-    const {lines,peak,raw}=decodeAssembly(pipe,'CAP185','navigation')
+    const {lines,peak,raw}=decodeAssembly(pipe,target,'navigation')
     assert.equal(raw,rawSha)
     const take=p=>lines.filter(l=>l.startsWith(p+' ')).map(l=>JSON.parse(l.slice(p.length+1)))
     assert.deepEqual(one(take('E48_NAV_EXIT')),{clean:true})
@@ -139,7 +140,7 @@ async function audit(guard, pipes, expectedDigest, sameTab) {
   assert.equal(rows.length,sameTab?300:330)
   assert.equal(tids.size,sameTab?300:630)
   // A return trip has no cold arm; never fill the missing arm with other trials.
-  const strict = sameTab ? null : score(rows,expected,'CAP185')
+  const strict = sameTab ? null : score(rows,expected,target)
   const physical = rows.filter(r=>r.commits).map(r=>r.target.seq)
   if (strict) assert.deepEqual(strict.failures.filter(f=>f.missing?.includes('zeroWrite')).map(f=>f.seq),physical)
   // Original N's /health produces one profile timestamp update per health call.

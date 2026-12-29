@@ -1,4 +1,4 @@
-// CAP185 only. Keep the session/account monitor and compile/install path from
+// CAP185 and CAP242. Keep the session/account monitor and compile/install path from
 // the position journey. Use the unmodified performance fixtures as input.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -10,10 +10,23 @@ import { returnJourney, returnLive, returnPage, returnPosition, returnTiming, re
 const sha = s => createHash('sha256').update(s).digest('hex')
 const source = name => fs.readFileSync(new URL(name, import.meta.url), 'utf8')
 
-export function withNavigation(work, files, sameTab = false) {
+// Both the live assembly and offline reader check the exact guard that owns this ledger.
+export function pairedBuild(target) {
+  assert(['CAP185', 'CAP242'].includes(target), 'unknown navigation target')
+  return target === 'CAP242'
+    ? { source: 249, guard: 'd9d61da93e519c634f37410034cf1590d3825603db5a61162800850500355ac3' }
+    : { source: 191, guard: '009c325431098745a247d551832086f08a59be88516628f7fd5234e49a0d1a12' }
+}
+
+export function withNavigation(work, files, sameTab = false, target = 'CAP185') {
+  const build = pairedBuild(target)
+  const bindLedger = text => {
+    assert.equal(text.split("'CAP185'").length, 3, 'two checked ledger references')
+    return text.replaceAll("'CAP185'", "'" + target + "'")
+  }
   const entry = 'capture-position-driver.mjs'
   const old = files[entry].toString()
-  const base = work + '/e48/plan-a-integration/source-191/'
+  const base = work + '/e48/plan-a-integration/source-' + build.source + '/'
   let hand = files['handoff.sh'].toString()
   let shell = files['bplus-check.sh'].toString()
   const replace = (key, code) => {
@@ -59,7 +72,7 @@ export function withNavigation(work, files, sameTab = false) {
   const first = old.indexOf('function readerConfig()')
   const last = old.indexOf('async function seedReader()', first)
   assert(first > 0 && last > first)
-  const driver = source('paired.mjs') + '\n' + old.slice(first, last)
+  const driver = bindLedger(source('paired.mjs')) + '\n' + old.slice(first, last)
   replace(entry, sameTab ? once(driver, "  emit('PAIR',", "  emit('RETURN',{mode:'same-tab'})\n  emit('PAIR',") : driver)
   const watcher = files['capture-browser-watch.mjs'].toString()
   replace('capture-browser-watch.mjs', once(watcher, 'const parts = assertPartition()', [
@@ -109,15 +122,17 @@ export function withNavigation(work, files, sameTab = false) {
     replace('capture-session-journey.mjs', returnJourney(files['capture-session-journey.mjs'].toString()))
   }
 
-  // The live profile has its own CAP185-only guard and an identical position verifier.
+  // The live profile has its own per-candidate guard and an identical position verifier.
   assert(files['capture-position-checks.mjs'].equals(Buffer.from(source('position-checks.mjs'))))
-  assert.equal(sha(files['guard.mjs']), '009c325431098745a247d551832086f08a59be88516628f7fd5234e49a0d1a12')
+  assert.equal(sha(files['guard.mjs']), build.guard)
   const mount = 'mount_ro "$tools" e48-tools'
   for (const [file,name] of [['plan.mjs','nav-plan.mjs'],['paired-timing.mjs','nav-timing.mjs'],
     ['../host/storage-observer.mjs','nav-storage.mjs']]) {
     // handoff.sh stages capture-position-checks under position-checks.
     assert(hand.includes('cp -n "$src" "$tools/position-checks.mjs"'))
-    const code = Buffer.from(sameTab && name === 'nav-timing.mjs' ? returnTiming(source(file)) : source(file))
+    let body = source(file)
+    if (name === 'nav-timing.mjs') body = bindLedger(sameTab ? returnTiming(body) : body)
+    const code = Buffer.from(body)
     execFileSync(process.execPath, ['--input-type=module','--check'], { input:code })
     const path = '"$tools/' + name + '"'
     hand = once(hand, mount, [

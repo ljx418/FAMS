@@ -5,7 +5,7 @@ import { read, sha } from '../integration/plan.mjs'
 import { buildPhases, controlManifest, decode, isCandidate, verify } from '../controller/verify.mjs'
 import { amended } from '../controller/group-stop.mjs'
 import { S1_CONTROL_TARGET } from '../controller/s1-target.mjs'
-import { HISTORY_CONTROL_TARGET } from '../controller/history-target.mjs'
+import { CAPTURE_ORDER, HISTORY_CONTROL_TARGET } from '../controller/history-target.mjs'
 
 const indexN = '95f53d55e753ef205ad6ecccdd39e43b9d92ea785394c33afdf59f1d78a21f1d'
 const indexC = 'e68f56e615510a9874cb37e8b526104f19d710a97387a7235a58fa668c5b12b5'
@@ -19,7 +19,7 @@ const expected = ({ indexC: entry = indexC, C = 9372225, R = 8412382 } = {}) => 
 
 // Match the web payload from each sealed manifest, never the K11 fallback.
 export function sealedWebTargets() {
-  return new Set(['B107', S1_CONTROL_TARGET, HISTORY_CONTROL_TARGET, 'CAP137', 'CAP144', 'CAP151', 'CAP175', 'CAP185'])
+  return new Set(['B107', S1_CONTROL_TARGET, HISTORY_CONTROL_TARGET, ...CAPTURE_ORDER])
 }
 
 // 严格取本版 web 字段：必须是非数组对象，indexC 为 sha256 摘要，C 与 R 为正安全整数。
@@ -41,7 +41,7 @@ export function sealedWebFields(target, manifest) {
 }
 
 export function audit(bytes, layout = 'copy', target = 'K11L', native = false) {
-  if (native) assert(target === 'CAP185' && layout === 'compact')
+  if (native) assert(['CAP185','CAP242'].includes(target) && layout === 'compact')
   assert(target === 'K11L' || ((target === 'K11LR' || isCandidate(target)) && layout === 'compact'))
   assert(['copy', 'slots', 'compact'].includes(layout))
   assert.equal(bytes.toString().split(/\r?\n/).some(l => l.startsWith('E48_SLOT ')), layout === 'slots')
