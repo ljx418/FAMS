@@ -2,6 +2,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createSessionJourney } from './session-journey.mjs'
+import { readFileSync } from 'node:fs'
+import { returnJourney } from './paired-return.mjs'
 
 const PREFIX = 'http://localhost:3000/api/v1/platform-workflow/v2'
 const FRAME = 'http://localhost:3000/positions'
@@ -54,6 +56,50 @@ const complete = (account = 'alipay') => {
   journey.response(8, 200)
   return journey
 }
+
+test('CAP185 return retains one scoped context but requires fresh permissions and observations', async () => {
+  const text = readFileSync(new URL('./session-journey.mjs', import.meta.url), 'utf8')
+  const { createSessionJourney: make } = await import('data:text/javascript;base64,' + Buffer.from(returnJourney(text)).toString('base64'))
+  const visit = variation => {
+    const j = make('alipay')
+    let id = 0
+    const send = (req, status = 200) => { j.request(req); j.response(id, status) }
+    const read = name => send(get(++id, PREFIX + '/' + name))
+    const legs = ['transition?accountId=alipay', 'transition-workspaces']
+    send(get(++id, PREFIX + '/capabilities'), 401)
+    j.action('connect')
+    send(post(++id, PREFIX + '/session/local', '1'))
+    read('capabilities')
+    j.action('select')
+    if (variation === 'early') read(legs[0])
+    read('observations?accountId=alipay')
+    read('context?accountId=alipay')
+    legs.forEach(read)
+    if (variation === 'skip') j.action('logout')
+    j.beginReturn()
+    if (variation === 'unverified') read(legs[0])
+    read('capabilities')
+    read('observations?accountId=alipay')
+    if (variation === 'switch') read('transition?accountId=tonghuashun')
+    if (variation === 'reload') read('context?accountId=alipay')
+    if (variation === 'reverse') legs.reverse()
+    read(legs[0])
+    if (variation === 'duplicate') read(legs[0])
+    if (variation === 'missing') j.action('logout')
+    read(legs[1])
+    if (variation === 'twice') j.beginReturn()
+    j.action('logout')
+    send(post(++id, PREFIX + '/session/logout', null))
+    return j.finish()
+  }
+  for (const order of ['forward', 'reverse']) assert.deepEqual(visit(order),
+    { completed: true, phase: 'done', requestCount: 12, responseCount: 12, actionCount: 3 })
+  for (const [variant, code] of Object.entries({
+    early: 'REQUEST_TIMING_INVALID', skip: 'ACTION_RETURN_REQUIRED', unverified: 'REQUEST_REPLAYED',
+    switch: 'REQUEST_ACCOUNT_MISMATCH', reload: 'REQUEST_REPLAYED', duplicate: 'REQUEST_REPLAYED',
+    missing: 'ACTION_RETURN_REQUIRED', twice: 'ACTION_RETURN_INVALID',
+  })) assert.equal(codeOf(() => visit(variant)), code, variant)
+})
 
 test('P31 两渠道与出口：一轮固定一户走完八步并给出无隐私摘要', () => {
   for (const account of ['alipay', 'tonghuashun']) {

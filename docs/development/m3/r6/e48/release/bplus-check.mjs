@@ -501,6 +501,10 @@ async function prepare(work, space, pkg, mode) {
         if (position) {
           const { withCapturePositionSession } = await import('../navigation/bplus-position.mjs')
           withCapturePositionSession(work, files, id, target)
+          if (navigation) {
+            const { withNavigation } = await import('../navigation/paired-prepare.mjs')
+            withNavigation(work, files, sameTab)
+          }
         }
       } else {
         const { withCaptureIntentCheck, withCaptureRowIntentCheck, withChannelIntentCheck, withSleeveIntentCheck, withReanchorIntentCheck } = await import('../navigation/bplus-pages.mjs')
@@ -640,7 +644,9 @@ const rehearsal = option === '--sealed-reanchor-ram' ? 'normal'
   : option === '--sealed-reanchor-ram-return-n' ? 'return' : null
 const reanchorReturnN = option === '--sealed-reanchor-return-n'
 const reanchorIntentCheck = option === '--sealed-reanchor-intent-check'
-const reanchorPosition = option === '--sealed-reanchor-position-session'
+const sameTab = option === '--sealed-reanchor-return'
+const navigation = option === '--sealed-reanchor-navigation' || sameTab
+const reanchorPosition = option === '--sealed-reanchor-position-session' || navigation
 const reanchorLive = option === '--sealed-reanchor-intents' || reanchorPosition
 const reanchorMatrix = option === '--sealed-reanchor-matrix'
 const reanchorHandoff = nativeVolume !== null || rehearsal !== null || option === '--sealed-reanchor-receipts' || reanchorReturnN || reanchorIntentCheck || reanchorLive || reanchorMatrix
@@ -689,7 +695,8 @@ assert(pageMode || s1Page || historyPage || captureIntentCheck || captureLive ||
   '--sealed-reanchor-ram', '--sealed-reanchor-ram-return-n',
   '--sealed-reanchor-volume', '--sealed-reanchor-volume-return-n', ...volumeCases,
   '--sealed-reanchor-receipts', '--sealed-reanchor-return-n', '--sealed-reanchor-intent-check',
-  '--sealed-reanchor-intents', '--sealed-reanchor-position-session', '--sealed-reanchor-matrix',
+  '--sealed-reanchor-intents', '--sealed-reanchor-position-session', '--sealed-reanchor-matrix', '--sealed-reanchor-navigation',
+  '--sealed-reanchor-return',
   '--sealed-sleeves-assembly', '--sealed-sleeves-verified-assembly',
   '--sealed-sleeves-receipts', '--sealed-sleeves-return-n', '--sealed-sleeves-intent-check',
   '--sealed-sleeves-intents', '--sealed-sleeves-position-session',
