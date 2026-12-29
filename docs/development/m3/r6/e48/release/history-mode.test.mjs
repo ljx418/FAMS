@@ -71,20 +71,22 @@ test('recovery 闸门先于任何取件与复算，裸路径不得绕过闸门',
   }
   const s1 = at('const s1 = s1CliArgs(process.argv, { changes: false })')
   const history = at('const history = historyCliArgs(process.argv, { changes: false })')
-  const bare = at('bareWork(process.argv)')
-  assert(s1 < history && history < bare, 's1 与 history 闸门必须先于裸参数闸门')
-  for (const needle of ['await buildPlan(work)', 'await buildS1Plan(work, S1_EXPECTED.scope)',
+  const capture = at("option === '--capture-row' ? buildCaptureRowPlan : option === '--capture' ? buildCapturePlan : null")
+  const bare = at('bareWork(capture ? [node, script, ...args] : process.argv)')
+  assert(s1 < history && history < capture && capture < bare, 'all selectors must precede the work check')
+  for (const needle of ['await capture(work)', 'await buildPlan(work)', 'await buildS1Plan(work, S1_EXPECTED.scope)',
     'await buildHistoryPlan(work)', 'await reviewInputs(work)']) {
     assert(bare < at(needle), '裸参数闸门必须先于 ' + needle)
   }
-  assert(recoverySource.includes('const work = s1 ? s1.work : history ? history.work : bareWork(process.argv)'))
+  assert(recoverySource.includes('const work = s1 ? s1.work : history ? history.work : bareWork(capture ?'))
   assert(!recoverySource.includes('process.argv[2]'), '裸 work 不得绕过闸门直接读 argv')
 })
 
 test('recovery：走原全量 resumeAt / 拒绝 / undo 内核并复用 plan.deps', () => {
-  assert(recoverySource.includes("import { buildHistoryPlan, buildPlan, buildS1Plan, historyCliArgs } from './candidate-plan.mjs'"))
+  assert(recoverySource.includes("import { buildCapturePlan, buildCaptureRowPlan, buildHistoryPlan, buildPlan, buildS1Plan, historyCliArgs } from './candidate-plan.mjs'"))
   assert(recoverySource.includes(': history ? await buildHistoryPlan(work) : await buildPlan(work)'))
-  assert(recoverySource.includes('const { steps, layout, compact } = s1 || history ? base.deps : await reviewInputs(work)'))
+  assert(recoverySource.includes('const { steps, layout, compact } = s1 || history || capture ? base.deps : await reviewInputs(work)'))
+  assert(recoverySource.includes('for (const { path, after } of manifest.rollback)'))
   assert(!recoverySource.includes("'--changes'"), 'recovery must not gain a changes option')
   // 原内核逐字保留：resumeAt、逐 leg 拒绝、undo 核验与旧回执字段。
   assert(recoverySource.includes('import { inventory, resumeAt } from'))
@@ -255,6 +257,15 @@ const SKIP_SPAWN = missingDeps.length ? '依赖不足，子进程实跑留总控
 test('子进程实跑：recovery 对裸 --other / 空 / 叠参在任何文件访问前拒绝', { skip: SKIP_SPAWN }, () => {
   const run = (...args) => spawnSync(process.execPath, [recoveryPath, ...args], { encoding: 'utf8' })
   const cases = [
+    ...['--capture', '--capture-row'].flatMap(option => [
+      [[option], /UNKNOWN_ARGUMENT/],
+      [[option, ''], /UNKNOWN_ARGUMENT/],
+      [[option, '--changes', 'WORK'], /UNKNOWN_ARGUMENT/],
+      [[option, '--history', 'WORK'], /UNKNOWN_ARGUMENT/],
+      [[option, 'WORK', 'extra'], /node candidate-recovery\.mjs/],
+    ]),
+    [['--capture-row', '--capture', 'WORK'], /UNKNOWN_ARGUMENT/],
+    [['--capture', '--capture-row', 'WORK'], /UNKNOWN_ARGUMENT/],
     [['--other'], /UNKNOWN_ARGUMENT/],
     [[''], /UNKNOWN_ARGUMENT/],
     [['--changes', '/nonexistent-recovery-work'], /UNKNOWN_ARGUMENT/],

@@ -4,26 +4,26 @@ import assert from 'node:assert/strict'
 import { pin } from '../../integration/plan.mjs'
 import { inventory, resumeAt } from '../compact.mjs'
 import { reviewInputs } from '../candidate-review.mjs'
-import { buildHistoryPlan, buildPlan, buildS1Plan, historyCliArgs } from './candidate-plan.mjs'
+import { buildCapturePlan, buildCaptureRowPlan, buildHistoryPlan, buildPlan, buildS1Plan, historyCliArgs } from './candidate-plan.mjs'
 import { S1_EXPECTED, s1CliArgs } from './s1-assembly.mjs'
 
 // 裸参数闸门：未知选项、空值与缺参 UNKNOWN_ARGUMENT，叠参按原长度文案拒绝；先于文件访问。
 function bareWork(argv) {
   const work = argv[2]
   assert(typeof work === 'string' && work.length > 0 && !work.startsWith('-'), 'UNKNOWN_ARGUMENT')
-  assert.equal(argv.length, 3, 'node candidate-recovery.mjs [--s1] WORK')
+  assert.equal(argv.length, 3, 'node candidate-recovery.mjs [--s1|--history|--capture|--capture-row] WORK')
   return work
 }
 
-// node candidate-recovery.mjs [--s1|--history] WORK
 const s1 = s1CliArgs(process.argv, { changes: false })
 const history = historyCliArgs(process.argv, { changes: false })
-const work = s1 ? s1.work : history ? history.work : bareWork(process.argv)
-const base = s1 ? await buildS1Plan(work, S1_EXPECTED.scope)
+const [node, script, option, ...args] = process.argv
+const capture = option === '--capture-row' ? buildCaptureRowPlan : option === '--capture' ? buildCapturePlan : null
+const work = s1 ? s1.work : history ? history.work : bareWork(capture ? [node, script, ...args] : process.argv)
+const base = capture ? await capture(work) : s1 ? await buildS1Plan(work, S1_EXPECTED.scope)
   : history ? await buildHistoryPlan(work) : await buildPlan(work)
 const { rows, artifacts, manifest } = base
-// S1 与 --history 复用 plan.deps；旧命令照旧再取一次。
-const { steps, layout, compact } = s1 || history ? base.deps : await reviewInputs(work)
+const { steps, layout, compact } = s1 || history || capture ? base.deps : await reviewInputs(work)
 const plan = layout(rows, steps)
 assert.deepEqual(plan.summary, manifest.slots)
 const { trees, moves, budget } = compact(plan)
@@ -47,6 +47,10 @@ function match(slot, role) {
     assert.deepEqual(found.get(path), { sha: meta.sha256, bytes: meta.bytes }, path)
   }
   if (role === 'R') {
+    // Capture revisions also carry rollback pins that are materialized only at assembly.
+    for (const { path, after } of manifest.rollback) {
+      assert.deepEqual(found.get(path), { sha: after.sha256, bytes: after.bytes }, path)
+    }
     for (const [path, bytes] of artifacts) {
       const file = found.get(path)
       assert.deepEqual(pin(bytes), { sha256: file.sha, bytes: file.bytes })
