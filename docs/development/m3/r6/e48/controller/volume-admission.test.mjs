@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
-import { assess, evidence, identity } from './volume-admission.mjs'
+import { assess, evidence, identity, parseVolume } from './volume-admission.mjs'
 
 const {name,id} = evidence()
 const root = [{name,id}]
@@ -58,4 +58,14 @@ test('whole KiB reserve rounds up and capacity is never authority',()=>{
   const other = [{name:'fams-r6-bbbbbbbb',id:['4','1']}]
   assert.equal(assess(other,other,[1]).matchesOriginalIdentity,false)
   assert.equal(assess(other,other,[1]).observedDevice,null)
+})
+
+test('only one Windows root with distinct directory IDs in the designated batch',()=>{
+  const ticket = '202:fams-r6-1a2b3c4d:73:9:9007199254740992:9007199254740993'
+  const pair = parseVolume('202',ticket)
+  assert.notDeepEqual(pair.code,pair.state)
+  for (const bad of [undefined,ticket+':1',ticket+'\n',ticket.replace('fams','../fams'),
+    ticket.replace(':73:',':0:'),ticket.replace('202','203'),ticket.slice(0,-1)+'2'])
+    assert.throws(()=>parseVolume('202',bad))
+  assert.throws(()=>parseVolume('201',ticket.replace('202','201')))
 })

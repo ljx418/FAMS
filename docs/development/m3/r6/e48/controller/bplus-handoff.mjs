@@ -3,7 +3,8 @@ import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { read, sha } from '../integration/plan.mjs'
 import fs from 'node:fs'
-import { rehearsalRoot } from './volume-admission.mjs'
+import { rehearsalRoot, windowsVolume } from './volume-admission.mjs'
+import { withNativeIO } from './volume-io.mjs'
 import { matrixInputs } from '../release/matrix.mjs'
 import { profile } from './profile.mjs'
 import { buildPlan } from '../release/bplus/candidate-plan.mjs'
@@ -648,8 +649,51 @@ export function mountedVolumeController(controller, pin) {
   return Buffer.from(text, 'utf8')
 }
 // 装配/交接/解码共用内核：目标、回执、计划来源与工具共享目录全部由 context 给出。
+// Installed code and ledger must both exercise the deployment filesystem.
+// Keep the original two names for the same file, and all lock/sidecar checks.
+function nativeLedger(updates, state) {
+  const [dev, ino] = assertMountedPin(state)
+  const file = 'e48-control-k11.mjs', compact = 'compact-live.mjs'
+  const copy = "  fs.cpSync('/work/C/backend/prisma', APP_BACKEND + '/prisma', { recursive: true })"
+  const checks = `  const ledgerHome = APP_BACKEND + '/prisma'
+  const checkState = p => {
+    const st = fs.lstatSync(p,{bigint:true})
+    assert(st.isDirectory() && fs.realpathSync(p) === p)
+    assert.equal(fs.statfsSync(p).type,0x01021997,'NOT_9P')
+    assert.deepEqual([String(st.dev),String(st.ino)],['${dev}','${ino}'],'STATE_DRIFT')
+    assert.deepEqual(fs.readdirSync(p),[],'STATE_BUSY')
+  }
+  checkState('/work/e48-state')
+  assert.deepEqual(fs.readdirSync(ledgerHome),[])
+  mount(['--bind','/work/e48-state',ledgerHome])
+  checkState(ledgerHome)
+  console.log('E48_STATE_MOUNT 9p ${dev}:${ino}')
+`
+  let body = sub(updates[file].toString(),copy,checks+copy)
+  body = sub(body,'  assert.equal(fs.statfsSync(APP_DB).type, TMPFS)',
+    `  assert.equal(fs.statfsSync(APP_DB).type,0x01021997)
+  assert.equal(String(fs.statSync(APP_DB,{bigint:true}).dev),'${dev}')`)
+  // Mounts block the event loop longer than the controller's keep-alive.
+  // Start fresh from the first session request, never retry a command.
+  body = sub(body,'headers: { origin: ORIGIN',"headers: { connection: 'close', origin: ORIGIN",4)
+  body = sub(body,"phase: 'failed', code: error?.code ?? null,",
+    "phase: 'failed', code: error?.code ?? null, causeCode: error?.cause?.code ?? null,")
+  const counted = `    const ledger = p.startsWith(volume+'/backend/prisma/')
+    assert.equal(st.dev,ledger ? ${dev}n : fs.statSync('/tmp',{bigint:true}).dev)
+    const key = st.dev+':'+st.ino
+    if(seen.has(key)) return
+    seen.add(key)`
+  const scan = sub(updates[compact].toString(),`    assert.equal(st.dev,fs.statSync('/tmp',{bigint:true}).dev)
+    if(seen.has(st.ino.toString())) return
+    seen.add(st.ino.toString())`,counted)
+  for (const [k,source] of [[file,body],[compact,scan]]) {
+    execFileSync(process.execPath,['--input-type=module','--check'],{input:source})
+    updates[k] = Buffer.from(source)
+  }
+}
+
 // 旧 107 的 context 逐字节保持原行为；S1 只换已核参数，不复制控制器。
-async function joinKernel(context, work, space, files, withReceipts, withPrestart, fault, returnN, custodyId = null, volume = null, mounted = null) {
+async function joinKernel(context, work, space, files, withReceipts, withPrestart, fault, returnN, custodyId = null, volume = null, mounted = null, state = null) {
   assertKernelFlags(context, withPrestart, fault, returnN)
   const kind = returnDriverKind(context, returnN)
   assert.ok(custodyId === null || typeof custodyId === 'string', 'CUSTODY_ID')
@@ -708,6 +752,11 @@ async function joinKernel(context, work, space, files, withReceipts, withPrestar
   if (mounted !== null) Object.assign(updates, mountedHandoffUpdates(updates, volume, mounted))
   // 首次 C 接管前双路历史保全：仅 mounted 分支，在 mountedHandoffUpdates 之后、entry 之前接入，摘要由 entry 重算。
   if (mounted !== null) Object.assign(updates, historyGuardUpdates(updates))
+  if (state !== null) {
+    assert(mounted && context.identity === 'CAP185' && state[0] === mounted[0] && state[1] !== mounted[1])
+    nativeLedger(updates,state)
+    withNativeIO(updates,returnN,sub)
+  }
   let controller = entry(old,updates,h2,withReceipts,context)
   if (context.checkController) context.checkController(controller.toString('utf8'))
   let returnProxy = null
@@ -788,6 +837,12 @@ async function joinKernel(context, work, space, files, withReceipts, withPrestar
     files['proxy-assets.mjs'] = proxy
   }
   if (mounted !== null) controller = mountedVolumeController(controller, mounted)
+  if (state !== null) {
+    const another = mountedVolumeFragment(...state).replaceAll('e48-volume','e48-state')
+    const body = sub(controller.toString(),MOUNTED_PROC_ANCHOR,MOUNTED_PROC_ANCHOR+'\n'+another)
+    execFileSync('/bin/bash',['-n'],{ input:body })
+    controller = Buffer.from(body)
+  }
   const assemble = files['bplus-assemble.mjs']
   const exported = Buffer.from(assemble.toString() + `
 fs.writeFileSync('/work/bp/rows.json', JSON.stringify(rows), { mode:0o400, flag:'wx' })
@@ -977,14 +1032,14 @@ export async function joinReanchorReturnNHandoff(work, space, files, id) {
 
 // Offline assembly only. Both use the same mount, history guard and
 // recovery logic. A caller may select a named entry, never the custody ID.
-async function mountedCapture(identity, work, space, files, mode, pin) {
+async function mountedCapture(identity, work, space, files, mode, pin, state = null) {
   assert(mode === 'normal' || mode === 'return', 'MOUNTED_MODE')
   const mounted = assertMountedPin(pin)
   const returning = mode === 'return'
   const context = await captureContext(returning, identity)
   const custody = { CAP137: '139', CAP144: '146', CAP151: '153', CAP175: '177', CAP185: '188' }[identity]
   return joinKernel(context, work, space, files, true, returning, returning, returning,
-    returning ? custody : null, mode, mounted)
+    returning ? custody : null, mode, mounted, state)
 }
 
 export async function joinCaptureMountedHandoff(work, space, files, mode, pin) {
@@ -1034,6 +1089,31 @@ export async function joinReanchorRehearsal(work, space, files, mode, id, name) 
   script = sub(script, 'size=1536m,', 'size=1446m,')
   script = sub(script, '== 1610612736 ]]', '== 1516240896 ]]')
   execFileSync('/bin/bash', ['-n'], { input:script })
+  files['bplus-check.sh'] = Buffer.from(script)
+}
+
+export async function joinReanchorWindows(work, space, files, mode, id, ticket) {
+  const v = windowsVolume(id, ticket)
+  await mountedCapture('CAP185',work,space,files,mode,v.code,v.state)
+  const anchor = 'mount --make-rprivate /'
+  const alias = [anchor,
+    '[[ "$(stat -c %d:%i ' + v.dir + ')" == ' + v.root.join(':') + ' ]]',
+    'mount -t tmpfs -o size=1m,mode=0700,nosuid,nodev,noexec tmpfs /run']
+  for (const role of ['code','state']) {
+    const root = v.dir + '/' + role + '-' + id
+    const dst = '/run/fams-e48-' + (role === 'code' ? 'volume' : 'state')
+    alias.push(
+      '[[ "$(stat -c %d:%i ' + root + ')" == ' + v[role].join(':') + ' ]]',
+      '[[ "$(stat -f -c %t ' + root + ')" == 1021997 ]]',
+      'mkdir ' + dst,
+      'mount --bind ' + root + ' ' + dst,
+      'mount --make-private ' + dst,
+      'mount -o remount,bind,rw,nosuid,nodev,noexec ' + dst)
+  }
+  let script = sub(files['bplus-check.sh'].toString(),anchor,alias.join('\n'))
+  script = sub(script, 'size=1536m,', 'size=1446m,')
+  script = sub(script, '== 1610612736 ]]', '== 1516240896 ]]')
+  execFileSync('/bin/bash', ['-n'], {input:script})
   files['bplus-check.sh'] = Buffer.from(script)
 }
 

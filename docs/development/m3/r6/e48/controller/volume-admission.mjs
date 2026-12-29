@@ -1,15 +1,16 @@
-// Read-only accounting. A capacity result never authorizes a launch or retirement.
+// Capacity observation never authorizes a launch or retirement; allocation is explicit.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const old = new URL('../../retirement/transaction/chain-results.json',import.meta.url)
 const receipt = 'a2080bdd3d0b10d96e655cd33276de233cb4f9e4721ec34499446e30170ce3a7'
 // E48 Windows synthetic roots only. The amendment does not increase the
 // per-run peak, release existing roots or change the WSL accounting pool.
-const capKiB = 343 * 1024
+const originalKiB = 343 * 1024
+const retained = 'a569f3ac5cfcbc98198e8313d9f337cd8381c789428a114afdf3969084d5bee8'
 const peakKiB = 89 * 1024
 const retainedHeadroomKiB = 91848 - peakKiB
 const prefix = /^fams-r6-[0-9a-f]{8}$/
@@ -63,6 +64,7 @@ export function assess(before, after, blocks) {
   const at = before.findIndex(x=>x.name===pin.name)
   const id = before[at]?.id
   const usedKiB = Math.ceil(total(blocks) / 2)
+  const capKiB = hasRetainedSet(before) ? 492*1024 : originalKiB
   const freeKiB = capKiB - usedKiB
   const shortageKiB = Math.max(0,peakKiB + retainedHeadroomKiB - freeKiB)
   return {
@@ -78,8 +80,8 @@ export function assess(before, after, blocks) {
   }
 }
 
+const temp = '/mnt/c/Users/Administrator/AppData/Local/Temp'
 export function observe() {
-  const temp = '/mnt/c/Users/Administrator/AppData/Local/Temp'
   assert.equal(fs.realpathSync(temp),temp)
   const dev = fs.lstatSync(temp,{bigint:true}).dev
   assert.equal(fs.statfsSync(temp).type,0x01021997)
@@ -107,9 +109,99 @@ export function observe() {
   return assess(first, roots(), blocks)
 }
 
-if(process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url) {
-  assert.deepEqual(process.argv.slice(2),['--observe'])
+// No free-form host path, old volume, or root supplied by the application.
+// Name and all three directory indices are checked outside and inside unshare.
+function hasRetainedSet(rows) {
+  if(rows.length<7 || rows.length>8) return false
+  const items = rows.map(r=>[r.name,r.id[1]]).sort(([a],[b])=>a<b?-1:a>b?1:0)
+  const matches = rs=>digest(JSON.stringify(rs))===retained
+  return items.length===7 ? matches(items) : items.some((_,i)=>matches(items.filter((_,j)=>i!==j)))
+}
+const psFiles = {
+  'private-volume.ps1':'845c343a98418530c035827b88c56f51c5eef831960acc72cf4c6eca2354f8a6',
+  'tree.ps1':'7b7d65616ff10f745d6c6a6d8f6014d900dabba9100caaad0fa1e393592fdefe',
+}
+const digest = b => createHash('sha256').update(b).digest('hex')
+function ps(script,...args) {
+  const url = new URL('../../retirement/transaction/'+script,import.meta.url)
+  assert.equal(digest(fs.readFileSync(url)),psFiles[script],'NATIVE_SCRIPT')
+  const win = execFileSync('/usr/bin/wslpath',['-w',fileURLToPath(url)],{encoding:'utf8'}).trim()
+  return execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-File',win,...args],
+    {encoding:'utf8',timeout:90000}).trim()
+}
+
+const batch = id => assert(typeof id==='string' && /^[1-9]\d\d$/.test(id) && Number(id)>=202,'WINDOWS_BATCH')
+export function parseVolume(id,ticket) {
+  batch(id)
+  assert(typeof ticket==='string' && /^[1-9]\d\d:fams-r6-[0-9a-f]{8}(:[1-9]\d{0,19}){4}$/.test(ticket),'WINDOWS_TICKET')
+  const [owner,name,dev,root,code,state] = ticket.split(':')
+  assert.equal(owner,id,'WINDOWS_OWNER')
+  assert.equal(new Set([root,code,state]).size,3,'WINDOWS_ALIAS')
+  return {name,dir:temp+'/'+name,root:[dev,root],code:[dev,code],state:[dev,state]}
+}
+
+function directory(p) {
+  const st = fs.lstatSync(p,{bigint:true})
+  assert.equal(fs.realpathSync(p),p)
+  assert.equal(fs.statfsSync(p).type,0x01021997)
+  assert.equal(st.dev,fs.lstatSync(temp,{bigint:true}).dev)
+  return identity(st)
+}
+
+function retainedOnly(extra) {
+  assert.equal(fs.realpathSync(temp),temp)
+  const dirs = fs.readdirSync(temp).filter(n=>prefix.test(n) && n!==extra).sort()
+  assert.equal(digest(JSON.stringify(dirs.map(n=>[n,directory(temp+'/'+n)[1]]))),retained,'RETAINED_ROOTS')
+  const {bsize,bavail} = fs.statfsSync(temp)
+  assert(bsize*bavail>(peakKiB+retainedHeadroomKiB)*1024,'WINDOWS_SPACE')
+}
+
+export function windowsVolume(id,ticket) {
+  const v = parseVolume(id,ticket)
+  retainedOnly(v.name)
+  assert.deepEqual(directory(v.dir),v.root)
+  assert.deepEqual(fs.readdirSync(v.dir).sort(),['code-'+id,'state-'+id])
+  assert.equal(ps('private-volume.ps1','-Check',v.name),v.name)
+  assert.deepEqual(JSON.parse(ps('tree.ps1','-Name',v.name)),{dirs:3,files:0})
+  for(const role of ['code','state']) {
+    const p = v.dir+'/'+role+'-'+id
+    assert.deepEqual(directory(p),v[role])
+    assert.deepEqual(fs.readdirSync(p),[],'WINDOWS_BUSY')
+  }
+  assert.deepEqual(directory(v.dir),v.root)
+  assert.equal(observe().capacity,'FITS_ONLY')
+  return v
+}
+
+function allocate(id) {
+  batch(id)
+  retainedOnly()
   const report = observe()
-  console.log(JSON.stringify(report,null,2))
-  if(report.shortageKiB) process.exitCode=2
+  assert(report.matchesOriginalIndex && report.capacity==='FITS_ONLY','WINDOWS_BUDGET')
+  const name = ps('private-volume.ps1')
+  assert(prefix.test(name))
+  retainedOnly(name)
+  const root = temp+'/'+name
+  const pin = directory(root)
+  assert.deepEqual(fs.readdirSync(root),[])
+  const indices = ['code','state'].map(role=>{
+    const p = root+'/'+role+'-'+id
+    assert.deepEqual(directory(root),pin)
+    fs.mkdirSync(p)
+    return directory(p)[1]
+  })
+  const ticket = [id,name,...pin,...indices].join(':')
+  windowsVolume(id,ticket)
+  return ticket
+}
+
+if(process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url) {
+  if(process.argv.length===4 && process.argv[2]==='--allocate-185') {
+    console.log(allocate(process.argv[3]))
+  } else {
+    assert.deepEqual(process.argv.slice(2),['--observe'])
+    const report = observe()
+    console.log(JSON.stringify(report,null,2))
+    if(report.shortageKiB) process.exitCode=2
+  }
 }

@@ -451,7 +451,10 @@ async function prepare(work, space, pkg, mode) {
     const mod = await import('../controller/bplus-handoff.mjs')
     await mod.joinS1Handoff(work, space, files, sealedS1Receipts)
   }
-  if (rehearsal) {
+  if (nativeVolume) {
+    const { joinReanchorWindows } = await import('../controller/bplus-handoff.mjs')
+    await joinReanchorWindows(work, space, files, nativeVolume, id, process.argv[8])
+  } else if (rehearsal) {
     const { joinReanchorRehearsal } = await import('../controller/bplus-handoff.mjs')
     await joinReanchorRehearsal(work, space, files, rehearsal, id, process.argv[8])
   } else if (reanchorReturnN) {
@@ -626,6 +629,8 @@ const sleeveIntentCheck = option === '--sealed-sleeves-intent-check'
 const sleevePosition = option === '--sealed-sleeves-position-session'
 const sleeveLive = option === '--sealed-sleeves-intents' || sleevePosition
 const sleeveHandoff = option === '--sealed-sleeves-receipts' || sleeveReturnN || sleeveIntentCheck || sleeveLive
+const nativeVolume = option === '--sealed-reanchor-volume' ? 'normal'
+  : option === '--sealed-reanchor-volume-return-n' ? 'return' : null
 const rehearsal = option === '--sealed-reanchor-ram' ? 'normal'
   : option === '--sealed-reanchor-ram-return-n' ? 'return' : null
 const reanchorReturnN = option === '--sealed-reanchor-return-n'
@@ -633,7 +638,7 @@ const reanchorIntentCheck = option === '--sealed-reanchor-intent-check'
 const reanchorPosition = option === '--sealed-reanchor-position-session'
 const reanchorLive = option === '--sealed-reanchor-intents' || reanchorPosition
 const reanchorMatrix = option === '--sealed-reanchor-matrix'
-const reanchorHandoff = rehearsal !== null || option === '--sealed-reanchor-receipts' || reanchorReturnN || reanchorIntentCheck || reanchorLive || reanchorMatrix
+const reanchorHandoff = nativeVolume !== null || rehearsal !== null || option === '--sealed-reanchor-receipts' || reanchorReturnN || reanchorIntentCheck || reanchorLive || reanchorMatrix
 const reanchorCache = option === '--sealed-reanchor-verified-assembly' || reanchorHandoff
 const reanchorAssembly = option === '--sealed-reanchor-assembly' || reanchorCache
 const sleeveCache = reanchorCache || option === '--sealed-sleeves-verified-assembly' || sleeveHandoff
@@ -677,6 +682,7 @@ assert(pageMode || s1Page || historyPage || captureIntentCheck || captureLive ||
   '--sealed-start-fault', '--sealed-return-n', S1_ASSEMBLY_OPTION,
   '--sealed-reanchor-assembly', '--sealed-reanchor-verified-assembly',
   '--sealed-reanchor-ram', '--sealed-reanchor-ram-return-n',
+  '--sealed-reanchor-volume', '--sealed-reanchor-volume-return-n',
   '--sealed-reanchor-receipts', '--sealed-reanchor-return-n', '--sealed-reanchor-intent-check',
   '--sealed-reanchor-intents', '--sealed-reanchor-position-session', '--sealed-reanchor-matrix',
   '--sealed-sleeves-assembly', '--sealed-sleeves-verified-assembly',
@@ -694,7 +700,7 @@ assert(pageMode || s1Page || historyPage || captureIntentCheck || captureLive ||
   '--sealed-history-intents', '--sealed-history-position-session']
   .includes(option) || historyReturnN,
   'unknown option: ' + option)
-assert.equal(process.argv.length, rehearsal ? 9 : probes || bundle || sealedBundle || sealedClients ? 8 : 7)
+assert.equal(process.argv.length, (nativeVolume || rehearsal) ? 9 : probes || bundle || sealedBundle || sealedClients ? 8 : 7)
 // 三位批号只在封存模式放开（100–999，禁止前导零）；其它模式维持两位。
 assert(sealedS1Assembly || sealedClients || sealedDisplay ? /^[1-9]\d{2}$/.test(id) : sealedBundle ? /^(?:\d{2}|[1-9]\d{2})$/.test(id) : /^\d{2}$/.test(id),
   'unexpected batch id: ' + id)
