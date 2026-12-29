@@ -26,6 +26,21 @@
 
 **同作者复核。** 用 `--sleeves-history` 和 `--sleeves-receipts` 对应 175，151 保留原入口。另读两份浏览器原管道，分交 [checkCaptureLive](../navigation/history-live.mjs) 和 [checkPositions](../navigation/bplus-position-audit.mjs)，目标均为 `CAP175`。设置 `E48_SLEEVE_LIVE`、`E48_SLEEVE_POSITION` 为各自原管道路径，运行 [bplus-audit.test.mjs](../navigation/bplus-audit.test.mjs) 中 CAP175 两组，2/2，跳过 0。错版、少读回执、改访问次数及冒用控制器均拒绝。原页无提示时只允许查原键，不能再发任务。
 
+<a id="preimage175"></a>
+### 175 · 异根复建和保留原件（183–184，隔离定向）
+
+两次从同一套 27 件（190,116,566 B，`f8804fdcdbfa`）换根，22 件只读挂载，5 件工具随根复制，遮蔽原目录。独立解 14 卷，核清单、除可用空间外的槽位和 3,139 行台账，与 175 原管道 `40e408f1e8d6` 一致。输入均为 `912a56aa755eb909`。沿用 [151 原件基准](#preimage151)，此次只复核 591 件路径集合，不代表重新核过原机 2,767 件。9 件同名原件使用已核 C 内容，其余 582 仅用相同名称的测试内容。
+
+按[原隔离步骤](#preimage-transaction)，将清单选项改为 `--sleeves --changes WORK`（`ae92b6d850c1`），复核摘要 `a035b6015a08`；用[同一测试](bplus/tests/preimage-transaction.mjs)（`c0f3f69ea4ca`）分别执行 `normal 175` 和 `fault 175`。分组超时 180 秒，单例仍 100 秒；不改变上线限时。
+
+| 段 | 动作数 / 摘要 | 正常：前 → 后 → 回退件数 | 故障注入 |
+|---|---|---|---|
+| N → C | 1,985 / `f35a13b3db6abf2e` | 3,350 → 2,742 → 3,388 | 1,984 后、索引前有活跃任务；另测外来同内容文件，未还原前拒绝且零撤销 |
+| C → R | 1,947 / `1d2a3ae2f7dc164b` | 2,742 → 3,390 → 2,742 | 增补第 214 步后中断 |
+| R → C | 1,947 / `1c4a79e5fdd370dd` | 3,390 → 2,742 → 3,390 | 索引后第 1,947 步退出 |
+
+183 正常 3/3（管道 `97cffa9c0eb199b6`），184 故障 4/4（`0f2e5966d5e80787`）；原有件身份、内容均保留，重复恢复零改写。退 N 多 38 件是旧页仍需的留存资源。仅验证文件事务，非 Windows 同卷、正式服务生命周期、发布授权或最终计时。见[首错及资源](../regression/MATRIX.md#budget167)。
+
 ### 151 · 前一修订版
 
 <a id="receiver151"></a>

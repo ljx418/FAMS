@@ -1,4 +1,4 @@
-// CAP151 only. The real transaction fixture runs against a disposable tmpfs,
+// The real transaction fixture runs against a disposable tmpfs,
 // never against the directory from which the extra names were observed.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -38,9 +38,19 @@ function isolated() {
 
 // Use the sealed ledger for the candidate and only the observed *names*
 // for out-of-ledger files. No production file bodies enter this test.
-async function prepare() {
-  const inventory = JSON.parse(read(proof + '/inventory.json',
-    'f703dd0c433b071c0cea46189ed57186aa91ab197e2d96a0d567749362080cd3'))
+const candidates = new Map([
+  ['151', {
+    inventory: 'f703dd0c433b071c0cea46189ed57186aa91ab197e2d96a0d567749362080cd3',
+    review: 'ebf72ec51c72c3db7b9b9bc5e0ded0ea1bb7bafd8b0435246607de841d966b07',
+  }],
+  ['175', {
+    inventory: 'ae92b6d850c1a4351edb5c6dbd1ca8bd87dbf172b009afb417939e10800c5ef3',
+    review: 'a035b6015a08714d43249cc397140cc055c1c7e1c4ff1b7fc9bb93b3b5aac78b',
+  }],
+])
+
+async function prepare(expected) {
+  const inventory = JSON.parse(read(proof + '/inventory.json', expected.inventory))
   const names = JSON.parse(read(proof + '/names.json',
     '5de3aa156a90854ed4879edb4f69d5411c5efdbce311f5eda69fddcf2835884a'))
   read(proof + '/change-inventory.mjs', 'aa466962277d8cad333f862b3a76b5781497534d45669fc84b0f2cb56157ba8b')
@@ -51,7 +61,7 @@ async function prepare() {
     [role, new Map(inventory.rows.filter(r => r[role]).map(r => [r.path, r[role]]))]))
   const observations = [...trees.N, ...names.map(p => [p, trees.C.get(p) ?? null])]
   const review = reviewPreimage(inventory, digest(inventory), observations)
-  assert.equal(digest(review), 'ebf72ec51c72c3db7b9b9bc5e0ded0ea1bb7bafd8b0435246607de841d966b07')
+  assert.equal(digest(review), expected.review)
   const keep = new Set(review.preserved)
   assert.deepEqual([keep.size, review.outsideCount], [9, 582])
   for (const name of names) {
@@ -121,10 +131,10 @@ function originals(){
 }
 
 isolated()
-const group = process.argv[2]
-assert(process.argv.length === 3 && ['normal', 'fault'].includes(group))
+const [group, revision = '151'] = process.argv.slice(2)
+assert(process.argv.length <= 4 && ['normal', 'fault'].includes(group) && candidates.has(revision))
 const script = fixture + '/preimage-run.mjs'
-const body = runner(await prepare())
+const body = runner(await prepare(candidates.get(revision)))
 assert.equal(body.split('assert.deepEqual(originals(),identities)').length, 5)
 fresh(script, body)
 
@@ -154,7 +164,7 @@ for (const [i, kind] of cases) {
   assert.equal(row.points.length, 4)
   assert(row.points.every((v, j) => v > (row.points[j - 1] ?? 0)))
   assert(row.fences > 0)
-  console.log('E48_PREIMAGE_151 ' + JSON.stringify(row))
+  console.log(`E48_PREIMAGE_${revision} ` + JSON.stringify(row))
   isolated()
   assert(!fs.lstatSync('/tmp/owned', { throwIfNoEntry: false }))
   for (const p of scratch) {
