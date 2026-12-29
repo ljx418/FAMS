@@ -1,0 +1,356 @@
+diff --git a/C/frontend/src/pages/DailyReviews.tsx b/C/frontend/src/pages/DailyReviews.tsx
+--- a/C/frontend/src/pages/DailyReviews.tsx
++++ b/C/frontend/src/pages/DailyReviews.tsx
+@@ -38,3 +38,4 @@
+ import { SealedReviews } from '../components/review/SealedReviews'
+-import { currentReview } from '../components/review/currentReview'
++import { currentReview } from '../components/review/currentReview'
++import { TRANSITION_SESSION, TransitionReview, readTransition, brokerArchiveCount } from '../components/review/TransitionReview'
+ import { acceptExplanationBinding, acceptExplanationResponse, acceptLateResponse, businessTone, clampDrawerWidth, DRAFT_AVAILABILITY_TEXT, EXPLANATION_STATE_TEXT, EXPLANATION_STATUS_TEXT, explanationFailureView, explanationRepeatDiscouraged, explanationRequestGate, isReadableExplanation, legacyFailureStaysFailed, resolveExplanationRoute, nextExplanationRetry, preflightMissingView, readExplanationResponse, readReviewContract, REVIEW_KERNEL_SCHEMA_VERSION, validateManualAmount, type ExplanationResponseView } from '../components/review/reviewContractView'
+@@ -345,3 +346,6 @@
+   style: 'currency', currency: 'CNY', maximumFractionDigits: 2,
+-}).format(Number(value || 0))
++}).format(Number(value || 0))
++
++const reportedMoney = (value?: number | null) =>
++  typeof value === 'number' && Number.isFinite(value) ? formatMoney(value) : '未记录'
+
+@@ -356,3 +360,5 @@
+
+-const sessionLabel: Record<string, string> = { open: '开盘后', pre_close: '收盘前', manual: '手动' }
++const sessionLabel: Record<string, string> = {
++  open: '开盘后', pre_close: '收盘前', manual: '手动', [TRANSITION_SESSION]: '支付宝过渡策略',
++}
+ const preflightBlockerLabel: Record<string, string> = {
+@@ -441,4 +447,5 @@
+   const channel = detail ? reviewChannel(detail) : 'ordinary'
+-  const current = detail && channel === 'alipay' ? currentReview(detail, Date.now()) : null
+-  const channelConflict = channel === 'conflict'
++  const transition = readTransition(detail, workflow, channel, USER_ID)
++  const current = !transition && detail && channel === 'alipay' ? currentReview(detail, Date.now()) : null
++  const channelConflict = channel === 'conflict' || transition?.kind === 'conflict'
+   // A confirmation modal may outlive its review, even when the ID is reused.
+@@ -450,3 +457,3 @@
+   const stillPresented = () => {
+-    if (!channelConflict && detail && presented.current === detail) return true
++    if (!channelConflict && !transition && detail && presented.current === detail) return true
+     message.warning('复盘已变更或渠道存疑，请先核对当前记录。')
+@@ -598,3 +605,4 @@
+     if (nextDetail.id !== id || nextWorkflow.reviewId !== id ||
+-        (nextDetail.report?.reviewId !== undefined && nextDetail.report.reviewId !== id))
++        !Array.isArray(nextWorkflow.nodes) || nextWorkflow.nodes.some(node => !node || typeof node.id !== 'string') ||
++        (nextDetail.report?.reviewId !== undefined && nextDetail.report.reviewId !== id))
+       throw new Error('复盘和工作流身份不一致')
+@@ -1226,3 +1234,4 @@
+   const selectedAsset = assets.find((asset) => asset.assetId === selectedAssetId) || assets[0]
+-  const selectedNode = workflow?.nodes.find((node) => node.id === selectedNodeId) || workflow?.nodes[0]
++  const selectedNode = channelConflict ? undefined
++    : workflow?.nodes.find((node) => node.id === selectedNodeId) || workflow?.nodes[0]
+   const selectedNodeReview = selectedNode ? nodeReviews[selectedNode.id] || { status: 'pending' as const, note: '', updatedAt: '' } : undefined
+@@ -1242,3 +1251,5 @@
+   // 首屏只留结论、时间与复盘编号；结论按真实业务状态，不看 errors 长度。
+-  const reviewStateText = detail?.status === 'failed' ? '未通过业务校验'
++  const brokerDrafts = channel === 'broker' ? brokerArchiveCount(detail, workflow, USER_ID) : null
++  const evidenceGap = brokerDrafts !== null && detail?.report.decisionSummary?.status === 'evidence_insufficient'
++  const reviewStateText = detail?.status === 'failed' ? '未通过业务校验'
+     : detail?.status === 'awaiting_reanchor_confirmation' ? '等待重锚决定，草案保持阻断'
+@@ -1246,3 +1257,4 @@
+         : detail?.status === 'reanchor_resolved' ? '重锚已决定，等待续跑'
+-          : detail?.status === 'completed' ? '已完成'
++          : evidenceGap ? '已存档，证据不足，仅供回看'
++            : detail?.status === 'completed' ? '已完成'
+             : detail?.status ? `状态未识别（${detail.status}）` : '状态未记录'
+@@ -1251,3 +1263,3 @@
+   const blockedAvailability = ['blocked_by_risk_freeze', 'blocked_by_business_facts', 'blocked_by_strict_llm_gate', 'blocked_by_volatility_audit']
+-  const reviewNotOperable = detail?.status !== 'completed'
++  const reviewNotOperable = detail?.status !== 'completed' || evidenceGap
+     || errors.length > 0
+@@ -1260,4 +1272,5 @@
+     : reviewNotOperable ? 'warning' : 'success'
+-  const firstScreenConclusion = !detail ? '尚未生成或选择复盘。'
+-    : channelConflict ? '复盘渠道标记不一致，仅供查阅，未开放草案操作。'
++  const firstScreenConclusion = !detail ? '尚未生成或选择复盘。'
++    : channelConflict ? '复盘来源或状态不一致，仅供查阅，未开放草案操作。'
++    : transition?.kind === 'history' ? '支付宝 S1 过渡复盘：存档时新增风险仓位冻结，倍率 0。仅供查阅，未交易。'
+     : detail.status === 'failed' ? '本轮未通过业务校验：不出可用草案，未发生交易。'
+@@ -1272,3 +1285,5 @@
+                 ? current.advice.status === 'no_action' ? '当期已核对，本次无操作，未交易。' : '已核当期建议，仅供人工复核，未交易。'
+-                : oneClickContract.released ? '本轮业务结果可人工核对，未交易。'
++                : brokerDrafts !== null && (evidenceGap || !oneClickContract.released)
++                  ? `同花顺波动复盘：存档含 ${brokerDrafts} 项人工草案。${evidenceGap ? '证据不足，' : ''}仅供回看，不可执行，未交易。`
++                : oneClickContract.released ? '本轮业务结果可人工核对，未交易。'
+                   : '本轮已记录，但未放行可核对草案。'
+@@ -1307,3 +1322,5 @@
+   }
+-  const showScreenshotWorkflow = portfolioState === 'changed'
++  const snapshot = preflight?.sourceSnapshot
++  const hasCheckedAmount = preflight?.canRun && !!snapshot?.captureId && Number.isFinite(snapshot.statedTotal)
++  const showScreenshotWorkflow = portfolioState === 'changed'
+     || Boolean(preflight?.blockers?.some((item) => ['confirmed_alipay_portfolio_capture_required', 'new_alipay_portfolio_capture_required', 'alipay_capture_reconciliation_failed'].includes(item)))
+@@ -1378,3 +1395,18 @@
+
+-  return (
++  const trace = workflow && !channelConflict && experienceMode === 'expert' ? (
++    <Card className="fams-card" styles={{ body: { padding: 20 } }}>
++      <SectionHeading eyebrow="WORKFLOW" title={transition ? '过渡复盘审计链' : '十节点 DAG 审计链'}
++        description="节点之间的箭头表示真实数据依赖；双击节点仅查看作用、输入和输出。页面不展示模型私密思维链。" />
++      <DailyReviewWorkflowDag
++        nodes={workflow.nodes}
++        edges={workflow.edges || []}
++        selectedNodeId={selectedNode?.id || 'trigger'}
++        nodeReviewStatuses={Object.fromEntries(Object.entries(nodeReviews).map(([key, value]) => [key, value.status]))}
++        onSelectNode={(nodeId) => { setSelectedNodeId(nodeId); setAuditFocus({}) }}
++        onOpenAudit={(nodeId) => openNodeAudit(nodeId)}
++      />
++    </Card>
++  ) : null
++
++  return (
+     <div className="mx-auto max-w-[1600px] space-y-5" data-testid="daily-review-workbench">
+@@ -1390,3 +1422,3 @@
+               <span>时间：{detail ? formatDateTime(detail.generatedAt) : '未记录'}</span>
+-              <span>复盘 ID：{detail?.id ?? '未选择'}</span>
++              <span className="min-w-0 break-all">复盘 ID：{detail?.id ?? '未选择'}</span>
+             </div>
+@@ -1412,3 +1444,3 @@
+
+-        {detail?.id && !channelConflict ? (
++        {detail?.id && !channelConflict && !transition ? (
+           <Card className="mt-4 fams-card" size="small" data-testid="review-explanation-card">
+@@ -1511,3 +1543,5 @@
+                 description={preflight?.canRun
+-                  ? `持仓截图已逐分对账（${formatMoney(preflight.sourceSnapshot?.statedTotal)}，数据日 ${preflight.sourceSnapshot?.asOfDate ? new Date(preflight.sourceSnapshot.asOfDate).toLocaleDateString('zh-CN') : '未记录'}）；业务运行不调用模型，解释由后续环节另行取回。`
++                  ? hasCheckedAmount
++                    ? `持仓截图已逐分对账（${reportedMoney(snapshot?.statedTotal)}，数据日 ${snapshot?.asOfDate ? new Date(snapshot.asOfDate).toLocaleDateString('zh-CN') : '未记录'}）；业务运行不调用模型，解释由后续环节另行取回。`
++                    : '预检未返回完整截图信息，无法在此核对总额。'
+                   : preflightMissing ? `本轮未受理：不会生成复盘编号；缺件：${preflightMissing.blockers.map(readableBlocker).join('；') || '运行条件未满足'}` : '检查后可生成复盘；浏览历史记录无需预检。'}
+@@ -1604,4 +1638,6 @@
+               showIcon
+-              message="正在复用最近一次已确认持仓快照，无需重复上传"
+-              description={`快照总额 ${formatMoney(preflight?.sourceSnapshot?.statedTotal)}；如果今天发生过买卖、分红再投或转账，请切换为“持仓有变化”。`}
++              message={hasCheckedAmount ? '本次预检已核对持仓快照' : '本页尚未核实可复用的快照'}
++              description={hasCheckedAmount
++                ? `快照总额 ${reportedMoney(snapshot?.statedTotal)}；如有买卖、分红再投或转账，请切换为“持仓有变化”。`
++                : '查阅历史无需上传。新复盘请先检查运行条件。'}
+               action={<Button onClick={() => setPortfolioState('changed')}>更新截图</Button>}
+@@ -1622,3 +1658,3 @@
+         <Alert type="warning" showIcon data-testid="review-channel-conflict"
+-          message="无法确认这份复盘的账户渠道"
++          message="无法确认这份复盘的来源或状态"
+           description="原记录已保留。请核对原任务与账户来源，勿按这份记录执行。"
+@@ -1625,3 +1661,8 @@
+         />
+-      ) : current ? (
++      ) : transition?.kind === 'history' ? (
++        <>
++          <TransitionReview record={transition} />
++          {trace}
++        </>
++      ) : current ? (
+         <section className="fams-card p-5" data-testid="alipay-current-advice-result">
+@@ -1651,7 +1692,10 @@
+           <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-6" aria-label="复盘摘要">
+-            <Card><Statistic title="组合总值" value={detail.report.portfolio?.totalValue || 0} formatter={() => formatMoney(detail.report.portfolio?.totalValue)} /></Card>
+-            <Card><Statistic title="现金预算" value={detail.report.portfolio?.cashBudget || 0} formatter={() => formatMoney(detail.report.portfolio?.cashBudget)} /></Card>
+-            <Card><Statistic title="成功资产" value={detail.report.portfolio?.reviewedAssets || 0} suffix={`/ ${detail.report.portfolio?.positions || 0} 持仓`} /></Card>
+-            <Card><Statistic title="失败资产" value={errors.length} valueStyle={{ color: errors.length ? colors.warning : colors.success }} /></Card>
+-            <Card><Statistic title="网格草案档位" value={workflow.snapshotCounts.gridOrderDrafts} /></Card>
++            <Card><Statistic title="组合总值" value={detail.report.portfolio?.totalValue ?? '未记录'} formatter={() => reportedMoney(detail.report.portfolio?.totalValue)} /></Card>
++            <Card><Statistic title="现金预算" value={detail.report.portfolio?.cashBudget ?? '未记录'} formatter={() => reportedMoney(detail.report.portfolio?.cashBudget)} /></Card>
++            <Card><Statistic title="成功资产" value={detail.report.portfolio?.reviewedAssets ?? '未记录'} suffix={`/ ${detail.report.portfolio?.positions ?? '未记录'} 持仓`} /></Card>
++            <Card><Statistic title="失败资产" value={errors.length} valueStyle={{ color: errors.length ? colors.warning : colors.success }} /></Card>
++            <Card>
++              <Statistic title="网格草案档位" value={workflow.snapshotCounts.gridOrderDrafts} />
++              {brokerDrafts !== null ? <span className="text-xs text-slate-600">另列人工草案 {brokerDrafts} 项</span> : null}
++            </Card>
+             <Card><Statistic title="已确认截图 / 行" value={`${workflow.captureSummary.confirmedCaptureCount} / ${workflow.captureSummary.confirmedRowCount}`} /></Card>
+@@ -1762,13 +1806,3 @@
+           {experienceMode === 'expert' ? <>
+-          <Card className="fams-card" styles={{ body: { padding: 20 } }}>
+-            <SectionHeading eyebrow="WORKFLOW" title="十节点 DAG 审计链" description="节点之间的箭头表示真实数据依赖；双击节点仅查看作用、输入和输出。页面不展示模型私密思维链。" />
+-            <DailyReviewWorkflowDag
+-              nodes={workflow.nodes}
+-              edges={workflow.edges || []}
+-              selectedNodeId={selectedNode?.id || 'trigger'}
+-              nodeReviewStatuses={Object.fromEntries(Object.entries(nodeReviews).map(([key, value]) => [key, value.status]))}
+-              onSelectNode={(nodeId) => { setSelectedNodeId(nodeId); setAuditFocus({}) }}
+-              onOpenAudit={(nodeId) => openNodeAudit(nodeId)}
+-            />
+-          </Card>
++          {trace}
+
+@@ -1835,3 +1869,20 @@
+         </div>
+-        <div className="space-y-3">{history.items.length ? history.items.map((item) => <button key={item.id} type="button" aria-current={item.id === detail?.id ? 'true' : undefined} onClick={() => { navigate(`/daily-reviews/${item.id}`); setHistoryOpen(false) }} className={`w-full rounded-xl border p-4 text-left ${item.id === detail?.id ? 'border-blue-400 bg-blue-50' : 'border-slate-200 bg-white hover:bg-slate-50'}`}><div className="flex items-center justify-between gap-3"><div className="font-semibold text-slate-900">{sessionLabel[item.sessionType] || item.sessionType}复盘</div><Badge status={item.status === 'completed' ? 'success' : ['partial', 'awaiting_reanchor_confirmation'].includes(item.status) ? 'warning' : item.status === 'reanchor_resolved' ? 'processing' : 'error'} text={historyStatusText[item.status] || '状态未记录'} /></div><div className="mt-2 text-sm text-slate-500">{formatDateTime(item.generatedAt)}</div><div className="mt-2 text-sm text-slate-600">复盘资产 {item.portfolio?.reviewedAssets ?? 0} · 网格 {item.counts?.gridPlans ?? 0}</div></button>) : <Empty description="当前筛选没有历史复盘" />}</div>
++        <div className="space-y-3">{history.items.length ? history.items.map((item) => {
++          const archived = item.sessionType === TRANSITION_SESSION
++          const status = item.status === 'completed' ? archived ? 'default' : 'success'
++            : ['partial', 'awaiting_reanchor_confirmation'].includes(item.status) ? 'warning'
++              : item.status === 'reanchor_resolved' ? 'processing' : 'error'
++          return (
++            <button key={item.id} type="button" aria-current={item.id === detail?.id ? 'true' : undefined}
++              onClick={() => { navigate(`/daily-reviews/${item.id}`); setHistoryOpen(false) }}
++              className={`w-full rounded-xl border p-4 text-left ${item.id === detail?.id ? 'border-blue-400 bg-blue-50' : 'border-slate-200 bg-white hover:bg-slate-50'}`}>
++              <div className="flex flex-wrap items-center justify-between gap-3">
++                <div className="font-semibold text-slate-900">{sessionLabel[item.sessionType] || item.sessionType}复盘</div>
++                <Badge status={status} text={archived && item.status === 'completed' ? '只读存档' : historyStatusText[item.status] || '状态未记录'} />
++              </div>
++              <div className="mt-2 text-sm text-slate-500">{formatDateTime(item.generatedAt)}</div>
++              {!archived && <div className="mt-2 text-sm text-slate-600">复盘资产 {item.portfolio?.reviewedAssets ?? '未记录'} · 网格 {item.counts?.gridPlans ?? '未记录'}</div>}
++            </button>
++          )
++        }) : <Empty description="当前筛选没有历史复盘" />}</div>
+       </Drawer>
+diff --git a/C/frontend/src/components/review/TransitionReview.tsx b/C/frontend/src/components/review/TransitionReview.tsx
+new file mode 100644
+--- /dev/null
++++ b/C/frontend/src/components/review/TransitionReview.tsx
+@@ -0,0 +1,148 @@
++import { Alert } from 'antd'
++
++export const TRANSITION_SESSION = 'alipay_transition_analysis'
++const SCHEMA = 'fams.alipay-transition-analysis.v1'
++const STAGE = 'S1_CONSERVATIVE_REBUILD'
++const buckets = { cash: '现金', gold: '黄金', bond: '债券', equity: '权益' }
++type Bucket = keyof typeof buckets
++const keys = Object.keys(buckets) as Bucket[]
++
++function fields(input: unknown): Record<string, unknown> {
++  return input !== null && typeof input === 'object' && !Array.isArray(input)
++    ? input as Record<string, unknown> : {}
++}
++
++function weights(input: unknown) {
++  const raw = fields(input)
++  const values = keys.map(key => raw[key])
++  if (Object.keys(raw).length !== keys.length ||
++    !values.every((n): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 100) ||
++    Math.abs(values.reduce((a, b) => a + b, 0) - 100) > 1e-6) return null
++  return values
++}
++
++function locked(input: unknown) {
++  const limit = fields(input)
++  return limit.planDraftOnly === true && limit.canCreateOrder === false && limit.orderCreateAllowed === false
++    && limit.formalTradingUnlocked === false && limit.autoTradeUnlocked === false
++}
++
++function empty(input: unknown) {
++  return Array.isArray(input) && input.length === 0
++}
++
++function pair(input: unknown, label: string, value: string) {
++  return Array.isArray(input) && input.length === 1 && input[0]?.label === label && input[0]?.value === value
++}
++
++// Select a read-only view, never grant eligibility or derive amounts from a missing portfolio.
++export function readTransition(detail: unknown, workflow: unknown, channel: string, userId: string) {
++  const item = fields(detail), flow = fields(workflow), report = fields(item.report)
++  const evidence = fields(report.evidence)
++  const marked = item.sessionType === TRANSITION_SESSION || fields(item.operation).type === TRANSITION_SESSION
++    || report.sessionType === TRANSITION_SESSION || flow.sessionType === TRANSITION_SESSION
++    || report.schemaVersion === SCHEMA || report.priorPlanRole === 'history_only'
++    || evidence.source === 'existing_alipay_transition_v1' || evidence.status === 'existing_evidence_checked'
++  if (!marked) return null
++  const mismatch = { kind: 'conflict' } as const
++  const op = fields(item.operation)
++  if (channel !== 'ordinary' || !item.id || item.id !== report.reviewId || item.id !== flow.reviewId
++    || item.userId !== userId || op.userId !== userId || op.type !== TRANSITION_SESSION || !item.operationId || op.id !== item.operationId
++    || item.sessionType !== TRANSITION_SESSION || flow.sessionType !== TRANSITION_SESSION
++    || !item.generatedAt || item.generatedAt !== flow.reviewGeneratedAt
++    || report.schemaVersion !== SCHEMA || flow.schemaVersion !== 'fams.daily-review-audit-workflow.v2'
++    || [item.status, report.status, flow.reviewStatus, op.status].some(value => value !== 'completed')
++    || (report.userId !== undefined && report.userId !== userId)
++    || (report.channel !== undefined && report.channel !== 'alipay')
++    || (report.sessionType !== undefined && report.sessionType !== TRANSITION_SESSION)
++    || item.advice != null || 'oneClickWorkflow' in report || 'executionBoundary' in report
++    || 'portfolioActionSummary' in report || 'portfolioActionSummary' in fields(report.decisionSummary)
++    || !empty(report.assets) || !empty(fields(report.manualOrderDrafts).actionableOrders)
++    || report.priorPlanRole !== 'history_only' || evidence.source !== 'existing_alipay_transition_v1'
++    || typeof evidence.ledgerDigest !== 'string' || !/^[a-f0-9]{64}$/.test(evidence.ledgerDigest)
++    || evidence.status !== 'existing_evidence_checked' || evidence.stageId !== STAGE
++    || [report, evidence].some(x => x.executionEligible !== false || x.orderCreateAllowed !== false)
++    || !locked(flow.executionBoundary)) return mismatch
++
++  const plan = fields(fields(report.allocation).plan)
++  const target = fields(plan.implementationTarget)
++  const gate = fields(fields(plan.priceAwareExecutionPolicy).portfolioDrawdownGate)
++  const nodes = Array.isArray(flow.nodes) ? flow.nodes : []
++  const [trigger, strategy, boundary] = nodes
++  const validNode = (node: Record<string, unknown>) =>
++    Array.isArray(node?.blockerCodes) && node.blockerCodes.every(code => typeof code === 'string')
++    && Array.isArray(node?.evidenceRefs) && node.evidenceRefs.every(ref => typeof ref === 'string')
++    && [node.inputs, node.outputs].every(list => Array.isArray(list) && list.every(x =>
++      typeof x?.label === 'string' && typeof x?.value === 'string'))
++  if (target.stageId !== evidence.stageId || gate.state !== 'frozen' || gate.multiplier !== 0
++    || gate.executionQualified !== false || nodes.length !== 3 || !nodes.every(validNode)
++    || trigger?.id !== 'trigger' || trigger.status !== 'complete'
++    || strategy?.id !== 'strategy' || strategy.status !== 'locked' || !strategy.blockerCodes.includes('RISK_FROZEN')
++    || !pair(strategy.inputs, '阶段', STAGE) || !pair(strategy.outputs, '风险', '新增风险仓位冻结，倍率 0')
++    || boundary?.id !== 'boundary' || boundary.status !== 'locked' || !boundary.blockerCodes.includes('REVIEW_NOT_RELEASED')
++    || !pair(boundary.outputs, '执行', '只读，不可创建或提交订单')) return mismatch
++
++  const stage = fields(evidence.stageReview)
++  const current = weights(stage.target), planned = weights(target.weights), terminal = weights(stage.terminal)
++  const stageWeights = weights(plan.targetWeights), longTerm = weights(plan.terminalTargetWeights)
++  const showTargets = current && planned && terminal && stageWeights && longTerm
++    && current.every((n, i) => n === planned[i] && n === stageWeights[i] && terminal[i] === longTerm[i])
++  const reasons = Array.isArray(gate.reasons) ? gate.reasons.filter((s): s is string => typeof s === 'string' && !!s.trim()) : []
++  return {
++    kind: 'history' as const, reasons,
++    targets: showTargets ? keys.map((key, i) => ({ label: buckets[key], stage: current[i], terminal: terminal[i] })) : null,
++  }
++}
++
++type Archived = Extract<ReturnType<typeof readTransition>, { kind: 'history' }>
++
++export function TransitionReview({ record }: { record: Archived }) {
++  return (
++    <section className="fams-card grid gap-5 py-5 pl-4 pr-16 sm:pl-5 sm:pr-20 lg:grid-cols-2" data-testid="alipay-transition-history">
++      <div className="min-w-0">
++        <h2 className="mb-1 text-lg font-semibold">支付宝过渡策略 · S1 保守重构</h2>
++        <p className="mb-3 text-sm text-slate-600">来源：原过渡策略与存档专账。历史分析只读。</p>
++        <Alert type="warning" showIcon message="存档时新增风险仓位冻结，倍率 0"
++          description={record.reasons.join(' ') || '本次记录未提供冻结原因。'} />
++        <p className="mb-0 mt-3 text-sm text-slate-600">未生成可执行草案，不可创建或提交订单。</p>
++      </div>
++      {record.targets ? (
++        <table className="w-full self-start text-right text-sm tabular-nums">
++          <caption className="mb-2 text-left text-sm text-slate-600">存档目标比例，不代表实际持仓或新的买卖计划</caption>
++          <thead><tr><th scope="col" className="text-left">资产</th><th scope="col">当期 S1</th><th scope="col">长期目标</th></tr></thead>
++          <tbody>{record.targets.map(row => <tr key={row.label} className="border-t border-slate-200">
++            <th scope="row" className="py-2 text-left font-medium">{row.label}</th>
++            <td>{row.stage}%</td><td>{row.terminal}%</td>
++          </tr>)}</tbody>
++        </table>
++      ) : <p className="mt-3">目标比例缺失或不一致，不展示比例。</p>}
++    </section>
++  )
++}
++
++// V3 stores grid orders separately from oneClickWorkflow.tradeDrafts. A count is not a release.
++export function brokerArchiveCount(detail: unknown, workflow: unknown, userId: string) {
++  const item = fields(detail), flow = fields(workflow), report = fields(item.report)
++  const decision = fields(report.decisionSummary), route = fields(decision.oneClickChannel)
++  const orders = fields(report.manualOrderDrafts).actionableOrders
++  const gate = fields(report.reanchorGate), counts = fields(decision.counts)
++  const operation = fields(item.operation), audit = fields(report.volatilityAudit)
++  if (report.schemaVersion !== 'fams.daily-portfolio-review.v3' || report.channel !== 'tonghuashun'
++    || fields(report.oneClickWorkflow).volatilityWorkflowSchemaVersion !== 'fams.volatility-workflow.v1'
++    || item.userId !== userId || report.userId !== userId || !item.id || item.id !== flow.reviewId
++    || item.id !== report.reviewId || item.sessionType !== report.sessionType || item.sessionType !== flow.sessionType
++    || operation.type !== 'daily_portfolio_review' || !item.operationId || item.operationId !== operation.id
++    || operation.userId !== userId || operation.status !== 'completed' || item.status !== 'completed' || flow.reviewStatus !== 'completed'
++    || (report.status !== undefined && report.status !== 'completed') || !locked(flow.executionBoundary)
++    || route.decisive !== true || route.channel !== 'tonghuashun_volatility'
++    || fields(decision.portfolioActionSummary).account !== 'tonghuashun'
++    || decision.executionMode !== 'manual_plan_draft_only' || gate.state !== 'clear'
++    || audit.frozen !== 0 || 'denied' in audit || !empty(report.errors)
++    || fields(report.executionBoundary).canCreateOrder !== false || fields(report.executionBoundary).autoTradeUnlocked !== false
++    || !Array.isArray(orders) || orders.length === 0
++    || !orders.every(o => typeof o?.id === 'string' && o.id.trim() && (o.side === 'buy' || o.side === 'sell'))
++    || new Set(orders.map(o => o.id)).size !== orders.length
++    || orders.filter(o => o.side === 'buy').length !== counts.buyDrafts
++    || orders.filter(o => o.side === 'sell').length !== counts.sellDrafts) return null
++  return orders.length
++}
