@@ -4,7 +4,18 @@
 
 2026-12-17 · 生产事实仍以 M1-R 为准。模块化单体，按包替换。[R2](R2.md) 与 [R3](R3.md) 为独立候选；[R4 隔离验收](R4.md) 已通过，[R5 隔离验收](R5.md) 通过，[R6a](R6.md) 集成中，生产切换另审。
 
-> **12 月 28 日 · R6a 集成中，未批准切换。** [本轮接续](R6.md#r6-next-goal) · [127 源码与旧引用对照](R6.md#handoff127) · [发布前必须满足的条件](ROLLOUT.md#r6-human)。[B+ 解释边界](#bplus-boundary)沿用[方案 A](R6.md#r6-fast)，下列 R0、R1 材料是设计依据，不是当前候选的实测结论。
+> **12 月 30 日 · 候选 185 正在 R6a 验收，未批准切换。** [本轮接续](R6.md#r6-next-goal) · [源码与交付件](r6/e48/release/README.md#freeze185) · [28 项需求对照](r6/e48/release/coverage.md) · [人工验收](ROLLOUT.md#r6-human)。[B+ 解释边界](#bplus-boundary)不变。下列 R0、R1 是设计依据；[127 交接](R6.md#handoff127)只作历史对照。
+
+<a id="review185"></a>
+## 这次重构解决了什么
+
+**结论：可以更安全地接续旧业务，尚未证明每次扩展都更便宜。** 建议先收完 185 的性能与体验问题，不把第二次全局拆分放在上线前。实际运行版本和验收候选分列。
+
+| 关心的问题 | 当前证据 | 差距与下一步 |
+|---|---|---|
+| 是不是代码变少了 | [17 组、60 个目录与统计口径](EXTENSIONS.md#scale185)：候选前后端源码 600 件、231,484 非空行。同范围比原版约增 5.6% | 研究源码分包不计删减。原有 132 个直接引用 Prisma 的文件仍在；[核账读取引入整个服务](EXTENSIONS.md#entry185)是可局部解决的耦合 |
+| 原业务能否不断档 | [双路隔离受理与持仓](r6/e48/release/README.md#held185)、[同版切换及回退](r6/e48/controller/README.md#series185)均有实测。写前退原 N，提交后只用兼容 R | [性能](r6/e48/regression/MATRIX.md#matrix222)仍有超限，不能说已投产。实账首办、正常重启和完整观察期均在另批安装后 |
+| 新策略与报表怎么加 | [八域对照和三次扩展示例](EXTENSIONS.md#domains185)：历史按版本读，指标和来源可按合同接入，资格不随注册自动取得 | 新图形仍需展示适配；新写流程要覆盖受理、幂等、失联与恢复。下次实际扩展记录改动文件、共用入口变更、净工时和回归范围，再比较边际成本 |
 
 [L0 → L1 → L2 交互架构](../architecture/fams-development-overview-v2.html#target) · [独立 L0 图](domains.html) · [Archify 图源](domains.architecture.json) · [现状底图](../architecture/fams-architecture-panorama.html) · [迁移与双向追踪](CONTRACTS.md) · [扩展指南](EXTENSIONS.md) · [连续性](CONTINUITY.md)
 
