@@ -504,6 +504,16 @@ env -i PATH=/usr/bin:/bin LANG=C node --max-old-space-size=256 c48-sources.mjs -
 - 另三件：从 [读取模块](../performance/reads/backend/src/db/detailReads.ts) 按[数值兼容修订](../performance/compat/source.mjs)还原 `detailReads.ts`；从[准入模块](../performance/history/backend/src/services/runtime/serverAdmission.ts)按[准入修订](../performance/compat/admission.mjs)还原 `serverAdmission.ts`。仓位投影 `r4PositionProjection.ts` 先经 R4、R6 至 `f0488c2d…`，再按[构建器](readback-build.mjs)先对转换工具作类型修订（工具 `8cce63c1…`），再转换源码至 `046218fb…`。未作类型修订会得到 `6e203cb8…`，不能使用。
 - 这项核对只回答源码是否有可追溯副本。按 [R2 的基线边界](../../../r2/README.md)，不得将检出目录、暂存区或拼出的局部源码替代原封存卷；不得将整批未提交内容推到远端。
 
+<a id="maintenance185"></a>
+### 185 · 同卷维护控制器（独立于应用槽）
+
+仅用于[隔离计时](../controller/README.md#series185)。产品清单、N/R、交易规则均不变。下列维护程序不在 574 件应用差异内，必须作为独立的发布变更审核。尚未获准投产。
+
+1. 私有空目录，先按[九件原件](#entry-scripts)核 `7a25a087`，应用停机差分一次，核 `43a1547f`。已是此后像的原料不再打停机差分。
+2. 在控制器加载前，对照[两件修订](../controller/prestart-delta.json)先核全部前像和单链接，再一组应用、逐件读回。协调脚本 `bd09f46d` → `24f2fe7c`，控制器 `78052917` → `b53a4651`。它们让日志同步打开失败能与子进程启动后失败区分。正常场景也带同一修订，故障注入只在隔离启动失败场景使用。禁止将注入动作装入产品。
+3. 九件按下文排序算法得 `b8b5767b04982379cfb0bfb1239e654d7f85252515c2e7679b93bf0726f2654c`。同时核实际启动回执、[反向两件及整组原像](../controller/prestart-driver.mjs)。少件、混件、重复应用或任一摘要不同不得启动。不得在已运行的控制器目录逐件覆盖。
+4. 若现场包或身份不符，保持原服务；若已交接，则先按提交界线处理应用回退和续办，核清维护命令并退出该控制器，确认无持有者才撤销整组私有工具并核回原入口。不能以重启旧控制器推断业务未写。投产前须另核现场入口、脚本来源、启动参数及恢复路径。
+
 <a id="entry-scripts"></a>
 ### 九件维护脚本：先核来源，再核实际启动
 

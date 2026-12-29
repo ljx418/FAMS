@@ -1092,9 +1092,17 @@ export async function joinReanchorRehearsal(work, space, files, mode, id, name) 
   files['bplus-check.sh'] = Buffer.from(script)
 }
 
-export async function joinReanchorWindows(work, space, files, mode, id, ticket) {
+export async function joinReanchorWindows(work, space, files, mode, id, ticket, scene) {
+  const { sequence } = await import('./windows.mjs')
+  assert(['calibration-n','calibration-r',...sequence].includes(scene))
+  assert.equal(mode, ['calibration-n','startup-failure'].includes(scene) ? 'return' : 'normal')
   const v = windowsVolume(id, ticket)
   await mountedCapture('CAP185',work,space,files,mode,v.code,v.state)
+  const handoff = sub(files['handoff.sh'].toString(),'bind_post(){',
+    'export E48_SWITCH_SCENE='+scene+'\nbind_post(){')
+  execFileSync('/bin/bash',['-n'],{input:handoff})
+  const original = sha(files['handoff.sh'])
+  files['handoff.sh'] = Buffer.from(handoff)
   const anchor = 'mount --make-rprivate /'
   const alias = [anchor,
     '[[ "$(stat -c %d:%i ' + v.dir + ')" == ' + v.root.join(':') + ' ]]',
@@ -1111,6 +1119,7 @@ export async function joinReanchorWindows(work, space, files, mode, id, ticket) 
       'mount -o remount,bind,rw,nosuid,nodev,noexec ' + dst)
   }
   let script = sub(files['bplus-check.sh'].toString(),anchor,alias.join('\n'))
+  script = sub(script, original, sha(files['handoff.sh']))
   script = sub(script, 'size=1536m,', 'size=1446m,')
   script = sub(script, '== 1610612736 ]]', '== 1516240896 ]]')
   execFileSync('/bin/bash', ['-n'], {input:script})

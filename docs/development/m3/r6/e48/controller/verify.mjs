@@ -8,6 +8,7 @@ import { candidateIdentity } from '../release/candidate-review.mjs'
 import { contract60, contract84 } from '../release/candidate60.mjs'
 import { contract65, contract69, contract73 } from '../release/candidate65.mjs'
 import { amended, original, verifySet } from './group-stop.mjs'
+import { prestartBase } from './prestart-driver.mjs'
 import { S1_EXPECTED } from '../release/bplus/s1-assembly.mjs'
 import {
   S1_ASSEMBLY_RECEIPT, S1_ASSEMBLY_RECEIPT_SHA, S1_CONTROL_TARGET,
@@ -250,6 +251,16 @@ export function decodeAssembly(bytes, target, entry = 'boot') {
   return { lines, marker, peak, raw:sha(bytes) }
 }
 
+function verifyMaintenance(digests, target, boot) {
+  if (boot?.prestart !== undefined) {
+    assert.equal(target, 'CAP185')
+    assert.equal(boot.prestart, true)
+    verifySet(prestartBase(digests), amended)
+  } else {
+    verifySet(digests, updatedStop(target) ? amended : original)
+  }
+}
+
 export function decode(bytes, target) {
   assert(!historyOnly(target),'history comparison only')
   const { lines, marker, peak, raw } = decodeAssembly(bytes, target)
@@ -260,7 +271,7 @@ export function decode(bytes, target) {
       return JSON.parse(start + line(lines, start))
     }
     const digests = event('boot').scriptDigests
-    verifySet(digests, updatedStop(target) ? amended : original)
+    verifyMaintenance(digests, target, receipt.boot)
     if (updatedStop(target)) assert.deepEqual(receipt.boot.maintenance, digests)
     assert.deepEqual(event('controller-stop').controller, receipt.controller)
     assert.deepEqual(event('stop-trace'), { phase: 'stop-trace', result: 'returned', mode: receipt.controller.mode })
@@ -305,7 +316,7 @@ export function verifyStop(stop) {
 export function verify(r, target) {
   const { layers, phase, files, bytes, ledgerBytes } = controlProfile(target)
   assert.equal(r.phase, phase)
-  if (updatedStop(target)) verifySet(r.boot.maintenance, amended)
+  if (updatedStop(target)) verifyMaintenance(r.boot.maintenance, target, r.boot)
   else assert.equal(r.boot.maintenance, undefined)
   assert.equal(r.boot.isolatedLedger.sha256, layers.ledger)
   assert.equal(r.boot.isolatedLedger.bytes, ledgerBytes)

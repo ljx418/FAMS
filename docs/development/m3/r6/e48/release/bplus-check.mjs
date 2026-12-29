@@ -5,6 +5,7 @@ import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { read, sha } from '../integration/plan.mjs'
+import { sequence as switchCases } from '../controller/windows.mjs'
 import { parentReserveKiB, stageTools } from './stage-tools.mjs'
 import { BPLUS_DRIVER, BPLUS_LIMIT_KIB, bplusFullCharge } from './bplus-limit-152.mjs'
 import { REVIEW_LIMITS_KIB, checkBplusCapacity, SEALED_JSON, SEALED_JSON_SHA, SEALED_PATCH, SEALED_PATCH_SHA, SEALED_PATCH_BYTES, SEALED_STAGED_NAME, SEALED_107_RECEIPT, SEALED_107_RECEIPT_SHA, SEALED_ASSEMBLY_BATCH, assemblyBindCommands, assemblyMode, assertSealedDocument, parsePins, relocatedRootGuards, relocatedSourceCommands, relocatedToolGuards, relocatedToolsPin, sealScope, sealedOverlay } from './sealed-candidate.mjs'
@@ -453,7 +454,7 @@ async function prepare(work, space, pkg, mode) {
   }
   if (nativeVolume) {
     const { joinReanchorWindows } = await import('../controller/bplus-handoff.mjs')
-    await joinReanchorWindows(work, space, files, nativeVolume, id, process.argv[8])
+    await joinReanchorWindows(work, space, files, nativeVolume, id, process.argv[8], switchScene)
   } else if (rehearsal) {
     const { joinReanchorRehearsal } = await import('../controller/bplus-handoff.mjs')
     await joinReanchorRehearsal(work, space, files, rehearsal, id, process.argv[8])
@@ -629,8 +630,12 @@ const sleeveIntentCheck = option === '--sealed-sleeves-intent-check'
 const sleevePosition = option === '--sealed-sleeves-position-session'
 const sleeveLive = option === '--sealed-sleeves-intents' || sleevePosition
 const sleeveHandoff = option === '--sealed-sleeves-receipts' || sleeveReturnN || sleeveIntentCheck || sleeveLive
-const nativeVolume = option === '--sealed-reanchor-volume' ? 'normal'
-  : option === '--sealed-reanchor-volume-return-n' ? 'return' : null
+const volumeCases = switchCases.map(name=>'--sealed-reanchor-volume-'+name)
+const switchScene = option === '--sealed-reanchor-volume' ? 'calibration-r'
+  : option === '--sealed-reanchor-volume-return-n' ? 'calibration-n'
+  : switchCases[volumeCases.indexOf(option)]
+const nativeVolume = !switchScene ? null
+  : ['calibration-n','startup-failure'].includes(switchScene) ? 'return' : 'normal'
 const rehearsal = option === '--sealed-reanchor-ram' ? 'normal'
   : option === '--sealed-reanchor-ram-return-n' ? 'return' : null
 const reanchorReturnN = option === '--sealed-reanchor-return-n'
@@ -682,7 +687,7 @@ assert(pageMode || s1Page || historyPage || captureIntentCheck || captureLive ||
   '--sealed-start-fault', '--sealed-return-n', S1_ASSEMBLY_OPTION,
   '--sealed-reanchor-assembly', '--sealed-reanchor-verified-assembly',
   '--sealed-reanchor-ram', '--sealed-reanchor-ram-return-n',
-  '--sealed-reanchor-volume', '--sealed-reanchor-volume-return-n',
+  '--sealed-reanchor-volume', '--sealed-reanchor-volume-return-n', ...volumeCases,
   '--sealed-reanchor-receipts', '--sealed-reanchor-return-n', '--sealed-reanchor-intent-check',
   '--sealed-reanchor-intents', '--sealed-reanchor-position-session', '--sealed-reanchor-matrix',
   '--sealed-sleeves-assembly', '--sealed-sleeves-verified-assembly',

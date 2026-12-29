@@ -4,6 +4,7 @@
 import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { prestartDriver } from './prestart-driver.mjs'
 
 async function volumeWorker({dir,source}) {
   guard()
@@ -181,6 +182,134 @@ ${history}
     tick('verified-R')`)
 }
 
+// Separate synthetic negative control from the two archived histories and
+// from current strategy eligibility. Run before the isolated writer starts.
+async function seedExpiryControl() {
+  assert.equal(APP_DB,'/work/C/app/backend/prisma/dev.db')
+  assert.equal(process.env.FAMS_RESEARCH_SANDBOX,'platform-candidate-v1')
+  assert.equal(backendProcesses().length,0)
+  assert.equal(writerRecord().present,false)
+  const { prisma } = await import('/work/C/backend/src/db/prisma.js')
+  const completedAt = new Date('2025-01-02T00:00:00Z')
+  const id = 'expired-position', userId = 'default', status = 'completed'
+  const currentAdvice = {planId:id,planVersion:1,planHash:'a'.repeat(64),
+    validUntil:completedAt.toISOString(),executionEligible:false,manualReviewEligible:false}
+  const report = {reviewId:id,status,completedAt,schemaVersion:'fams.daily-portfolio-review.v2',
+    oneClickWorkflow:{currentAdvice,readyForHumanReview:false,
+      tradeDrafts:[{legId:'expired-leg',validUntil:currentAdvice.validUntil}]}}
+  try {
+    await prisma.operation.create({data:{
+      id:'op-'+id,userId,status,completedAt,type:'daily_portfolio_review',
+      inputJson:JSON.stringify({brokerWorkflow:false,oneClickContext:{currentAdvice}}),
+      resultJson:JSON.stringify({reviewId:id,status,adviceId:null}),
+      dailyReviewRun:{create:{id,userId,status,sessionType:'manual',triggerSource:'manual',
+        completedAt,generatedAt:completedAt,reportJson:JSON.stringify(report)}},
+    }})
+  } finally { await prisma.$disconnect() }
+}
+
+async function checkExisting(version) {
+  const before = effects()
+  const get = async path => {
+    const r = await http(BACKEND,'GET',path)
+    assert.equal(r.status,200,path)
+    return r.json
+  }
+  const record = await get(P+'buy?userId=default')
+  const binding = record.report.oneClickWorkflow.currentAdvice
+  assert.equal(binding.planId,'plan-buy')
+  assert.equal(binding.planVersion,1)
+  assert.match(binding.planHash,/^[0-9a-f]{64}$/)
+  for (const id of ['op-buy','op-vol']) {
+    const task = await get('/api/v1/operations/'+id+'?userId=default')
+    assert.equal(task.id,id)
+    assert.equal(task.status,'completed')
+    assert.equal(task.userId,'default')
+  }
+  if (version === 'C') {
+    const {result} = await get('/api/v1/workflows/contracts/position/1?reviewId=expired-position')
+    assert(result.historyOnly && result.executionAllowed === false && result.analysis.precision === false)
+    assert(result.blockers.includes('CURRENT_ADVICE_EXPIRED') && result.blockers.includes('POSITION_LEG_EXPIRED'))
+    assert.deepEqual(result.drafts,[])
+  }
+  assert.equal(before,effects())
+  const observed = {version,plan:binding.planHash,tasks:2,expiredRejected:version==='C',unchanged:true}
+  console.log('E48_EXISTING '+JSON.stringify(observed))
+  return observed.plan
+}
+
+async function warmOffline() {
+  const before = effects()
+  for (const channel of ['alipay','tonghuashun']) {
+    for (let i=0;i<2;i++) {
+      const {status,json} = await http(BACKEND,'GET','/health/capabilities/'+channel)
+      assert.equal(status,200)
+      assert.equal(json.channel,channel)
+      assert(json.technicalOnly && json.history.ready && !json.research.ready)
+      assert.deepEqual(json.research.blockers,['research:UNAVAILABLE'])
+      if (i) assert.equal(json.basicCacheHit,true)
+      console.log('E48_WARM '+JSON.stringify({i,channel,cache:json.basicCacheHit,
+        history:json.history.ready,research:json.research.blockers}))
+    }
+  }
+  assert.equal(before,effects())
+}
+
+// Scenario selection is injected into the sealed shell, never inherited from
+// the outer environment or inferred from the batch number.
+function installScenarios(text,sub,returning) {
+  const boot = '  await seedReceiptHistory()'
+  const setup = `const switchScene = process.env.E48_SWITCH_SCENE
+const normalOnly = ['idle','inflight','warm-research-down'].includes(switchScene)
+assert(${returning ? "['calibration-n','startup-failure']" : "['calibration-r','idle','inflight','committed-lost-ack','warm-research-down','interrupted-revert']"}.includes(switchScene))
+console.log('E48_SWITCH_SCENE '+switchScene)
+${seedExpiryControl}
+${checkExisting}
+${warmOffline}
+`
+  text = sub(text,boot,boot+'\n  await seedExpiryControl()')
+  text = sub(text,'const scenario = process.argv[2]',setup+'const scenario = process.argv[2]')
+  text = sub(text,'    const nBefore = effects()',`    const nBefore = effects()
+    const oldPlan = await checkExisting('N')`)
+  if (returning) {
+    const guard = "    e48DbWin.capture('after-reads')"
+    return sub(text,guard,`    assert.equal(await checkExisting('N'),oldPlan)
+${guard}`)
+  }
+  const stop = "    const nStop = await stopVersion(cookie, 'N-before-C')"
+  const normal = "    e48Guard('normal', 'stop-before')"
+  text = sub(text,normal+'\n'+stop,`    if (switchScene==='warm-research-down') {
+      assert.equal(await checkExisting('N'),oldPlan)
+      for (const row of history) assert.deepEqual(await readReview(BACKEND,row.id),row)
+    }
+${normal}
+    const nStop = switchScene==='inflight'
+      ? await settleWithTraffic(cookie,'buy','pre-cutover',nBefore,nStart.pid,'N-before-C')
+      : await stopVersion(cookie,'N-before-C')`)
+  const start = 'async function settleWithTraffic(cookie,review,key,expected,expectedPid) {'
+  const source = text.slice(text.indexOf(start),text.indexOf('async function startVersion('))
+  const drain = source.replace(start,`async function settleWithTraffic(cookie,review,key,expected,expectedPid,leg='C-before-R') {
+  const extra = (event,data) => {
+    if (leg === 'C-before-R') observe(leg,event,data)
+    else console.log('E48_N_GUARD '+JSON.stringify({event,data}))
+  }`)
+    .replace("stopVersion(cookie,'C-before-R')","stopVersion(cookie,leg)")
+    .replace("console.log('E48_DRAIN '+","console.log((leg==='C-before-R'?'E48_DRAIN ':'E48_N_DRAIN ')+")
+    .replaceAll("observe('C-before-R', ","extra(")
+  assert.equal(drain.split('extra(').length,4)
+  text = sub(text,source,drain)
+  const initial = "    tick('verified-C')"
+  text = sub(text,initial,`    if (switchScene==='warm-research-down') await warmOffline()
+    assert.equal(await checkExisting('C'),oldPlan)
+    assert.equal(effects(),expectedEffects)
+${initial}
+    if (!normalOnly) {`)
+  const last = '  } finally {\n    if (backendUp && cookie) {'
+  text = sub(text,last,'    }\n'+last)
+  const lifecycle = "    'N,N-before-C,C,C-before-R,R,R-before-C,C,C-final')"
+  return sub(text,lifecycle,`    (normalOnly ? 'N,N-before-C,C,C-final' : 'N,N-before-C,C,C-before-R,R,R-before-C,C,C-final'))`)
+}
+
 function replaceBlock(text,first,last,pin,body) {
   const start=text.indexOf(first), end=text.indexOf(last,start)+last.length
   assert(start!==-1 && end>start && start===text.lastIndexOf(first),'IO_ANCHOR')
@@ -208,7 +337,12 @@ export function withNativeIO(updates,returning,sub) {
     "import { nativeLayer as layerDigest } from './slots.mjs'")
   if (returning) controller = replaceBlock(controller,'  const files = new Map()','      kib += shared.volumeKib(st, real)\n    }\n  }',
     '5dddee916f251125de35fd8d3fd283d2b7c976247bdf9d5cd486e27b815c9c12','  const {files,kib} = shared.nativeScan(dirs)')
-  if (!returning) controller = deploymentClock(controller,sub)
+  if (!returning) {
+    // N fallback already carries this exact controller. Only the injected fault differs.
+    controller = deploymentClock(prestartDriver(controller),sub)
+    controller = sub(controller,'receipt.boot = { maintenance:','receipt.boot = { prestart: true, maintenance:')
+  }
+  controller = installScenarios(controller,sub,returning)
   for (const [key,text] of [[slots,driver],[compact,scan],[control,controller]]) {
     execFileSync(process.execPath,['--input-type=module','--check'],{input:text})
     updates[key]=Buffer.from(text)

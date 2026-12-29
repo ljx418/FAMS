@@ -44,13 +44,28 @@ function applyPrestartDelta(delta) {
 const find = (lines, text) => lines.findIndex((l) => l.trim() === text)
 const count = (lines, text) => lines.filter((l) => l.trim() === text).length
 
-export function prestartDriver(source) {
-  assert.equal(typeof source, 'string', 'source must be a string')
+function prestartDelta() {
   const file = fileURLToPath(new URL('./prestart-delta.json',
     import.meta.url))
   const delta = JSON.parse(read(file, pin).toString('utf8'))
   assert.deepEqual(delta.map((d) => d.name).sort(), NAMES.slice().sort(),
     'delta names')
+  return delta
+}
+
+// Undo only the two exact receipt pins for the full nine-file preimage check.
+export function prestartBase(digests) {
+  const base = { ...digests }
+  for (const {name, before, after} of prestartDelta()) {
+    assert.equal(digests[name], after, 'PRESTART_PIN:' + name)
+    base[name] = before
+  }
+  return base
+}
+
+export function prestartDriver(source) {
+  assert.equal(typeof source, 'string', 'source must be a string')
+  const delta = prestartDelta()
   const lines = source.split(LF)
   const iso = find(lines, ISOLATION)
   const layout = find(lines, LAYOUT)
