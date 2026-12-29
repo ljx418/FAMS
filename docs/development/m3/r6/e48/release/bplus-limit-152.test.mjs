@@ -31,16 +31,16 @@ const capacityOkAt = (used, sizes, staging, limit) => {
   }
 }
 
-test('160 MiB 减 6072 余量得 157768 KiB 严格上限；旧 152 MiB 的 149576 作为基数保留', () => {
-  assert.equal(BPLUS_TOTAL_KIB, 163840)
+test('162 MiB 减 6072 余量得 159816 KiB 严格上限；旧 152 MiB 的 149576 作为基数保留', () => {
+  assert.equal(BPLUS_TOTAL_KIB, 165888)
   assert.equal(BPLUS_RESERVE_KIB, 6072)
-  assert.equal(BPLUS_LIMIT_KIB, 157768)
+  assert.equal(BPLUS_LIMIT_KIB, 159816)
   assert.equal(BPLUS_DRIVER, SEALED_DRIVER)
   assert.equal(K11, 141384)
   assert.equal(OLD_TOTAL_KIB, 155648)
   assert.equal(OLD_LIMIT_KIB, 149576)
-  assert.equal(BPLUS_TOTAL_KIB - OLD_TOTAL_KIB, 8192)
-  assert.equal(BPLUS_LIMIT_KIB - OLD_LIMIT_KIB, 8192)
+  assert.equal(BPLUS_TOTAL_KIB - OLD_TOTAL_KIB, 10240)
+  assert.equal(BPLUS_LIMIT_KIB - OLD_LIMIT_KIB, 10240)
   assert.ok(BPLUS_LIMIT_KIB < BPLUS_TOTAL_KIB)
 })
 
@@ -81,15 +81,26 @@ test('旧 152 MiB 严格值边界回归：149575 通过、149576 拒绝', () => 
   assert.equal(capacityOkAt(148824, G1, 92, OLD_LIMIT_KIB), false)
 })
 
-test('新 160 MiB 严格值：B+ 完整计费 157767 通过、157768 拒绝', () => {
-  assert.equal(peakKiB(157107, G1, 0), 157767)
-  assert.equal(capacityOk(157107, G1, 0, 'source-107', BPLUS_DRIVER), true)
-  assert.equal(peakKiB(157108, G1, 0), 157768)
-  assert.equal(capacityOk(157108, G1, 0, 'source-107', BPLUS_DRIVER), false)
-  assert.equal(peakKiB(157015, G1, 92), 157767)
-  assert.equal(capacityOk(157015, G1, 92, 'source-107', BPLUS_DRIVER), true)
-  assert.equal(capacityOk(157016, G1, 92, 'source-107', BPLUS_DRIVER), false)
-  assert.equal(capacityOk(157107, G1, 0, 'source-999', BPLUS_DRIVER), true)
+test('保留 160 MiB 旧线回归，新增 2 MiB 只适用于 B+ 完整计费', () => {
+  const previous = 160 * 1024 - BPLUS_RESERVE_KIB
+  assert.equal(previous, 157768)
+  assert.equal(BPLUS_LIMIT_KIB - previous, 2048)
+  for (const staging of [0, 92]) {
+    assert.equal(capacityOkAt(157107 - staging, G1, staging, previous), true)
+    assert.equal(capacityOkAt(157108 - staging, G1, staging, previous), false)
+    assert.equal(capacityOk(157108 - staging, G1, staging, 'source-153', BPLUS_DRIVER), true)
+  }
+})
+
+test('新 162 MiB 严格值：B+ 完整计费 159815 通过、159816 拒绝', () => {
+  assert.equal(peakKiB(159155, G1, 0), 159815)
+  assert.equal(capacityOk(159155, G1, 0, 'source-107', BPLUS_DRIVER), true)
+  assert.equal(peakKiB(159156, G1, 0), 159816)
+  assert.equal(capacityOk(159156, G1, 0, 'source-107', BPLUS_DRIVER), false)
+  assert.equal(peakKiB(159063, G1, 92), 159815)
+  assert.equal(capacityOk(159063, G1, 92, 'source-107', BPLUS_DRIVER), true)
+  assert.equal(capacityOk(159064, G1, 92, 'source-107', BPLUS_DRIVER), false)
+  assert.equal(capacityOk(159155, G1, 0, 'source-999', BPLUS_DRIVER), true)
   assert.equal(capacityOk(148915, G1, 0, 'source-107', BPLUS_DRIVER), true)
   assert.equal(capacityOk(148916, G1, 0, 'source-107', BPLUS_DRIVER), true)
 })

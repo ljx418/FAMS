@@ -155,6 +155,20 @@ test('CAP144 页面不接受旧批、混合标签或更早的预检编号', asyn
   }
 })
 
+test('CAP151 页面不接受旧批、混合标签或更早的预检编号', async () => {
+  const { withChannelIntentCheck } = await import('./bplus-pages.mjs')
+  const labels = ['runtime', 'input', 'rollback-runtime', 'rollback-input']
+    .map(label => '--label cap151-' + label).join('\n')
+  assert.equal(assertBatchLabels(labels, 'CAP151'), labels)
+  for (const old of ['HIST', 'CAP137', 'CAP144']) {
+    assert.throws(() => assertBatchLabels(labels, old))
+    assert.throws(() => assertBatchLabels(labels + '\n--label  ' + old.toLowerCase() + '-runtime', 'CAP151'))
+  }
+  for (const id of [undefined, '153', 154, '0154', '154 ']) {
+    assert.throws(() => withChannelIntentCheck('', {}, id), /CHANNEL_PAGE_ID/)
+  }
+})
+
 test('CAP137 只收本版四个标签，HIST 与 CAP137 不互认', () => {
   const revised = ['input', 'runtime', 'rollback-input', 'rollback-runtime']
     .map(label => '--label cap137-' + label).join('\n')
@@ -306,6 +320,8 @@ test('历史版入口接线（源码核）：固定 127 回执、HIST 身份、�
     ["return verifyCaptureTools(files, 'CAP137')", 1],
     ["return verifyCaptureTools(files, 'CAP144')", 1],
     ["assertNoPreviousResidue(files, identity, table, controlManifest('CAP137'))", 1],
+    ["return verifyCaptureTools(files, 'CAP151')", 1],
+    ["assertNoPreviousResidue(files, identity, table, controlManifest('CAP144'))", 1],
     ['const digests = assertToolSet(files, target)', 1],
     ['assertBatchLabels(', 1],
     ['assertNoPreviousResidue(files, target.identity, target.table, controlManifest(S1_CONTROL_TARGET))', 1],

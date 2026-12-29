@@ -451,19 +451,24 @@ async function prepare(work, space, pkg, mode) {
     const mod = await import('../controller/bplus-handoff.mjs')
     await mod.joinS1Handoff(work, space, files, sealedS1Receipts)
   }
-  if (captureRowReturnN) {
+  if (channelReturnN) {
+    const { joinChannelReturnNHandoff } = await import('../controller/bplus-handoff.mjs')
+    await joinChannelReturnNHandoff(work, space, files, id)
+  } else if (captureRowReturnN) {
     const { joinCaptureRowReturnNHandoff } = await import('../controller/bplus-handoff.mjs')
     await joinCaptureRowReturnNHandoff(work, space, files, id)
   } else if (captureReturnN) {
     const { joinCaptureReturnNHandoff } = await import('../controller/bplus-handoff.mjs')
     await joinCaptureReturnNHandoff(work, space, files, id)
   } else if (captureHandoff) {
-    const { joinCaptureHandoff, joinCaptureRowHandoff } = await import('../controller/bplus-handoff.mjs')
-    if (captureRowHandoff) await joinCaptureRowHandoff(work, space, files)
+    const { joinCaptureHandoff, joinCaptureRowHandoff, joinChannelHandoff } = await import('../controller/bplus-handoff.mjs')
+    if (channelHandoff) await joinChannelHandoff(work, space, files)
+    else if (captureRowHandoff) await joinCaptureRowHandoff(work, space, files)
     else await joinCaptureHandoff(work, space, files)
-    if (captureIntentCheck || captureRowIntentCheck || captureLive || captureRowLive) {
-      const { assertCapturePageTools, assertCaptureRowPageTools } = await import('../navigation/history-page-target.mjs')
-      if (captureRowHandoff) assertCaptureRowPageTools(files)
+    if (channelIntentCheck || captureIntentCheck || captureRowIntentCheck || captureLive || captureRowLive) {
+      const { assertCapturePageTools, assertCaptureRowPageTools, assertChannelPageTools } = await import('../navigation/history-page-target.mjs')
+      if (channelHandoff) assertChannelPageTools(files)
+      else if (captureRowHandoff) assertCaptureRowPageTools(files)
       else assertCapturePageTools(files)
       if (captureLive || captureRowLive) {
         const { withCaptureLive } = await import('../navigation/history-live.mjs')
@@ -475,8 +480,9 @@ async function prepare(work, space, pkg, mode) {
           withCapturePositionSession(work, files, id, target)
         }
       } else {
-        const { withCaptureIntentCheck, withCaptureRowIntentCheck } = await import('../navigation/bplus-pages.mjs')
-        if (captureRowIntentCheck) withCaptureRowIntentCheck(work, files, id)
+        const { withCaptureIntentCheck, withCaptureRowIntentCheck, withChannelIntentCheck } = await import('../navigation/bplus-pages.mjs')
+        if (channelIntentCheck) withChannelIntentCheck(work, files, id)
+        else if (captureRowIntentCheck) withCaptureRowIntentCheck(work, files, id)
         else withCaptureIntentCheck(work, files, id)
       }
     }
@@ -589,12 +595,16 @@ const captureRowIntentCheck = option === '--sealed-capture-row-intent-check'
 const captureRowPosition = option === '--sealed-capture-row-position-session'
 const captureRowLive = option === '--sealed-capture-row-intents' || captureRowPosition
 const captureRowHandoff = option === '--sealed-capture-row-receipts' || captureRowReturnN || captureRowIntentCheck || captureRowLive
-const captureHandoff = option === '--sealed-capture-receipts' || captureReturnN || captureIntentCheck || captureLive || captureRowHandoff
-const channelCache = option === '--sealed-channel-verified-assembly'
+const channelReturnN = option === '--sealed-channel-return-n'
+const channelIntentCheck = option === '--sealed-channel-intent-check'
+const channelHandoff = option === '--sealed-channel-receipts' || channelReturnN || channelIntentCheck
+const channelCache = option === '--sealed-channel-verified-assembly' || channelHandoff
 const channelAssembly = option === '--sealed-channel-assembly' || channelCache
+const captureHandoff = option === '--sealed-capture-receipts' || captureReturnN || captureIntentCheck || captureLive || captureRowHandoff || channelHandoff
 const captureRowAssembly = option === '--sealed-capture-row-assembly' || captureRowHandoff || channelAssembly
 const sealedCaptureAssembly = option === '--sealed-capture-assembly' || captureHandoff || captureRowAssembly
-const firstCaptureBatch = channelCache ? 151 : channelAssembly ? 150 : captureRowPosition ? 149 : captureRowLive ? 148
+const firstCaptureBatch = channelIntentCheck ? 154 : channelReturnN ? 153 : channelHandoff ? 152
+  : channelCache ? 151 : channelAssembly ? 150 : captureRowPosition ? 149 : captureRowLive ? 148
   : captureRowIntentCheck ? 147 : captureRowReturnN ? 146 : captureRowHandoff ? 145 : captureRowAssembly ? 144
   : capturePosition ? 143 : captureLive ? 142 : captureIntentCheck ? 140 : captureReturnN ? 139 : captureHandoff ? 138 : 137
 if (sealedCaptureAssembly) assert(/^[1-9]\d{2}$/.test(id) && Number(id) >= firstCaptureBatch,
@@ -622,6 +632,7 @@ assert(pageMode || s1Page || historyPage || captureIntentCheck || captureLive ||
   '--sealed-handoff', '--sealed-receipts', '--sealed-prestart',
   '--sealed-start-fault', '--sealed-return-n', S1_ASSEMBLY_OPTION,
   '--sealed-channel-assembly', '--sealed-channel-verified-assembly',
+  '--sealed-channel-receipts', '--sealed-channel-return-n', '--sealed-channel-intent-check',
   '--sealed-capture-assembly', '--sealed-capture-row-assembly', '--sealed-capture-receipts', '--sealed-capture-return-n',
   '--sealed-capture-row-receipts', '--sealed-capture-row-return-n', '--sealed-capture-row-intent-check',
   '--sealed-capture-row-intents', '--sealed-capture-row-position-session',

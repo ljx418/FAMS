@@ -638,15 +638,16 @@ test('原 B107 产物逐字节不变：准入快照只走 HIST', () => {
   }
 })
 
-test('HIST、CAP137、CAP144 仅有具名入口，共用准入注入且限定 startVersion 体内', async () => {
+test('HIST、CAP137、CAP144、CAP151 仅有具名入口，共用准入注入且限定 startVersion 体内', async () => {
   const src = moduleSource()
   assert.deepEqual(Object.keys(await import('./return-driver.mjs')).sort(), [
-    'e48DbWindows', 'withCaptureReturnDriver', 'withCaptureRowReturnDriver', 'withHistoryReturnDriver', 'withReturnDriver',
+    'e48DbWindows', 'withCaptureReturnDriver', 'withCaptureRowReturnDriver', 'withChannelReturnDriver', 'withHistoryReturnDriver', 'withReturnDriver',
   ])
   assert.ok(src.includes('export function withReturnDriver(text, budget)'))
   assert.ok(src.includes('export async function withHistoryReturnDriver(text, work, expectedManifest, custodyId)'))
   assert.ok(src.includes('export async function withCaptureReturnDriver(text, work, expectedManifest, custodyId)'))
   assert.ok(src.includes('export async function withCaptureRowReturnDriver(text, work, expectedManifest, custodyId)'))
+  assert.ok(src.includes('export async function withChannelReturnDriver(text, work, expectedManifest, custodyId)'))
   assert.ok(src.includes('export { e48DbWindows }'))
   assert.equal(count(src, 'admission: true'), 1, 'ADMISSION_ONLY_VERIFIED')
   const b107 = src.slice(src.indexOf('export function withReturnDriver'),
@@ -1440,8 +1441,24 @@ test('CAP144 binds the updated return to a fresh custody batch before any input 
   }
   await assert.rejects(make(CAP_ROW_DRIVER, NOWHERE, {}, '146', false), /CAPTURE_ROW_CUSTODY_ID/)
   await assert.rejects(prior(CAP_ROW_DRIVER, NOWHERE, {}, '146'), /IDENTITY_MIXED/)
-  for (const src of [HIST_DRIVER, CAP_DRIVER, CAP_ROW_DRIVER + ' E48_CAP137_RETURN_N', CAP_ROW_DRIVER + ' E48_CAP144_RETURN_N']) {
+  for (const src of [HIST_DRIVER, CAP_DRIVER, CHANNEL_DRIVER, CAP_ROW_DRIVER + ' E48_CAP137_RETURN_N', CAP_ROW_DRIVER + ' E48_CAP144_RETURN_N']) {
     await assert.rejects(make(src, NOWHERE, {}, '146'), /IDENTITY_MIXED/)
+  }
+})
+
+const CHANNEL_DRIVER = CAP_ROW_DRIVER.replaceAll('cap144', 'cap151').replaceAll('CAP144', 'CAP151')
+
+test('CAP151 rejects older custody and all foreign return markers before reading source', async () => {
+  const { withChannelReturnDriver: make } = await import('./return-driver.mjs')
+  const { joinChannelReturnNHandoff, returnDriverKind } = await import('./bplus-handoff.mjs')
+  assert.equal(returnDriverKind({ identity: 'CAP151' }, true), 'capture')
+  for (const id of [null, 153, '0153', '152', '153 ', '1000']) {
+    await assert.rejects(make(CHANNEL_DRIVER, NOWHERE, {}, id), /CHANNEL_CUSTODY_ID/)
+    await assert.rejects(joinChannelReturnNHandoff('', '', {}, id), /CHANNEL_CUSTODY_ID/)
+  }
+  for (const src of [HIST_DRIVER, CAP_DRIVER, CAP_ROW_DRIVER, CHANNEL_DRIVER + ' E48_CAP144_RETURN_N',
+    CHANNEL_DRIVER + ' E48_CAP151_RETURN_N']) {
+    await assert.rejects(make(src, NOWHERE, {}, '153'), /IDENTITY_MIXED/)
   }
 })
 

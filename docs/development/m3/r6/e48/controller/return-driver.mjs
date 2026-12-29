@@ -17,7 +17,7 @@ const RESTORED = '/tmp/target/backend/dist'
 const NL = String.fromCharCode(10)
 
 // 身份与签名：旧 B107 输入只认 e48-b107-control-ncrc / E48_B107_CONTROL，输出 e48-return-n / E48_RETURN_N；
-// HIST、CAP137 与 CAP144 共用交锁协议，控制器输入和回退回执各自独立。
+// HIST 和各版截图 共用交锁协议，控制器输入和回退回执各自独立。
 const OLD_RECEIPT_IN = "const receipt = { lifecycle: [], phase: 'e48-b107-control-ncrc', startedAt: mark(), checks: [], findings: [], segments: [] }"
 const OLD_RECEIPT_OUT = "const receipt = { lifecycle: [], phase: 'e48-return-n', startedAt: mark(), checks: [], findings: [], segments: [] }"
 const OLD_CONSOLE_IN = "console.log('E48_B107_CONTROL ' + JSON.stringify(receipt))"
@@ -39,6 +39,7 @@ function returnIdentity(target) {
 const HIST = returnIdentity('HIST')
 const CAPTURE = returnIdentity('CAP137')
 const CAPTURE_ROW = returnIdentity('CAP144')
+const CHANNEL = returnIdentity('CAP151')
 
 // 准入只在两个唯一锚点注入只读小快照。B107 产物逐字节不变。
 // 只读、整体 try/catch 不掩盖主错，只打一行 E48_HIST_ADMISSION + JSON；叶值仅布尔/数字/固定枚举/null。
@@ -955,6 +956,12 @@ export async function withCaptureRowReturnDriver(text, work, expectedManifest, c
   return verifiedReturnDriver(CAPTURE_ROW, text, work, expectedManifest, true)
 }
 
+export async function withChannelReturnDriver(text, work, expectedManifest, custodyId) {
+  assert.ok(arguments.length === 4 && typeof custodyId === 'string' &&
+    /^[1-9]\d{2}$/.test(custodyId) && Number(custodyId) >= 153, 'CHANNEL_CUSTODY_ID')
+  return verifiedReturnDriver(CHANNEL, text, work, expectedManifest, true)
+}
+
 async function verifiedReturnDriver(identity, text, work, expectedManifest, custody) {
   for (const value of [text, work, expectedManifest]) {
     assert.notEqual(typeof value, 'function', 'INJECTED_FUNCTION')
@@ -964,7 +971,7 @@ async function verifiedReturnDriver(identity, text, work, expectedManifest, cust
   assert.ok(work.length > 0, 'HISTORY_WORK')
   assert.ok(expectedManifest !== null && typeof expectedManifest === 'object' && !Array.isArray(expectedManifest),
     'HISTORY_MANIFEST')
-  const others = [HIST, CAPTURE, CAPTURE_ROW].filter(item => item !== identity)
+  const others = [HIST, CAPTURE, CAPTURE_ROW, CHANNEL].filter(item => item !== identity)
   const foreign = [...OLD_MARKERS, ...others.flatMap(item => [item.phase, item.label, item.returned, item.result])]
   for (const marker of [...foreign, identity.returned, identity.result]) {
     assert.equal(text.split(marker).length - 1, 0, 'IDENTITY_MIXED: ' + marker)
@@ -973,8 +980,9 @@ async function verifiedReturnDriver(identity, text, work, expectedManifest, cust
   assert.equal(text.split(identity.label).length - 1, 1, 'HIST_IDENTITY: label')
   const asJson = (value) => JSON.parse(JSON.stringify(value))
   assert.deepEqual(asJson(expectedManifest), expectedManifest, 'MANIFEST_NOT_JSON')
-  const { buildHistoryPlan, buildCapturePlan, buildCaptureRowPlan } = await import(HIST_PLAN_MODULE)
-  const build = identity === HIST ? buildHistoryPlan : identity === CAPTURE_ROW ? buildCaptureRowPlan : buildCapturePlan
+  const { buildHistoryPlan, buildCapturePlan, buildCaptureRowPlan, buildChannelPlan } = await import(HIST_PLAN_MODULE)
+  const build = identity === HIST ? buildHistoryPlan : identity === CHANNEL ? buildChannelPlan
+    : identity === CAPTURE_ROW ? buildCaptureRowPlan : buildCapturePlan
   const plan = await build(work)
   assert.ok(plan !== null && typeof plan === 'object' && !Array.isArray(plan), 'HISTORY_PLAN')
   assert.ok(plan.manifest !== null && typeof plan.manifest === 'object' && !Array.isArray(plan.manifest),
