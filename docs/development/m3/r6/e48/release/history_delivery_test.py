@@ -651,9 +651,26 @@ class Assembly(Base):
 
         original = supply(137, hd.CAPTURE_TO_DIR, hd.CAPTURE_PLAN)
         revised = supply(144, hd.ROW_TO_DIR, hd.ROW_PLAN)
+        channel = supply(151, hd.CHANNEL_TO_DIR, hd.CHANNEL_PLAN)
         with self.asm_pinned(home), mock.patch.multiple(
                 hd, CAPTURE_PLAN_SHA=pst.sha(original), CAPTURE_PLAN_BYTES=len(original),
-                ROW_PLAN_SHA=pst.sha(revised), ROW_PLAN_BYTES=len(revised)):
+                ROW_PLAN_SHA=pst.sha(revised), ROW_PLAN_BYTES=len(revised),
+                CHANNEL_PLAN_SHA=pst.sha(channel), CHANNEL_PLAN_BYTES=len(channel)):
+            latest = hd.assembly_manifest(capture="channel")
+            self.assertNotIn(hd.ROW_TO_DIR.encode(), latest)
+            files = hd.assembly_materials(root, capture="channel")
+            for name in self.TOOLS:
+                self.assertEqual(files[hd.CHANNEL_TO_DIR + "/" + name], f"151:{name}".encode())
+            wrong_channel = root / hd.CHANNEL_TO_DIR / hd.ASSEMBLY_DRIVER_TOOL
+            wrong_channel.unlink()
+            wrong_channel.write_bytes((root / hd.ROW_TO_DIR / hd.ASSEMBLY_DRIVER_TOOL).read_bytes())
+            wrong_channel.chmod(0o400)
+            with self.assertRaises(ValueError):
+                hd.assembly_materials(root, capture="channel")
+            (home / hd.CHANNEL_PLAN).write_bytes(revised)
+            with mock.patch.object(hd, "CHANNEL_PLAN_SHA", pst.sha(revised)):
+                with self.assertRaisesRegex(ValueError, "assembly plan batch"):
+                    hd.assembly_manifest(capture="channel")
             older = hd.assembly_manifest(capture=True)
             current = hd.assembly_manifest(capture="row")
             self.assertEqual(current.splitlines()[:3], older.splitlines()[:3])
@@ -679,7 +696,7 @@ class Assembly(Base):
             self.assertEqual(hd.assembly_materials(root), hd.assembly_materials(root, capture=False))
 
     def test_capture_route_is_explicit(self):
-        for bad in ("137", "144", 144, "false", "ROW", 1, None, [], {}):
+        for bad in ("137", "144", 144, "151", 151, "CHANNEL", "false", "ROW", 1, None, [], {}):
             with self.assertRaisesRegex(ValueError, "assembly capture flag"):
                 hd.assembly_manifest(capture=bad)
         with self.assertRaises(TypeError):

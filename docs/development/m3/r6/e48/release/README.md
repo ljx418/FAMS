@@ -4,6 +4,17 @@
 
 ## 当前交接 · 12 月 29 日
 
+<a id="receiver151"></a>
+### 151 · 复盘渠道修订版
+
+**原安装未变，未冻结。** [150 的源码](bplus/README.md#channel-source)只改候选 C 的历史复盘详情。151 用同一源码 `cbe8af0fe4a8`、3,139 行变更清单 `170f3d748585` 在隔离空根装配。原 N、回退 R 和 C 后端均未变。控制器、浏览器和当期双路要按本版另核，不继承 144 成绩。
+
+- [装配回执](bplus/assembly-151.json) `8f800431ed77`：使用 `--sealed-channel-verified-assembly`，核验 14 卷依赖的 58,546 件和链接后，只读复用已展开树。重编译并核对三个安装目录、前端 62 件和变更清单。原管道 `93913b40f073`，内外均正常退出。两次 [150 压力停机](../regression/MATRIX.md)不计成功。
+- [交付端](history_delivery.py)用 `capture="channel"` 重读 27 件、190,107,424 B，逐件匹配原料表 `0410954315fa`。这是同机读回，不是交付给异机后的独立冷装。接收端 [readback.mjs](readback.mjs) 使用 `--channel-history` 核同版两条相互关联的回执；旧 `--linked-history` 不适用。自测 Python 43、Node 33 全过，不等于已有当期双路正例。
+- 144 另做过离线原生依赖与动态入口核对：9 个脚本、两种原生模块、Prisma 和 esbuild 可加载，峰值 709,947,392 B、单元交换 0。这是前像证据，不与 151 拼接。
+
+### 过往交付
+
 **[144 截图更正](bplus/README.md#capture-row)已离线装配，源 `636907d3`、清单 `bc7430dd`。** 仅修订 C 更正行失效时的错误映射。未冻结、未切换。 [写前回退与接管](bplus/README.md#capture-row-handoff)、[旧页和双持仓](../navigation/README.md#capture-row-live)已在 144 定向验证，137 的成绩不计入本版。
 
 **前像 137（源 `d182d704`、清单 `06423491`）尚未冻结，生产版本仍为 N。** [空根装配和控制器](bplus/README.md#control138)、[写前退 N](../controller/README.md#return-n-139)已在隔离环境验证。下列 127 [交付三件](#parcel127)、[两端冷构建](#pair127)和[新根装配](#receiver127)是前像；[修订版源码交接](#source137)及[137 接收端独立装配](#receiver137)已通过。不同批次的实装、演练和耗时不可合并为最终验收。

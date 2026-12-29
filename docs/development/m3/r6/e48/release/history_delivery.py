@@ -341,6 +341,10 @@ ROW_PLAN = "bplus/assembly-144.json"
 ROW_PLAN_SHA = "51a4272c5b4cfc62f27b336577c31e36e205878a3bdd8733a203eed0bd89b2ae"
 ROW_PLAN_BYTES = 7428
 ROW_TO_DIR = "e48/plan-a-integration/source-144"
+CHANNEL_PLAN = "bplus/assembly-151.json"
+CHANNEL_PLAN_SHA = "8f800431ed77eb5d21169ac7f6394262d10bdee9385229a134063e4a3081a043"
+CHANNEL_PLAN_BYTES = 8305
+CHANNEL_TO_DIR = "e48/plan-a-integration/source-151"
 # The declared driver must be exactly the pinned bplus-check.sh digest, nothing else.
 ASSEMBLY_DRIVER_TOOL = "bplus-check.sh"
 # e48 sources must be read-only single-link files; d47 old volumes may carry hard links.
@@ -364,6 +368,9 @@ def _assembly_tools(capture):
     elif capture is False:
         path, sha, size = ASSEMBLY_PLAN, ASSEMBLY_PLAN_SHA, ASSEMBLY_PLAN_BYTES
         expected, directory = ASSEMBLY_BATCH, ASSEMBLY_TO_DIR
+    elif type(capture) is str and capture == "channel":
+        path, sha, size = CHANNEL_PLAN, CHANNEL_PLAN_SHA, CHANNEL_PLAN_BYTES
+        expected, directory = 151, CHANNEL_TO_DIR
     else:
         ps._check(type(capture) is str and capture == "row", "assembly capture flag")
         path, sha, size, expected, directory = ROW_PLAN, ROW_PLAN_SHA, ROW_PLAN_BYTES, 144, ROW_TO_DIR
@@ -421,7 +428,7 @@ def _assembly_pairs(capture):
 
 
 def assembly_manifest(*, capture=False):
-    """The 127 (default), 137 (True), or 144 ("row") inputs as SHA256SUMS bytes.
+    """The 127 (default), 137 (True), 144 ("row") or 151 ("channel") SHA256SUMS bytes.
 
     The first 22 lines are the 107 table lines themselves; the last five keep the 107
     tail order and use the selected receipt's directory and tool digests.
@@ -475,7 +482,7 @@ def assembly_materials(work, *, capture=False):
 
     Nothing is written and the directory is never changed: the caller lands the returned
     mapping in a new root and reads it back. The default is 127; capture=True selects
-    the 137 tools and capture="row" selects 144. Never fall back to another receipt.
+    the 137 tools, "row" selects 144, "channel" selects 151. No cross-version fallback.
     """
     root = _private_root(work)
     files = {}

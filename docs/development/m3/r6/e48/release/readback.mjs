@@ -565,11 +565,21 @@ export function inspectOperations(pins, record) {
 // Require both checks on the very same responses. Matching labels independently
 // supplied by the caller are not proof that this is the reviewed build.
 export function inspectLinkedHistory(pins, record) {
+  return linkedHistoryFor(pins, record, './bplus/assembly-144.json',
+    '51a4272c5b4cfc62f27b336577c31e36e205878a3bdd8733a203eed0bd89b2ae')
+}
+
+export function inspectChannelHistory(pins, record) {
+  return linkedHistoryFor(pins, record, './bplus/assembly-151.json',
+    '8f800431ed77eb5d21169ac7f6394262d10bdee9385229a134063e4a3081a043')
+}
+
+function linkedHistoryFor(pins, record, receipt, digest) {
   const scope = 'linked-history-only'
   const mismatch = { scope, matched:false, gaps:['BUILD'] }
   try {
-    const bytes = fs.readFileSync(new URL('./bplus/assembly-144.json', import.meta.url))
-    if (sha256(bytes) !== '51a4272c5b4cfc62f27b336577c31e36e205878a3bdd8733a203eed0bd89b2ae') return mismatch
+    const bytes = fs.readFileSync(new URL(receipt, import.meta.url))
+    if (sha256(bytes) !== digest) return mismatch
     const { plan } = JSON.parse(bytes.toString('utf8'))
     if (pins?.ledger !== plan.contract.rows.sha256 || pins?.backend !== plan.C.digest) return mismatch
   } catch {
@@ -583,6 +593,7 @@ export function inspectLinkedHistory(pins, record) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const mode = process.argv[2]
   const verify = mode === '--linked-history' ? inspectLinkedHistory
+    : mode === '--channel-history' ? inspectChannelHistory
     : mode === '--operations' ? inspectOperations : mode === '--continuity' ? inspectContinuity : inspect
   const index = verify === inspect ? 2 : 3
   try {
@@ -602,7 +613,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.log(JSON.stringify(result))
     if (!result.matched) process.exitCode = 1
   } catch {
-    console.error('Invalid input. Usage: node readback.mjs [--continuity|--operations|--linked-history] PINS.json < RESPONSES.json')
+    console.error('Invalid input. Usage: node readback.mjs [--continuity|--operations|--linked-history|--channel-history] PINS.json < RESPONSES.json')
     process.exitCode = 2
   }
 }

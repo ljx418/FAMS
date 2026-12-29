@@ -284,6 +284,44 @@ function historyDriverHead(head, enabled) {
   return rest
 }
 
+// Keep the original cold path. The explicitly selected cache is mounted at
+// the same depth and still goes through both link audits and source-kit.
+function withVerifiedCache(head) {
+  const replace = (anchor, text) => {
+    const parts = head.split(anchor)
+    assert.equal(parts.length, 2, 'dependency driver anchor: ' + anchor)
+    head = parts.join(text)
+  }
+  replace("if [[ ${1:-} == outer ]]; then",
+    "if [[ ${1:-} == outer || ${1:-} == outer-cache ]]; then")
+  replace("    /bin/bash \"$0\" inner \"$(readlink /proc/self/ns/net)\" \"$(readlink /proc/self/ns/mnt)\"",
+    "    /bin/bash \"$0\" inner \"$(readlink /proc/self/ns/net)\" \"$(readlink /proc/self/ns/mnt)\" \"$1\"")
+  replace("[[ $# == 3 && $1 == inner && $(id -u) == 0 ]]",
+    '[[ $# == 4 && $1 == inner && $(id -u) == 0 && ( $4 == outer || $4 == outer-cache ) ]]')
+  const start = 'for side in backend frontend; do'
+  const end = 'for name in vendor-deps vendor-packages; do extract "$name" "$root"; done'
+  replace(start, [
+    'if [[ $4 == outer-cache ]]; then',
+    '  cache=$b107_root/d47/final',
+    '  bind_dep() {',
+    '    [[ -d "$1" && ! -L "$1" && "$(realpath -e "$1")" == "$1" ]]',
+    '    mount --bind "$1" "$2"',
+    '    mount -o remount,bind,ro,nosuid,nodev "$2"',
+    '    [[ ,$(findmnt -n -o OPTIONS --mountpoint "$2"), == *,ro,* ]]',
+    '  }',
+    '  mkdir "$root/interview_service"',
+    '  bind_dep "$cache/node_modules" "$backend/node_modules"',
+    '  bind_dep "$cache/frontend_modules" "$frontend/node_modules"',
+    '  bind_dep "$cache/interview_service" "$root/interview_service"',
+    'else',
+    start,
+  ].join('\n'))
+  replace(end, end + '\nfi')
+  const finalAudit = 'rmdir "$backend/frontend_modules" "$backend/interview_service"\nnode "$audit" audit "$root"'
+  replace(finalAudit, finalAudit + '\necho "E48_DEPS_MODE $4"')
+  return head
+}
+
 // 冷构建双件：调用者只给已还原的 work；不取 pkg、不读 argv、不写主机、不启动任何东西。
 export async function historyBuildInputs(work) {
   const { plan } = sealedPlan(true, true)
@@ -371,6 +409,7 @@ async function prepare(work, space, pkg, mode) {
   const [head0, tail] = driver.split('\nside=frontend\n')
   assert(tail && head0.endsWith('ln -s /work/interview_service interview_service'))
   let head = historyDriverHead(head0, sealedHistoryAssembly)
+  if (channelCache) head = withVerifiedCache(head)
   if (relocated) {
     // 绑定与工具规范路径核验必须早于首次工具读取：插在驱动自身 tools 行之前，其后立即复核 tools。
     const anchor = 'tools=$(dirname "$(realpath -e "$0")")\n'
@@ -551,10 +590,11 @@ const captureRowPosition = option === '--sealed-capture-row-position-session'
 const captureRowLive = option === '--sealed-capture-row-intents' || captureRowPosition
 const captureRowHandoff = option === '--sealed-capture-row-receipts' || captureRowReturnN || captureRowIntentCheck || captureRowLive
 const captureHandoff = option === '--sealed-capture-receipts' || captureReturnN || captureIntentCheck || captureLive || captureRowHandoff
-const channelAssembly = option === '--sealed-channel-assembly'
+const channelCache = option === '--sealed-channel-verified-assembly'
+const channelAssembly = option === '--sealed-channel-assembly' || channelCache
 const captureRowAssembly = option === '--sealed-capture-row-assembly' || captureRowHandoff || channelAssembly
 const sealedCaptureAssembly = option === '--sealed-capture-assembly' || captureHandoff || captureRowAssembly
-const firstCaptureBatch = channelAssembly ? 150 : captureRowPosition ? 149 : captureRowLive ? 148
+const firstCaptureBatch = channelCache ? 151 : channelAssembly ? 150 : captureRowPosition ? 149 : captureRowLive ? 148
   : captureRowIntentCheck ? 147 : captureRowReturnN ? 146 : captureRowHandoff ? 145 : captureRowAssembly ? 144
   : capturePosition ? 143 : captureLive ? 142 : captureIntentCheck ? 140 : captureReturnN ? 139 : captureHandoff ? 138 : 137
 if (sealedCaptureAssembly) assert(/^[1-9]\d{2}$/.test(id) && Number(id) >= firstCaptureBatch,
@@ -581,7 +621,7 @@ assert(pageMode || s1Page || historyPage || captureIntentCheck || captureLive ||
   '--sealed-display', '--sealed-binding', '--sealed-assembly',
   '--sealed-handoff', '--sealed-receipts', '--sealed-prestart',
   '--sealed-start-fault', '--sealed-return-n', S1_ASSEMBLY_OPTION,
-  '--sealed-channel-assembly',
+  '--sealed-channel-assembly', '--sealed-channel-verified-assembly',
   '--sealed-capture-assembly', '--sealed-capture-row-assembly', '--sealed-capture-receipts', '--sealed-capture-return-n',
   '--sealed-capture-row-receipts', '--sealed-capture-row-return-n', '--sealed-capture-row-intent-check',
   '--sealed-capture-row-intents', '--sealed-capture-row-position-session',

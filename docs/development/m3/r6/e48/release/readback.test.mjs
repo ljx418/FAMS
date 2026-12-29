@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { inspect, inspectLinkedHistory, inspectOperations } from './readback.mjs'
+import { inspect, inspectLinkedHistory, inspectChannelHistory, inspectOperations } from './readback.mjs'
 
 // Structural controls, never used as business or production evidence.
 function sample() {
@@ -676,9 +676,9 @@ function continuitySample(over = {}) {
   return { pins, record, spec }
 }
 
-function linkedSample(transition = false) {
+function linkedSample(transition = false, batch = 144) {
   const { pins, record } = continuitySample()
-  const { plan } = JSON.parse(fs.readFileSync(new URL('./bplus/assembly-144.json', import.meta.url), 'utf8'))
+  const { plan } = JSON.parse(fs.readFileSync(new URL(`./bplus/assembly-${batch}.json`, import.meta.url), 'utf8'))
   for (const pair of [pins, record]) {
     pair.ledger = plan.contract.rows.sha256
     pair.backend = plan.C.digest
@@ -690,6 +690,21 @@ function linkedSample(transition = false) {
   }
   return operationSample({ pins, record })
 }
+
+test('channel receipt requires the new ledger even though backend code is identical', () => {
+  for (const transition of [false, true]) {
+    const older = linkedSample(transition)
+    const revised = linkedSample(transition, 151)
+    assert.equal(revised.pins.backend, older.pins.backend)
+    assert.notEqual(revised.pins.ledger, older.pins.ledger)
+    assert.equal(inspectChannelHistory(revised.pins, revised.record).matched, true)
+    assert.deepEqual(inspectChannelHistory(older.pins, older.record).gaps, ['BUILD'])
+    assert.deepEqual(inspectLinkedHistory(revised.pins, revised.record).gaps, ['BUILD'])
+    assert(!inspectChannelHistory(revised.pins, older.record).matched)
+    delete revised.record.tonghuashun.operation
+    assert(!inspectChannelHistory(revised.pins, revised.record).matched)
+  }
+})
 
 test('joint history cannot combine an unrelated task and a separate good audit', () => {
   for (const transition of [false,true]) {
@@ -937,6 +952,13 @@ test('continuity CLI keeps the base mode and never echoes records', t => {
   const success = joint()
   assert.equal(success.status, 0)
   assert.deepEqual(JSON.parse(success.stdout), {scope:'linked-history-only',matched:true,gaps:[]})
+  assert.equal(run(JSON.stringify(linked.record), ['--channel-history', jointPath]).status, 1)
+  const channel = linkedSample(true, 151)
+  const channelPath = path.join(dir, 'channel.json')
+  fs.writeFileSync(channelPath, JSON.stringify(channel.pins), {flag:'wx',mode:0o600})
+  const revised = run(JSON.stringify(channel.record), ['--channel-history', channelPath])
+  assert.equal(revised.status, 0)
+  assert.deepEqual(JSON.parse(revised.stdout), {scope:'linked-history-only',matched:true,gaps:[]})
   delete linked.record.alipay.operation
   assert.equal(joint().status, 1)
   assert.equal(run('{}', ['--linked-history', '--continuity', jointPath]).status, 2)

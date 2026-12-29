@@ -287,6 +287,41 @@ test('子进程实跑：recovery 对裸 --other / 空 / 叠参在任何文件访
 })
 
 // R6 修订：移除主机空闲内存等待行，只作用于历史装配候选；旧模式逐字原样。
+test('verified dependency reuse preserves the cold path and both checks, with no fallback', { skip: SKIP_CHECK }, () => {
+  const adapt = new Function('assert', grab(check, 'withVerifiedCache', 'bplus-check.mjs') +
+    '\nreturn withVerifiedCache')(assert)
+  const lines = [
+    "if [[ ${1:-} == outer ]]; then",
+    "    /bin/bash \"$0\" inner \"$(readlink /proc/self/ns/net)\" \"$(readlink /proc/self/ns/mnt)\"",
+    "[[ $# == 3 && $1 == inner && $(id -u) == 0 ]]",
+    "node \"$audit\" stream-check \"$bundle\"",
+    "for side in backend frontend; do",
+    "for name in vendor-deps vendor-packages; do extract \"$name\" \"$root\"; done",
+    "node \"$audit\" audit \"$root\"",
+    "python3 -IS \"$stage/source-kit.py\" \"$bundle/payload\" --deps \"$deps\" \\",
+    "rmdir \"$backend/frontend_modules\" \"$backend/interview_service\"",
+    "node \"$audit\" audit \"$root\""
+  ]
+  const header = lines.join('\n')
+  const revised = adapt(header)
+  assert.equal(check.split('if (channelCache) head = withVerifiedCache(head)').length, 2)
+  assert(revised.includes('== outer || ${1:-} == outer-cache'))
+  assert(revised.includes('if [[ $4 == outer-cache ]]; then'))
+  assert(revised.includes('== "$1" ]]'))
+  assert(revised.includes('remount,bind,ro,nosuid,nodev'))
+  assert.equal(revised.split('bind_dep "$cache/').length, 4)
+  assert(revised.includes('else\n' + lines.slice(4, 6).join('\n') + '\nfi'))
+  assert.equal(revised.split(lines[6]).length, 3)
+  assert(revised.indexOf(lines[3]) < revised.indexOf('bind_dep "$cache/'))
+  assert(revised.indexOf(lines[6]) < revised.indexOf(lines[7]))
+  assert(revised.lastIndexOf(lines[6]) > revised.indexOf(lines[7]))
+  assert(revised.indexOf('E48_DEPS_MODE') > revised.lastIndexOf(lines[6]))
+  for (const i of [0, 1, 2, 4, 5, 8, 9]) {
+    assert.throws(() => adapt(lines.filter((_, j) => i !== j).join('\n')), /dependency driver anchor/)
+  }
+  assert.throws(() => adapt(header + '\n' + lines[4]), /dependency driver anchor/)
+})
+
 const RAM_WAIT_LINE = "  [[ $(awk '/MemAvailable:/ {print $2}' /proc/meminfo) -ge 6291456 ]]\n"
 const historyDriverHead = check
   ? new Function('assert', grab(check, 'historyDriverHead', 'bplus-check.mjs') + '\nreturn historyDriverHead')(assert)
@@ -568,13 +603,14 @@ test('历史版页面接线：独立入口、本批交接恰好一次、未支�
     ["assert(pageMode || s1Page || historyPage || captureIntentCheck || captureLive || [undefined, '--probes', '--position',", 1],
     ["const captureIntentCheck = option === '--sealed-capture-intent-check'", 1],
     ["const captureRowHandoff = option === '--sealed-capture-row-receipts' || captureRowReturnN", 1],
-    ["const channelAssembly = option === '--sealed-channel-assembly'", 1],
+    ["const channelAssembly = option === '--sealed-channel-assembly' || channelCache", 1],
+    ["const channelCache = option === '--sealed-channel-verified-assembly'", 1],
     ["const captureRowAssembly = option === '--sealed-capture-row-assembly' || captureRowHandoff || channelAssembly", 1],
     ["const revision = channelAssembly ? 'channel' : captureRowAssembly ? 'row' : true", 1],
     ["const sealedCaptureAssembly = option === '--sealed-capture-assembly' || captureHandoff || captureRowAssembly", 1],
     ["const captureRowPosition = option === '--sealed-capture-row-position-session'", 1],
     ["const captureRowLive = option === '--sealed-capture-row-intents' || captureRowPosition", 1],
-    ["const firstCaptureBatch = channelAssembly ? 150 : captureRowPosition ? 149 : captureRowLive ? 148", 1],
+    ["const firstCaptureBatch = channelCache ? 151 : channelAssembly ? 150 : captureRowPosition ? 149 : captureRowLive ? 148", 1],
     ["  : captureRowIntentCheck ? 147 : captureRowReturnN ? 146 : captureRowHandoff ? 145 : captureRowAssembly ? 144", 1],
     ["const target = captureRowHandoff ? 'CAP144' : 'CAP137'", 1],
     ["withCaptureLive(work, files, !position, target)", 1],
