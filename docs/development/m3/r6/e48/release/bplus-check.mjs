@@ -468,7 +468,13 @@ async function prepare(work, space, pkg, mode) {
     await joinCaptureReturnNHandoff(work, space, files, id)
   } else if (captureHandoff) {
     const { joinCaptureHandoff, joinCaptureRowHandoff, joinChannelHandoff, joinSleeveHandoff, joinReanchorHandoff } = await import('../controller/bplus-handoff.mjs')
-    if (reanchorHandoff) await joinReanchorHandoff(work, space, files)
+    if (reanchorHandoff) {
+      await joinReanchorHandoff(work, space, files)
+      if (reanchorMatrix) {
+        const { withInstalledMatrix } = await import('../regression/installed-matrix.mjs')
+        await withInstalledMatrix(work, space, files)
+      }
+    }
     else if (sleeveHandoff) await joinSleeveHandoff(work, space, files)
     else if (channelHandoff) await joinChannelHandoff(work, space, files)
     else if (captureRowHandoff) await joinCaptureRowHandoff(work, space, files)
@@ -621,7 +627,8 @@ const reanchorReturnN = option === '--sealed-reanchor-return-n'
 const reanchorIntentCheck = option === '--sealed-reanchor-intent-check'
 const reanchorPosition = option === '--sealed-reanchor-position-session'
 const reanchorLive = option === '--sealed-reanchor-intents' || reanchorPosition
-const reanchorHandoff = option === '--sealed-reanchor-receipts' || reanchorReturnN || reanchorIntentCheck || reanchorLive
+const reanchorMatrix = option === '--sealed-reanchor-matrix'
+const reanchorHandoff = option === '--sealed-reanchor-receipts' || reanchorReturnN || reanchorIntentCheck || reanchorLive || reanchorMatrix
 const reanchorCache = option === '--sealed-reanchor-verified-assembly' || reanchorHandoff
 const reanchorAssembly = option === '--sealed-reanchor-assembly' || reanchorCache
 const sleeveCache = reanchorCache || option === '--sealed-sleeves-verified-assembly' || sleeveHandoff
@@ -631,7 +638,7 @@ const channelAssembly = option === '--sealed-channel-assembly' || channelCache |
 const captureHandoff = option === '--sealed-capture-receipts' || captureReturnN || captureIntentCheck || captureLive || captureRowHandoff || channelHandoff || sleeveHandoff || reanchorHandoff
 const captureRowAssembly = option === '--sealed-capture-row-assembly' || captureRowHandoff || channelAssembly
 const sealedCaptureAssembly = option === '--sealed-capture-assembly' || captureHandoff || captureRowAssembly
-const firstCaptureBatch = reanchorPosition ? 191 : reanchorLive ? 190
+const firstCaptureBatch = reanchorMatrix ? 192 : reanchorPosition ? 191 : reanchorLive ? 190
   : reanchorIntentCheck ? 189 : reanchorHandoff ? 188 : reanchorAssembly ? 185 : sleevePosition ? 180 : sleeveLive ? 179
   : sleeveIntentCheck ? 178 : sleeveReturnN ? 177 : sleeveHandoff ? 176
   : sleeveAssembly ? 175 : channelPosition ? 156 : channelLive ? 155
@@ -665,7 +672,7 @@ assert(pageMode || s1Page || historyPage || captureIntentCheck || captureLive ||
   '--sealed-start-fault', '--sealed-return-n', S1_ASSEMBLY_OPTION,
   '--sealed-reanchor-assembly', '--sealed-reanchor-verified-assembly',
   '--sealed-reanchor-receipts', '--sealed-reanchor-return-n', '--sealed-reanchor-intent-check',
-  '--sealed-reanchor-intents', '--sealed-reanchor-position-session',
+  '--sealed-reanchor-intents', '--sealed-reanchor-position-session', '--sealed-reanchor-matrix',
   '--sealed-sleeves-assembly', '--sealed-sleeves-verified-assembly',
   '--sealed-sleeves-receipts', '--sealed-sleeves-return-n', '--sealed-sleeves-intent-check',
   '--sealed-sleeves-intents', '--sealed-sleeves-position-session',

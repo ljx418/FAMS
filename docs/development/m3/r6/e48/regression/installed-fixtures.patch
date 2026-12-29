@@ -1,0 +1,457 @@
+diff --git a/d47e-formal-dual.test.ts b/d47e-formal-dual.test.ts
+--- a/d47e-formal-dual.test.ts
++++ b/d47e-formal-dual.test.ts
+@@ -422,1 +422,2 @@
+-  if (!pickId({ json: alipay.business })) {
++  assert(!pickId({ json: alipay.business }), '缺建议来源不可受理')
++  {
+@@ -429,1 +430,1 @@
+-    // 真实阻断项的业务上下文：严格 LLM 在本隔离账本内不可用，当期建议消费者未接线。
++    // 真实阻断项的业务上下文：解释可选，缺的是正式建议来源。
+@@ -435,2 +436,3 @@
+-    assert.equal(ctx.llm?.enabled, false, '本隔离账本内严格 LLM 必须不可用（不得伪造供应商）：' + JSON.stringify(ctx.llm))
+-    assert.equal(ctx.llm?.failureCode, 'llm_not_configured_or_disabled', 'LLM 就绪失败码不符：' + JSON.stringify(ctx.llm))
++    assert.equal(ctx.llm?.enabled, false, '本隔离账本内 LLM 必须不可用（不得伪造供应商）：' + JSON.stringify(ctx.llm))
++    assert.equal(ctx.llm?.required, false)
++    assert.equal(ctx.llm?.failureCode, 'llm_not_configured', 'LLM 就绪失败码不符：' + JSON.stringify(ctx.llm))
+@@ -439,1 +441,1 @@
+-  // 6b) 同一输入在 C / 另一棵树 / 回 C 三段上的支付宝业务差分：拒绝口径、阻断项与零写必须一致
++  // 6b) 同一输入在 C / 另一棵树 / 回 C 三段上的支付宝业务差分：无来源均拒绝且零写；仅 N/R 仍有模型硬门禁
+@@ -442,1 +444,3 @@
+-    if (!pickId({ json: run.business })) {
++    assert(!pickId({ json: run.business }), name + ' 缺建议来源不可产生 ID')
++    assert(!run.business.operationId, name + ' 缺建议来源不可产生操作')
++    {
+@@ -444,2 +448,4 @@
+-      assert.deepEqual(run.business.blockers, record.legC.alipayRun.business.blockers,
+-        name + ' 支付宝真实阻断项与 C 段不一致：' + JSON.stringify(run.business))
++      const blockers = ['CURRENT_ADVICE_CONSUMER_NOT_READY']
++      if (name === 'legOther') blockers.push('strict_llm_unavailable')
++      assert.deepEqual(run.business.blockers, blockers, name + ' 真实阻断项与版本不符')
++      assert.equal((leg as any).alipayEffects.unchanged, true, name + ' 拒绝后摘要改变')
+diff --git a/m3r0-volatility.test.ts b/m3r0-volatility.test.ts
+--- a/m3r0-volatility.test.ts
++++ b/m3r0-volatility.test.ts
+@@ -34,0 +35,1 @@
++    if (context.parentURL === "file:///work/C/backend/src/services/review/dailyReviewService.ts" && id === "./reviewKernel.js") return next(id)
+diff --git a/r2review.test.ts b/r2review.test.ts
+--- a/r2review.test.ts
++++ b/r2review.test.ts
+@@ -66,0 +67,2 @@
++    if (context.parentURL === "file:///work/C/backend/src/services/review/dailyReviewService.ts" && id === "./reviewKernel.js") return next(id)
++    if (context.parentURL === "file:///work/C/backend/src/services/mcp/portfolioWorkflowFacade.ts" && id === "../review/reviewKernel.js") return next(id)
+diff --git a/r3auth.test.ts b/r3auth.test.ts
+--- a/r3auth.test.ts
++++ b/r3auth.test.ts
+@@ -49,0 +50,2 @@
++    if (ctx.parentURL === "file:///work/C/backend/src/services/review/dailyReviewService.ts" && id === "./reviewKernel.js") return next(id)
++    if (ctx.parentURL === "file:///work/C/backend/src/routes/dailyReview.ts" && ["../services/review/reviewExplanation.js", "../services/review/r4VolReport.js"].includes(id)) return next(id)
+@@ -53,1 +55,1 @@
+-      user:'ensureUser', taskRecoveryMode:'assertTaskExecutionAllowed,assertTaskRecoveryDispatch,taskRecoveryPaused,taskRecoveryRetiredReviewId',
++      dailyReviewSynthesisService:'requestReviewExplanation', user:'ensureUser', taskRecoveryMode:'assertTaskExecutionAllowed,assertTaskRecoveryDispatch,taskRecoveryPaused,taskRecoveryRetiredReviewId',
+diff --git a/r3ops-continuity.test.ts b/r3ops-continuity.test.ts
+--- a/r3ops-continuity.test.ts
++++ b/r3ops-continuity.test.ts
+@@ -51,0 +52,1 @@
++    if (context.parentURL === "file:///work/C/backend/src/services/review/dailyReviewService.ts" && id === "./reviewKernel.js") return next(id, context)
+diff --git a/r4binding.test.ts b/r4binding.test.ts
+--- a/r4binding.test.ts
++++ b/r4binding.test.ts
+@@ -63,0 +64,10 @@
++// total_changes() is per pooled connection. This reader sees all commits
++// to the synthetic ledger, even those made by another pool member.
++import { DatabaseSync } from 'node:sqlite'
++const observer = new DatabaseSync('/work/C/test.db', { readOnly: true })
++test.after(() => observer.close())
++const changes = () => {
++  const revision = observer.prepare('PRAGMA main.data_version').get()?.data_version
++  assert.equal(typeof revision, 'number')
++  return revision
++}
+@@ -72,1 +81,0 @@
+-  const changes = () => db.$queryRaw`SELECT total_changes() AS n`
+@@ -134,0 +144,1 @@
++  const beforeConfirmation = changes()
+@@ -135,0 +146,1 @@
++  assert.notEqual(changes(), beforeConfirmation, 'observer must detect the one receipt commit')
+@@ -154,0 +166,2 @@
++    if (context.parentURL === "file:///work/C/backend/src/services/review/dailyReviewService.ts" && id === "./reviewKernel.js") return next(id, context)
++    if (context.parentURL === "file:///work/C/backend/src/routes/dailyReview.ts" && ["../services/review/reviewExplanation.js", "../services/review/r4VolReport.js"].includes(id)) return next(id, context)
+@@ -161,1 +174,1 @@
+-        reviewBudgetFence: ['assertReviewBudgetAvailable'], user: ['ensureUser'],
++        dailyReviewSynthesisService: ['requestReviewExplanation'], reviewBudgetFence: ['assertReviewBudgetAvailable'], user: ['ensureUser'],
+@@ -195,1 +207,0 @@
+-  const changes = () => db.$queryRaw`SELECT total_changes() AS n`
+diff --git a/r4positionRead.test.ts b/r4positionRead.test.ts
+--- a/r4positionRead.test.ts
++++ b/r4positionRead.test.ts
+@@ -41,0 +42,2 @@
++    if (ctx.parentURL === "file:///work/C/backend/src/services/review/dailyReviewService.ts" && id === "./reviewKernel.js") return next(id)
++    if (ctx.parentURL === "file:///work/C/backend/src/services/review/alipayOneClickReviewService.ts" && id === "./reviewKernel.js") return next(id)
+@@ -175,1 +177,1 @@
+-test('失败重试证据漂移、过期均无写入；未变重试沿用原ID',async t=>{
++test('B+: 核心复盘完成，旧重试不能改写有效、漂移或过期结果', async t => {
+@@ -177,0 +180,1 @@
++  const count = calls
+@@ -180,12 +183,14 @@
+-  const read = ()=>db.dailyReviewRun.findUniqueOrThrow({where:{id:reviewId},include:{operation:true}})
+-  const failed = await read()
+-  assert.equal(failed.status,'failed')
+-  const count = calls
+-  llm = true
+-  current.exposureInputHash = hash('drift')
+-  const retry = ()=>service.retryLlm({userId,reviewId})
+-  await assert.rejects(retry(),{code:'CURRENT_ADVICE_CHANGED_DURING_REVIEW'})
+-  current = adviceFor(false)
+-  t.mock.timers.setTime(Date.parse(until))
+-  await assert.rejects(retry(),{code:'CURRENT_ADVICE_EXPIRED'})
+-  assert.deepEqual(await read(),failed)
++  const read = () => db.dailyReviewRun.findUniqueOrThrow({where:{id:reviewId},include:{operation:true}})
++  const before = await read()
++  const rows = async () => Promise.all([db.operation.count(),db.dailyReviewRun.count(),
++    db.advice.count(),db.adviceAction.count(),db.adviceExecution.count()])
++  const counts = await rows()
++  const report = JSON.parse(before.reportJson)
++  assert.equal(before.status,'completed')
++  assert.equal(before.operation?.status,'completed')
++  assert.equal(report.explanation.status,'not_requested')
++  assert.equal(report.explanation.attempted,false)
++  assert.equal(report.llmGate.required,false)
++  assert.equal(report.llmGate.passed,false)
++  assert.equal(report.llmGate.attemptCount,0)
++  assert.equal(report.oneClickWorkflow.currentAdvice.executionEligible,false)
+@@ -193,7 +198,14 @@
+-  t.mock.timers.reset()
+-  t.mock.timers.enable({apis:['Date'],now:new Date(asOf)})
+-  const completed = await retry()
+-  assert.equal(completed.id,reviewId)
+-  assert.equal(completed.operationId,failed.operationId)
+-  assert.equal(completed.status,'completed')
+-  assert.equal(calls,count+1)
++  llm = true
++  for (const state of ['drift','expiry','unchanged']) {
++    current = adviceFor(false)
++    if (state === 'drift') current.exposureInputHash = hash('drift')
++    t.mock.timers.setTime(Date.parse(state === 'expiry' ? until : asOf))
++    await assert.rejects(service.retryLlm({userId,reviewId}),{code:'EXPLANATION_RETRY_NOT_ENABLED',statusCode:422})
++    assert.deepEqual(await read(),before)
++    assert.deepEqual(await rows(),counts)
++    assert.equal(calls,count)
++  }
++  const result = await daily.getReview(reviewId,userId)
++  assert.equal(result.id,reviewId)
++  assert.equal(result.operation?.id,before.operationId)
++  assert.equal(result.status,'completed')
+diff --git a/r4vol-baseline.test.ts b/r4vol-baseline.test.ts
+--- a/r4vol-baseline.test.ts
++++ b/r4vol-baseline.test.ts
+@@ -37,0 +38,1 @@
++    if (ctx.parentURL === "file:///work/C/backend/src/services/review/dailyReviewService.ts" && id === "./reviewKernel.js") return next(id, ctx)
+diff --git a/r6positionRetry.test.ts b/r6positionRetry.test.ts
+--- a/r6positionRetry.test.ts
++++ b/r6positionRetry.test.ts
+@@ -2,1 +2,1 @@
+-await import('../src/services/review/alipayOneClickRetryFreshness.test.js')
++await import('./linked071.js')
+diff --git a/linked071.ts b/linked071.ts
+--- a/linked071.ts
++++ b/linked071.ts
+@@ -3,3 +3,3 @@
+-import { sha256Canonical } from '../formal-release/formalReleaseHash.js'
+-import { buildPortfolioDecisionKernel } from '../allocation/portfolioDecisionKernel.js'
+-import { dailyHistoryRequestRef, type CanonicalDailyBar } from '../market-data/completedSessionFreshness.js'
++import { sha256Canonical } from '../src/services/review/../formal-release/formalReleaseHash.js'
++import { buildPortfolioDecisionKernel } from '../src/services/review/../allocation/portfolioDecisionKernel.js'
++import { dailyHistoryRequestRef, type CanonicalDailyBar } from '../src/services/review/../market-data/completedSessionFreshness.js'
+@@ -7,5 +7,2 @@
+-import type { VerifiedSessionCalendar } from '../market-data/completedSessionFreshness.js'
+-import type { AlipayOneClickReviewService } from './alipayOneClickReviewService.js'
+-import type { dailyReviewSynthesisService } from './dailyReviewSynthesisService.js'
+-
+-type Synthesis = Awaited<ReturnType<typeof dailyReviewSynthesisService.synthesize>>
++import type { VerifiedSessionCalendar } from '../src/services/review/../market-data/completedSessionFreshness.js'
++import type { AlipayOneClickReviewService } from '../src/services/review/./alipayOneClickReviewService.js'
+@@ -26,7 +22,0 @@
+-const synthesisResult: Synthesis = {
+-  schemaVersion: 'fams.daily-review-llm-synthesis.v1', status: 'available', source: 'llm',
+-  provider: 'openai_compatible', model: 'synthetic-barrier', attempted: true, attemptCount: 1, failureCode: null,
+-  generatedAt: startTime.toISOString(), headline: 'synthetic-only',
+-  overview: 'Synthetic barrier response; no provider request', attentionSummaries: [], orderExplanations: [],
+-  providerAttempts: [], transportNormalization: null, contentNormalizations: [],
+-}
+@@ -36,2 +26,2 @@
+-let preheat: InstanceType<typeof import('../market-data/holdingsHistoryPreheatService.js').HoldingsHistoryPreheatService>
+-let rotation: InstanceType<typeof import('../relative-rotation/portfolioRelativeRotationService.js').PortfolioRelativeRotationService>
++let preheat: InstanceType<typeof import('../src/services/review/../market-data/holdingsHistoryPreheatService.js').HoldingsHistoryPreheatService>
++let rotation: InstanceType<typeof import('../src/services/review/../relative-rotation/portfolioRelativeRotationService.js').PortfolioRelativeRotationService>
+@@ -39,1 +29,1 @@
+-let hashPlan: typeof import('../allocation/portfolioAllocationPlanService.js').portfolioAllocationPlanHash
++let hashPlan: typeof import('../src/services/review/../allocation/portfolioAllocationPlanService.js').portfolioAllocationPlanHash
+@@ -66,5 +56,5 @@
+-    import('../../db/prisma.js'), import('./alipayOneClickReviewService.js'),
+-    import('../market-data/holdingsHistoryPreheatService.js'),
+-    import('../relative-rotation/portfolioRelativeRotationService.js'),
+-    import('../allocation/portfolioExposureCalculator.js'),
+-    import('../allocation/portfolioDecisionSnapshotService.js'), import('../allocation/portfolioAllocationPlanService.js'),
++    import('../src/services/review/../../db/prisma.js'), import('../src/services/review/./alipayOneClickReviewService.js'),
++    import('../src/services/review/../market-data/holdingsHistoryPreheatService.js'),
++    import('../src/services/review/../relative-rotation/portfolioRelativeRotationService.js'),
++    import('../src/services/review/../allocation/portfolioExposureCalculator.js'),
++    import('../src/services/review/../allocation/portfolioDecisionSnapshotService.js'), import('../src/services/review/../allocation/portfolioAllocationPlanService.js'),
+@@ -93,1 +83,1 @@
+-function llmBarrier() {
++function evidenceBarrier() {
+@@ -95,8 +85,4 @@
+-  let release!: (value: Synthesis) => void
+-  const started = new Promise<void>((resolve) => { entered = resolve })
+-  const waiting = new Promise<Synthesis>((resolve) => { release = resolve })
+-  return {
+-    started,
+-    synthesize: async () => { entered(); return waiting },
+-    complete: (headline: string) => release({ ...synthesisResult, headline }),
+-  }
++  let release!: () => void
++  const started = new Promise<void>(resolve => { entered = resolve })
++  const waiting = new Promise<void>(resolve => { release = resolve })
++  return { started, wait: () => { entered(); return waiting }, complete: () => release() }
+@@ -104,0 +91,2 @@
++const forbidModel = async (): Promise<never> => assert.fail('no legacy synthesis')
++
+@@ -106,0 +95,1 @@
++  unreleased?: boolean
+@@ -230,1 +219,3 @@
+-    oneClickWorkflow: { readyForHumanReview: Boolean(options.repair), tradeDrafts: options.repair ? [draft] : [] },
++    oneClickWorkflow: { readyForHumanReview: Boolean(options.repair),
++      ...(options.repair && !options.unreleased ? {draftAvailability: 'manual_confirmation_required'} : {}),
++      tradeDrafts: options.repair ? [draft] : [] },
+@@ -241,1 +232,14 @@
+-function controls(fixture: Fixture, synthesize: () => Promise<Synthesis>) {
++function controls(fixture: Fixture, between?: () => Promise<void>) {
++  // Both transactions run on the real isolated ledger. Pause only after
++  // the first one commits, before the guarded action-link transaction.
++  let reads = 0
++  const store = between ? new Proxy(db, {
++    get(target, key) {
++      if (key !== '$transaction') return Reflect.get(target, key, target)
++      return async (body: Parameters<PrismaClient['$transaction']>[0]) => {
++        const result = await target.$transaction(body)
++        if (++reads === 1) await between()
++        return result
++      }
++    },
++  }) : db
+@@ -244,1 +248,1 @@
+-    db, now: () => now, llmReady: () => true, synthesize,
++    db: store, now: () => now, llmReady: () => true, synthesize: forbidModel,
+@@ -255,2 +259,2 @@
+-function afterLlmStarts(barrier: ReturnType<typeof llmBarrier>, result: Promise<unknown>) {
+-  return Promise.race([barrier.started, result.then(() => assert.fail('retry completed before reaching synthesis'))])
++function afterFirstRead(barrier: ReturnType<typeof evidenceBarrier>, result: Promise<unknown>) {
++  return Promise.race([barrier.started, result.then(() => assert.fail('retry completed before the second transaction'))])
+@@ -269,4 +273,5 @@
+-test('reuses a reconciled screenshot older than 15 minutes and atomically publishes the retry', async () => {
+-  const fixture = await setup()
+-  const barrier = llmBarrier()
+-  const ctl = controls(fixture, barrier.synthesize)
++test('reuses a reconciled screenshot older than 15 minutes and repairs an already released draft without synthesis', async () => {
++  const fixture = await setup({ repair: true })
++  const initial = await state(fixture)
++  const barrier = evidenceBarrier()
++  const ctl = controls(fixture, barrier.wait)
+@@ -274,1 +279,1 @@
+-  await afterLlmStarts(barrier, pending)
++  await afterFirstRead(barrier, pending)
+@@ -276,1 +281,1 @@
+-  barrier.complete('current')
++  barrier.complete()
+@@ -282,1 +287,1 @@
+-  assert.equal(saved.report.llmSynthesis.headline, 'current')
++  assert.equal(saved.report.llmSynthesis, undefined)
+@@ -286,1 +291,1 @@
+-  assert.equal(JSON.parse(saved.operation.resultJson).llmGate.passed, true)
++  assert.deepEqual(saved.operation,initial.operation)
+@@ -325,2 +330,2 @@
+-  test(`rejects publication when ${description} changes during synthesis`, async () => {
+-    const fixture = await setup()
++  test(`rejects publication when ${description} changes between transactions`, async () => {
++    const fixture = await setup({ repair: true })
+@@ -328,2 +333,2 @@
+-    const barrier = llmBarrier()
+-    const ctl = controls(fixture, barrier.synthesize)
++    const barrier = evidenceBarrier()
++    const ctl = controls(fixture, barrier.wait)
+@@ -331,1 +336,1 @@
+-    await afterLlmStarts(barrier, pending)
++    await afterFirstRead(barrier, pending)
+@@ -333,1 +338,1 @@
+-    barrier.complete('stale')
++    barrier.complete()
+@@ -340,1 +345,1 @@
+-  const fixture = await setup()
++  const fixture = await setup({ repair: true })
+@@ -343,2 +348,2 @@
+-  const barrier = llmBarrier()
+-  const ctl = controls(fixture, barrier.synthesize)
++  const barrier = evidenceBarrier()
++  const ctl = controls(fixture, barrier.wait)
+@@ -346,1 +351,1 @@
+-  await afterLlmStarts(barrier, pending)
++  await afterFirstRead(barrier, pending)
+@@ -350,1 +355,1 @@
+-    barrier.complete('stale benchmark')
++    barrier.complete()
+@@ -360,1 +365,1 @@
+-  const fixture = await setup()
++  const fixture = await setup({ repair: true })
+@@ -362,2 +367,2 @@
+-  const barrier = llmBarrier()
+-  const ctl = controls(fixture, barrier.synthesize)
++  const barrier = evidenceBarrier()
++  const ctl = controls(fixture, barrier.wait)
+@@ -365,1 +370,1 @@
+-  await afterLlmStarts(barrier, pending)
++  await afterFirstRead(barrier, pending)
+@@ -367,1 +372,1 @@
+-  barrier.complete('previous session')
++  barrier.complete()
+@@ -373,1 +378,1 @@
+-  const fixture = await setup()
++  const fixture = await setup({ repair: true })
+@@ -376,3 +381,3 @@
+-  const barrier = llmBarrier()
+-  const pending = controls(fixture, barrier.synthesize).retry()
+-  await afterLlmStarts(barrier, pending)
++  const barrier = evidenceBarrier()
++  const pending = controls(fixture, barrier.wait).retry()
++  await afterFirstRead(barrier, pending)
+@@ -383,1 +388,1 @@
+-    barrier.complete('unchanged composite, revised source prices')
++    barrier.complete()
+@@ -391,0 +397,11 @@
++for (const repair of [false,true]) {
++  test(repair ? 'legacy unreleased remains read-only' : 'legacy failure is not reissued',async () => {
++    const fixture = await setup({ repair, unreleased:true })
++    const initial = await state(fixture)
++    await assert.rejects(controls(fixture).retry(), {
++      message: repair ? 'legacy_retry_not_supported' : 'legacy_llm_retry_not_supported', statusCode:422,
++    })
++    assert.deepEqual(await state(fixture),initial)
++  })
++}
++
+@@ -396,1 +412,1 @@
+-test('accepts a real run confirmation through its 15-minute boundary and rejects expiry during synthesis', async () => {
++test('accepts a real run confirmation through its 15-minute boundary and rejects expiry between transactions', async () => {
+@@ -398,1 +414,1 @@
+-    const fixture = await setup({ confirmation: confirmation(startTime) })
++    const fixture = await setup({ repair: true, confirmation: confirmation(startTime) })
+@@ -400,2 +416,2 @@
+-    const barrier = llmBarrier()
+-    const ctl = controls(fixture, barrier.synthesize)
++    const barrier = evidenceBarrier()
++    const ctl = controls(fixture, barrier.wait)
+@@ -403,1 +419,1 @@
+-    await afterLlmStarts(barrier, pending)
++    await afterFirstRead(barrier, pending)
+@@ -405,1 +421,1 @@
+-    barrier.complete(expected)
++    barrier.complete()
+@@ -424,1 +440,1 @@
+-    await assert.rejects(controls(fixture, async () => assert.fail('unexpected synthesis')).retry(), { message: expected })
++    await assert.rejects(controls(fixture).retry(), { message: expected })
+@@ -432,1 +448,1 @@
+-  const ctl = controls(fixture, async () => assert.fail('unexpected synthesis'))
++  const ctl = controls(fixture)
+@@ -443,1 +459,1 @@
+-  await assert.rejects(controls(fixture, async () => assert.fail('unexpected synthesis')).retry(),
++  await assert.rejects(controls(fixture).retry(),
+@@ -462,1 +478,1 @@
+-    await assert.rejects(controls(fixture, async () => assert.fail(`unexpected synthesis for ${reason}`)).retry(),
++    await assert.rejects(controls(fixture).retry(),
+@@ -473,1 +489,1 @@
+-  await assert.rejects(controls(fixture, async () => assert.fail('unexpected synthesis')).retry(),
++  await assert.rejects(controls(fixture).retry(),
+@@ -479,8 +495,8 @@
+-  const fixture = await setup()
+-  const first = llmBarrier()
+-  const second = llmBarrier()
+-  const firstResult = controls(fixture, first.synthesize).retry()
+-  await afterLlmStarts(first, firstResult)
+-  const secondResult = controls(fixture, second.synthesize).retry()
+-  await afterLlmStarts(second, secondResult)
+-  second.complete('winner')
++  const fixture = await setup({ repair: true })
++  const first = evidenceBarrier()
++  const second = evidenceBarrier()
++  const firstResult = controls(fixture, first.wait).retry()
++  await afterFirstRead(first, firstResult)
++  const secondResult = controls(fixture, second.wait).retry()
++  await afterFirstRead(second, secondResult)
++  second.complete()
+@@ -489,1 +505,1 @@
+-  first.complete('late')
++  first.complete()
+@@ -492,1 +508,2 @@
+-  assert.equal(saved.report.llmSynthesis.headline, 'winner')
++  assert.equal(saved.report.llmSynthesis, undefined)
++  assert.equal(saved.report.oneClickWorkflow.tradeDrafts[0].adviceActionId,saved.actions[0].id)
+@@ -499,1 +516,1 @@
+-  const ctl = controls(fixture, async () => assert.fail('completed repair must not synthesize'))
++  const ctl = controls(fixture)
+@@ -505,1 +522,1 @@
+-  await controls(fresh, async () => assert.fail('completed repair must not synthesize')).retry()
++  await controls(fresh).retry()
+@@ -513,1 +530,1 @@
+-  const fixture = await setup({ confirmation: confirmation(startTime) })
++  const fixture = await setup({ repair: true, confirmation: confirmation(startTime) })
+@@ -518,1 +535,1 @@
+-    db, llmReady: () => true, synthesize: async () => synthesisResult,
++    db, llmReady: () => true, synthesize: forbidModel,
+diff --git a/r3facts.test.ts b/r3facts.test.ts
+--- a/r3facts.test.ts
++++ b/r3facts.test.ts
+@@ -108,1 +108,9 @@
+-const changes = () => db.$queryRaw`SELECT total_changes() AS n`
++// A dedicated reader sees commits from every pool member.
++import { DatabaseSync } from 'node:sqlite'
++const observer = new DatabaseSync('/work/C/test.db', { readOnly: true })
++test.after(() => observer.close())
++const changes = () => {
++  const revision = observer.prepare('PRAGMA main.data_version').get()?.data_version
++  assert.equal(typeof revision, 'number')
++  return revision
++}
+@@ -167,0 +176,1 @@
++  const previousRevision = changes()
+@@ -168,0 +178,1 @@
++  assert.notEqual(changes(), previousRevision)
+diff --git a/r6reanchor.test.ts b/r6reanchor.test.ts
+--- a/r6reanchor.test.ts
++++ b/r6reanchor.test.ts
+@@ -159,1 +159,1 @@
+-  await t.test('并发续办仅创建一次，子任务提交后丢失父回执仍可找回',async()=>{
++  await t.test('父链失败时无孤儿和派工；并发再办和旧缺链恢复仅派一次',async()=>{
+@@ -167,0 +168,14 @@
++    // 185 links the parent before dispatch. A rejected link rolls the claim back.
++    const unlinked = await read()
++    const countOps = () => db.operation.count({where:{userId,idempotencyKey:key}})
++    assert.equal((await children()).length,0)
++    assert.equal(await countOps(),0)
++    assert.equal(worker.mock.callCount(),0)
++    assert.equal(JSON.parse(unlinked.reportJson).reanchorGate.continuationOperationId,undefined)
++    const [created,busy] = await Promise.allSettled([workflow.decideReanchor(last),workflow.decideReanchor(last)])
++    assert.equal(created.status,'fulfilled')
++    assert.equal(busy.status,'rejected')
++    assert.equal(busy.reason.message,'REANCHOR_DECISION_IN_PROGRESS')
++    const attached = await read()
++    assert.equal(await countOps(),1)
++    assert.equal(worker.mock.callCount(),1)
+@@ -172,0 +187,8 @@
++    assert.equal(JSON.parse(attached.reportJson).reanchorGate.continuationOperationId,linked[0].operationId)
++    assert.equal(created.value.continuation?.operationId,linked[0].operationId)
++    assert.equal(created.value.continuation?.reviewId,linked[0].id)
++    // Restore only the synthetic pre-link parent to represent a legacy orphan.
++    await db.dailyReviewRun.update({
++      where:{id:reviewId,userId,status:'reanchor_resolved',reportJson:attached.reportJson},
++      data:{reportJson:unlinked.reportJson},
++    })

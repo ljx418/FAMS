@@ -15,6 +15,7 @@
 - **[144](bplus/README.md#capture-row)**：预览更正、[接收端复建](README.md#receiver144)、[运行依赖和中断位置](README.md#graph144)、[写前退 N 和接管](bplus/README.md#capture-row-handoff)、[旧标签与重登](../navigation/README.md#capture-row-live)通过定向自测。保留[历史渠道冲突](../regression/MATRIX.md#legacy-channel-144)。未做当期首办、最终同版联验或切换。
 - **[151 渠道修正](bplus/README.md#channel-source)**：仅 C 复盘详情。已核[换根复算和隔离装配](README.md#receiver151)、[写前回退及接管](bplus/README.md#channel-handoff)、[156 两路重启和 157 旧标签](../navigation/README.md#channel-live)。归属冲突时只读，不显示错误渠道的操作。页面样本不替代当期业务；R 刷新后无核对提示。
 - **[175 分仓报告](README.md#receiver175)**：`5a76c2a963c8`，仅 C 报告 3 件变动。177 写前退 N、178 接管与原键预检、179 旧标签、180 双户持仓重启用同版隔离样本。不是生产放行或当期业务签收。
+- **[185 原双路](README.md#pair185) · FIP-003/004/009/023**：复算与首办分列。合成库下首次受理、按原键复用和 ID 读回完整；风控冻结保留、解释故障未阻断核心。已核同版旧页面和接管。未证明当期真实受理、同卷计时或生产部署，未给新策略签发。 [分组回归](../regression/MATRIX.md#matrix185)覆盖 108 行，含 064 续办与 103/104 跨版边界，未作最终同版计时。
 - **交付时**：以最终清单绑定同一候选、场景、结果与摘要，保留失败和未验项。工程、研究资格、运营、人验分别判；按 [R6 人工验收单](../../../ROLLOUT.md#r6-human) 统一交付。此表不授权发布。
 
 | 需求 | 原映射 | 已知依据及范围 | 本候选缺口 | 最终核验要点 |
