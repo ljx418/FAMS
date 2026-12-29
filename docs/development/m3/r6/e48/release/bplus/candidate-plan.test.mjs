@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createHash } from 'node:crypto'
-import { changeInventory, parseArgs } from './change-inventory.mjs'
+import { changeInventory, parseArgs, reviewPreimage } from './change-inventory.mjs'
 
 // Pure export-side vectors. No planner, no ledger, no I/O, no network.
 const sha = value => createHash('sha256').update(value).digest('hex')
@@ -146,4 +146,40 @@ test('the original form and the single --changes form are the only accepted argu
   ]) {
     rejected(() => parseArgs(argv))
   }
+})
+
+test('original HTML and assets survive rollback without becoming candidate-owned', () => {
+  const home = 'frontend/dist/index.html', page = 'frontend/dist/help.html'
+  const asset = 'frontend/dist/assets/vendor.js', legacy = 'frontend/dist/old.html'
+  const n = pin(Buffer.from('old')), c = pin(Buffer.from('new'))
+  const index = (before, after) => ({ path: home, before, after })
+  const add = path => ({ path, before: null, after: c })
+  const inv = { scope: 'isolated-change-inventory', rows: [
+    { path: home, N: n, C: c, R: n },
+    ...[asset, page].map(path => ({ path, N: null, C: c, R: null })),
+  ], legs: [
+    { from: 'N', to: 'C', changes: [add(asset), add(page), index(n, c)], reuse: [], retain: [] },
+    { from: 'C', to: 'R', changes: [{ path: page, before: c, after: null }, index(c, n)], reuse: [], retain: [asset] },
+    { from: 'R', to: 'C', changes: [add(page), index(n, c)], reuse: [asset], retain: [] },
+  ] }
+  const receipt = sha(JSON.stringify(inv))
+  const review = observed => reviewPreimage(inv, receipt, observed)
+  const counts = result => result.stages.map(s => [s.changes, s.reuse, s.retain])
+  const base = [[home, n]], actual = [...base, [page, c], [asset, c], [legacy, null]]
+  const result = review(actual)
+  assert.deepEqual(result.preserved, [asset, page])
+  assert.equal(result.outsideNamesSha, sha(JSON.stringify([legacy])))
+  assert.deepEqual(counts(result), [[1, 0, 0], [1, 0, 0], [1, 0, 0]])
+  assert.deepEqual(counts(review(base)), [[3, 0, 0], [2, 0, 1], [2, 1, 0]])
+  assert.throws(() => review([]), /N_PREIMAGE/)
+  assert.throws(() => review([[home, c]]), /N_PREIMAGE/)
+  for (const wrong of [n, { ...c, bytes: 0 }, null]) {
+    assert.throws(() => review([...base, [page, wrong]]), /COLLISION/)
+  }
+  for (const path of [home, page + '/x', 'frontend/dist/assets', 'frontend/dist/ASSETS/x',
+    'frontend/dist/HELP.html', 'frontend/dist/../dist/a', 'frontend/dist/nul.txt', 'backend/dist/old.js']) {
+    assert.throws(() => review([...base, [path, c]]), /DUPLICATE|DIRECTORY|ALIAS|INVALID|EXECUTABLE/)
+  }
+  inv.legs[1].changes.shift()
+  assert.throws(() => review(actual), /UNBOUND_INVENTORY/)
 })
