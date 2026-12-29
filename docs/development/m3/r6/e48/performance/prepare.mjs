@@ -65,11 +65,7 @@ export function derive(inputs, order) {
   return code
 }
 
-function prepare(work, space, batch) {
-  const spec = plan(work, space)
-  assert.match(batch, /^perf-\d{2}$/)
-  const dir = spec.root + '/' + batch
-  assert.equal(fs.realpathSync(spec.root), spec.root)
+export function performanceInputs(work) {
   const inputs = {}
   for (const name of Object.keys(files)) {
     const file = work + '/d47/final/C/backend/tests/' + name
@@ -77,13 +73,22 @@ function prepare(work, space, batch) {
     inputs[name] = fs.readFileSync(file, 'utf8')
   }
   const output = {}
-  for (const file of ['wall-clock.ts', 'r6journeyResearch.test.ts', 'rows.json']) {
-    output[file] = fs.readFileSync(spec.runner + '/' + file)
-  }
   for (const order of ['NC', 'CN']) {
     output['r6perfSuite' + order + '.ts'] = derive(inputs, order)
     output['r6perf' + order + '.test.ts'] = inputs['r6perf.test.ts'].replace('Suite.js', 'Suite' + order + '.js')
       .replace('N/C:', order + ' 300:')
+  }
+  return { inputs, output }
+}
+
+function prepare(work, space, batch) {
+  const spec = plan(work, space)
+  assert.match(batch, /^perf-\d{2}$/)
+  const dir = spec.root + '/' + batch
+  assert.equal(fs.realpathSync(spec.root), spec.root)
+  const { inputs, output } = performanceInputs(work)
+  for (const file of ['wall-clock.ts', 'r6journeyResearch.test.ts', 'rows.json']) {
+    output[file] = fs.readFileSync(spec.runner + '/' + file)
   }
   const shell = fs.readFileSync(spec.runner + '/entry.sh', 'utf8')
   const anchor = 'incled="$E48_G6/rows.json"'

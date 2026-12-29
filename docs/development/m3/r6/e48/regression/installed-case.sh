@@ -41,6 +41,19 @@ helper="$b/tests/r6switchServer.ts"
 [[ $(sha256sum "$helper" | cut -c1-64) == d89b27570f5626b6c8b02159d3749520136b79fec5bfbd6430ec7a05b1db6f0a ]]
 cp "$base/C/backend/tests/r6switchServer.ts" "$helper"
 [[ $(sha256sum "$helper" | cut -c1-64) == 252fb2c90ff44e662843dd4247239a4f0800bfa308af261a30e5a5bde7a0c94b ]]
+# The four separate timing cases share the original test helper and run
+# either the untouched 60-read suite or a pinned 300-read derivative.
+if [[ $num =~ ^11[1-4]$ ]]; then
+  while read -r hash name; do
+    [[ $hash =~ ^[a-f0-9]{64}$ && $name =~ ^r6[a-zA-Z.]+\.ts$ ]]
+    dest="$b/tests/$name"
+    if [[ -f /tmp/perf-$name ]]; then
+      [[ ! -e $dest && ! -L $dest ]]
+      cp "/tmp/perf-$name" "$dest"
+    fi
+    [[ -f $dest && ! -L $dest && $(sha256sum "$dest" | cut -c1-64) == "$hash" ]]
+  done </tmp/performance.inputs
+fi
 file="$b/tests/$test"
 [[ -f $file && ! -L $file && $(stat -c %h "$file") = 1 ]]
 digest() { sha256sum "$1" | cut -c 1-64; }
@@ -161,6 +174,10 @@ log="$cell/out.tap"
 echo "MATRIX_START $num $kind $test $(digest "$file")"
 rc=0
 /usr/sbin/chroot "$r" /usr/bin/env -C "$cdto" node --import tsx --test "tests/$test" >"$log" 2>&1 || rc=$?
+case "$num" in
+  073|074) grep -F '"hotReadsPerTree":' "$log" || [[ $rc != 0 ]] ;;
+  111|112|113|114) grep -F 'PERF6 ' "$log" || [[ $rc != 0 ]] ;;
+esac
 if [[ $rc != 0 ]] || ! awk -v n="$expected" '
   /^# (tests|pass|fail|skipped|todo|cancelled) / {
     if (++seen[$2] != 1 || NF != 3 || $3 !~ /^[0-9]+$/ || $3 != ($2 ~ /^(tests|pass)$/ ? n : 0)) bad = 1

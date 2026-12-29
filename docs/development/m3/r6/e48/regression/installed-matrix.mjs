@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { spawnSync } from 'node:child_process'
+import { performanceInputs } from '../performance/prepare.mjs'
 
 // 032, 064, 071, 103 and 104 are contract migrations. The original K11 results are not
 // interchangeable with these B+ checks; see MATRIX.md#matrix185.
@@ -61,10 +62,26 @@ export async function withInstalledMatrix(work, space, files) {
     return s.replace(before, () => after)
   }
 
-  const manifest = await matrixInputs(work, space)
+  // Keep the original 108 cases and their digest distinct from timing runs.
+  const regression = await matrixInputs(work, space)
+  const timing = Buffer.from([
+    'F 111 r6perf.test.ts primary 1 - - -',
+    'F 112 r6perfSource.test.ts src-only 1 - - -',
+    'G 113 r6perfNC.test.ts primary 1 - - -',
+    'G 114 r6perfCN.test.ts primary 1 - - -',
+    '',
+  ].join('\n'))
+  const { inputs, output } = performanceInputs(work)
+  const checks = Object.entries({ ...inputs, ...output }).map(([file, body]) => sha(body) + ' ' + file)
+  const decode = (name, bytes) => [
+    '[[ ! -e /tmp/' + name + ' && ! -L /tmp/' + name + ' ]]',
+    'printf "%s" ' + bytes.toString('base64') + ' | base64 -d > /tmp/' + name,
+    '[[ $(sha256sum /tmp/' + name + ' | cut -c1-64) == ' + sha(bytes) + ' ]]',
+  ]
+  const manifest = Buffer.concat([regression, timing])
   const runner = fs.readFileSync(new URL('installed-case.sh', import.meta.url))
   const delta = fs.readFileSync(new URL('installed-fixtures.patch', import.meta.url))
-  hand = replace(hand, '[[ $# = 5 && $1 = node', '[[ $# = 6 && $6 =~ ^[A-E]$ && $1 = node')
+  hand = replace(hand, '[[ $# = 5 && $1 = node', '[[ $# = 6 && $6 =~ ^[A-G]$ && $1 = node')
   // Preserve installation, network, tool and runtime checks. Dispatch only the
   // specified cases, never the maintenance journey, after validating all mounts.
   const anchor = 'set +e\nif [[ $compile = capture ]]; then'
@@ -76,23 +93,30 @@ export async function withInstalledMatrix(work, space, files) {
     'printf "%s" ' + delta.toString('base64') + ' | base64 -d > /tmp/installed-fixtures.patch',
     '[[ $(sha256sum /tmp/installed-fixtures.patch | cut -c1-64) == ' + sha(delta) + ' ]]',
     'mkdir /tmp/installed-case "$r/work/"{C,N,R}/backend/data',
-    'failed=0',
+    'manifest=' + sha(regression),
+    'if [[ $6 == F || $6 == G ]]; then',
+    '  manifest=' + sha(timing),
+    ...decode('performance.inputs', Buffer.from(checks.join('\n') + '\n')),
+    ...Object.entries(output).flatMap(([name, body]) => decode('perf-' + name, Buffer.from(body))),
+    'fi',
+    'matched=0 failed=0',
     'while read -r group num test kind count before after revision; do',
     '  [[ $group == "$6" ]] || continue',
-    '  rc=0',
+    '  matched=$((matched+1)) rc=0',
     '  unshare -mpf --propagation private --kill-child /bin/bash "$script" "$r" "$base" "$E48_G6" "$d47e" "$num" "$test" "$kind" "$count" "$before" "$after" "$revision" </dev/null || rc=$?',
     '  if [[ $rc = 42 ]]; then failed=$((failed+1)); elif [[ $rc != 0 ]]; then exit "$rc"; fi',
     'done <<E48_MATRIX',
     manifest.toString().trimEnd(),
     'E48_MATRIX',
     'if [[ $failed != 0 ]]; then echo "MATRIX_FAILURES $failed"; exit 9; fi',
-    'echo "MATRIX_END $6 ' + sha(manifest) + '"',
+    '[[ $matched -gt 0 ]] || exit 9',
+    'echo "MATRIX_END $6 $manifest"',
     'node "$tools/e48-cgroup-probe.mjs"',
     'exit 0', anchor,
   ].join('\n'))
-  boot = replace(boot, '[[ $# == 1 && $(id -u)', '[[ $# == 2 && $2 =~ ^[A-E]$ && $(id -u)')
+  boot = replace(boot, '[[ $# == 1 && $(id -u)', '[[ $# == 2 && $2 =~ ^[A-G]$ && $(id -u)')
   boot = replace(boot, '"$(readlink /proc/self/ns/mnt)" "$1"', '"$(readlink /proc/self/ns/mnt)" "$1" "$2"')
-  boot = replace(boot, '[[ $# == 4 && $1 == inner', '[[ $# == 5 && $5 =~ ^[A-E]$ && $1 == inner')
+  boot = replace(boot, '[[ $# == 4 && $1 == inner', '[[ $# == 5 && $5 =~ ^[A-G]$ && $1 == inner')
   boot = replace(boot, '/e48-control-k11.mjs diagnose', '/e48-control-k11.mjs diagnose "$5"')
   boot = replace(boot, sha(files['handoff.sh']), sha(hand))
   for (const script of [boot, hand, runner]) {

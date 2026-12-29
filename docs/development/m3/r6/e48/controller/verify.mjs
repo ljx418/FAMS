@@ -100,7 +100,8 @@ export const buildPhases = target => sealedCandidate(target)
 
 // Common assembly and unit receipts. This alone is not a controller verdict.
 export function decodeAssembly(bytes, target, entry = 'boot') {
-  assert(entry === 'boot' || ((target === 'B107' || target === HISTORY_CONTROL_TARGET || isCaptureTarget(target)) && entry === 'positions'))
+  assert(entry === 'boot' || (target === 'CAP185' && ['matrix','navigation'].includes(entry)) ||
+    ((target === 'B107' || target === HISTORY_CONTROL_TARGET || isCaptureTarget(target)) && entry === 'positions'))
   const { layers, prefix: marker } = controlProfile(target,true)
   const lines = bytes.toString().split(/\r?\n/)
   const probe = JSON.parse('{"phase":"e48-cgroup-probe",' + line(lines, '{"phase":"e48-cgroup-probe",'))
@@ -200,6 +201,10 @@ export function decodeAssembly(bytes, target, entry = 'boot') {
         if (s.startsWith('E48_SOURCE_SLOT ')) return [JSON.parse(s.slice(16)).role]
         if (s.startsWith('BPLUS_BUNDLE ')) return ['bundle']
         if (s.startsWith('E48_BPLUS_ASSEMBLED ')) return ['assembled']
+        if (target === 'CAP185') {
+          if (/^MATRIX_START \d{3} \S+ \S+ [0-9a-f]{64}$/.test(s)) return ['matrix']
+          if (s.startsWith('E48_NAV_INSTALL {"role":"N",')) return ['navigation']
+        }
         if (s === 'E48_POSITION_CONFIRMED 2') return ['positions']
         return []
       })

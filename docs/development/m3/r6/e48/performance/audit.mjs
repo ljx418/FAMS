@@ -62,6 +62,14 @@ export function readUnit(bytes, k, batch = 'p7') {
   for (const [key, count] of Object.entries({ tests: 1, pass: 1 - exit, fail: exit, skipped: 0, todo: 0, cancelled: 0 })) {
     assert.equal(value('# ' + key + ' '), String(count))
   }
+  return readTiming(lines, k, { peak, hash:sha(bytes), exit })
+}
+
+// The grouped matrix authenticates its own build, resource and TAP envelopes.
+// Share the timing checks only; never attach an older build's pins to a new run.
+export function readTiming(lines, k, { peak, hash, exit }) {
+  assert(['B1', 'source', 'NC', 'CN'].includes(k))
+  const mode = k === 'source' ? 'source' : 'installed'
   const data = lines.filter(l => l.startsWith('# PERF6 ')).map(l => JSON.parse(l.slice(8)))
   assert(data.every(d => d.mode === mode))
   const extended = ['NC', 'CN'].includes(k)
@@ -94,7 +102,7 @@ export function readUnit(bytes, k, batch = 'p7') {
   const errors = stats.reduce((n, row) => n + row.failures, 0)
   assert.equal(exit, Number(errors > 0 || over.length > 0))
   if (!errors) assert.deepEqual(ratios.map(d => d.name), routes)
-  return { raw, report: { key: k, hash: sha(bytes), peak, exit, artifacts, starts, diagnostics, over, errors, ratios } }
+  return { raw, report: { key: k, hash, peak, exit, artifacts, starts, diagnostics, over, errors, ratios } }
 }
 
 export function audit(dir, batch = 'p7') {
@@ -105,7 +113,12 @@ export function audit(dir, batch = 'p7') {
     assert.equal(fs.realpathSync(root + '/' + file), root + '/' + file)
     return readUnit(fs.readFileSync(root + '/' + file), k, batch)
   })
+  return { binding: proof.binding, layers, ...compareTimings(units) }
+}
+
+export function compareTimings(units) {
   const reports = units.map(v => v.report)
+  assert.deepEqual(reports.map(r => r.key), ['B1', 'source', 'NC', 'CN'])
   assert.deepEqual(reports[0].artifacts, reports[2].artifacts)
   assert.deepEqual(reports[0].artifacts, reports[3].artifacts)
   const stats = compare(units.flatMap(v => v.raw))
@@ -119,7 +132,7 @@ export function audit(dir, batch = 'p7') {
     if (!group.errors) assert.equal(group.over.includes(item.name), !item.relativeOK)
   }
   const b1 = !reports[0].exit && !reports[1].exit
-  return { binding: proof.binding, layers, reports, stats, b1, ok: b1 && stats.relativeOK && stats.absoluteOK }
+  return { reports, stats, b1, ok: b1 && stats.relativeOK && stats.absoluteOK }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
