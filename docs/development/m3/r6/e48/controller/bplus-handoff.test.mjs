@@ -5,10 +5,12 @@ import { read, sha } from '../integration/plan.mjs'
 import { absentAdvice, assertKernelFlags, assertMountedPin, controlRuntime, historyContext, historyReturnNMode,
   HISTORY_RETURN_N_OPTION, joinHistoryHandoff, joinHistoryMountedHandoff, joinHistoryReturnNHandoff,
   joinCaptureMountedHandoff, joinCaptureRowMountedHandoff, joinCaptureReturnNHandoff, joinHistoryVolumeHandoff,
+  joinChannelMountedHandoff,
   mountedHandoffUpdates, mountedVolumeController, mountedVolumeFragment,
   returnDriverKind, volumeHandoffUpdates } from './bplus-handoff.mjs'
 import { HISTORY_ASSEMBLY_RECEIPT, HISTORY_ASSEMBLY_RECEIPT_SHA, HISTORY_CONTROL_TARGET,
-  HISTORY_HANDOFF_OPTION, HISTORY_RECEIPTS_OPTION } from './history-target.mjs'
+  HISTORY_HANDOFF_OPTION, HISTORY_RECEIPTS_OPTION, captureReceipt } from './history-target.mjs'
+import { HISTORY_GUARD_MARK } from './observe.mjs'
 import { verifyReceiptHistory } from './bplus-receipts.mjs'
 import { verifyContinuation } from './continuation-audit.mjs'
 import { controlManifest, decode, isCandidate } from './verify.mjs'
@@ -554,11 +556,14 @@ test('mounted handoff: only normal and return, and the pin is two exact decimal 
   assert.equal(joinCaptureMountedHandoff.length, 5)
   assert.equal(joinCaptureRowMountedHandoff.length, 5)
   await assert.rejects(joinCaptureRowMountedHandoff('', '', {}, 'return', MOUNTED_PIN, '139'), /MOUNTED_ARGS/)
+  assert.equal(joinChannelMountedHandoff.length, 5)
+  await assert.rejects(joinChannelMountedHandoff('', '', {}, 'return', MOUNTED_PIN, '146'), /MOUNTED_ARGS/)
   for (const bad of [undefined, null, '', 'NORMAL', 'normal ', ' return', 'return-n', 128, true]) {
     await assert.rejects(() => joinHistoryMountedHandoff('/nonexistent-work', '/nonexistent-space', {}, bad, MOUNTED_PIN),
       (e) => String(e && e.message) === 'MOUNTED_MODE')
     await assert.rejects(joinCaptureMountedHandoff('', '', {}, bad, MOUNTED_PIN), /MOUNTED_MODE/)
     await assert.rejects(joinCaptureRowMountedHandoff('', '', {}, bad, MOUNTED_PIN), /MOUNTED_MODE/)
+    await assert.rejects(joinChannelMountedHandoff('', '', {}, bad, MOUNTED_PIN), /MOUNTED_MODE/)
   }
   for (const bad of [undefined, null, '45', ['45'], ['45', '1', '7'], [45, 123456], ['0', '1'], ['01', '1'],
     ['', '1'], ['4.5', '1'], ['-45', '1'], ['45', '18446744073709551616'], [' 45', '1'], ['45 ', '1'], ['4e2', '1']]) {
@@ -566,11 +571,37 @@ test('mounted handoff: only normal and return, and the pin is two exact decimal 
     await assert.rejects(() => joinHistoryMountedHandoff('/nonexistent-work', '/nonexistent-space', {}, 'normal', bad), /MOUNTED_PIN/)
     await assert.rejects(joinCaptureMountedHandoff('', '', {}, 'return', bad), /MOUNTED_PIN/)
     await assert.rejects(joinCaptureRowMountedHandoff('', '', {}, 'return', bad), /MOUNTED_PIN/)
+    await assert.rejects(joinChannelMountedHandoff('', '', {}, 'return', bad), /MOUNTED_PIN/)
   }
   const pin = ['45', '18446744073709551615']
   const got = assertMountedPin(pin)
   assert.deepEqual(got, pin)
   assert.notEqual(got, pin)
+})
+
+test('CAP151 mounted handoff keeps both history guards, the volume identity and the return boundary', {
+  skip: process.env.E48_WORK && process.env.E48_SPACE ? false : 'no isolated assembly provided',
+}, async () => {
+  const { E48_WORK: work, E48_SPACE: space } = process.env
+  const { tools } = captureReceipt('CAP151')
+  const dir = path.join(work, 'e48/plan-a-integration/source-151')
+  const pin = ['887', '18446744073709551615']
+  for (const mode of ['normal', 'return']) {
+    const files = Object.fromEntries(Object.entries(tools)
+      .map(([key, digest]) => [key, read(path.join(dir, key), digest)]))
+    await joinChannelMountedHandoff(work, space, files, mode, pin)
+    const script = files['handoff.sh']
+    assert(script.includes('e48_mv_pin=' + pin.join(':')))
+    assert(files['bplus-check.sh'].includes(sha(script)))
+    assert(files['slots.mjs'].includes(pin[1]))
+    const control = files['e48-control-k11.mjs'].toString()
+    assert.match(control, /CAP151/)
+    assert.doesNotMatch(control, /CAP(?:137|144)/)
+    assert(control.includes(HISTORY_GUARD_MARK))
+    assert.deepEqual([...control.matchAll(/await e48HistoryGuard\('([^']+)'/g)].map(m => m[1]), [mode])
+    assert.equal(control.includes('E48_HIST_CUSTODY'), mode === 'return')
+    assert.equal(Object.hasOwn(files, 'proxy-scope.mjs'), mode === 'return')
+  }
 })
 
 test('mounted handoff chained: real release items through volume then mounted, billing at three scans', async () => {
