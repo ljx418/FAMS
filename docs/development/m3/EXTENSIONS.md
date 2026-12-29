@@ -39,6 +39,76 @@
 - **其余 26 件。** 9 件运维脚本 3,502 非空行；1 件 Prisma 模式 2,315 行；4 件公开 HTML 16,090 行（其中流程图 14,512 行）；12 件配置、包描述和锁文件 9,007 行。626 件总计 276,012 物理行、262,398 非空行，不能全作产品逻辑。未累计 npm 依赖、dist、库、图像、补丁或 N/R 副本。
 - **归类复查。** 后端服务按目录：行情组 `market-data/technical/valuation/analysis/price/relative-rotation/screener`；工作流 `investment-workflow/review/allocation` 加 `src/workflow`；回测组 `research/formal-release/portfolio-backtest/backtest/dividend-low-vol`；账户 `asset/transaction/portfolio/position/trade-ledger/volatility-sleeve/capture` 加 `platform/account-context`；策略 `strategy/investment-policy` 加 `platform/strategy-*`；运行组 `operation/alert/integrity/runtime`；解释组 `llm/external-brain/chat`。MCP 合并两处同名目录。前端按第一层目录，研究组包括 `research` 和 `qqq-*`。混合文件只归一个模块。
 
+<details>
+<summary>目录明细：后端各服务、前端与共享入口（点击展开）</summary>
+
+仍为上表源包口径。后端与前端分别从各自的 `src/` 起，`.` 只计直接文件。后端 `services` 单列直接文件，子目录各自汇总。新增、改动按路径和完整文件字节比较，不按提交笔数。研究源码的随包范围不等，不计算该项增减。
+
+| 侧 / 相对目录 | 件 | 非空行 | 净增行 | 新文件 | 改文件 |
+|---|---:|---:|---:|---:|---:|
+| 后端 `services/investment-workflow` | 21 | 13,853 | +138 | 0 | 7 |
+| 后端 `platform` | 50 | 12,165 | +1,037 | 9 | 15 |
+| 后端 `services/review` | 27 | 11,831 | +3,765 | 11 | 12 |
+| 后端 `routes` | 51 | 11,388 | +577 | 0 | 12 |
+| 后端 `services/portfolio-backtest` | 24 | 11,049 | +389 | 5 | 1 |
+| 后端 `services/relative-rotation` | 12 | 8,139 | 0 | 0 | 0 |
+| 后端 `services/screener` | 1 | 7,545 | 0 | 0 | 0 |
+| 后端 `services/analysis` | 9 | 6,869 | +296 | 2 | 1 |
+| 后端 `services/allocation` | 21 | 6,311 | +244 | 3 | 7 |
+| 后端 `services/market-data` | 15 | 5,792 | +23 | 0 | 2 |
+| 后端 `services/backtest` | 21 | 5,712 | 0 | 0 | 0 |
+| 后端 `services/operation` | 9 | 5,670 | +337 | 5 | 2 |
+| 后端 `services/dividend-low-vol` | 15 | 4,978 | +10 | 0 | 1 |
+| 后端 `mcp` | 13 | 4,871 | +226 | 3 | 5 |
+| 后端 `services/formal-release` | 18 | 4,501 | 0 | 0 | 0 |
+| 后端 `services/strategy` | 8 | 4,094 | +30 | 0 | 1 |
+| 后端 `services/technical` | 10 | 3,837 | +6 | 0 | 1 |
+| 后端 `research` | 27 | 3,701 | 不比 | 不比 | 不比 |
+| 后端 `services/chat` | 4 | 2,823 | +14 | 0 | 1 |
+| 后端 `services/position` | 2 | 2,443 | +35 | 0 | 2 |
+| 后端 `services/valuation` | 3 | 2,342 | +4 | 0 | 1 |
+| 后端 `services/research` | 8 | 2,166 | 0 | 0 | 0 |
+| 后端 `services/capture` | 6 | 1,692 | +206 | 1 | 1 |
+| 后端 `utils` | 5 | 1,676 | 0 | 0 | 0 |
+| 后端 `services/runtime` | 7 | 1,505 | +549 | 3 | 1 |
+| 后端 `services/price` | 1 | 1,477 | 0 | 0 | 0 |
+| 后端 `db` | 8 | 1,396 | +268 | 1 | 6 |
+| 后端 `services/mcp` | 5 | 1,376 | +73 | 0 | 2 |
+| 后端 `services/integrity` | 4 | 1,313 | 0 | 0 | 0 |
+| 后端 `services/asset` | 3 | 1,239 | 0 | 0 | 1 |
+| 后端 `services/transaction` | 1 | 1,070 | 0 | 0 | 0 |
+| 后端 `services/volatility-sleeve` | 2 | 986 | 0 | 0 | 0 |
+| 后端 `services/trade-ledger` | 2 | 864 | +133 | 0 | 2 |
+| 后端 `.` | 3 | 770 | +193 | 1 | 2 |
+| 后端 `workflow` | 3 | 715 | +285 | 2 | 1 |
+| 后端 `services/alert` | 1 | 704 | 0 | 0 | 0 |
+| 后端 `services/investment-policy` | 2 | 655 | +6 | 0 | 1 |
+| 后端 `services/portfolio` | 1 | 648 | 0 | 0 | 0 |
+| 后端 `services/external-brain` | 5 | 639 | 0 | 0 | 0 |
+| 后端 `services/llm` | 2 | 508 | 0 | 0 | 0 |
+| 后端 `config` | 1 | 229 | +108 | 0 | 1 |
+| 后端 `agents` | 1 | 192 | 0 | 0 | 0 |
+| 后端 `middleware` | 1 | 53 | 0 | 0 | 0 |
+| 后端 `workers` | 1 | 21 | 0 | 0 | 0 |
+| 后端 `types` | 1 | 14 | 0 | 0 | 0 |
+| 前端 `pages` | 24 | 27,702 | +847 | 0 | 2 |
+| 前端 `components` | 93 | 23,614 | +675 | 5 | 1 |
+| 前端 `services` | 15 | 8,013 | 0 | 0 | 0 |
+| 前端 `qqq-app-integration` | 7 | 5,314 | 0 | 0 | 2 |
+| 前端 `.` | 5 | 1,537 | 0 | 0 | 0 |
+| 前端 `lib` | 3 | 1,353 | +1,353 | 3 | 0 |
+| 前端 `navigation` | 3 | 701 | 0 | 0 | 0 |
+| 前端 `content` | 2 | 365 | 0 | 0 | 0 |
+| 前端 `utils` | 2 | 315 | 0 | 0 | 0 |
+| 前端 `types` | 1 | 272 | 0 | 0 | 0 |
+| 前端 `research` | 4 | 203 | +203 | 4 | 0 |
+| 前端 `styles` | 1 | 137 | 0 | 0 | 0 |
+| 前端 `qqq-research` | 2 | 72 | 0 | 0 | 1 |
+| 前端 `qqq-six-chart` | 2 | 63 | 0 | 0 | 1 |
+| 前端 `config` | 1 | 1 | 0 | 0 | 0 |
+
+</details>
+
 ### 开发与交付的额外成本
 
 另按 Git `e7c522d2` 树中 TS/TSX/JS/MJS/CJS/MTS、CSS、Shell/PowerShell/CMD/BAT 和 Python 文件计数，不含补丁内嵌代码、生成结果、Markdown、JSON 或暂存的用户改动。这些数字**不与上表合计**。不把脚本当成独立测试数，也不代表所有历史测试资产。
@@ -54,6 +124,47 @@
 | server.py | 1 | 1,018 |
 
 E48 发布 25,473、回归 16,883、控制器 11,595、导航 8,038、性能 3,483、业务/宿主/集成 1,784 行。**交付成本偏高**：保留本次证据，但日常模块改动只做受影响用例与相邻合同；重型切换、回退及完整同版验收用于候选发布，不随每次研究迭代重跑。
+
+### 仓库与候选不是同一个统计范围
+
+Git 对照固定在 `f61697bd` 和当时的暂存快照（原有 1,761 项差异，原始差异摘要 `51bf526da8ec`）。只按 Git 对象计，不含未跟踪文件、工作区未暂存文本或运行时依赖。按上节代码扩展名计，含测试和工具。后一列是快照全量，既不是增量，也不是本轮产出。
+
+| 路径 | Git 已提交 件 / 非空行 | 暂存快照 件 / 非空行 |
+|---|---:|---:|
+| backend/src | 188 / 88,499 | 736 / 290,403 |
+| backend/scripts | 275 / 40,089 | 1,221 / 250,155 |
+| frontend/src | 80 / 38,310 | 139 / 64,029 |
+| frontend/scripts | 10 / 1,555 | 20 / 3,433 |
+| docs/development/m3 | 602 / 84,571 | 602 / 84,571 |
+| 其余 docs | 19 / 2,080 | 19 / 2,080 |
+| packages | 51 / 7,395 | 51 / 7,395 |
+| scripts | 23 / 5,009 | 23 / 4,928 |
+| 其余位置 | 4 / 1,145 | 6 / 1,309 |
+| 总计 | 1,252 / 268,653 | 2,817 / 708,303 |
+
+**候选直接取件核对。** 逐路径比对 626 件封存源码的 Git blob 内容，包括表外的配置和公开页，不解码改写换行。不同不等于丢失，候选由独立交付物装配，不可直接以 Git 主目录构建结果替代。
+
+| 候选路径 | 已提交 相同 / 异文 / 缺路径 | 暂存快照 相同 / 异文 / 缺路径 |
+|---|---:|---:|
+| backend/src | 114 / 74 / 247 | 217 / 85 / 133 |
+| frontend/src | 57 / 22 / 86 | 133 / 5 / 27 |
+| scripts | 0 / 0 / 9 | 0 / 0 / 9 |
+| 其余 | 6 / 4 / 7 | 16 / 0 / 1 |
+| 总计 | 177 / 100 / 349 | 366 / 90 / 170 |
+
+原暂存快照中的研究部分计入上表，不再累计。按 `backend/{src,scripts}/research/` 第一层路径分，不含其它目录中的同名服务。“0”仅指该路径未见计数范围内的文件，不能据此推断研究未开展。
+
+| 研究目录 | 件 | src 非空行 | scripts 非空行 | 合计 |
+|---|---:|---:|---:|---:|
+| `equity-leader-grid-backtest` | 467 | 129,304 | 86,625 | 215,929 |
+| `dividend-low-vol-stock-v3` | 512 | 31,461 | 73,059 | 104,520 |
+| `qqq-research` | 296 | 0 | 22,912 | 22,912 |
+| `fact_source_node` | 55 | 0 | 9,375 | 9,375 |
+| `dividend-low-vol-v2` | 16 | 3,539 | 1,412 | 4,951 |
+| `policy-cycle-leader` | 6 | 0 | 2,726 | 2,726 |
+| 总计 | 1,352 | 164,304 | 196,109 | 360,413 |
+
+**工程结论。** 分支同步不等于从单次检出获得 185，提交全部暂存件也不能补齐。先用[封存源码和清单](r6/e48/release/README.md#source185)复建，不能以此覆盖原工作树。后续以隔离的候选源树建立可追溯基线，逐条核对三类差异：应随源码纳管、构建时生成、需保留为私有外部依赖。未审的旧研究、私有输入与部署物不进公开仓。
 
 ### 架构收益与剩余风险
 
