@@ -305,7 +305,7 @@ export const HISTORY_LIVE_OPTIONS = Object.freeze([
 export const HISTORY_PAGE_MIN_BATCH = 129
 
 // 已核版本标签前缀：控制器不得带任何其它已核版本的标签。
-const KNOWN_LABEL_PREFIXES = Object.freeze(['b107-', 's126-', 'hist-', 'cap137-', 'cap144-', 'cap151-'])
+const KNOWN_LABEL_PREFIXES = Object.freeze(['b107-', 's126-', 'hist-', 'cap137-', 'cap144-', 'cap151-', 'cap175-'])
 
 // 本批标签守卫：旧入口不使用本函数（保持逐字节不变），新批次入口在 assertToolSet 之外叠加。
 // 只核关心的已核版本标签：四种本批标签必须精确且各出现一次；其它旧版本、变体与重复一律拒。
@@ -315,14 +315,15 @@ export function assertBatchLabels(text, identity) {
   assert(typeof identity === 'string' && /^[A-Z][A-Z0-9]{1,7}$/.test(identity),
     'identity shape: ' + identity)
   const own = identity.toLowerCase() + '-'
+  assert(KNOWN_LABEL_PREFIXES.includes(own), 'unknown batch identity: ' + identity)
   const required = ['C', 'R'].flatMap(role => ['input', 'runtime']
     .map(side => layerLabel(identity, role, side)))
   const seen = new Map()
   // --label 之后允许任意空白（换行、多空格都算），只取紧随的第一个记号：空白变体不得绕过检查。
   for (const match of text.matchAll(/--label\s+(\S+)/g)) {
     const token = match[1]
-    // 非已核版本前缀的标签（基础装配标签、账户标签等）不在本守卫关心之列。
-    if (!KNOWN_LABEL_PREFIXES.some(prefix => token.startsWith(prefix))) continue
+    // Reject unknown capture batches as well, but leave unrelated labels alone.
+    if (!/^cap\d+-/i.test(token) && !KNOWN_LABEL_PREFIXES.some(prefix => token.startsWith(prefix))) continue
     assert(token.startsWith(own),
       'controller must not carry another version label: ' + token)
     seen.set(token, (seen.get(token) ?? 0) + 1)

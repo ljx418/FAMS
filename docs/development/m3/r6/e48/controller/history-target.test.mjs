@@ -122,8 +122,15 @@ test('CAP144 binds the revised C to its own receipt, labels, slots and tools', a
   assert.equal(newWeb.web.C - oldWeb.web.C, 2394)
   assert.equal(newWeb.web.R - oldWeb.web.R, 2394)
   assert.throws(() => assertHistoryToolDigests(channel.tools, row.tools))
-  for (const target of ['CAP144', 'CAP151']) {
-    const current = evidence(target), other = evidence(target === 'CAP144' ? 'CAP151' : 'CAP144')
+  const sleeves = captureReceipt('CAP175')
+  assert.equal(sleeves.batch, 175)
+  assert.deepEqual(sleeves.plan.sleeves.base, { source: channel.plan.source, rows: channel.plan.contract.rows })
+  assert.deepEqual(captureControlTarget('CAP175').web, newWeb.web)
+  assert.deepEqual(sleeves.plan.slots.R, channel.plan.slots.R)
+  assert.notDeepEqual(sleeves.plan.C, channel.plan.C)
+  assert.throws(() => assertHistoryToolDigests(sleeves.tools, channel.tools))
+  for (const [target, foreign] of [['CAP144', 'CAP151'], ['CAP151', 'CAP144'], ['CAP175', 'CAP151'], ['CAP151', 'CAP175']]) {
+    const current = evidence(target), other = evidence(foreign)
     assert.equal(assertCaptureAssemblyEvidence(current, target), current)
     for (const key of Object.keys(current)) {
       assert.throws(() => assertCaptureAssemblyEvidence({ ...current, [key]: other[key] }, target))

@@ -638,16 +638,17 @@ test('原 B107 产物逐字节不变：准入快照只走 HIST', () => {
   }
 })
 
-test('HIST、CAP137、CAP144、CAP151 仅有具名入口，共用准入注入且限定 startVersion 体内', async () => {
+test('HIST、CAP137、CAP144、CAP151、CAP175 仅有具名入口，共用准入注入且限定 startVersion 体内', async () => {
   const src = moduleSource()
   assert.deepEqual(Object.keys(await import('./return-driver.mjs')).sort(), [
-    'e48DbWindows', 'withCaptureReturnDriver', 'withCaptureRowReturnDriver', 'withChannelReturnDriver', 'withHistoryReturnDriver', 'withReturnDriver',
+    'e48DbWindows', 'withCaptureReturnDriver', 'withCaptureRowReturnDriver', 'withChannelReturnDriver', 'withHistoryReturnDriver', 'withReturnDriver', 'withSleeveReturnDriver',
   ])
   assert.ok(src.includes('export function withReturnDriver(text, budget)'))
   assert.ok(src.includes('export async function withHistoryReturnDriver(text, work, expectedManifest, custodyId)'))
   assert.ok(src.includes('export async function withCaptureReturnDriver(text, work, expectedManifest, custodyId)'))
   assert.ok(src.includes('export async function withCaptureRowReturnDriver(text, work, expectedManifest, custodyId)'))
   assert.ok(src.includes('export async function withChannelReturnDriver(text, work, expectedManifest, custodyId)'))
+  assert.ok(src.includes('export async function withSleeveReturnDriver(text, work, expectedManifest, custodyId)'))
   assert.ok(src.includes('export { e48DbWindows }'))
   assert.equal(count(src, 'admission: true'), 1, 'ADMISSION_ONLY_VERIFIED')
   const b107 = src.slice(src.indexOf('export function withReturnDriver'),
@@ -1447,6 +1448,7 @@ test('CAP144 binds the updated return to a fresh custody batch before any input 
 })
 
 const CHANNEL_DRIVER = CAP_ROW_DRIVER.replaceAll('cap144', 'cap151').replaceAll('CAP144', 'CAP151')
+const SLEEVE_DRIVER = CHANNEL_DRIVER.replaceAll('cap151', 'cap175').replaceAll('CAP151', 'CAP175')
 
 test('CAP151 rejects older custody and all foreign return markers before reading source', async () => {
   const { withChannelReturnDriver: make } = await import('./return-driver.mjs')
@@ -1456,9 +1458,23 @@ test('CAP151 rejects older custody and all foreign return markers before reading
     await assert.rejects(make(CHANNEL_DRIVER, NOWHERE, {}, id), /CHANNEL_CUSTODY_ID/)
     await assert.rejects(joinChannelReturnNHandoff('', '', {}, id), /CHANNEL_CUSTODY_ID/)
   }
-  for (const src of [HIST_DRIVER, CAP_DRIVER, CAP_ROW_DRIVER, CHANNEL_DRIVER + ' E48_CAP144_RETURN_N',
+  for (const src of [HIST_DRIVER, CAP_DRIVER, CAP_ROW_DRIVER, SLEEVE_DRIVER, CHANNEL_DRIVER + ' E48_CAP144_RETURN_N',
     CHANNEL_DRIVER + ' E48_CAP151_RETURN_N']) {
     await assert.rejects(make(src, NOWHERE, {}, '153'), /IDENTITY_MIXED/)
+  }
+})
+
+test('CAP175 rejects older custody and all foreign return markers before reading source', async () => {
+  const { withSleeveReturnDriver: make } = await import('./return-driver.mjs')
+  const { joinSleeveReturnNHandoff, returnDriverKind } = await import('./bplus-handoff.mjs')
+  assert.equal(returnDriverKind({ identity: 'CAP175' }, true), 'capture')
+  for (const id of [null, 177, '0177', '176', '153', '177 ', '1000']) {
+    await assert.rejects(make(SLEEVE_DRIVER, NOWHERE, {}, id), /SLEEVE_CUSTODY_ID/)
+    await assert.rejects(joinSleeveReturnNHandoff('', '', {}, id), /SLEEVE_CUSTODY_ID/)
+  }
+  for (const src of [HIST_DRIVER, CAP_DRIVER, CAP_ROW_DRIVER, CHANNEL_DRIVER, SLEEVE_DRIVER + ' E48_CAP144_RETURN_N',
+    SLEEVE_DRIVER + ' E48_CAP175_RETURN_N']) {
+    await assert.rejects(make(src, NOWHERE, {}, '177'), /IDENTITY_MIXED/)
   }
 })
 

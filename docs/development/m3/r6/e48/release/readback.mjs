@@ -584,6 +584,15 @@ export function inspectChannelHistory(pins, record) {
   return history(channelLinks(pins, record), pins, record)
 }
 
+function sleeveLinks(pins, record) {
+  return verifiedLinks(pins, record, './bplus/assembly-175.json',
+    'd4fedc599ee47f750f3545ed06b3b03a3fe2326e0395ab6b1a49a800ea03ebd2')
+}
+
+export function inspectSleeveHistory(pins, record) {
+  return history(sleeveLinks(pins, record), pins, record)
+}
+
 function verifiedLinks(pins, record, receipt, digest) {
   const mismatch = { matched:false, gaps:['BUILD'] }
   try {
@@ -701,8 +710,15 @@ function checkRunReceipt(pin, group, response, reused) {
 }
 
 export function inspectChannelReceipts(pins, record) {
+  return checkReceipts(channelLinks(pins, record), pins, record)
+}
+
+export function inspectSleeveReceipts(pins, record) {
+  return checkReceipts(sleeveLinks(pins, record), pins, record)
+}
+
+function checkReceipts({ gaps }, pins, record) {
   const scope = 'first-and-repeat-receipts-only'
-  const { gaps } = channelLinks(pins, record)
   if (!gaps.length) {
     for (const channel of channels) {
       for (const slot of ['first', 'repeat']) {
@@ -779,6 +795,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     : mode === '--validation-inputs' ? inspectValidationInputs
     : mode === '--channel-history' ? inspectChannelHistory
     : mode === '--channel-receipts' ? inspectChannelReceipts
+    : mode === '--sleeves-history' ? inspectSleeveHistory
+    : mode === '--sleeves-receipts' ? inspectSleeveReceipts
     : mode === '--operations' ? inspectOperations : mode === '--continuity' ? inspectContinuity : inspect
   const index = verify === inspect ? 2 : 3
   try {
@@ -798,7 +816,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.log(JSON.stringify(result))
     if (!result.matched) process.exitCode = 1
   } catch {
-    console.error('Invalid input. Usage: node readback.mjs [--validation-inputs|--continuity|--operations|--linked-history|--channel-history|--channel-receipts] PINS.json < RESPONSES.json')
+    console.error('Invalid input. Usage: node readback.mjs [--validation-inputs|--continuity|--operations|--linked-history|--channel-history|--channel-receipts|--sleeves-history|--sleeves-receipts] PINS.json < RESPONSES.json')
     process.exitCode = 2
   }
 }

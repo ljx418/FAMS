@@ -95,16 +95,22 @@ export function historyControlTarget() {
   return JSON.parse(JSON.stringify(HISTORY_TABLE))
 }
 
-// Both versions derive from 127; selecting a revision never supplies a path,
+// All capture revisions derive from 127; selecting a revision never supplies a path,
 // a custom digest or a replacement plan. Keep the default pinned to 137.
+const channelAssets = Object.freeze({
+  retainHash: 'c1c84be9f1e0696616c8b23c94f7119be74a0feb87bde3b7e388ebef1ee0bbfa',
+  web: Object.freeze({ indexC: 'b9660704d0a374ef6bffcd6f9148c8038b8c3ff7dc4d5ce30040c981390d576d', C: 9400559, R: 8440778 }),
+})
 const captures = Object.freeze({
   CAP137: Object.freeze({ batch: 137, receiptPath: CAPTURE_RECEIPT, receiptSha: CAPTURE_RECEIPT_SHA }),
   CAP144: Object.freeze({ batch: 144, receiptPath: '../release/bplus/assembly-144.json',
     receiptSha: '51a4272c5b4cfc62f27b336577c31e36e205878a3bdd8733a203eed0bd89b2ae' }),
   CAP151: Object.freeze({ batch: 151, receiptPath: '../release/bplus/assembly-151.json',
     receiptSha: '8f800431ed77eb5d21169ac7f6394262d10bdee9385229a134063e4a3081a043',
-    retainHash: 'c1c84be9f1e0696616c8b23c94f7119be74a0feb87bde3b7e388ebef1ee0bbfa',
-    web: Object.freeze({ indexC: 'b9660704d0a374ef6bffcd6f9148c8038b8c3ff7dc4d5ce30040c981390d576d', C: 9400559, R: 8440778 }) }),
+    ...channelAssets }),
+  CAP175: Object.freeze({ batch: 175, receiptPath: '../release/bplus/assembly-175.json',
+    receiptSha: 'd4fedc599ee47f750f3545ed06b3b03a3fe2326e0395ab6b1a49a800ea03ebd2',
+    ...channelAssets }),
 })
 
 export const isCaptureTarget = target => typeof target === 'string' && Object.hasOwn(captures, target)
@@ -127,7 +133,17 @@ export function captureReceipt(target = 'CAP137') {
   assert.equal(receipt.serviceStarted, false)
   assert.equal(receipt.switchTested, false)
   assert.deepEqual(plan.capture.base, { source: HISTORY_TABLE.source, rows: HISTORY_TABLE.contract.rows })
-  if (target === 'CAP151') {
+  if (target === 'CAP175') {
+    const previous = captureReceipt('CAP151').plan
+    assert.deepEqual(plan.sleeves.base, { source: previous.source, rows: previous.contract.rows })
+    assert.deepEqual(plan.prior, previous.contract.rows)
+    assert.deepEqual(plan.channel, previous.channel)
+    assert.deepEqual(plan.R, previous.R)
+    assert.deepEqual(plan.slots.R, previous.slots.R)
+    assert.notDeepEqual(plan.C, previous.C)
+    assert.notDeepEqual(plan.contract.rows, previous.contract.rows)
+    assert.notDeepEqual(plan.slots.C, previous.slots.C)
+  } else if (target === 'CAP151') {
     const previous = captureReceipt('CAP144').plan
     assert.deepEqual(plan.channel.base, { source: previous.source, rows: previous.contract.rows })
     assert.deepEqual(plan.prior, previous.contract.rows)

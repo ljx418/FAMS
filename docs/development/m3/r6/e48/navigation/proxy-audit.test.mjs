@@ -29,10 +29,10 @@ const digest = ch => ch.repeat(64)
 const manifest = (indexC, C, R) => ({ web: { indexC, C, R } })
 const OLD_TARGETS = ['K11', 'K11L', 'K11LR', 'C48', 'C60', 'C65', 'C69', 'C73', 'C84']
 
-test('本版 web 目标集合：只有 B107、S126、HIST、CAP137、CAP144、CAP151，其余旧版逐字不改', () => {
+test('本版 web 目标集合：只有 B107、S126、HIST、CAP137、CAP144、CAP151、CAP175，其余旧版逐字不改', () => {
   assert.equal(S1_CONTROL_TARGET, 'S126')
   assert.equal(HISTORY_CONTROL_TARGET, 'HIST')
-  assert.deepEqual([...sealedWebTargets()].sort(), ['B107', 'CAP137', 'CAP144', 'CAP151', 'HIST', 'S126'])
+  assert.deepEqual([...sealedWebTargets()].sort(), ['B107', 'CAP137', 'CAP144', 'CAP151', 'CAP175', 'HIST', 'S126'])
   for (const old of OLD_TARGETS) assert.equal(sealedWebTargets().has(old), false, old)
   // 接线恰好一处，且旧的「只认 B107」写法已消失。
   assert.equal(source.split(
@@ -53,6 +53,9 @@ test('正例：本版目标各按自己的已核 web 取值，互不串用', () 
   const channel = manifest(digest('d'), 9400559, 8440778)
   assert.deepEqual(sealedWebFields('CAP151', channel), channel.web)
   assert.notDeepEqual(sealedWebFields('CAP151', channel), hist.web)
+
+  assert.deepEqual(sealedWebFields('CAP175', channel), channel.web)
+  assert.notDeepEqual(sealedWebFields('CAP175', channel), hist.web)
   // 返回本版对象本身，不得回落成 K11 缺省。
   assert.notDeepEqual(sealedWebFields(HISTORY_CONTROL_TARGET, hist),
     { indexC: K11_DEFAULT_INDEX_C, C: K11_DEFAULT_C, R: K11_DEFAULT_R })

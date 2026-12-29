@@ -451,7 +451,10 @@ async function prepare(work, space, pkg, mode) {
     const mod = await import('../controller/bplus-handoff.mjs')
     await mod.joinS1Handoff(work, space, files, sealedS1Receipts)
   }
-  if (channelReturnN) {
+  if (sleeveReturnN) {
+    const { joinSleeveReturnNHandoff } = await import('../controller/bplus-handoff.mjs')
+    await joinSleeveReturnNHandoff(work, space, files, id)
+  } else if (channelReturnN) {
     const { joinChannelReturnNHandoff } = await import('../controller/bplus-handoff.mjs')
     await joinChannelReturnNHandoff(work, space, files, id)
   } else if (captureRowReturnN) {
@@ -461,27 +464,30 @@ async function prepare(work, space, pkg, mode) {
     const { joinCaptureReturnNHandoff } = await import('../controller/bplus-handoff.mjs')
     await joinCaptureReturnNHandoff(work, space, files, id)
   } else if (captureHandoff) {
-    const { joinCaptureHandoff, joinCaptureRowHandoff, joinChannelHandoff } = await import('../controller/bplus-handoff.mjs')
-    if (channelHandoff) await joinChannelHandoff(work, space, files)
+    const { joinCaptureHandoff, joinCaptureRowHandoff, joinChannelHandoff, joinSleeveHandoff } = await import('../controller/bplus-handoff.mjs')
+    if (sleeveHandoff) await joinSleeveHandoff(work, space, files)
+    else if (channelHandoff) await joinChannelHandoff(work, space, files)
     else if (captureRowHandoff) await joinCaptureRowHandoff(work, space, files)
     else await joinCaptureHandoff(work, space, files)
-    if (channelIntentCheck || channelLive || captureIntentCheck || captureRowIntentCheck || captureLive || captureRowLive) {
-      const { assertCapturePageTools, assertCaptureRowPageTools, assertChannelPageTools } = await import('../navigation/history-page-target.mjs')
-      if (channelHandoff) assertChannelPageTools(files)
+    if (sleeveIntentCheck || sleeveLive || channelIntentCheck || channelLive || captureIntentCheck || captureRowIntentCheck || captureLive || captureRowLive) {
+      const { assertCapturePageTools, assertCaptureRowPageTools, assertChannelPageTools, assertSleevePageTools } = await import('../navigation/history-page-target.mjs')
+      if (sleeveHandoff) assertSleevePageTools(files)
+      else if (channelHandoff) assertChannelPageTools(files)
       else if (captureRowHandoff) assertCaptureRowPageTools(files)
       else assertCapturePageTools(files)
-      if (channelLive || captureLive || captureRowLive) {
+      if (sleeveLive || channelLive || captureLive || captureRowLive) {
         const { withCaptureLive } = await import('../navigation/history-live.mjs')
-        const target = channelHandoff ? 'CAP151' : captureRowHandoff ? 'CAP144' : 'CAP137'
-        const position = capturePosition || captureRowPosition || channelPosition
+        const target = sleeveHandoff ? 'CAP175' : channelHandoff ? 'CAP151' : captureRowHandoff ? 'CAP144' : 'CAP137'
+        const position = capturePosition || captureRowPosition || channelPosition || sleevePosition
         withCaptureLive(work, files, !position, target)
         if (position) {
           const { withCapturePositionSession } = await import('../navigation/bplus-position.mjs')
           withCapturePositionSession(work, files, id, target)
         }
       } else {
-        const { withCaptureIntentCheck, withCaptureRowIntentCheck, withChannelIntentCheck } = await import('../navigation/bplus-pages.mjs')
-        if (channelIntentCheck) withChannelIntentCheck(work, files, id)
+        const { withCaptureIntentCheck, withCaptureRowIntentCheck, withChannelIntentCheck, withSleeveIntentCheck } = await import('../navigation/bplus-pages.mjs')
+        if (sleeveIntentCheck) withSleeveIntentCheck(work, files, id)
+        else if (channelIntentCheck) withChannelIntentCheck(work, files, id)
         else if (captureRowIntentCheck) withCaptureRowIntentCheck(work, files, id)
         else withCaptureIntentCheck(work, files, id)
       }
@@ -600,14 +606,21 @@ const channelIntentCheck = option === '--sealed-channel-intent-check'
 const channelPosition = option === '--sealed-channel-position-session'
 const channelLive = option === '--sealed-channel-intents' || channelPosition
 const channelHandoff = option === '--sealed-channel-receipts' || channelReturnN || channelIntentCheck || channelLive
-const sleeveCache = option === '--sealed-sleeves-verified-assembly'
+const sleeveReturnN = option === '--sealed-sleeves-return-n'
+const sleeveIntentCheck = option === '--sealed-sleeves-intent-check'
+const sleevePosition = option === '--sealed-sleeves-position-session'
+const sleeveLive = option === '--sealed-sleeves-intents' || sleevePosition
+const sleeveHandoff = option === '--sealed-sleeves-receipts' || sleeveReturnN || sleeveIntentCheck || sleeveLive
+const sleeveCache = option === '--sealed-sleeves-verified-assembly' || sleeveHandoff
 const sleeveAssembly = option === '--sealed-sleeves-assembly' || sleeveCache
 const channelCache = option === '--sealed-channel-verified-assembly' || channelHandoff || sleeveCache
 const channelAssembly = option === '--sealed-channel-assembly' || channelCache || sleeveAssembly
-const captureHandoff = option === '--sealed-capture-receipts' || captureReturnN || captureIntentCheck || captureLive || captureRowHandoff || channelHandoff
+const captureHandoff = option === '--sealed-capture-receipts' || captureReturnN || captureIntentCheck || captureLive || captureRowHandoff || channelHandoff || sleeveHandoff
 const captureRowAssembly = option === '--sealed-capture-row-assembly' || captureRowHandoff || channelAssembly
 const sealedCaptureAssembly = option === '--sealed-capture-assembly' || captureHandoff || captureRowAssembly
-const firstCaptureBatch = sleeveAssembly ? 175 : channelPosition ? 156 : channelLive ? 155
+const firstCaptureBatch = sleevePosition ? 180 : sleeveLive ? 179
+  : sleeveIntentCheck ? 178 : sleeveReturnN ? 177 : sleeveHandoff ? 176
+  : sleeveAssembly ? 175 : channelPosition ? 156 : channelLive ? 155
   : channelIntentCheck ? 154 : channelReturnN ? 153 : channelHandoff ? 152
   : channelCache ? 151 : channelAssembly ? 150 : captureRowPosition ? 149 : captureRowLive ? 148
   : captureRowIntentCheck ? 147 : captureRowReturnN ? 146 : captureRowHandoff ? 145 : captureRowAssembly ? 144
@@ -637,6 +650,8 @@ assert(pageMode || s1Page || historyPage || captureIntentCheck || captureLive ||
   '--sealed-handoff', '--sealed-receipts', '--sealed-prestart',
   '--sealed-start-fault', '--sealed-return-n', S1_ASSEMBLY_OPTION,
   '--sealed-sleeves-assembly', '--sealed-sleeves-verified-assembly',
+  '--sealed-sleeves-receipts', '--sealed-sleeves-return-n', '--sealed-sleeves-intent-check',
+  '--sealed-sleeves-intents', '--sealed-sleeves-position-session',
   '--sealed-channel-assembly', '--sealed-channel-verified-assembly',
   '--sealed-channel-receipts', '--sealed-channel-return-n', '--sealed-channel-intent-check',
   '--sealed-channel-intents', '--sealed-channel-position-session',

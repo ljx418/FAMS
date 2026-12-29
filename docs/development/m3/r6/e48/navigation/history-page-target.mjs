@@ -74,6 +74,10 @@ export function assertChannelPageTools(files) {
   return verifyCaptureTools(files, 'CAP151')
 }
 
+export function assertSleevePageTools(files) {
+  return verifyCaptureTools(files, 'CAP175')
+}
+
 function verifyCaptureTools(files, identity) {
   const table = captureControlTarget(identity)
   assert.deepEqual(table, controlManifest(identity))
@@ -85,6 +89,7 @@ function verifyCaptureTools(files, identity) {
   const digests = verifyPageTools(files, target)
   assertNoPreviousResidue(files, identity, table, controlManifest(HISTORY_CONTROL_TARGET))
   if (identity !== 'CAP137') assertNoPreviousResidue(files, identity, table, controlManifest('CAP137'))
-  if (identity === 'CAP151') assertNoPreviousResidue(files, identity, table, controlManifest('CAP144'))
+  if (identity === 'CAP151' || identity === 'CAP175') assertNoPreviousResidue(files, identity, table, controlManifest('CAP144'))
+  if (identity === 'CAP175') assertNoPreviousResidue(files, identity, table, controlManifest('CAP151'))
   return digests
 }

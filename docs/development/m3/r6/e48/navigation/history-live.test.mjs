@@ -55,10 +55,12 @@ test('137 与 144 预检等长但不可交换；持仓入口拒绝旧批号', {
   }
   assert.throws(() => withCapturePositionSession(work, {}, '148', 'CAP144'), assert.AssertionError)
   assert.throws(() => withCapturePositionSession(work, {}, '155', 'CAP151'), assert.AssertionError)
+  assert.throws(() => withCapturePositionSession(work, {}, '179', 'CAP175'), assert.AssertionError)
 })
 
-test('151 预检与 144 不互认：重命名不改变来源', {
-  skip: !process.env.E48_CHANNEL_WORK && '需要 147 和 154 的原始预检',
+for (const [latest, previous] of [['CAP151', 'CAP144'], ['CAP175', 'CAP151']])
+test(latest + ' 与 ' + previous + ' 预检不互认：重命名不改变来源', {
+  skip: !process.env.E48_CHANNEL_WORK && '需要 147、154 和 178 的原始预检',
 }, async t => {
   const { checkCaptureLivePreflight, checkCaptureLive } = await import('./history-live.mjs')
   const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = await import('node:fs')
@@ -68,10 +70,10 @@ test('151 预检与 144 不互认：重命名不改变来源', {
   const dir = mkdtempSync(join(tmpdir(), 'channel-preflight-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   mkdirSync(join(dir, 'e48'))
-  const current = checkCaptureLivePreflight(work, 'CAP151')
-  const prior = checkCaptureLivePreflight(work, 'CAP144')
+  const current = checkCaptureLivePreflight(work, latest)
+  const prior = checkCaptureLivePreflight(work, previous)
   assert.notEqual(current.sha, prior.sha)
-  for (const [target, expected, other] of [['CAP151', current, prior], ['CAP144', prior, current]]) {
+  for (const [target, expected, other] of [[latest, current, prior], [previous, prior, current]]) {
     const bytes = readFileSync(join(work, 'e48', other.file))
     writeFileSync(join(dir, 'e48', expected.file), bytes)
     assert.throws(() => checkCaptureLivePreflight(dir, target), assert.AssertionError)

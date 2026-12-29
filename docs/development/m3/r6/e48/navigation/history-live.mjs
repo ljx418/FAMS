@@ -1,4 +1,4 @@
-// HIST 127、CAP137、CAP144、CAP151 复用浏览器动作；每版只接受自己实测的预检，
+// HIST 127、CAP137、CAP144、CAP151、CAP175 复用浏览器动作；每版只接受自己实测的预检，
 // 不读任何版本目录、不借旧票据、不回退旧预检。
 // 派生控制副本按限定名暂存，copy 到临时 tools 原名时再验摘要；本批十一件原工具必须保留。
 // 打包、布局、预算、浏览器配置与首事件保护与页面预检底座逐字同形，只把 profile 换成 chromium。
@@ -29,6 +29,10 @@ const capturePreflights = Object.freeze({
   }),
   CAP151: Object.freeze({
     tag: 'bpcheck154-', sha: 'a84298042c1a9095006cecafb88f4a16a6e026d63e76d3ae30d0ae47a10b2bfc', bytes: 126226,
+    result: HISTORY_LIVE_PREFLIGHT.result,
+  }),
+  CAP175: Object.freeze({
+    tag: 'bpcheck178-', sha: '9ae38e9e6d0342b746a64573dd9e1ef1a5c7e26b82f5938f2d4c3257ff6b94ec', bytes: 126311,
     result: HISTORY_LIVE_PREFLIGHT.result,
   }),
 })
@@ -108,7 +112,7 @@ function livePageTools(work, files, intents, ledger, identity) {
   adapt(sources, ledger, identity)
   // 沿用已核 live 调整：旧 buy 夹具是过期人工复核而非新建议；C 端锁定执行边界。
   const tab = sources['live-tab.mjs'].toString()
-  const old = identity === 'CAP151' && intents ? bindVisitReads(tab) : tab
+  const old = (identity === 'CAP151' || identity === 'CAP175') && intents ? bindVisitReads(tab) : tab
   const card = once(old, "await advice.getByText('复盘状态待核',{exact:true}).waitFor()",
     "await advice.getByText(client==='C'?'本轮已记录，但未放行可核对草案':'复盘状态待核',{exact:true}).waitFor()")
   sources['live-tab.mjs'] = Buffer.from(once(card,

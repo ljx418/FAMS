@@ -13,6 +13,19 @@
 - [离线装配](bplus/assembly-175.json) `--sealed-sleeves-verified-assembly`：复核 14 卷 58,546 件，只读复用依赖缓存，626 项输入；重编译后[仅三件 C 产物变更](bplus/review-sleeves.json)，N/R 与 151 相同。3,139 行 `5a76c2a963c8`，管道 `40e408f1e8d6`，约 121 秒是构建耗时，不是切换计时。
 - 用 `candidate-recovery.mjs --sleeves WORK` 检查三个阶段 575 / 654 / 618 个续办位置，拒绝 12 项，保留 17 项，仅内存。接收端 `history_delivery.assembly_materials(work, capture="sleeves")` 另核 27 件、190,116,566 字节，清单 `f8804fdcdbfa`。不得把 151 的控制器、冷装或页面结果记为 175 通过。
 
+#### 175 · 控制器与浏览器定向通过
+
+以下各行均核同一清单 `5a76c2a963c8` 及 C 后端 `ae64817cdf39`，使用隔离账本。179 从原卷冷装，其他三次复用只读依赖；每个单元退出时销毁临时根。**不是实际账户首办、最终计时或生产安装。**
+
+| 批次 · 驱动 | 原始管道 SHA-256 | 结果 |
+|---|---|---|
+| 177 · `2107023f824c` | `d5178556b6b8e3cb90750ab54f0be1ab6a1b5b41023f2be3139d2a3f64fbd1ba` | C 启动前注入 EISDIR，原 N 重新启动。占用时拒绝、排空后受理；移动 574 件，再撤回零移动。两份历史任务按原 ID 核回，13 项通过。 |
+| 178 · `a3d1037b802c` | `9ae38e9e6d0342b746a64573dd9e1ef1a5c7e26b82f5938f2d4c3257ff6b94ec` | N → C → R → C 实际接管与原键预检合并。54 项、16 组 52 读，2 个身份、3 段查键；混用目标或缺证 12 个反例拒绝。 |
+| 179 · `3592b35e24d7` | `79f3b6c386d987394c52c294fcd01bb0e5d21beffc075729d445e6df213f296b` | 19 次访问（含 7 次保留页）、6 次重载；原键找回 3 次，跨渠道拦截 2 次。 |
+| 180 · `941d477cef1d` | `b399426cbba19c9a0fc436ca462823ae63f9855c7ce1a44dc0741f3ec1801ffd` | 两户 26 项观察；核对旧会话失效、重启后重读和两次停止。 |
+
+**同作者复核。** 用 `--sleeves-history` 和 `--sleeves-receipts` 对应 175，151 保留原入口。另读两份浏览器原管道，分交 [checkCaptureLive](../navigation/history-live.mjs) 和 [checkPositions](../navigation/bplus-position-audit.mjs)，目标均为 `CAP175`。设置 `E48_SLEEVE_LIVE`、`E48_SLEEVE_POSITION` 为各自原管道路径，运行 [bplus-audit.test.mjs](../navigation/bplus-audit.test.mjs) 中 CAP175 两组，2/2，跳过 0。错版、少读回执、改访问次数及冒用控制器均拒绝。原页无提示时只允许查原键，不能再发任务。
+
 ### 151 · 前一修订版
 
 <a id="receiver151"></a>

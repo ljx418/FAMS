@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { inspect, inspectLinkedHistory, inspectChannelHistory, inspectChannelReceipts, inspectOperations, inspectValidationInputs } from './readback.mjs'
+import { inspect, inspectLinkedHistory, inspectChannelHistory, inspectChannelReceipts, inspectSleeveHistory, inspectSleeveReceipts, inspectOperations, inspectValidationInputs } from './readback.mjs'
 
 // Structural controls, never used as business or production evidence.
 function validationSample(change = () => {}) {
@@ -774,8 +774,8 @@ function linkedSample(transition = false, batch = 144) {
   return operationSample({ pins, record })
 }
 
-function pairedReceipts(transition = false) {
-  const { pins, record } = linkedSample(transition, 151)
+function pairedReceipts(transition = false, batch = 151) {
+  const { pins, record } = linkedSample(transition, batch)
   for (const channel of ['alipay', 'tonghuashun']) {
     const p = pins[channel], group = record[channel], broker = channel === 'tonghuashun'
     const analysis = !broker && transition
@@ -940,6 +940,25 @@ test('confirmation, key or boundary drift cannot become accepted by returning 20
   assert(!inspectChannelReceipts(pins,record).matched)
   assert(!inspectChannelReceipts(pins,linkedSample(false,151).record).matched)
   assert.deepEqual(inspectChannelReceipts(linkedSample(false,144).pins,record).gaps, ['BUILD'])
+})
+
+test('175 and 151 cannot borrow history or first/repeat evidence from one another', () => {
+  for (const transition of [false, true]) {
+    const current = pairedReceipts(transition, 175)
+    const prior = pairedReceipts(transition, 151)
+    for (const [read, oldRead] of [[inspectSleeveHistory, inspectChannelHistory],
+      [inspectSleeveReceipts, inspectChannelReceipts]]) {
+      assert(read(current.pins, current.record).matched)
+      assert.deepEqual(read(prior.pins, prior.record).gaps, ['BUILD'])
+      assert.deepEqual(oldRead(current.pins, current.record).gaps, ['BUILD'])
+      assert(!read(current.pins, prior.record).matched)
+      for (const key of ['ledger', 'backend']) {
+        assert.deepEqual(read({ ...current.pins, [key]:prior.pins[key] }, current.record).gaps, ['BUILD'])
+      }
+    }
+    current.record.tonghuashun.repeat.status = 409
+    assert(!inspectSleeveReceipts(current.pins, current.record).matched)
+  }
 })
 
 test('channel receipt requires the new ledger even though backend code is identical', () => {
@@ -1210,6 +1229,13 @@ test('continuity CLI keeps the base mode and never echoes records', t => {
   const revised = run(JSON.stringify(channel.record), ['--channel-history', channelPath])
   assert.equal(revised.status, 0)
   assert.deepEqual(JSON.parse(revised.stdout), {scope:'linked-history-only',matched:true,gaps:[]})
+  const sleeves = pairedReceipts(true, 175)
+  const currentPath = path.join(dir, 'sleeves.json')
+  fs.writeFileSync(currentPath, JSON.stringify(sleeves.pins), {flag:'wx',mode:0o600})
+  for (const mode of ['--sleeves-history', '--sleeves-receipts']) {
+    assert.equal(run(JSON.stringify(sleeves.record), [mode, currentPath]).status, 0)
+    assert.equal(run(JSON.stringify(channel.record), [mode, channelPath]).status, 1)
+  }
   delete linked.record.alipay.operation
   assert.equal(joint().status, 1)
   assert.equal(run('{}', ['--linked-history', '--continuity', jointPath]).status, 2)
