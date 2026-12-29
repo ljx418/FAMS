@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { deflateRawSync } from 'node:zlib'
 import { read, sha } from '../../integration/plan.mjs'
-import { buildCapturePlan, buildCaptureRowPlan, buildPlan, captureInputFor } from './candidate-plan.mjs'
+import { buildCapturePlan, buildCaptureRowPlan, buildChannelPlan, buildPlan, captureInputFor } from './candidate-plan.mjs'
 import { S1_DELTA_SHA, S1_EXPECTED, S1_SEALED_FILES, s1DeltaDigest } from './s1-assembly.mjs'
 
 const prior = 'fa5d3fee62e592750c0f06afe4b346a96f45854e6cf047334c6e8fac1c18480d'
@@ -92,7 +92,7 @@ export async function assembly(work, scope, inputHash, control) {
       'capture must use the pinned plan')
     const mode = Object.getOwnPropertyDescriptor(control, 'capture').value
     assert.equal(inputHash, captureInputFor(mode), 'capture input manifest')
-    capturePlan = mode === 'row' ? buildCaptureRowPlan : buildCapturePlan
+    capturePlan = mode === 'channel' ? buildChannelPlan : mode === 'row' ? buildCaptureRowPlan : buildCapturePlan
   }
   const s1 = control !== undefined && !capture
   // 历史修订槽位只认显式 control.history === true；未知取值与多余键由 selectHistory 拒绝。

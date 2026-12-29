@@ -309,7 +309,7 @@ async function prepare(work, space, pkg, mode) {
     : sealedS1Assembly ? await captureS1(work, plan, checks) : null
   if (sealedCaptureAssembly) {
     const { capturePhase, captureVerifyVariant } = await import('./bplus/candidate-plan.mjs')
-    const revision = captureRowAssembly ? 'row' : true
+    const revision = channelAssembly ? 'channel' : captureRowAssembly ? 'row' : true
     Object.assign(plan, JSON.parse(capturePhase(Buffer.from(JSON.stringify(plan)), revision)))
     s1.verify = captureVerifyVariant(s1.verify, revision)
     s1.control = { capture: revision }
@@ -551,9 +551,10 @@ const captureRowPosition = option === '--sealed-capture-row-position-session'
 const captureRowLive = option === '--sealed-capture-row-intents' || captureRowPosition
 const captureRowHandoff = option === '--sealed-capture-row-receipts' || captureRowReturnN || captureRowIntentCheck || captureRowLive
 const captureHandoff = option === '--sealed-capture-receipts' || captureReturnN || captureIntentCheck || captureLive || captureRowHandoff
-const captureRowAssembly = option === '--sealed-capture-row-assembly' || captureRowHandoff
+const channelAssembly = option === '--sealed-channel-assembly'
+const captureRowAssembly = option === '--sealed-capture-row-assembly' || captureRowHandoff || channelAssembly
 const sealedCaptureAssembly = option === '--sealed-capture-assembly' || captureHandoff || captureRowAssembly
-const firstCaptureBatch = captureRowPosition ? 149 : captureRowLive ? 148
+const firstCaptureBatch = channelAssembly ? 150 : captureRowPosition ? 149 : captureRowLive ? 148
   : captureRowIntentCheck ? 147 : captureRowReturnN ? 146 : captureRowHandoff ? 145 : captureRowAssembly ? 144
   : capturePosition ? 143 : captureLive ? 142 : captureIntentCheck ? 140 : captureReturnN ? 139 : captureHandoff ? 138 : 137
 if (sealedCaptureAssembly) assert(/^[1-9]\d{2}$/.test(id) && Number(id) >= firstCaptureBatch,
@@ -580,6 +581,7 @@ assert(pageMode || s1Page || historyPage || captureIntentCheck || captureLive ||
   '--sealed-display', '--sealed-binding', '--sealed-assembly',
   '--sealed-handoff', '--sealed-receipts', '--sealed-prestart',
   '--sealed-start-fault', '--sealed-return-n', S1_ASSEMBLY_OPTION,
+  '--sealed-channel-assembly',
   '--sealed-capture-assembly', '--sealed-capture-row-assembly', '--sealed-capture-receipts', '--sealed-capture-return-n',
   '--sealed-capture-row-receipts', '--sealed-capture-row-return-n', '--sealed-capture-row-intent-check',
   '--sealed-capture-row-intents', '--sealed-capture-row-position-session',

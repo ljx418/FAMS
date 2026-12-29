@@ -21,6 +21,12 @@ test('capture slots reject caller plans and wrong phase bytes before loading any
   await assert.rejects(assembly(null, null, '0'.repeat(64), { capture: true }), /capture input manifest/)
   await assert.rejects(assembly(null, null, captureInputFor(true), { capture: 'row' }), /capture input manifest/)
   await assert.rejects(assembly(null, null, captureInputFor('row'), { capture: true }), /capture input manifest/)
+  for (const mode of [true, 'row']) {
+    await assert.rejects(assembly(null, null, captureInputFor(mode), { capture: 'channel' }), /capture input manifest/)
+    await assert.rejects(assembly(null, null, captureInputFor('channel'), { capture: mode }), /capture input manifest/)
+  }
+  await assert.rejects(assembly(null, null, captureInputFor('channel'), { capture: 'channel', plan: {} }),
+    /capture must use the pinned plan/)
   assert.throws(() => capturePhase(Buffer.from('{}')), /127 input manifest/)
   assert.throws(() => captureVerifyVariant(Buffer.from('unsealed')), /127 verifier/)
 })

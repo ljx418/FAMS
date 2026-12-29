@@ -1,0 +1,130 @@
+diff --git a/C/frontend/src/pages/DailyReviews.tsx b/C/frontend/src/pages/DailyReviews.tsx
+--- a/C/frontend/src/pages/DailyReviews.tsx
++++ b/C/frontend/src/pages/DailyReviews.tsx
+@@ -392,5 +392,43 @@
+ }
+
+-export default function DailyReviews() {
++// Both channels write oneClickWorkflow. Never derive the account from amounts or the shared field.
++function reviewChannel(review: ReviewDetail) {
++  const { report } = review
++  const flow = report.oneClickWorkflow
++  const verdict = report.decisionSummary?.oneClickChannel
++  const account = report.decisionSummary?.portfolioActionSummary?.account
++  if (verdict !== undefined && (verdict?.decisive !== true ||
++    !['alipay_position', 'tonghuashun_volatility', 'tonghuashun_broker', 'not_one_click'].includes(verdict.channel))) return 'conflict'
++  if (account !== undefined && account !== 'alipay' && account !== 'tonghuashun') return 'conflict'
++  if (flow != null && (typeof flow !== 'object' || Array.isArray(flow))) return 'conflict'
++
++  let input: Record<string, any> | undefined
++  const raw = review.operation?.inputJson
++  if (raw != null) {
++    if (typeof raw !== 'string') return 'conflict'
++    try { input = JSON.parse(raw) } catch { return 'conflict' }
++    if (!input || typeof input !== 'object' || Array.isArray(input)) return 'conflict'
++  }
++  const v3 = report.schemaVersion === 'fams.daily-portfolio-review.v3'
++  const volatility = flow?.volatilityWorkflowSchemaVersion
++  if (volatility !== undefined && (!v3 || volatility !== 'fams.volatility-workflow.v1')) return 'conflict'
++  if (verdict?.channel === 'tonghuashun_volatility' && !volatility) return 'conflict'
++  if (verdict?.channel === 'tonghuashun_broker' && volatility) return 'conflict'
++  const broker = v3 || account === 'tonghuashun' || input?.brokerWorkflow === true
++    || verdict?.channel === 'tonghuashun_volatility' || verdict?.channel === 'tonghuashun_broker'
++  // Broker records may carry explicit nulls, never an Alipay advice or its identity.
++  const alipay = account === 'alipay' || verdict?.channel === 'alipay_position'
++    || review.advice?.schemaVersion === 'fams.alipay-current-advice-review.v1'
++    || flow?.allocation != null || flow?.relativeRotation != null || flow?.currentAdvice != null
++    || input?.oneClickContext?.currentAdvice != null || input?.currentAdviceIdentity != null
++    || input?.currentAdviceRequestHash != null
++  if (verdict?.channel === 'not_one_click' && (flow || broker || alipay)) return 'conflict'
++  if (broker && (alipay || input?.brokerWorkflow === false)) return 'conflict'
++  if (broker) return 'broker'
++  if (alipay) return 'alipay'
++  return flow ? 'conflict' : 'ordinary'
++}
++
++export default function DailyReviews() {
+   const { reviewId } = useParams<{ reviewId?: string }>()
+   const navigate = useNavigate()
+@@ -401,5 +439,18 @@
+   const workflow = loadedWorkflow?.reviewId === detail?.id ? loadedWorkflow : undefined
+   const [, refreshValidity] = useState(0)
+-  const current = detail && currentReview(detail, Date.now())
++  const channel = detail ? reviewChannel(detail) : 'ordinary'
++  const current = detail && channel === 'alipay' ? currentReview(detail, Date.now()) : null
++  const channelConflict = channel === 'conflict'
++  // A confirmation modal may outlive its review, even when the ID is reused.
++  const presented = useRef<ReviewDetail | undefined>(undefined)
++  useEffect(() => {
++    presented.current = detail
++    return () => { presented.current = undefined }
++  }, [detail])
++  const stillPresented = () => {
++    if (!channelConflict && detail && presented.current === detail) return true
++    message.warning('复盘已变更或渠道存疑，请先核对当前记录。')
++    return false
++  }
+   const expiry = current?.verified ? current.advice.validUntil : null
+   useEffect(() => {
+@@ -954,5 +1005,5 @@
+   // 仅重试解释：只取原结果，不重跑业务，也不写第二份建议；重复点击合并，换 ID 后丢弃迟到响应。
+   const retryStrictLlm = async () => {
+-    if (!detail?.id) return
++    if (!detail?.id || !stillPresented()) return
+     const reviewId = detail.id
+     const decision = nextExplanationRetry({ view: readReviewContract(detail.report), reviewId,
+@@ -990,5 +1041,5 @@
+   // 显式请求系统解释：只取原结果的解释，不重跑业务；同 ID 在途合并，切 ID、换版本或刷新一律作废在途请求。
+   const requestExplanation = async () => {
+-    if (!detail?.id) return
++    if (!detail?.id || !stillPresented()) return
+     const gate = explanationRequestGate({ reviewId: detail.id, reviewStatus: detail.status ?? null,
+       contract: readReviewContract(detail.report), report: detail.report })
+@@ -1075,5 +1126,5 @@
+
+   const saveDraftDecision = async (draft: any, decision: 'accepted' | 'rejected' | 'modified', overrideAmount?: number) => {
+-    if (!detail?.id || !draft.adviceActionId) return
++    if (!detail?.id || channel !== 'alipay' || !draft.adviceActionId || !stillPresented()) return
+     setDecisionLoadingId(draft.adviceActionId)
+     try {
+@@ -1126,5 +1177,5 @@
+
+   const saveReanchorDecision = async (candidate: any, decision: 'confirm' | 'reject') => {
+-    if (!detail?.id) return
++    if (!detail?.id || !stillPresented()) return
+     setReanchorDecisionLoadingId(candidate.candidateStrategyVersionId)
+     try {
+@@ -1208,5 +1259,6 @@
+     ? 'error'
+     : reviewNotOperable ? 'warning' : 'success'
+-  const firstScreenConclusion = !detail ? '尚未生成或选择复盘。'
++  const firstScreenConclusion = !detail ? '尚未生成或选择复盘。'
++    : channelConflict ? '复盘渠道标记不一致，仅供查阅，未开放草案操作。'
+     : detail.status === 'failed' ? '本轮未通过业务校验：不出可用草案，未发生交易。'
+       : detail.status === 'awaiting_reanchor_confirmation' ? '等待重锚决定：旧草案保持阻断，未发生交易。'
+@@ -1359,5 +1411,5 @@
+           </div>} /> : null}
+
+-        {detail?.id ? (
++        {detail?.id && !channelConflict ? (
+           <Card className="mt-4 fams-card" size="small" data-testid="review-explanation-card">
+             <div className="flex flex-wrap items-center justify-between gap-2">
+@@ -1567,5 +1619,10 @@
+       ) : !detail || !workflow ? (
+         <Card><Empty description="还没有每日持仓复盘"><Button type="primary" disabled={!preflight?.canRun} onClick={confirmRun}>生成第一轮一键复盘</Button></Empty></Card>
+-      ) : current ? (
++      ) : channelConflict ? (
++        <Alert type="warning" showIcon data-testid="review-channel-conflict"
++          message="无法确认这份复盘的账户渠道"
++          description="原记录已保留。请核对原任务与账户来源，勿按这份记录执行。"
++        />
++      ) : current ? (
+         <section className="fams-card p-5" data-testid="alipay-current-advice-result">
+           <h2>支付宝当期建议复盘</h2>
+@@ -1608,5 +1665,5 @@
+           />
+
+-          {oneClick ? (
++          {channel === 'alipay' && oneClick ? (
+             <Card className="fams-card" styles={{ body: { padding: 20 } }} data-testid="alipay-one-click-result">
+               <SectionHeading eyebrow="ONE-CLICK RESULT" title="本轮支付宝配置与金额草案" description="现金、黄金、债券、权益的终局目标为 10/30/30/30，与 S1 过渡阶段分开。偏离严格超过 3 个百分点仅触发复核，不代表可执行。" />

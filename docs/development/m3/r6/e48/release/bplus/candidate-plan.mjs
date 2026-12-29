@@ -293,7 +293,15 @@ export async function buildHistoryPlan(work) {
   return deriveHistoryPlan(work, HISTORY_SCOPE, readHistoryDelta())
 }
 
+function reviewDelta() {
+  const edit = JSON.parse(local('review-channel.json', '282867491fe7896ac46ed6909ac00db04b3a31f0f8a86ba329cfca01087ff611'))
+  assert.equal(edit.source.path, 'C/frontend/src/pages/DailyReviews.tsx')
+  local('review-channel.patch', edit.patch)
+  return edit
+}
+
 export function captureInputFor(mode) {
+  if (mode === 'channel') return reviewDelta().phase
   if (mode === true) return 'a5fc0132de029cbe86a9685ba8d49f27dbfe8035b5f584410cde28d1d92a3fdf'
   assert.equal(mode, 'row', 'capture must use the pinned plan')
   return '57c515f2349743d8ea21f33dbc885b2e49e0cb1d1b8bd866a8ed86be483ab38c'
@@ -325,6 +333,19 @@ function captureDelta(mode) {
 export function capturePhase(original, mode = true) {
   assert(Buffer.isBuffer(original))
   assert.equal(sha(original), '98fae4eab1324b50c690a04104694e4e922584ead5ab34d79288f1a6ca5093fd', '127 input manifest')
+  if (mode === 'channel') {
+    const { source: page, patch: pagePatch } = reviewDelta()
+    const phase = JSON.parse(capturePhase(original, 'row'))
+    const target = page.path.slice(2)
+    assert.equal(phase.overlay[target].hash, page.before.sha256)
+    assert.equal(phase.display.inputs[target], page.before.sha256)
+    phase.channel = { base: phase.scope, patch: pagePatch }
+    phase.scope = page.scope
+    phase.overlay[target].hash = page.after.sha256
+    const result = Buffer.from(JSON.stringify(phase))
+    assert.equal(sha(result), captureInputFor(mode), 'channel input manifest')
+    return result
+  }
   const { fix, captureInput } = captureDelta(mode)
   const phase = JSON.parse(original)
   const path = fix.source.path.slice(2)
@@ -376,10 +397,26 @@ function correctCapture(fix, patch, git, names, checkScope) {
   fs.renameSync('R', '/work/R')
 }
 
+// Reuse the same offline git and single-link verifier, after the full 144 scope.
+function correctPage(page, payload, git, verify, names, checkScope) {
+  assert(names.has(page.path) && names.size === page.files)
+  assert.equal(sha(payload), plan.channel.patch)
+  assert.equal(plan.scope, page.scope)
+  verify(page.path, page.before)
+  for (const args of [['--check'], []]) {
+    const result = git(['--whitespace=error-all', ...args], payload)
+    assert(!result.error && !result.signal && result.status === 0, 'review channel patch rejected')
+  }
+  verify(page.path, page.after)
+  checkScope(plan.scope)
+}
+
 export function captureVerifyVariant(history, mode = true) {
   assert(Buffer.isBuffer(history))
   assert.equal(sha(history), '994a123be2e6223c4e0eb75f8d3b654cc07c5c40a54f836aec3ebb9500b6c841', '127 verifier')
-  const { fix: { source, patch, R }, payload, captureInput } = captureDelta(mode)
+  const channel = mode === 'channel'
+  const { fix: { source, patch, R }, payload } = captureDelta(channel ? 'row' : mode)
+  const captureInput = captureInputFor(mode)
   const once = (text, from, to) => {
     const parts = text.split(from)
     assert.equal(parts.length, 2, 'missing or repeated verifier anchor')
@@ -392,7 +429,19 @@ export function captureVerifyVariant(history, mode = true) {
   script = once(script, '        checkScope(plan.scope)\n        let historyBytes',
     '        checkScope(plan.capture.base)\n        let historyBytes')
   const anchor = "        assert.equal(historyBytes, history.sourceBytes, 'history source bytes')"
-  script = once(script, anchor, anchor + '\n' + correctCapture + '\n        correctCapture(' +
+  let correction = String(correctCapture)
+  if (channel) {
+    const { source: page, patch: pagePatch } = reviewDelta()
+    const data = local('review-channel.patch', pagePatch).toString('base64')
+    const overlay = "      else assert.equal(plan.overlay[name].hash, display?.inputs[name] ?? source.inputs[name], 'sealed overlay digest: ' + name)"
+    script = once(script, overlay, '      else if (name === ' + JSON.stringify(page.path.slice(2)) +
+      ') assert.equal(plan.overlay[name].hash, ' + JSON.stringify(page.after.sha256) + ')\n' + overlay)
+    correction = once(correction, 'assert.equal(plan.scope, fix.source.scope)', 'assert.equal(plan.channel.base, fix.source.scope)')
+    correction = once(correction, '  checkScope(plan.scope)', '  checkScope(plan.channel.base)\n' +
+      '  correctPage(' + JSON.stringify(page) + ', Buffer.from("' + data + '", "base64"), git, verify, names, checkScope)')
+    correction += '\n' + correctPage
+  }
+  script = once(script, anchor, anchor + '\n' + correction + '\n        correctCapture(' +
     JSON.stringify({ source, patch, R }) + ', Buffer.from("' + payload.toString('base64') +
     '", "base64"), git, names, checkScope)')
   return Buffer.from(script)
@@ -438,6 +487,39 @@ async function deriveCapture(work, mode) {
   return { rows, legs, deps: base.deps, priorBytes: base.priorBytes, artifacts: base.artifacts, manifest }
 }
 
+// Only the candidate's compiled UI changes. Verify the inverse against the
+// actual 144 tree, including hashed chunks that were removed or newly named.
+export async function buildChannelPlan(work) {
+  assert.equal(arguments.length, 1, 'buildChannelPlan takes only the work root')
+  const base = await buildCaptureRowPlan(work)
+  const edit = reviewDelta()
+  const { source: page, patch: pagePatch } = edit
+  assert.deepEqual({ source: base.manifest.source, rows: base.manifest.contract.rows }, edit.base)
+  assert.equal(page.files, base.manifest.capture.source.files)
+  const trees = treesOf(base.rows)
+  const old = new Map([...trees.C].filter(([path]) => path.startsWith('frontend/dist/')))
+  assert(edit.C.length && edit.C.every(item => item.path.startsWith('frontend/dist/')))
+  const rebuilt = applyChanges(old, edit.C)
+  assert.deepEqual(sideSummary(rebuilt), edit.frontend)
+  assert.deepEqual(applyChanges(rebuilt, edit.C.map(({ path, before, after }) =>
+    ({ path, before: after, after: before }))), old)
+  for (const path of old.keys()) trees.C.delete(path)
+  for (const [path, entry] of rebuilt) trees.C.set(path, entry)
+  const { rows, legs } = await base.deps.plan(base.deps.tools, trees)
+  const { layers, summary, slots, budget } = await rebuild(base.deps, rows)
+  for (const role of ['N', 'R']) {
+    assert.deepEqual(layers[role], base.manifest[role])
+    const pins = list => list.filter(row => row[role]).map(row => [row.path, row[role]])
+    assert.deepEqual(pins(rows), pins(base.rows))
+  }
+  assert.deepEqual([summary.rows, summary.legs, slots, budget], [edit.rows, edit.legs, edit.slots, edit.budget])
+  const manifest = {
+    ...base.manifest, ...layers, contract: summary, slots, budget, source: page.scope,
+    prior: edit.base.rows, channel: { patch: pagePatch, source: page, base: edit.base },
+  }
+  return { ...base, rows, legs, manifest }
+}
+
 // 显式 --history 模式的参数闸门：argv[2] 不是 --history 时返回 null，调用方继续走原 parseArgs 的全部校验；
 // 是 --history 时只接受 [--changes] WORK，缺参、多参、未知参数、错序与叠用一律拒绝。
 export function historyCliArgs(argv, options = {}) {
@@ -452,13 +534,14 @@ export function historyCliArgs(argv, options = {}) {
   return { history: true, changes, work }
 }
 
-// node candidate-plan.mjs [--s1 | --history | --capture | --capture-row] [--changes] WORK
+// node candidate-plan.mjs [--s1 | --history | --capture | --capture-row | --channel] [--changes] WORK
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const s1 = s1CliArgs(process.argv)
   const history = historyCliArgs(process.argv)
-  if (process.argv[2] === '--capture' || process.argv[2] === '--capture-row') {
+  if (['--capture', '--capture-row', '--channel'].includes(process.argv[2])) {
     const { work, changes } = parseArgs([...process.argv.slice(0, 2), ...process.argv.slice(3)])
-    const plan = await deriveCapture(work, process.argv[2] === '--capture-row' ? 'row' : true)
+    const plan = process.argv[2] === '--channel' ? await buildChannelPlan(work)
+      : await deriveCapture(work, process.argv[2] === '--capture-row' ? 'row' : true)
     if (changes) console.log(JSON.stringify(changeInventory(plan, { pin, sha })))
     else console.log(JSON.stringify(plan.manifest, null, 2))
   } else if (s1) {

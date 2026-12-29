@@ -4,21 +4,22 @@ import assert from 'node:assert/strict'
 import { pin } from '../../integration/plan.mjs'
 import { inventory, resumeAt } from '../compact.mjs'
 import { reviewInputs } from '../candidate-review.mjs'
-import { buildCapturePlan, buildCaptureRowPlan, buildHistoryPlan, buildPlan, buildS1Plan, historyCliArgs } from './candidate-plan.mjs'
+import { buildCapturePlan, buildCaptureRowPlan, buildChannelPlan, buildHistoryPlan, buildPlan, buildS1Plan, historyCliArgs } from './candidate-plan.mjs'
 import { S1_EXPECTED, s1CliArgs } from './s1-assembly.mjs'
 
 // 裸参数闸门：未知选项、空值与缺参 UNKNOWN_ARGUMENT，叠参按原长度文案拒绝；先于文件访问。
 function bareWork(argv) {
   const work = argv[2]
   assert(typeof work === 'string' && work.length > 0 && !work.startsWith('-'), 'UNKNOWN_ARGUMENT')
-  assert.equal(argv.length, 3, 'node candidate-recovery.mjs [--s1|--history|--capture|--capture-row] WORK')
+  assert.equal(argv.length, 3, 'node candidate-recovery.mjs [--s1|--history|--capture|--capture-row|--channel] WORK')
   return work
 }
 
 const s1 = s1CliArgs(process.argv, { changes: false })
 const history = historyCliArgs(process.argv, { changes: false })
 const [node, script, option, ...args] = process.argv
-const capture = option === '--capture-row' ? buildCaptureRowPlan : option === '--capture' ? buildCapturePlan : null
+const capture = option === '--channel' ? buildChannelPlan
+  : option === '--capture-row' ? buildCaptureRowPlan : option === '--capture' ? buildCapturePlan : null
 const work = s1 ? s1.work : history ? history.work : bareWork(capture ? [node, script, ...args] : process.argv)
 const base = capture ? await capture(work) : s1 ? await buildS1Plan(work, S1_EXPECTED.scope)
   : history ? await buildHistoryPlan(work) : await buildPlan(work)
