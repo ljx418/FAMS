@@ -593,10 +593,23 @@ export function inspectSleeveHistory(pins, record) {
   return history(sleeveLinks(pins, record), pins, record)
 }
 
+const originalReceipt = './bplus/assembly-185.json'
+const originalDigest = '5648bdafe25b312c68b23546a04ee3b3e0b5afc3f4dedb09dd01a5d5fdf266f8'
+
+// Check the independent expectations before sending any account IDs to a local listener.
+export function originalTarget(pins, loaded) {
+  const plan = verifiedBuild(pins, originalReceipt, originalDigest)
+  if (!plan || loaded?.ledger !== pins.ledger || loaded?.backend !== pins.backend ||
+      !knownTransition(pins.alipay) || pins.alipay.ledgerDigest === pins.ledger ||
+      !known(pins.tonghuashun) || continuityPins(pins).length ||
+      pins.alipay.reviewId === pins.tonghuashun.reviewId ||
+      pins.alipay.operationId === pins.tonghuashun.operationId) return null
+  return plan
+}
+
 // Scope approved for the original workflows: never substitute an issuance for an analysis.
 export function inspectOriginalHistory(pins, record) {
-  const links = verifiedLinks(pins, record, './bplus/assembly-185.json',
-    '5648bdafe25b312c68b23546a04ee3b3e0b5afc3f4dedb09dd01a5d5fdf266f8')
+  const links = verifiedLinks(pins, record, originalReceipt, originalDigest)
   if (links.matched && pins.alipay.sessionType !== TRANSITION_SESSION)
     return { scope:'linked-history-only', matched:false, gaps:['alipay:ORIGINAL_TRANSITION_REQUIRED'] }
   return history(links, pins, record)
@@ -606,17 +619,19 @@ export function inspectOriginalReceipts(pins, record) {
   return checkReceipts(inspectOriginalHistory(pins, record), pins, record)
 }
 
-function verifiedLinks(pins, record, receipt, digest) {
-  const mismatch = { matched:false, gaps:['BUILD'] }
+function verifiedBuild(pins, receipt, digest) {
   try {
     const bytes = fs.readFileSync(new URL(receipt, import.meta.url))
-    if (sha256(bytes) !== digest) return mismatch
+    if (sha256(bytes) !== digest) return null
     const { plan } = JSON.parse(bytes.toString('utf8'))
-    if (pins?.ledger !== plan.contract.rows.sha256 || pins?.backend !== plan.C.digest) return mismatch
+    return pins?.ledger === plan.contract.rows.sha256 && pins?.backend === plan.C.digest ? plan : null
   } catch {
-    return mismatch
+    return null
   }
-  return inspectOperations(pins, record)
+}
+
+function verifiedLinks(pins, record, receipt, digest) {
+  return verifiedBuild(pins, receipt, digest) ? inspectOperations(pins, record) : { matched:false, gaps:['BUILD'] }
 }
 
 function brokerReconciliation(pin, req, request, boundary) {

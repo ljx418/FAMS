@@ -986,6 +986,33 @@ test('confirmation, key or boundary drift cannot become accepted by returning 20
   assert.deepEqual(inspectChannelReceipts(linkedSample(false,144).pins,record).gaps, ['BUILD'])
 })
 
+test('serving guard checks the build and both historical bindings before any GET', async () => {
+  const { originalTarget } = await import('./readback.mjs')
+  const { verifyServed } = await import('./served-readback.mjs')
+  const { pins } = linkedSample(true, 185)
+  const loaded = { backend:pins.backend, ledger:pins.ledger }
+  assert.equal(originalTarget(pins, loaded).C.digest, pins.backend)
+  for (const change of [
+    input => { input.loaded.backend = '1'.repeat(64) },
+    input => { input.loaded.ledger = '2'.repeat(64) },
+    input => { input.pins = linkedSample(true, 175).pins },
+    input => { input.pins = linkedSample(false, 185).pins },
+    input => { input.pins.alipay.userId = 'other' },
+    input => { input.pins.alipay.reviewId = 'latest' },
+    input => { input.pins.tonghuashun.operationId = '../other' },
+    input => { input.pins.tonghuashun.reviewId = input.pins.alipay.reviewId },
+    input => { input.pins.alipay.ledgerDigest = input.loaded.ledger },
+    input => { input.pins.tonghuashun.continuity.fillIds = [] },
+  ]) {
+    const input = structuredClone({ pins, loaded })
+    change(input)
+    assert.equal(originalTarget(input.pins, input.loaded), null)
+    assert.deepEqual(await verifyServed(input),
+      { scope:'185-served-history-only', matched:false, phase:'target', requests:0 })
+  }
+  assert.equal((await verifyServed({ pins, loaded })).requests, 0)
+})
+
 test('185 requires the transition, matching build, history and both receipts', () => {
   const sample = pairedReceipts(true, 185)
   const prior = pairedReceipts(true, 175)
