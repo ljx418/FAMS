@@ -4,6 +4,17 @@
 
 ## 当前交接 · 12 月 29 日
 
+<a id="receiver175"></a>
+### 175 · 历史报表中的实持与交接值
+
+**[候选修正](bplus/review-sleeves.patch)**：保留交接表原记录，另列本次实持并标示数量不符、目标拆分有别或缺件待核。只读报告内同标的唯一持仓；回退取值、非精确值不视为匹配。只修 C，未改账、未重算或下发指令。
+
+- 作者检查：[隔离用例](bplus/tests/review-sleeves.mjs) 4/4；另用历史原报告驱动读取替身，6 行中 2 行数量不符、1 行目标拆分不同，旧字段和表外内容保留。不是当期业务首办。装配与入口 66/66，取件 43/43。
+- [离线装配](bplus/assembly-175.json) `--sealed-sleeves-verified-assembly`：复核 14 卷 58,546 件，只读复用依赖缓存，626 项输入；重编译后[仅三件 C 产物变更](bplus/review-sleeves.json)，N/R 与 151 相同。3,139 行 `5a76c2a963c8`，管道 `40e408f1e8d6`，约 121 秒是构建耗时，不是切换计时。
+- 用 `candidate-recovery.mjs --sleeves WORK` 检查三个阶段 575 / 654 / 618 个续办位置，拒绝 12 项，保留 17 项，仅内存。接收端 `history_delivery.assembly_materials(work, capture="sleeves")` 另核 27 件、190,116,566 字节，清单 `f8804fdcdbfa`。不得把 151 的控制器、冷装或页面结果记为 175 通过。
+
+### 151 · 前一修订版
+
 <a id="receiver151"></a>
 ### 151 · 复盘渠道修订版
 

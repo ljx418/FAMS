@@ -347,7 +347,7 @@ async function prepare(work, space, pkg, mode) {
     : sealedS1Assembly ? await captureS1(work, plan, checks) : null
   if (sealedCaptureAssembly) {
     const { capturePhase, captureVerifyVariant } = await import('./bplus/candidate-plan.mjs')
-    const revision = channelAssembly ? 'channel' : captureRowAssembly ? 'row' : true
+    const revision = sleeveAssembly ? 'sleeves' : channelAssembly ? 'channel' : captureRowAssembly ? 'row' : true
     Object.assign(plan, JSON.parse(capturePhase(Buffer.from(JSON.stringify(plan)), revision)))
     s1.verify = captureVerifyVariant(s1.verify, revision)
     s1.control = { capture: revision }
@@ -600,12 +600,14 @@ const channelIntentCheck = option === '--sealed-channel-intent-check'
 const channelPosition = option === '--sealed-channel-position-session'
 const channelLive = option === '--sealed-channel-intents' || channelPosition
 const channelHandoff = option === '--sealed-channel-receipts' || channelReturnN || channelIntentCheck || channelLive
-const channelCache = option === '--sealed-channel-verified-assembly' || channelHandoff
-const channelAssembly = option === '--sealed-channel-assembly' || channelCache
+const sleeveCache = option === '--sealed-sleeves-verified-assembly'
+const sleeveAssembly = option === '--sealed-sleeves-assembly' || sleeveCache
+const channelCache = option === '--sealed-channel-verified-assembly' || channelHandoff || sleeveCache
+const channelAssembly = option === '--sealed-channel-assembly' || channelCache || sleeveAssembly
 const captureHandoff = option === '--sealed-capture-receipts' || captureReturnN || captureIntentCheck || captureLive || captureRowHandoff || channelHandoff
 const captureRowAssembly = option === '--sealed-capture-row-assembly' || captureRowHandoff || channelAssembly
 const sealedCaptureAssembly = option === '--sealed-capture-assembly' || captureHandoff || captureRowAssembly
-const firstCaptureBatch = channelPosition ? 156 : channelLive ? 155
+const firstCaptureBatch = sleeveAssembly ? 175 : channelPosition ? 156 : channelLive ? 155
   : channelIntentCheck ? 154 : channelReturnN ? 153 : channelHandoff ? 152
   : channelCache ? 151 : channelAssembly ? 150 : captureRowPosition ? 149 : captureRowLive ? 148
   : captureRowIntentCheck ? 147 : captureRowReturnN ? 146 : captureRowHandoff ? 145 : captureRowAssembly ? 144
@@ -634,6 +636,7 @@ assert(pageMode || s1Page || historyPage || captureIntentCheck || captureLive ||
   '--sealed-display', '--sealed-binding', '--sealed-assembly',
   '--sealed-handoff', '--sealed-receipts', '--sealed-prestart',
   '--sealed-start-fault', '--sealed-return-n', S1_ASSEMBLY_OPTION,
+  '--sealed-sleeves-assembly', '--sealed-sleeves-verified-assembly',
   '--sealed-channel-assembly', '--sealed-channel-verified-assembly',
   '--sealed-channel-receipts', '--sealed-channel-return-n', '--sealed-channel-intent-check',
   '--sealed-channel-intents', '--sealed-channel-position-session',

@@ -1,0 +1,65 @@
+diff --git a/C/backend/src/services/review/dailyReviewHtmlService.ts b/C/backend/src/services/review/dailyReviewHtmlService.ts
+--- a/C/backend/src/services/review/dailyReviewHtmlService.ts
++++ b/C/backend/src/services/review/dailyReviewHtmlService.ts
+@@ -100,4 +100,41 @@
+ }
+
++// Read the saved report only. Handoff capacities and deployed quantities are different facts.
++function sleeveUnits(value: unknown): number | null {
++  if (typeof value !== 'number' && typeof value !== 'string') return null
++  const parts = /^(\d+)(?:\.(\d{1,4}))?$/.exec(String(value))
++  if (!parts) return null
++  const units = Number(parts[1] + (parts[2] || '').padEnd(4, '0'))
++  return Number.isSafeInteger(units) ? units : null
++}
++
++function sleeveRow(rule: any, facts: any, grid: any) {
++  const target = rule.value || {}
++  const current = rule.currentDerived || {}
++  const matches = (facts.positions || []).filter((p: any) => p?.symbol === rule.symbol)
++  const held = matches.length === 1 ? matches[0].quantity : null
++  const slots = ['core', 'satellite', 'reboundExit']
++  const units = slots.map(k => sleeveUnits(current[k]))
++  const total = units.reduce<number>((sum, q) => sum + (q ?? 0), 0)
++  const notes: string[] = []
++  if (facts.fallbackUsed !== false || sleeveUnits(held) === null || units.includes(null) || !Number.isSafeInteger(total)) {
++    notes.push('持仓或分仓待核')
++  } else if (total !== sleeveUnits(held)) {
++    notes.push('分仓合计与实持不符')
++  }
++  if (grid) {
++    if (slots.some(k => sleeveUnits(target[k]) === null || sleeveUnits(grid.allocation?.[k]) === null)) {
++      notes.push('策略目标待核')
++    } else if (slots.some(k => sleeveUnits(target[k]) !== sleeveUnits(grid.allocation[k]))) {
++      notes.push('目标拆分与本次策略不同')
++    }
++  }
++  const status = notes.length ? `<strong class="pill danger">${esc(notes.join('；'))}</strong>` : '分仓合计与实持一致'
++  const cell = (v: unknown) => sleeveUnits(v) === null ? '待核' : esc(v)
++  const pause = grid?.riskPolicy?.pauseRule?.threshold
++  const details = [held, ...slots.map(k => target[k]), ...slots.map(k => current[k]), current.remainingSatelliteCapacity]
++  return `<tr><td>${esc(rule.symbol)}</td><td>${status}</td>${details.map(v => `<td>${cell(v)}</td>`).join('')}<td>${pause == null ? '未记录暂停线' : `日收盘低于 ${esc(pause)}：暂停待成交净买入`}</td></tr>`
++}
++
+ class DailyReviewHtmlService {
+   async render(reviewId: string, userId: string) {
+@@ -131,10 +168,6 @@
+       .filter((rule: any) => rule.rule === 'downtrend_defensive_grid')
+       .map((rule: any) => [rule.symbol, rule.value]))
+-    const allocationRows = allocationRules.map((rule: any) => {
+-      const grid: any = downtrendRules.get(rule.symbol) || {}
+-      const target = rule.value || {}
+-      const current = rule.currentDerived || {}
+-      return `<tr><td>${esc(rule.symbol)}</td><td>${esc(target.core)}</td><td>${esc(target.satellite)}</td><td>${esc(target.reboundExit || 0)}</td><td>${esc(current.core)}</td><td>${esc(current.satellite)}</td><td>${esc(current.reboundExit || 0)}</td><td>${esc(current.remainingSatelliteCapacity || 0)}</td><td>${grid.riskPolicy?.pauseRule ? `日收盘低于 ${esc(grid.riskPolicy.pauseRule.threshold)}：暂停待成交净买入` : '不参与波动交易'}</td></tr>`
+-    }).join('')
++    const allocationRows = allocationRules.map((rule: any) => sleeveRow(rule, facts,
++      facts.downtrendGrids?.[rule.symbol] ?? downtrendRules.get(rule.symbol))).join('')
+     const allOrderRows = [
+       orderRows(proposed.retained || [], '拟保留'),
+@@ -172,5 +205,5 @@
+ <section class="card"><h2>待确认规则</h2>${list(reconciliation?.pendingRules || [], '没有待确认规则。')}</section>
+ <section class="card permission"><h2>结论中的已降级风险项</h2><p><strong>${esc(report.riskConclusion?.summary || '无已降级风险项。')}</strong></p><div class="scroll"><table><thead><tr><th>标的</th><th>原动作</th><th>价格</th><th>当前状态</th><th>是否可执行</th><th>原因</th></tr></thead><tbody>${(report.riskConclusion?.items || []).map((item: any) => `<tr><td>${esc(item.symbol)} ${esc(item.name || '')}</td><td>${esc(item.originalAction)}</td><td>${esc(item.price ?? '—')}</td><td>${esc(item.currentState)}</td><td>否</td><td>${esc((item.reasons || []).join('；'))}</td></tr>`).join('') || '<tr><td colspan="6">无已降级风险项。</td></tr>'}</tbody></table></div></section>
+-<section class="card"><h2>仓位目标、已部署与暂停线</h2><p class="muted">核心仓不参与网格；“剩余”是容量，不代表应立即买满。赛力斯反弹减仓成交后永久退出。</p><div class="scroll"><table><thead><tr><th>代码</th><th>核心目标</th><th>卫星目标</th><th>反弹退出目标</th><th>核心已部署</th><th>卫星已部署</th><th>反弹退出已部署</th><th>卫星剩余容量</th><th>暂停规则</th></tr></thead><tbody>${allocationRows || '<tr><td colspan="9">没有已确认的仓位分层规则。</td></tr>'}</tbody></table></div></section>
++<section class="card"><h2>分仓核对与暂停线</h2><p class="muted">实持取自本次复盘的持仓快照。分仓和目标保留交接记录，差异待核，不作为买卖依据。核心仓不参与网格；剩余容量不是应买数量。赛力斯反弹减仓成交后永久退出。</p><div class="scroll"><table><thead><tr><th>代码</th><th>核对结果</th><th>快照实持</th><th>核心目标</th><th>卫星目标</th><th>反弹退出目标</th><th>交接核心仓</th><th>交接卫星仓</th><th>交接反弹仓</th><th>交接卫星余量</th><th>暂停规则</th></tr></thead><tbody>${allocationRows || '<tr><td colspan="11">没有已确认的仓位分层规则。</td></tr>'}</tbody></table></div></section>
+ ${automaticSection}
+ ${reanchorSection}

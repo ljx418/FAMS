@@ -652,10 +652,27 @@ class Assembly(Base):
         original = supply(137, hd.CAPTURE_TO_DIR, hd.CAPTURE_PLAN)
         revised = supply(144, hd.ROW_TO_DIR, hd.ROW_PLAN)
         channel = supply(151, hd.CHANNEL_TO_DIR, hd.CHANNEL_PLAN)
+        sleeves = supply(175, hd.SLEEVE_TO_DIR, hd.SLEEVE_PLAN)
         with self.asm_pinned(home), mock.patch.multiple(
                 hd, CAPTURE_PLAN_SHA=pst.sha(original), CAPTURE_PLAN_BYTES=len(original),
                 ROW_PLAN_SHA=pst.sha(revised), ROW_PLAN_BYTES=len(revised),
-                CHANNEL_PLAN_SHA=pst.sha(channel), CHANNEL_PLAN_BYTES=len(channel)):
+                CHANNEL_PLAN_SHA=pst.sha(channel), CHANNEL_PLAN_BYTES=len(channel),
+                SLEEVE_PLAN_SHA=pst.sha(sleeves), SLEEVE_PLAN_BYTES=len(sleeves)):
+            current = hd.assembly_manifest(capture="sleeves")
+            self.assertNotIn(hd.CHANNEL_TO_DIR.encode(), current)
+            files = hd.assembly_materials(root, capture="sleeves")
+            for name in self.TOOLS:
+                self.assertEqual(files[hd.SLEEVE_TO_DIR + "/" + name], f"175:{name}".encode())
+            wrong = root / hd.SLEEVE_TO_DIR / hd.ASSEMBLY_DRIVER_TOOL
+            wrong.unlink()
+            wrong.write_bytes((root / hd.CHANNEL_TO_DIR / hd.ASSEMBLY_DRIVER_TOOL).read_bytes())
+            wrong.chmod(0o400)
+            with self.assertRaises(ValueError):
+                hd.assembly_materials(root, capture="sleeves")
+            (home / hd.SLEEVE_PLAN).write_bytes(channel)
+            with mock.patch.multiple(hd, SLEEVE_PLAN_SHA=pst.sha(channel), SLEEVE_PLAN_BYTES=len(channel)):
+                with self.assertRaisesRegex(ValueError, "assembly plan batch"):
+                    hd.assembly_manifest(capture="sleeves")
             latest = hd.assembly_manifest(capture="channel")
             self.assertNotIn(hd.ROW_TO_DIR.encode(), latest)
             files = hd.assembly_materials(root, capture="channel")
@@ -696,7 +713,7 @@ class Assembly(Base):
             self.assertEqual(hd.assembly_materials(root), hd.assembly_materials(root, capture=False))
 
     def test_capture_route_is_explicit(self):
-        for bad in ("137", "144", 144, "151", 151, "CHANNEL", "false", "ROW", 1, None, [], {}):
+        for bad in ("137", "144", 144, "151", 151, "175", 175, "SLEEVES", "CHANNEL", "false", "ROW", 1, None, [], {}):
             with self.assertRaisesRegex(ValueError, "assembly capture flag"):
                 hd.assembly_manifest(capture=bad)
         with self.assertRaises(TypeError):

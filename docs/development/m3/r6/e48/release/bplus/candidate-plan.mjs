@@ -300,7 +300,15 @@ function reviewDelta() {
   return edit
 }
 
+function sleeveDelta() {
+  const edit = JSON.parse(local('review-sleeves.json', '6783c0cd264a819dc269a21cf5f96877408e1990a8397189acae3a27ae9c66a7'))
+  assert.equal(edit.source.path, 'C/backend/src/services/review/dailyReviewHtmlService.ts')
+  local('review-sleeves.patch', edit.patch)
+  return edit
+}
+
 export function captureInputFor(mode) {
+  if (mode === 'sleeves') return sleeveDelta().phase
   if (mode === 'channel') return reviewDelta().phase
   if (mode === true) return 'a5fc0132de029cbe86a9685ba8d49f27dbfe8035b5f584410cde28d1d92a3fdf'
   assert.equal(mode, 'row', 'capture must use the pinned plan')
@@ -333,6 +341,19 @@ function captureDelta(mode) {
 export function capturePhase(original, mode = true) {
   assert(Buffer.isBuffer(original))
   assert.equal(sha(original), '98fae4eab1324b50c690a04104694e4e922584ead5ab34d79288f1a6ca5093fd', '127 input manifest')
+  if (mode === 'sleeves') {
+    const edit = sleeveDelta()
+    const phase = JSON.parse(capturePhase(original, 'channel'))
+    const file = edit.source.path.slice(2)
+    assert.equal(phase.scope, edit.base.source)
+    assert(!Object.hasOwn(phase.overlay, file))
+    phase.sleeves = { base: phase.scope, patch: edit.patch }
+    phase.scope = edit.source.scope
+    phase.overlay[file] = { hash: edit.source.after.sha256 }
+    const result = Buffer.from(JSON.stringify(phase))
+    assert.equal(sha(result), edit.phase)
+    return result
+  }
   if (mode === 'channel') {
     const { source: page, patch: pagePatch } = reviewDelta()
     const phase = JSON.parse(capturePhase(original, 'row'))
@@ -414,7 +435,8 @@ function correctPage(page, payload, git, verify, names, checkScope) {
 export function captureVerifyVariant(history, mode = true) {
   assert(Buffer.isBuffer(history))
   assert.equal(sha(history), '994a123be2e6223c4e0eb75f8d3b654cc07c5c40a54f836aec3ebb9500b6c841', '127 verifier')
-  const channel = mode === 'channel'
+  const sleeves = mode === 'sleeves' ? sleeveDelta() : null
+  const channel = mode === 'channel' || !!sleeves
   const { fix: { source, patch, R }, payload } = captureDelta(channel ? 'row' : mode)
   const captureInput = captureInputFor(mode)
   const once = (text, from, to) => {
@@ -425,7 +447,8 @@ export function captureVerifyVariant(history, mode = true) {
   const phase = "fs.readFileSync('/work/bp/phase-read-manifest.json')"
   let script = once(history.toString(), 'const plan = JSON.parse(' + phase + ')',
     'const phaseBytes = ' + phase + '\nassert.equal(sha(phaseBytes), "' + captureInput + '")\nconst plan = JSON.parse(phaseBytes)')
-  script = once(script, 'plan.s1.module.name].sort()', 'plan.s1.module.name, ' + JSON.stringify(source.path.slice(2)) + '].sort()')
+  const added = [source, ...(sleeves ? [sleeves.source] : [])].map(s => JSON.stringify(s.path.slice(2)))
+  script = once(script, 'plan.s1.module.name].sort()', 'plan.s1.module.name, ' + added.join(', ') + '].sort()')
   script = once(script, '        checkScope(plan.scope)\n        let historyBytes',
     '        checkScope(plan.capture.base)\n        let historyBytes')
   const anchor = "        assert.equal(historyBytes, history.sourceBytes, 'history source bytes')"
@@ -439,7 +462,17 @@ export function captureVerifyVariant(history, mode = true) {
     correction = once(correction, 'assert.equal(plan.scope, fix.source.scope)', 'assert.equal(plan.channel.base, fix.source.scope)')
     correction = once(correction, '  checkScope(plan.scope)', '  checkScope(plan.channel.base)\n' +
       '  correctPage(' + JSON.stringify(page) + ', Buffer.from("' + data + '", "base64"), git, verify, names, checkScope)')
-    correction += '\n' + correctPage
+    if (sleeves) {
+      const { source: report, patch } = sleeves
+      const payload = local('review-sleeves.patch', patch).toString('base64')
+      const apply = '  correctReport(' + JSON.stringify(report) + ', Buffer.from("' + payload +
+        '", "base64"), git, verify, names, checkScope)'
+      const pageVerifier = String(correctPage).replaceAll('plan.scope', 'plan.sleeves.base')
+      const reportVerifier = String(correctPage).replace('correctPage', 'correctReport')
+        .replace('plan.channel.patch', 'plan.sleeves.patch').replace('review channel', 'review sleeves')
+      const tail = '  checkScope(plan.sleeves.base)'
+      correction += '\n' + once(pageVerifier, tail, tail + '\n' + apply) + '\n' + reportVerifier
+    } else correction += '\n' + correctPage
   }
   script = once(script, anchor, anchor + '\n' + correction + '\n        correctCapture(' +
     JSON.stringify({ source, patch, R }) + ', Buffer.from("' + payload.toString('base64') +
@@ -520,6 +553,33 @@ export async function buildChannelPlan(work) {
   return { ...base, rows, legs, manifest }
 }
 
+// Bind the report to the complete channel build. N and R must remain byte-identical.
+export async function buildSleevePlan(work) {
+  assert.equal(arguments.length, 1, 'buildSleevePlan takes only the work root')
+  const base = await buildChannelPlan(work)
+  const edit = sleeveDelta()
+  assert.deepEqual({ source: base.manifest.source, rows: base.manifest.contract.rows }, edit.base)
+  assert.equal(edit.source.files, base.manifest.channel.source.files)
+  const prefix = 'backend/dist/services/review/dailyReviewHtmlService.'
+  assert.deepEqual(edit.C.map(r => r.path).sort(), ['d.ts.map', 'js', 'js.map'].map(ext => prefix + ext))
+  const trees = treesOf(base.rows)
+  const prior = new Map([...trees.C].filter(([path]) => inScope(path)))
+  const next = applyChanges(prior, edit.C)
+  assert.deepEqual(applyChanges(next, edit.C.map(({ path, before, after }) =>
+    ({ path, before: after, after: before }))), prior)
+  for (const { path } of edit.C) trees.C.set(path, next.get(path))
+  const { rows, legs } = await base.deps.plan(base.deps.tools, trees)
+  const { layers, summary, slots, budget } = await rebuild(base.deps, rows)
+  assert.equal(base.rows.length, rows.length)
+  for (const role of ['N', 'R']) assert.deepEqual(layers[role], base.manifest[role])
+  assert.deepEqual([summary.rows, summary.legs, slots, budget], [edit.rows, edit.legs, edit.slots, edit.budget])
+  const manifest = {
+    ...base.manifest, ...layers, contract: summary, slots, budget, source: edit.source.scope,
+    prior: edit.base.rows, sleeves: { patch: edit.patch, source: edit.source, base: edit.base },
+  }
+  return { ...base, rows, legs, manifest }
+}
+
 // 显式 --history 模式的参数闸门：argv[2] 不是 --history 时返回 null，调用方继续走原 parseArgs 的全部校验；
 // 是 --history 时只接受 [--changes] WORK，缺参、多参、未知参数、错序与叠用一律拒绝。
 export function historyCliArgs(argv, options = {}) {
@@ -534,13 +594,14 @@ export function historyCliArgs(argv, options = {}) {
   return { history: true, changes, work }
 }
 
-// node candidate-plan.mjs [--s1 | --history | --capture | --capture-row | --channel] [--changes] WORK
+// node candidate-plan.mjs [--s1 | --history | --capture | --capture-row | --channel | --sleeves] [--changes] WORK
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const s1 = s1CliArgs(process.argv)
   const history = historyCliArgs(process.argv)
-  if (['--capture', '--capture-row', '--channel'].includes(process.argv[2])) {
+  if (['--capture', '--capture-row', '--channel', '--sleeves'].includes(process.argv[2])) {
     const { work, changes } = parseArgs([...process.argv.slice(0, 2), ...process.argv.slice(3)])
-    const plan = process.argv[2] === '--channel' ? await buildChannelPlan(work)
+    const plan = process.argv[2] === '--sleeves' ? await buildSleevePlan(work)
+      : process.argv[2] === '--channel' ? await buildChannelPlan(work)
       : await deriveCapture(work, process.argv[2] === '--capture-row' ? 'row' : true)
     if (changes) console.log(JSON.stringify(changeInventory(plan, { pin, sha })))
     else console.log(JSON.stringify(plan.manifest, null, 2))

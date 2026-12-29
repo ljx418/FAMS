@@ -71,10 +71,11 @@ test('recovery 闸门先于任何取件与复算，裸路径不得绕过闸门',
   }
   const s1 = at('const s1 = s1CliArgs(process.argv, { changes: false })')
   const history = at('const history = historyCliArgs(process.argv, { changes: false })')
+  const sleeves = at("option === '--sleeves' ? buildSleevePlan")
   const channel = at("option === '--channel' ? buildChannelPlan")
   const capture = at("option === '--capture-row' ? buildCaptureRowPlan : option === '--capture' ? buildCapturePlan : null")
   const bare = at('bareWork(capture ? [node, script, ...args] : process.argv)')
-  assert(s1 < history && history < channel && channel < capture && capture < bare, 'all selectors must precede the work check')
+  assert(s1 < history && history < sleeves && sleeves < channel && channel < capture && capture < bare, 'all selectors must precede the work check')
   for (const needle of ['await capture(work)', 'await buildPlan(work)', 'await buildS1Plan(work, S1_EXPECTED.scope)',
     'await buildHistoryPlan(work)', 'await reviewInputs(work)']) {
     assert(bare < at(needle), '裸参数闸门必须先于 ' + needle)
@@ -87,7 +88,7 @@ test('recovery：走原全量 resumeAt / 拒绝 / undo 内核并复用 plan.deps
   const imported = recoverySource.match(/import\s*\{([^{}]+)\}\s*from '\.\/candidate-plan\.mjs'/)
   assert(imported, 'missing plan imports')
   assert.deepEqual(imported[1].split(',').map(name => name.trim()).sort(),
-    ['buildCapturePlan', 'buildCaptureRowPlan', 'buildChannelPlan', 'buildHistoryPlan', 'buildPlan', 'buildS1Plan', 'historyCliArgs'])
+    ['buildCapturePlan', 'buildCaptureRowPlan', 'buildChannelPlan', 'buildHistoryPlan', 'buildPlan', 'buildS1Plan', 'buildSleevePlan', 'historyCliArgs'])
   assert(recoverySource.includes(': history ? await buildHistoryPlan(work) : await buildPlan(work)'))
   assert(recoverySource.includes('const { steps, layout, compact } = s1 || history || capture ? base.deps : await reviewInputs(work)'))
   assert(recoverySource.includes('for (const { path, after } of manifest.rollback)'))
@@ -589,6 +590,14 @@ test('历史版页面入口：旧交接闸门不接管页面入口，页面入�
   assert.equal(check.split('if (historyPage) historyPageGate.assertHistoryPageBatch(id)').length - 1, 1)
 })
 
+test('报表分仓修正只接受固定增量，拒绝自定义计划或输入', { skip: SKIP_PLAN }, async () => {
+  const { buildSleevePlan, captureInputFor } = await import(pathToFileURL(planPath))
+  assert.equal(captureInputFor('sleeves'), '5c7946c9b6ee12e648ea4110a603425060ee72505d450265caaa127f96289d1a')
+  assert.notEqual(captureInputFor('sleeves'), captureInputFor('channel'))
+  assert.throws(() => captureInputFor('sleeves-custom'), /pinned plan/)
+  await assert.rejects(buildSleevePlan('unused', {}), /only the work root/)
+})
+
 test('历史版页面接线：独立入口、本批交接恰好一次、未支持的 live 入口继续拒绝', { skip: SKIP_CHECK }, () => {
   for (const [needle, times] of [
     ["const historyPageGate = option && option.startsWith('--sealed-history-')", 1],
@@ -605,19 +614,21 @@ test('历史版页面接线：独立入口、本批交接恰好一次、未支�
     ["assert(pageMode || s1Page || historyPage || captureIntentCheck || captureLive || [undefined, '--probes', '--position',", 1],
     ["const captureIntentCheck = option === '--sealed-capture-intent-check'", 1],
     ["const captureRowHandoff = option === '--sealed-capture-row-receipts' || captureRowReturnN", 1],
-    ["const channelAssembly = option === '--sealed-channel-assembly' || channelCache", 1],
-    ["const channelCache = option === '--sealed-channel-verified-assembly' || channelHandoff", 1],
+    ["const sleeveCache = option === '--sealed-sleeves-verified-assembly'", 1],
+    ["const sleeveAssembly = option === '--sealed-sleeves-assembly' || sleeveCache", 1],
+    ["const channelAssembly = option === '--sealed-channel-assembly' || channelCache || sleeveAssembly", 1],
+    ["const channelCache = option === '--sealed-channel-verified-assembly' || channelHandoff || sleeveCache", 1],
     ["const channelPosition = option === '--sealed-channel-position-session'", 1],
     ["const channelLive = option === '--sealed-channel-intents' || channelPosition", 1],
     ["const channelHandoff = option === '--sealed-channel-receipts' || channelReturnN || channelIntentCheck || channelLive", 1],
     ["assertChannelPageTools(files)", 1],
     ["withChannelIntentCheck(work, files, id)", 1],
     ["const captureRowAssembly = option === '--sealed-capture-row-assembly' || captureRowHandoff || channelAssembly", 1],
-    ["const revision = channelAssembly ? 'channel' : captureRowAssembly ? 'row' : true", 1],
+    ["const revision = sleeveAssembly ? 'sleeves' : channelAssembly ? 'channel' : captureRowAssembly ? 'row' : true", 1],
     ["const sealedCaptureAssembly = option === '--sealed-capture-assembly' || captureHandoff || captureRowAssembly", 1],
     ["const captureRowPosition = option === '--sealed-capture-row-position-session'", 1],
     ["const captureRowLive = option === '--sealed-capture-row-intents' || captureRowPosition", 1],
-    ["const firstCaptureBatch = channelPosition ? 156 : channelLive ? 155", 1],
+    ["const firstCaptureBatch = sleeveAssembly ? 175 : channelPosition ? 156 : channelLive ? 155", 1],
     ["  : channelIntentCheck ? 154 : channelReturnN ? 153 : channelHandoff ? 152", 1],
     ["  : channelCache ? 151 : channelAssembly ? 150 : captureRowPosition ? 149 : captureRowLive ? 148", 1],
     ["  : captureRowIntentCheck ? 147 : captureRowReturnN ? 146 : captureRowHandoff ? 145 : captureRowAssembly ? 144", 1],
