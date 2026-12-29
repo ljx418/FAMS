@@ -7,8 +7,8 @@ pack_delivery needs the full work root, because planner_support.pack fills the e
 remainder from the original tree. receive_delivery needs only the 40 read-only base
 materials plus the three objects and never requires the expanded original directory.
 Both ends verify the same 40 base materials before anything is returned.
-The separate reanchor_source step uses Git in private scratch to produce the
-185 C source archive in memory. It does not alter the 127 delivery contract.
+reanchor_source and transition_source apply the pinned C source chain in
+private scratch. Neither changes the 127 delivery contract.
 """
 import io
 import json
@@ -358,6 +358,11 @@ REANCHOR_PLAN_SHA = "5648bdafe25b312c68b23546a04ee3b3e0b5afc3f4dedb09dd01a5d5fdf
 REANCHOR_PLAN_BYTES = 10349
 REANCHOR_TO_DIR = "e48/plan-a-integration/source-185"
 REANCHOR_SOURCE_SHA = "50262019bacb3388740f6c13b2f6d0fbb2ef0452f03d282adc91e346c790aafd"
+TRANSITION_PLAN = "bplus/assembly-242.json"
+TRANSITION_PLAN_SHA = "ef08cbe9ac3d0081a0ea7354ea2442ce782d2240da99c8a11305a3e70083c1dc"
+TRANSITION_PLAN_BYTES = 11818
+TRANSITION_TO_DIR = "e48/plan-a-integration/source-242"
+TRANSITION_SOURCE_SHA = "a12538f45c965e89def09a198a205961f2fbbc7ee8e73e5582a54128fc36d92b"
 # The declared driver must be exactly the pinned bplus-check.sh digest, nothing else.
 ASSEMBLY_DRIVER_TOOL = "bplus-check.sh"
 # e48 sources must be read-only single-link files; d47 old volumes may carry hard links.
@@ -390,6 +395,9 @@ def _assembly_tools(capture):
     elif type(capture) is str and capture == "reanchor":
         path, sha, size = REANCHOR_PLAN, REANCHOR_PLAN_SHA, REANCHOR_PLAN_BYTES
         expected, directory = 185, REANCHOR_TO_DIR
+    elif type(capture) is str and capture == "transition":
+        path, sha, size = TRANSITION_PLAN, TRANSITION_PLAN_SHA, TRANSITION_PLAN_BYTES
+        expected, directory = 242, TRANSITION_TO_DIR
     else:
         ps._check(type(capture) is str and capture == "row", "assembly capture flag")
         path, sha, size, expected, directory = ROW_PLAN, ROW_PLAN_SHA, ROW_PLAN_BYTES, 144, ROW_TO_DIR
@@ -447,7 +455,7 @@ def _assembly_pairs(capture):
 
 
 def assembly_manifest(*, capture=False):
-    """The 127 (default), 137 (True), 144 ("row"), 151 ("channel") 175 ("sleeves") or 185 ("reanchor") SHA256SUMS bytes.
+    """Return the selected five-tool manifest; transition selects 242, reanchor 185.
 
     The first 22 lines are the 107 table lines themselves; the last five keep the 107
     tail order and use the selected receipt's directory and tool digests.
@@ -501,7 +509,8 @@ def assembly_materials(work, *, capture=False):
 
     Nothing is written and the directory is never changed: the caller lands the returned
     mapping in a new root and reads it back. The default is 127; capture=True selects
-    the 137 tools, "row" selects 144, "channel" selects 151, "sleeves" selects 175 and "reanchor" selects 185. No cross-version fallback.
+    the 137 tools, "row" selects 144, "channel" selects 151, "sleeves" selects 175, "reanchor" selects 185,
+    and "transition" selects 242. No cross-version fallback.
     """
     root = _private_root(work)
     files = {}
@@ -516,7 +525,15 @@ def assembly_materials(work, *, capture=False):
 
 
 def reanchor_source(history):
-    """Return the 185 C source tar from receive_delivery's verified 127 tar.
+    return _candidate_source(history, transition=False)
+
+
+def transition_source(history):
+    return _candidate_source(history, transition=True)
+
+
+def _candidate_source(history, *, transition):
+    """Return a C source tar from receive_delivery's verified 127 tar.
 
     No work-tree or deployment writes. The existing patcher needs an isolated
     private /tmp. Historical build helpers and R binaries stay in their kits.
@@ -556,11 +573,37 @@ def reanchor_source(history):
                     sourceBytes=total, scope=expected)
         scope = src._apply_pinned_sources(files, spec, patch, prefixed=True)
 
+    if transition:
+        pinned = ps._read_pinned(HERE / TRANSITION_PLAN, TRANSITION_PLAN_SHA,
+                                 TRANSITION_PLAN_BYTES, label="assembly plan")
+        current = json.loads(pinned)["plan"]
+        delta = current["transition"]
+        ps._check(scope == delta["base"]["source"] and
+                  plan["contract"]["rows"] == delta["base"]["rows"], "transition parent")
+        patch = src._read("transition-review.patch") + src._read("position-select.patch")
+        ps._check(ps._sha(patch) == delta["patch"], "transition patch")
+        added = "frontend/src/components/review/TransitionReview.tsx"
+        targets = []
+        for edit in delta["sources"]:
+            name = edit["path"]
+            pre, post = edit["before"], edit["after"]
+            if name == "C/" + added:
+                ps._check(pre is None and name not in files, "transition addition")
+            else:
+                ps._check(name in files and len(files[name]) == pre["bytes"], "transition file")
+                total -= pre["bytes"]
+            targets.append((name[2:], pre and pre["sha256"], post["sha256"]))
+            total += post["bytes"]
+        spec = dict(targets=targets, prior=len(files), files=delta["files"],
+                    sourceBytes=total, support=0, scope=current["source"])
+        scope = src._apply_pinned_sources(files, spec, patch, prefixed=True, added=added)
+
     tree = {name[2:]: content for name, content in files.items()}
     listing = src.h_manifest(tree)
-    ps._check(ps._sha(listing) == plan["source"], "source listing")
+    ps._check(ps._sha(listing) == scope, "source listing")
     name = "fams-source.sha256"
     result = src.old._write({**tree, name: listing})
     src.old._audit(result, tree, listing, name)
-    ps._check(ps._sha(result) == REANCHOR_SOURCE_SHA, "source archive")
+    expected = TRANSITION_SOURCE_SHA if transition else REANCHOR_SOURCE_SHA
+    ps._check(ps._sha(result) == expected, "source archive")
     return result

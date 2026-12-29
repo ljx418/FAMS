@@ -558,7 +558,7 @@ def apply_history(files, spec, patch):
     return _apply_pinned_sources(files, spec, patch, prefixed=False)
 
 
-def _apply_pinned_sources(files, spec, patch, *, prefixed):
+def _apply_pinned_sources(files, spec, patch, *, prefixed, added=None):
     """Apply only the C entries of a verified patch, then re-hash the full tree."""
     keys = []
     for name, pre, post in spec['targets']:
@@ -567,14 +567,22 @@ def _apply_pinned_sources(files, spec, patch, *, prefixed):
         key = 'C/' + name
         if key in keys:
             raise old.Refused('name')
-        if key not in files:
+        if name == added:
+            if key in files or pre is not None:
+                raise old.Refused('creation')
+        elif key not in files:
             raise old.Refused('missing')
-        if old._sha(files[key]) != pre:
+        elif old._sha(files[key]) != pre:
             raise old.Refused('preimage')
         keys.append(key)
     if sum(1 for n in files if n.startswith('C/')) != spec.get('prior'):
         raise old.Refused('count')
     before = {n: old._sha(files[n]) for n in files}
+    if added is not None:
+        if 'C/' + added not in keys or spec['files'] != spec['prior'] + 1:
+            raise old.Refused('creation')
+        # h_check compares the exact final set. The new path also needs a pinned postimage.
+        before['C/' + added] = None
     inputs = {name: post for name, pre, post in spec['targets']}
     args = [GIT, 'apply', '--no-index', '-p1']
     args += ['--include=' + key for key in keys]
@@ -585,7 +593,8 @@ def _apply_pinned_sources(files, spec, patch, *, prefixed):
     with tempfile.TemporaryDirectory(dir='/tmp') as root:
         for key in keys:
             (Path(root) / key).parent.mkdir(parents=True, exist_ok=True)
-            (Path(root) / key).write_bytes(files[key])
+            if key in files:
+                (Path(root) / key).write_bytes(files[key])
         for extra in (['--check'], []):
             try:
                 r = subprocess.run(args + extra, input=patch, cwd=root,
