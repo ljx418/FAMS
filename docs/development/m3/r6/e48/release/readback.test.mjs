@@ -1013,6 +1013,30 @@ test('serving guard checks the build and both historical bindings before any GET
   assert.equal((await verifyServed({ pins, loaded })).requests, 0)
 })
 
+test('242 shares the backend but not the ledger or the web target with 185', async () => {
+  const { originalTarget } = await import('./readback.mjs')
+  const { verifyServed } = await import('./served-readback.mjs')
+  const current = pairedReceipts(true, 242), old = pairedReceipts(true, 185)
+  const { pins, record } = current
+  const loaded = { backend:pins.backend, ledger:pins.ledger }
+  assert.equal(pins.backend, old.pins.backend)
+  assert.notEqual(pins.ledger, old.pins.ledger)
+  assert(originalTarget(pins, loaded, 242).transition)
+  assert.equal(originalTarget(pins, loaded), null)
+  assert.equal(originalTarget(pins, loaded, '242'), null)
+  for (const verify of [inspectOriginalHistory, inspectOriginalReceipts]) {
+    assert(verify(pins, record, 242).matched)
+    assert(!verify(old.pins, old.record, 242).matched)
+    assert(!verify(pins, old.record, 242).matched)
+    assert(!verify(pins, record).matched)
+    const issue = pairedReceipts(false, 242)
+    assert.deepEqual(verify(issue.pins, issue.record, 242).gaps, ['alipay:ORIGINAL_TRANSITION_REQUIRED'])
+  }
+  const drift = { pins, loaded:{ ...loaded, ledger:old.pins.ledger } }
+  assert.deepEqual(await verifyServed(drift, 242),
+    { scope:'242-served-history-only', matched:false, phase:'target', requests:0 })
+})
+
 test('185 requires the transition, matching build, history and both receipts', () => {
   const sample = pairedReceipts(true, 185)
   const prior = pairedReceipts(true, 175)
@@ -1329,6 +1353,13 @@ test('continuity CLI keeps the base mode and never echoes records', t => {
   const linked185 = pairedReceipts(true, 185)
   const path185 = path.join(dir, '185.json')
   fs.writeFileSync(path185, JSON.stringify(linked185.pins), {flag:'wx',mode:0o600})
+  const linked242 = pairedReceipts(true, 242)
+  const path242 = path.join(dir, '242.json')
+  fs.writeFileSync(path242, JSON.stringify(linked242.pins), {flag:'wx',mode:0o600})
+  for (const mode of ['--transition-history', '--transition-receipts']) {
+    assert.equal(run(JSON.stringify(linked242.record), [mode, path242]).status, 0)
+    assert.equal(run(JSON.stringify(linked185.record), [mode, path185]).status, 1)
+  }
   for (const mode of ['--original-history', '--original-receipts']) {
     assert.equal(run(JSON.stringify(linked185.record), [mode, path185]).status, 0)
     assert.equal(run(JSON.stringify(sleeves.record), [mode, currentPath]).status, 1)

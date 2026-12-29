@@ -66,11 +66,17 @@ async function localGet(port, path, signal, limit) {
 }
 
 function webFiles(plan) {
-  const bytes = fs.readFileSync(new URL('./bplus/review-channel.json', import.meta.url))
-  check(sha(bytes) === '282867491fe7896ac46ed6909ac00db04b3a31f0f8a86ba329cfca01087ff611')
+  const revised = Boolean(plan.transition)
+  const [source, digest, scripts] = revised
+    ? ['./bplus/transition-review.json', '8182020cb3886f171bf3984a3670b52e9ca3ebc42ff01092edb8fcbd8965a2f5',
+      ['index-eEcMSO0H.js', 'DailyReviews-B_ayxxy5.js', 'SbAccountWorkspace-CcRda2mu.js']]
+    : ['./bplus/review-channel.json', '282867491fe7896ac46ed6909ac00db04b3a31f0f8a86ba329cfca01087ff611',
+      ['index-BhXptk6c.js', 'DailyReviews-CyQbxw__.js']]
+  const bytes = fs.readFileSync(new URL(source, import.meta.url))
+  check(sha(bytes) === digest)
   const manifest = JSON.parse(text(bytes))
-  check(manifest.patch === plan.channel.patch)
-  return ['index.html', 'assets/index-BhXptk6c.js', 'assets/DailyReviews-CyQbxw__.js'].map(file => {
+  check(manifest.patch === (revised ? plan.transition : plan.channel).patch)
+  return ['index.html', ...scripts.map(name => 'assets/' + name)].map(file => {
     const entry = manifest.C.find(row => row.path === 'frontend/dist/' + file)
     check(entry?.after?.bytes > 0 && entry.after.bytes <= mib)
     return { path:file === 'index.html' ? '/' : '/' + file, ...entry.after }
@@ -90,12 +96,12 @@ function health(response) {
   return h.uptimeSeconds
 }
 
-export async function verifyServed(input) {
-  const scope = '185-served-history-only'
+export async function verifyServed(input, batch = 185) {
+  const scope = batch === 242 ? '242-served-history-only' : '185-served-history-only'
   let phase = 'target', requests = 0
   try {
     const { pins, loaded } = input
-    const plan = originalTarget(pins, loaded)
+    const plan = originalTarget(pins, loaded, batch)
     check(plan)
     const files = webFiles(plan)
     const api = owner(loaded, 4000), web = owner(loaded, 3000)
@@ -112,7 +118,7 @@ export async function verifyServed(input) {
     phase = 'health-before'
     const uptime = health(await get(4000, '/health', mib))
     for (const [index, file] of files.entries()) {
-      phase = ['index', 'bundle', 'reviews-page'][index]
+      phase = ['index', 'bundle', 'reviews-page', 'account-page'][index]
       const res = await get(3000, file.path, file.bytes)
       const type = res.contentType.split(';')[0].trim().toLowerCase()
       check(index === 0 ? type === 'text/html' : ['application/javascript','text/javascript'].includes(type))
@@ -135,7 +141,7 @@ export async function verifyServed(input) {
       }
     }
     phase = 'history'
-    const result = inspectOriginalHistory(pins, record)
+    const result = inspectOriginalHistory(pins, record, batch)
     if (!result.matched) return { scope, matched:false, requests, phase, gaps:result.gaps }
     phase = 'health-after'
     check(health(await get(4000, '/health', mib)) >= uptime)
@@ -155,13 +161,13 @@ export async function verifyServed(input) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    check(process.argv.length === 3 && process.argv[2] === '--local-185' && !process.stdin.isTTY)
+    check(process.argv.length === 3 && ['--local-185', '--local-242'].includes(process.argv[2]) && !process.stdin.isTTY)
     const input = JSON.parse(text(await bounded(process.stdin, 16384)))
-    const result = await verifyServed(input)
+    const result = await verifyServed(input, process.argv[2] === '--local-242' ? 242 : 185)
     console.log(JSON.stringify(result))
     if (!result.matched) process.exitCode = 1
   } catch {
-    console.error('Usage: node served-readback.mjs --local-185 < private-input.json')
+    console.error('Usage: node served-readback.mjs --local-185|--local-242 < private-input.json')
     process.exitCode = 2
   }
 }

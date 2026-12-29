@@ -17,7 +17,7 @@ import {
   s1ControlTarget, s1LayerLabel,
 } from './s1-target.mjs'
 import {
-  captureProfile, captureControlTarget, isCaptureTarget,
+  captureHandoffProfile, captureControlTarget, isCaptureTarget,
   HISTORY_ASSEMBLY_RECEIPT, HISTORY_ASSEMBLY_RECEIPT_SHA, HISTORY_CONTROL_TARGET,
   assertHistoryLabel, assertHistoryReceipt, assertHistoryTableFile, assertHistoryToolDigests,
   historyControlTarget, historyLayerLabel,
@@ -795,7 +795,8 @@ async function joinKernel(context, work, space, files, withReceipts, withPrestar
     if (returnN) {
       const driver = await import('./return-driver.mjs')
       if (kind === 'capture') {
-        const applyReturn = context.identity === 'CAP185' ? driver.withReanchorReturnDriver
+        const applyReturn = context.identity === 'CAP242' ? driver.withTransitionReturnDriver
+          : context.identity === 'CAP185' ? driver.withReanchorReturnDriver
           : context.identity === 'CAP175' ? driver.withSleeveReturnDriver
           : context.identity === 'CAP151' ? driver.withChannelReturnDriver
           : context.identity === 'CAP144' ? driver.withCaptureRowReturnDriver : driver.withCaptureReturnDriver
@@ -814,7 +815,7 @@ async function joinKernel(context, work, space, files, withReceipts, withPrestar
   // 首次 C 接管前双路历史保全：仅 mounted 分支，在 mountedHandoffUpdates 之后、entry 之前接入，摘要由 entry 重算。
   if (mounted !== null) Object.assign(updates, historyGuardUpdates(updates))
   if (state !== null) {
-    assert(mounted && context.identity === 'CAP185' && state[0] === mounted[0] && state[1] !== mounted[1])
+    assert(mounted && ['CAP185','CAP242'].includes(context.identity) && state[0] === mounted[0] && state[1] !== mounted[1])
     nativeLedger(updates,state)
     withNativeIO(updates,returnN,sub)
     if (scene === 'inflight') {
@@ -896,7 +897,7 @@ async function joinKernel(context, work, space, files, withReceipts, withPrestar
     controller = Buffer.from(fixed, 'utf8')
   }
   // 单一父挂载外层接线：仅 mounted 分支，在两支 controller 改完之后、用 sha(controller) 装配外层之前插入一次。
-  if (mounted !== null && context.identity === 'CAP185') {
+  if (mounted !== null && ['CAP185','CAP242'].includes(context.identity)) {
     // The page proxy is copied from continuation-36, outside the runtime module table.
     const before = 'fb6d98147199b1b5de2d1b567e1783e8d234277daecfefdcaa121092a66e1c75'
     const original = read(root + '/continuation-36/proxy-assets.mjs', before)
@@ -1031,12 +1032,13 @@ export async function joinHistoryHandoff(work, space, files, withReceipts = fals
 // No caller-supplied plan, limits or tool overrides. The common kernel
 // compares all five unjoined tools and the full regenerated manifest.
 async function captureContext(returnN = false, identity = 'CAP137') {
-  const { buildCapturePlan, buildCaptureRowPlan, buildChannelPlan, buildSleevePlan, buildReanchorPlan } = await import('../release/bplus/candidate-plan.mjs')
-  const { receiptPath, receiptSha } = captureProfile(identity)
+  const { buildCapturePlan, buildCaptureRowPlan, buildChannelPlan, buildSleevePlan, buildReanchorPlan, buildTransitionPlan } = await import('../release/bplus/candidate-plan.mjs')
+  const { receiptPath, receiptSha } = captureHandoffProfile(identity)
   const context = {
     identity, target: captureControlTarget(identity),
     receiptPath, receiptSha,
-    plan: identity === 'CAP185' ? buildReanchorPlan
+    plan: identity === 'CAP242' ? buildTransitionPlan
+      : identity === 'CAP185' ? buildReanchorPlan
       : identity === 'CAP175' ? buildSleevePlan
       : identity === 'CAP151' ? buildChannelPlan : identity === 'CAP144' ? buildCaptureRowPlan : buildCapturePlan,
     shareToolsDir: null,
@@ -1091,6 +1093,16 @@ export async function joinSleeveReturnNHandoff(work, space, files, id) {
   return joinKernel(await captureContext(true, 'CAP175'), work, space, files, true, true, true, true, id)
 }
 
+export async function joinTransitionHandoff(work, space, files) {
+  return joinKernel(await captureContext(false, 'CAP242'), work, space, files, true, false, false, false)
+}
+
+export async function joinTransitionReturnNHandoff(work, space, files, id) {
+  assert(arguments.length === 4 && typeof id === 'string' && /^[1-9]\d{2}$/.test(id) &&
+    Number(id) >= 244, 'TRANSITION_CUSTODY_ID')
+  return joinKernel(await captureContext(true, 'CAP242'), work, space, files, true, true, true, true, id)
+}
+
 export async function joinReanchorHandoff(work, space, files) {
   return joinKernel(await captureContext(false, 'CAP185'), work, space, files, true, false, false, false)
 }
@@ -1108,7 +1120,7 @@ async function mountedCapture(identity, work, space, files, mode, pin, state = n
   const mounted = assertMountedPin(pin)
   const returning = mode === 'return'
   const context = await captureContext(returning, identity)
-  const custody = { CAP137: '139', CAP144: '146', CAP151: '153', CAP175: '177', CAP185: '188' }[identity]
+  const custody = { CAP137: '139', CAP144: '146', CAP151: '153', CAP175: '177', CAP185: '188', CAP242: '244' }[identity]
   return joinKernel(context, work, space, files, true, returning, returning, returning,
     returning ? custody : null, mode, mounted, state, scene)
 }

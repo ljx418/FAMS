@@ -8,7 +8,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import {
-  captureReceipt, captureControlTarget, assertCaptureAssemblyEvidence,
+  captureHandoffProfile, captureReceipt, captureControlTarget, assertCaptureAssemblyEvidence,
   HISTORY_ASSEMBLY_BATCH, HISTORY_ASSEMBLY_RECEIPT, HISTORY_ASSEMBLY_RECEIPT_SHA,
   HISTORY_CONTROL_TARGET, HISTORY_HANDOFF_MIN_BATCH, HISTORY_HANDOFF_OPTION, HISTORY_LAYER_SEQUENCE,
   HISTORY_NON_LAYER_LABELS, HISTORY_RECEIPTS_OPTION, HISTORY_RECEIPT_RESULT, HISTORY_STREAM_CHECK_SHA,
@@ -137,7 +137,16 @@ test('CAP144 binds the revised C to its own receipt, labels, slots and tools', a
   for (const role of ['N', 'R']) assert.deepEqual(linked.plan[role], sleeves.plan[role])
   assert.notDeepEqual(linked.plan.C, sleeves.plan.C)
   assert.throws(() => assertHistoryToolDigests(linked.tools, sleeves.tools))
-  for (const [target, foreign] of [['CAP185', 'CAP175'], ['CAP175', 'CAP185'], ['CAP144', 'CAP151'], ['CAP151', 'CAP144'], ['CAP175', 'CAP151'], ['CAP151', 'CAP175']]) {
+  const transition = captureReceipt('CAP242')
+  assert.equal(transition.batch, 242)
+  assert.equal(captureHandoffProfile('CAP242').batch, 243)
+  assert.equal(captureHandoffProfile('CAP185').batch, 185)
+  assert.throws(() => captureHandoffProfile('CAP243'))
+  assert.deepEqual(transition.plan.R, linked.plan.R)
+  assert.notDeepEqual(transition.plan.slots.R, linked.plan.slots.R)
+  assert.notDeepEqual(captureControlTarget('CAP242').web.indexC, newWeb.web.indexC)
+  assert.throws(() => assertHistoryToolDigests(transition.tools, linked.tools))
+  for (const [target, foreign] of [['CAP242', 'CAP185'], ['CAP185', 'CAP242'], ['CAP185', 'CAP175'], ['CAP175', 'CAP185'], ['CAP144', 'CAP151'], ['CAP151', 'CAP144'], ['CAP175', 'CAP151'], ['CAP151', 'CAP175']]) {
     const current = evidence(target), other = evidence(foreign)
     assert.equal(assertCaptureAssemblyEvidence(current, target), current)
     for (const key of Object.keys(current)) {

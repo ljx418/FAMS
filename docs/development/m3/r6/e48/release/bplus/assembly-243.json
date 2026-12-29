@@ -1,0 +1,370 @@
+{
+  "scope": "OFFLINE_ASSEMBLY_ONLY",
+  "batch": 243,
+  "driver": "348c5a35701e70a2c97faf8e09ecf8850f7f4142343380ee6acc42c99ff39de6",
+  "tools": {
+    "bplus-verify.mjs": "c992ebda8d2b08fe4c14ff077920c06c4926c1d041bc1e3b6f277aff1e54c603",
+    "phase-read-manifest.json": "bf01cc684cc3462c76f72988d0d97ae7bb53b4441e2b5068cf4be38553e91ce8",
+    "bplus-assemble.mjs": "67e04afabd2f1d960a1e00c26f479c82edede1ff96213a573541f3ac99d72b45",
+    "d47f-linkaudit.mjs": "53889607cae7b2950e43ec5ffc375112638ea8f8d138db24f3df539e6c7e6c70",
+    "bplus-check.sh": "348c5a35701e70a2c97faf8e09ecf8850f7f4142343380ee6acc42c99ff39de6"
+  },
+  "capacity": {
+    "limitKiB": 215112,
+    "reserveKiB": 6072,
+    "usedKiB": 191576,
+    "reviewKiB": 52,
+    "samplesKiB": 416,
+    "toolsKiB": 244,
+    "parentKiB": 8,
+    "receiptsKiB": 192,
+    "estimateKiB": 192488,
+    "afterKiB": 191860
+  },
+  "pipe": "61bee5b414bede43e02a557c991a11c2e23ee9fee9db9aff27549abe9afbf673",
+  "bundle": "12e27af43ab935556b359d6f60de9f28871f128a39cb4e68d5924f3ccee5b694",
+  "runtime": "1min 6.063s",
+  "peak": 2735927296,
+  "slots": [
+    {
+      "role": "N",
+      "files": 2759,
+      "hash": "916293da656a46cb94e36733da0cdb3eed6a8e8292ec8ae14ff04123a283b5d2",
+      "kib4": 38528,
+      "free": 1763377152
+    },
+    {
+      "role": "C",
+      "files": 2160,
+      "hash": "5366aadce62b9846e346ceb07e21f702f53fb450b5e60d147645f094b3548d98",
+      "kib4": 38672,
+      "free": 1723777024
+    },
+    {
+      "role": "R",
+      "files": 2804,
+      "hash": "14de57fb2485460b1e3c7648b689f8421bf331713f987bc680d4d8b4eb36afa9",
+      "kib4": 41988,
+      "free": 1680781312
+    }
+  ],
+  "result": {
+    "ledger": "c16e5f6ee3e2e6a493f5d49f6cd3c3a156df239eb9bcbeff976ae11fa15e3fbf",
+    "rows": 3139,
+    "source": "86ec3889da77092fe02701c909560b0c66ff71f07363fcd367a87ba9a259bc9c",
+    "rollback": 4
+  },
+  "bytes": 32463,
+  "unit": {
+    "exit": 0,
+    "outer": 0,
+    "swapPeakBytes": 0
+  },
+  "serviceStarted": false,
+  "switchTested": false,
+  "dependencyMode": "outer-cache",
+  "plan": {
+    "status": "ISOLATED_PLAN_ONLY",
+    "displayHash": "e212eb7c20539608570efb4a2aa52ad78907d05dd706f862d503052b3da1b0b5",
+    "prior": {
+      "sha256": "19ca08abac7c800a66730974e7a19bcd6bd84174c8ea8445ba6b1a36111694e2",
+      "bytes": 1117446
+    },
+    "source": "86ec3889da77092fe02701c909560b0c66ff71f07363fcd367a87ba9a259bc9c",
+    "rollback": [
+      {
+        "path": "backend/dist/services/review/alipayOneClickReviewService.js",
+        "before": {
+          "sha256": "84e349e8fe2f72f21dcc7fd2a6882814e06105bafa0fa3088eba706441ca7855",
+          "bytes": 52772
+        },
+        "after": {
+          "sha256": "ec41f8693501b7a799e5bb9a4d69a2ad9fb207c5de4bba6bfd8332fbf7ed9d51",
+          "bytes": 59490
+        }
+      },
+      {
+        "path": "backend/dist/routes/dailyReview.js",
+        "before": {
+          "sha256": "69ddd720641912b8124c1c7e19cd00af8093019caf133d8f44ec120846cf48b1",
+          "bytes": 13281
+        },
+        "after": {
+          "sha256": "6e6e6d744cd819dfa6813fa0a9d586568ab3fcfad432806f31ec1ad83b0fe81c",
+          "bytes": 14367
+        }
+      },
+      {
+        "path": "backend/dist/routes/capture.js",
+        "before": {
+          "sha256": "bfd1000e0d54a472b0df01c6ec755a758ceafb3317abbd37746cae1e2f5d1cfd",
+          "bytes": 3600
+        },
+        "after": {
+          "sha256": "5dc677c5c613d0d15f47bc2d01265c4ead4172387149061317a3fc784086e8b4",
+          "bytes": 3643
+        }
+      },
+      {
+        "path": "backend/dist/services/capture/screenshotCaptureService.js",
+        "before": {
+          "sha256": "cc6ab172e0a1850513d01d8646589c95cb220274e18544de2340a5647f60ea72",
+          "bytes": 64803
+        },
+        "after": {
+          "sha256": "37c7b78f6204f5fa67bd301bcaf07dcac5c153e2d64acc7963e778948eb757a7",
+          "bytes": 65042
+        }
+      }
+    ],
+    "N": {
+      "files": 2704,
+      "bytes": 27999649,
+      "digest": "396f09e3cba5ff534854df47f5fa1bb8a1a49255b33e5d55bbccda864ed9413c"
+    },
+    "C": {
+      "files": 2058,
+      "bytes": 25169411,
+      "digest": "490bb8d2df920a40ef31eb4a03091c264540ce6149dd097518ef090d02ab8928"
+    },
+    "R": {
+      "files": 2706,
+      "bytes": 28054893,
+      "digest": "fbf9081f25d8a15a482e25a6c634e591225b345c1da4762be6a2fdb3402f39b5"
+    },
+    "contract": {
+      "rows": {
+        "sha256": "c16e5f6ee3e2e6a493f5d49f6cd3c3a156df239eb9bcbeff976ae11fa15e3fbf",
+        "bytes": 1117446
+      },
+      "count": 3139,
+      "trees": {
+        "N": 2759,
+        "C": 2121,
+        "R": 2761
+      },
+      "legs": [
+        {
+          "from": "N",
+          "to": "C",
+          "digest": "565b53848b72dc6c9c545699e21c8b6b95998ca747fc32fb7c8e9920e7ec2f5c",
+          "actions": 1994,
+          "create": 379,
+          "replace": 637,
+          "remove": 978,
+          "reuse": 0,
+          "retain": 39,
+          "last": "frontend/dist/index.html"
+        },
+        {
+          "from": "C",
+          "to": "R",
+          "digest": "e908d818d5987d846a4f877537807c49f0fd7865e3bdf9a388df9d626344667e",
+          "actions": 1951,
+          "create": 979,
+          "replace": 637,
+          "remove": 335,
+          "reuse": 39,
+          "retain": 43,
+          "last": "frontend/dist/index.html"
+        },
+        {
+          "from": "R",
+          "to": "C",
+          "digest": "74124a259d37db8f69a7e9f46696209bbe9cf563424620c6fc89c2aebda3e1c6",
+          "actions": 1951,
+          "create": 335,
+          "replace": 637,
+          "remove": 979,
+          "reuse": 43,
+          "retain": 39,
+          "last": "frontend/dist/index.html"
+        }
+      ]
+    },
+    "slots": {
+      "N": {
+        "files": 2759,
+        "hash": "916293da656a46cb94e36733da0cdb3eed6a8e8292ec8ae14ff04123a283b5d2",
+        "kib4": 38528
+      },
+      "C": {
+        "files": 2160,
+        "hash": "5366aadce62b9846e346ceb07e21f702f53fb450b5e60d147645f094b3548d98",
+        "kib4": 38672
+      },
+      "R": {
+        "files": 2804,
+        "hash": "14de57fb2485460b1e3c7648b689f8421bf331713f987bc680d4d8b4eb36afa9",
+        "kib4": 41988
+      },
+      "add": {
+        "files": 62,
+        "hash": "883072934dd47af030936bb9e604ce6d643443c47d10e392fb8bed12a26d02a7",
+        "kib4": 3956
+      },
+      "save": {
+        "files": 17,
+        "hash": "f2d6baf78d46afe382d4497e710599a679b84b22bf3a0996ea073791099e99dc",
+        "kib4": 496
+      }
+    },
+    "budget": {
+      "kib": 62344,
+      "consolidated": 574,
+      "retained": 43,
+      "moves": [
+        574,
+        653,
+        617
+      ]
+    },
+    "capture": {
+      "patch": "e8bacf4fcd98f92f572165e7888ec3608ab8455716e3f551ad15a6aae5e4a766",
+      "source": {
+        "path": "C/backend/src/services/capture/screenshotCaptureService.ts",
+        "before": {
+          "sha256": "920fb86639700b916b06c9f7c30056f0fe25b314edf6723d28522235f50f9021",
+          "bytes": 62991
+        },
+        "after": {
+          "bytes": 63792,
+          "sha256": "3410c52a5568e7ca434dfa57ef4f329ab4f1a3d969ffdaced899b5f5c8478189"
+        },
+        "scope": "636907d30423a20152bbd4d4c51f8706c25c2953202a0a3639a627ff705d688b",
+        "bytes": 13838171,
+        "files": 626
+      },
+      "base": {
+        "source": "127726a3004ac7952adca5dece9017b62675344abd3db4fc4420492e103419e3",
+        "rows": {
+          "sha256": "047ae6c4afd4f1ed0e438472558a22fcbe033fd2ed64dc06bc963694461f2c7b",
+          "bytes": 1117446
+        }
+      }
+    },
+    "channel": {
+      "patch": "03e264c6187899c48d6f398f5ef9a78b6012883de692b3ab16f92ca18c02ccc0",
+      "source": {
+        "path": "C/frontend/src/pages/DailyReviews.tsx",
+        "before": {
+          "sha256": "791843084f12f854bcefec5eda038dd008cbd185b970c19de69a04399c264b0d",
+          "bytes": 114166
+        },
+        "after": {
+          "sha256": "c40c286f87bfbda953979b30ec1df1a021e7e4a343816e2fed23a119f6f3207a",
+          "bytes": 117710
+        },
+        "scope": "cbe8af0fe4a8c9fe260aacb7bef0bc44c5c65d9fab28a0e22a6354be742491b8",
+        "files": 626
+      },
+      "base": {
+        "source": "636907d30423a20152bbd4d4c51f8706c25c2953202a0a3639a627ff705d688b",
+        "rows": {
+          "sha256": "bc7430dd56e029a977ddaf8149760a02c977330aa2fb15809bfbc8e3a6f6b2b1",
+          "bytes": 1117446
+        }
+      }
+    },
+    "sleeves": {
+      "patch": "8989c3852372a0fdbb6d7ddccef8e2bca0a94102bd7d80f6e41e07cb20c3d8ca",
+      "source": {
+        "path": "C/backend/src/services/review/dailyReviewHtmlService.ts",
+        "before": {
+          "sha256": "d92ddfcc546cdf4e4dd6a737ef7ee3994f4b9b11e2e187a025a3517252b5fc8f",
+          "bytes": 24100
+        },
+        "after": {
+          "sha256": "c4f51b013aa4fd544124f3562b44d1777261725edfdd5022341e224cf9db5b60",
+          "bytes": 25811
+        },
+        "scope": "3f5e28c26f3572a13d1f2f01494d682ec5313676ced6d45a086cde9f9f071f15",
+        "files": 626
+      },
+      "base": {
+        "source": "cbe8af0fe4a8c9fe260aacb7bef0bc44c5c65d9fab28a0e22a6354be742491b8",
+        "rows": {
+          "sha256": "170f3d748585abab3cfd86e69ddc6d23931cb8f5fc15160a38db82f0b94b4801",
+          "bytes": 1117446
+        }
+      }
+    },
+    "reanchor": {
+      "patch": "457fb1323d1f3bced99ec355830204c1235cc7cc4a85f9c267f69196512a0a0f",
+      "sources": [
+        {
+          "path": "C/backend/src/services/review/dailyReviewService.ts",
+          "before": {
+            "sha256": "00652cf5913899b3f90b6fb13c63c5f92d02c264988a8d32369a8c1e019f57d6",
+            "bytes": 135590
+          },
+          "after": {
+            "sha256": "25702b300ff3b29e88c20c48b25c2ade8b79a7cf0b773652d9f9bf40e6503271",
+            "bytes": 136590
+          }
+        },
+        {
+          "path": "C/backend/src/services/review/volatilityWorkflowService.ts",
+          "before": {
+            "sha256": "9bd75b146613e757f1a37ed60a4c7f6c9f9bf89def90a5a916fb338d8c889924",
+            "bytes": 38889
+          },
+          "after": {
+            "sha256": "3b95415e90350a5f278575644e9a35e303c1ccc7089a7e7b06ac1e50697e22d3",
+            "bytes": 38994
+          }
+        }
+      ],
+      "base": {
+        "source": "3f5e28c26f3572a13d1f2f01494d682ec5313676ced6d45a086cde9f9f071f15",
+        "rows": {
+          "sha256": "5a76c2a963c8c5eac5d78d7ad7c94154c0e4ca6d0139510c90a97e11998ea8d9",
+          "bytes": 1117446
+        }
+      }
+    },
+    "transition": {
+      "patch": "75eca95e3ac3576f722d6670aeea0717c16ed005941d6336a29a9a119101bb79",
+      "sources": [
+        {
+          "path": "C/frontend/src/components/investment-workflow/SbAccountWorkspace.tsx",
+          "before": {
+            "sha256": "9e06dfd034d459c5bf170d9ed2b6866143c24b5a68a5daaf2db6cdc8713bff88",
+            "bytes": 91186
+          },
+          "after": {
+            "sha256": "f14dc42a4d909159d7a232afc78bc4091811c29becf7b5e6b695d5b32396ca2c",
+            "bytes": 91250
+          }
+        },
+        {
+          "path": "C/frontend/src/pages/DailyReviews.tsx",
+          "before": {
+            "sha256": "c40c286f87bfbda953979b30ec1df1a021e7e4a343816e2fed23a119f6f3207a",
+            "bytes": 117710
+          },
+          "after": {
+            "sha256": "0150b56fea25356a2e4987005bad77997186a51a2c2ca0999dc67c7877121d54",
+            "bytes": 120302
+          }
+        },
+        {
+          "path": "C/frontend/src/components/review/TransitionReview.tsx",
+          "before": null,
+          "after": {
+            "sha256": "f9fa27c44fa08cf69a00722a84d637f65cdcc0e319750f419b50b4e0ec72e6f7",
+            "bytes": 9843
+          }
+        }
+      ],
+      "files": 627,
+      "base": {
+        "source": "99bf9ea2bef13d2659294ebbe0d134051dcf378e944250a9ecf5e3ae6e9121a4",
+        "rows": {
+          "sha256": "19ca08abac7c800a66730974e7a19bcd6bd84174c8ea8445ba6b1a36111694e2",
+          "bytes": 1117446
+        }
+      }
+    }
+  }
+}

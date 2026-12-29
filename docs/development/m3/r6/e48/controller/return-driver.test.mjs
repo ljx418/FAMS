@@ -638,10 +638,10 @@ test('原 B107 产物逐字节不变：准入快照只走 HIST', () => {
   }
 })
 
-test('HIST、CAP137、CAP144、CAP151、CAP175、CAP185 仅有具名入口，共用准入注入且限定 startVersion 体内', async () => {
+test('HIST、CAP137、CAP144、CAP151、CAP175、CAP185、CAP242 仅有具名入口，共用准入注入且限定 startVersion 体内', async () => {
   const src = moduleSource()
   assert.deepEqual(Object.keys(await import('./return-driver.mjs')).sort(), [
-    'e48DbWindows', 'withCaptureReturnDriver', 'withCaptureRowReturnDriver', 'withChannelReturnDriver', 'withHistoryReturnDriver', 'withReanchorReturnDriver', 'withReturnDriver', 'withSleeveReturnDriver',
+    'e48DbWindows', 'withCaptureReturnDriver', 'withCaptureRowReturnDriver', 'withChannelReturnDriver', 'withHistoryReturnDriver', 'withReanchorReturnDriver', 'withReturnDriver', 'withSleeveReturnDriver', 'withTransitionReturnDriver',
   ])
   assert.ok(src.includes('export function withReturnDriver(text, budget)'))
   assert.ok(src.includes('export async function withHistoryReturnDriver(text, work, expectedManifest, custodyId)'))
@@ -650,6 +650,7 @@ test('HIST、CAP137、CAP144、CAP151、CAP175、CAP185 仅有具名入口，共
   assert.ok(src.includes('export async function withChannelReturnDriver(text, work, expectedManifest, custodyId)'))
   assert.ok(src.includes('export async function withSleeveReturnDriver(text, work, expectedManifest, custodyId)'))
   assert.ok(src.includes('export async function withReanchorReturnDriver(text, work, expectedManifest, custodyId)'))
+  assert.ok(src.includes('export async function withTransitionReturnDriver(text, work, expectedManifest, custodyId)'))
   assert.ok(src.includes('export { e48DbWindows }'))
   assert.equal(count(src, 'admission: true'), 1, 'ADMISSION_ONLY_VERIFIED')
   const b107 = src.slice(src.indexOf('export function withReturnDriver'),
@@ -1490,6 +1491,20 @@ test('CAP185 never accepts a CAP175 driver or an older custody id', async () => 
   }
   for (const mixed of [SLEEVE_DRIVER, driver + ' E48_CAP175_RETURN_N', driver + ' E48_CAP185_RETURN_N']) {
     await assert.rejects(make(mixed, NOWHERE, {}, '188'), /IDENTITY_MIXED/)
+  }
+})
+
+test('CAP242 never accepts a CAP175 or CAP185 driver or an older custody id', async () => {
+  const { withTransitionReturnDriver: make } = await import('./return-driver.mjs')
+  const { joinTransitionReturnNHandoff, returnDriverKind } = await import('./bplus-handoff.mjs')
+  assert.equal(returnDriverKind({ identity:'CAP242' }, true), 'capture')
+  const driver = SLEEVE_DRIVER.replaceAll('cap175', 'cap242').replaceAll('CAP175', 'CAP242')
+  for (const id of [null, 244, '0244', '243', '177', '244 ', '1000']) {
+    await assert.rejects(make(driver, NOWHERE, {}, id), /TRANSITION_CUSTODY_ID/)
+    await assert.rejects(joinTransitionReturnNHandoff('', '', {}, id), /TRANSITION_CUSTODY_ID/)
+  }
+  for (const mixed of [SLEEVE_DRIVER, SLEEVE_DRIVER.replaceAll('cap175','cap185').replaceAll('CAP175','CAP185'), driver + ' E48_CAP185_RETURN_N', driver + ' E48_CAP242_RETURN_N']) {
+    await assert.rejects(make(mixed, NOWHERE, {}, '244'), /IDENTITY_MIXED/)
   }
 })
 

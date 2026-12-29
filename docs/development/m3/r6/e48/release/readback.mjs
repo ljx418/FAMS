@@ -593,12 +593,15 @@ export function inspectSleeveHistory(pins, record) {
   return history(sleeveLinks(pins, record), pins, record)
 }
 
-const originalReceipt = './bplus/assembly-185.json'
-const originalDigest = '5648bdafe25b312c68b23546a04ee3b3e0b5afc3f4dedb09dd01a5d5fdf266f8'
+function originalBuild(batch) {
+  if (batch === 242) return ['./bplus/assembly-242.json', 'ef08cbe9ac3d0081a0ea7354ea2442ce782d2240da99c8a11305a3e70083c1dc']
+  if (batch === 185) return ['./bplus/assembly-185.json', '5648bdafe25b312c68b23546a04ee3b3e0b5afc3f4dedb09dd01a5d5fdf266f8']
+  return []
+}
 
 // Check the independent expectations before sending any account IDs to a local listener.
-export function originalTarget(pins, loaded) {
-  const plan = verifiedBuild(pins, originalReceipt, originalDigest)
+export function originalTarget(pins, loaded, batch = 185) {
+  const plan = verifiedBuild(pins, ...originalBuild(batch))
   if (!plan || loaded?.ledger !== pins.ledger || loaded?.backend !== pins.backend ||
       !knownTransition(pins.alipay) || pins.alipay.ledgerDigest === pins.ledger ||
       !known(pins.tonghuashun) || continuityPins(pins).length ||
@@ -608,15 +611,15 @@ export function originalTarget(pins, loaded) {
 }
 
 // Scope approved for the original workflows: never substitute an issuance for an analysis.
-export function inspectOriginalHistory(pins, record) {
-  const links = verifiedLinks(pins, record, originalReceipt, originalDigest)
+export function inspectOriginalHistory(pins, record, batch = 185) {
+  const links = verifiedLinks(pins, record, ...originalBuild(batch))
   if (links.matched && pins.alipay.sessionType !== TRANSITION_SESSION)
     return { scope:'linked-history-only', matched:false, gaps:['alipay:ORIGINAL_TRANSITION_REQUIRED'] }
   return history(links, pins, record)
 }
 
-export function inspectOriginalReceipts(pins, record) {
-  return checkReceipts(inspectOriginalHistory(pins, record), pins, record)
+export function inspectOriginalReceipts(pins, record, batch = 185) {
+  return checkReceipts(inspectOriginalHistory(pins, record, batch), pins, record)
 }
 
 function verifiedBuild(pins, receipt, digest) {
@@ -883,6 +886,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     : mode === '--sleeves-receipts' ? inspectSleeveReceipts
     : mode === '--original-history' ? inspectOriginalHistory
     : mode === '--original-receipts' ? inspectOriginalReceipts
+    : mode === '--transition-history' ? (pins, record) => inspectOriginalHistory(pins, record, 242)
+    : mode === '--transition-receipts' ? (pins, record) => inspectOriginalReceipts(pins, record, 242)
     : mode === '--operations' ? inspectOperations : mode === '--continuity' ? inspectContinuity : inspect
   const index = verify === inspect ? 2 : 3
   try {
@@ -902,7 +907,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.log(JSON.stringify(result))
     if (!result.matched) process.exitCode = 1
   } catch {
-    console.error('Invalid input. Usage: node readback.mjs [--validation-inputs|--continuity|--operations|--linked-history|--channel-history|--channel-receipts|--sleeves-history|--sleeves-receipts|--original-history|--original-receipts] PINS.json < RESPONSES.json')
+    console.error('Invalid input. Usage: node readback.mjs [--validation-inputs|--continuity|--operations|--linked-history|--channel-history|--channel-receipts|--sleeves-history|--sleeves-receipts|--original-history|--original-receipts|--transition-history|--transition-receipts] PINS.json < RESPONSES.json')
     process.exitCode = 2
   }
 }

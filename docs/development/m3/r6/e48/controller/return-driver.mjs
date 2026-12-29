@@ -43,6 +43,7 @@ const CHANNEL = returnIdentity('CAP151')
 
 const SLEEVE = returnIdentity('CAP175')
 const REANCHOR = returnIdentity('CAP185')
+const TRANSITION = returnIdentity('CAP242')
 
 // 准入只在两个唯一锚点注入只读小快照。B107 产物逐字节不变。
 // 只读、整体 try/catch 不掩盖主错，只打一行 E48_HIST_ADMISSION + JSON；叶值仅布尔/数字/固定枚举/null。
@@ -977,6 +978,12 @@ export async function withReanchorReturnDriver(text, work, expectedManifest, cus
   return verifiedReturnDriver(REANCHOR, text, work, expectedManifest, true)
 }
 
+export async function withTransitionReturnDriver(text, work, expectedManifest, custodyId) {
+  assert.ok(arguments.length === 4 && typeof custodyId === 'string' &&
+    /^[1-9]\d{2}$/.test(custodyId) && Number(custodyId) >= 244, 'TRANSITION_CUSTODY_ID')
+  return verifiedReturnDriver(TRANSITION, text, work, expectedManifest, true)
+}
+
 async function verifiedReturnDriver(identity, text, work, expectedManifest, custody) {
   for (const value of [text, work, expectedManifest]) {
     assert.notEqual(typeof value, 'function', 'INJECTED_FUNCTION')
@@ -986,7 +993,7 @@ async function verifiedReturnDriver(identity, text, work, expectedManifest, cust
   assert.ok(work.length > 0, 'HISTORY_WORK')
   assert.ok(expectedManifest !== null && typeof expectedManifest === 'object' && !Array.isArray(expectedManifest),
     'HISTORY_MANIFEST')
-  const others = [HIST, CAPTURE, CAPTURE_ROW, CHANNEL, SLEEVE, REANCHOR].filter(item => item !== identity)
+  const others = [HIST, CAPTURE, CAPTURE_ROW, CHANNEL, SLEEVE, REANCHOR, TRANSITION].filter(item => item !== identity)
   const foreign = [...OLD_MARKERS, ...others.flatMap(item => [item.phase, item.label, item.returned, item.result])]
   for (const marker of [...foreign, identity.returned, identity.result]) {
     assert.equal(text.split(marker).length - 1, 0, 'IDENTITY_MIXED: ' + marker)
@@ -995,8 +1002,9 @@ async function verifiedReturnDriver(identity, text, work, expectedManifest, cust
   assert.equal(text.split(identity.label).length - 1, 1, 'HIST_IDENTITY: label')
   const asJson = (value) => JSON.parse(JSON.stringify(value))
   assert.deepEqual(asJson(expectedManifest), expectedManifest, 'MANIFEST_NOT_JSON')
-  const { buildHistoryPlan, buildCapturePlan, buildCaptureRowPlan, buildChannelPlan, buildSleevePlan, buildReanchorPlan } = await import(HIST_PLAN_MODULE)
-  const build = identity === HIST ? buildHistoryPlan : identity === REANCHOR ? buildReanchorPlan
+  const { buildHistoryPlan, buildCapturePlan, buildCaptureRowPlan, buildChannelPlan, buildSleevePlan, buildReanchorPlan, buildTransitionPlan } = await import(HIST_PLAN_MODULE)
+  const build = identity === HIST ? buildHistoryPlan : identity === TRANSITION ? buildTransitionPlan
+    : identity === REANCHOR ? buildReanchorPlan
     : identity === SLEEVE ? buildSleevePlan
     : identity === CHANNEL ? buildChannelPlan
     : identity === CAPTURE_ROW ? buildCaptureRowPlan : buildCapturePlan

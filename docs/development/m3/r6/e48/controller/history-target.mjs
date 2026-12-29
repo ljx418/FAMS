@@ -111,6 +111,13 @@ const captures = Object.freeze({
   CAP175: Object.freeze({ batch: 175, receiptPath: '../release/bplus/assembly-175.json',
     receiptSha: 'd4fedc599ee47f750f3545ed06b3b03a3fe2326e0395ab6b1a49a800ea03ebd2',
     ...channelAssets }),
+  CAP242: Object.freeze({ batch: 242, receiptPath: '../release/bplus/assembly-242.json',
+    receiptSha: 'ef08cbe9ac3d0081a0ea7354ea2442ce782d2240da99c8a11305a3e70083c1dc',
+    retainHash: '8461efca1046931dd04958b6b7cb3d29d3ebf023d96f0a2475d783d2ea3d01e5',
+    web: Object.freeze({ indexC: '3c48d6e4a973154d31df502b4a824bfe0103fd4a6af84b758c3fab6f49294a8d', C: 9408900, R: 8449119 }),
+    cache: Object.freeze({ batch: 243, receiptPath: '../release/bplus/assembly-243.json',
+      receiptSha: '98f652f8d0240dd0c60609433ed72105432e0d5702220ca322b39b6a6a7d67f3' }),
+  }),
   CAP185: Object.freeze({ batch: 185, receiptPath: '../release/bplus/assembly-185.json',
     receiptSha: '5648bdafe25b312c68b23546a04ee3b3e0b5afc3f4dedb09dd01a5d5fdf266f8',
     ...channelAssets }),
@@ -136,7 +143,18 @@ export function captureReceipt(target = 'CAP137') {
   assert.equal(receipt.serviceStarted, false)
   assert.equal(receipt.switchTested, false)
   assert.deepEqual(plan.capture.base, { source: HISTORY_TABLE.source, rows: HISTORY_TABLE.contract.rows })
-  if (target === 'CAP175' || target === 'CAP185') {
+  if (target === 'CAP242') {
+    const previous = captureReceipt('CAP185').plan
+    assert.deepEqual(plan.transition.base, { source: previous.source, rows: previous.contract.rows })
+    assert.deepEqual(plan.prior, previous.contract.rows)
+    for (const key of ['capture', 'channel', 'sleeves', 'reanchor', 'rollback', 'R'])
+      assert.deepEqual(plan[key], previous[key])
+    // Only the assets kept for old tabs change R's effective slot, never its own layer.
+    for (const role of ['C', 'R']) assert.notDeepEqual(plan.slots[role], previous.slots[role])
+    assert.deepEqual(plan.C, previous.C)
+    assert.notDeepEqual(plan.contract.rows, previous.contract.rows)
+    assert.equal(receipt.dependencyMode, 'outer')
+  } else if (target === 'CAP175' || target === 'CAP185') {
     const linked = target === 'CAP185'
     const previous = captureReceipt(linked ? 'CAP175' : 'CAP151').plan
     const edit = linked ? plan.reanchor : plan.sleeves
@@ -168,6 +186,25 @@ export function captureReceipt(target = 'CAP137') {
     source: plan.source, rollback: plan.rollback.length })
   assert.equal(receipt.driver, receipt.tools['bplus-check.sh'])
   return receipt
+}
+
+// A cache witness can only replace its own assembly launcher, not the product.
+export function captureHandoffProfile(target) {
+  const profile = captureProfile(target)
+  if (!profile.cache) return profile
+  const original = captureReceipt(target)
+  const { cache } = profile
+  const bytes = readFileSync(new URL(cache.receiptPath, import.meta.url))
+  assert.equal(sha(bytes), cache.receiptSha)
+  const receipt = JSON.parse(bytes)
+  assert.equal(receipt.batch, cache.batch)
+  assert.equal(receipt.dependencyMode, 'outer-cache')
+  for (const key of ['scope', 'unit', 'serviceStarted', 'switchTested', 'bundle', 'plan', 'result'])
+    assert.deepEqual(receipt[key], original[key], key)
+  assert.equal(receipt.driver, receipt.tools['bplus-check.sh'])
+  assert.notEqual(receipt.driver, original.driver)
+  assert.deepEqual(receipt.tools, { ...original.tools, 'bplus-check.sh': receipt.driver })
+  return cache
 }
 
 export function captureControlTarget(target = 'CAP137') {
