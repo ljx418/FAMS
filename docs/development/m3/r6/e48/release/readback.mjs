@@ -597,6 +597,37 @@ function verifiedLinks(pins, record, receipt, digest) {
   return inspectOperations(pins, record)
 }
 
+function brokerReconciliation(pin, req, request, boundary) {
+  const bundle = request?.bundle
+  if (request?.required !== true || request.mode !== 'single_confirmation' || request.expiresInSeconds !== 900 ||
+      bundle?.schemaVersion !== 'fams.volatility-single-confirmation.v1' ||
+      bundle.userId !== pin.userId || bundle.sessionType !== pin.sessionType ||
+      !isDeepStrictEqual(bundle.executionBoundary, boundary) ||
+      sha256(JSON.stringify(bundle)) !== request.checkHash) return
+
+  const {confirmedBy, confirmedAt} = req.confirmation
+  const expected = {singleConfirmation:{confirmedBy:confirmedBy.trim(), confirmedAt}, persist:false}
+  const roles = ['holdings', 'trades', 'ordinaryOrders', 'conditionalOrders']
+  if (!Array.isArray(bundle.captures) || bundle.captures.length !== roles.length) return
+  // The service resolves omitted IDs once, then pins those captures in the queued operation.
+  for (const [i, role] of roles.entries()) {
+    const selected = bundle.captures[i], key = role + 'CaptureId'
+    if (selected?.role !== role || (req[key] != null && req[key] !== selected.captureId)) return
+    if (selected.captureId === null) {
+      if (role === 'holdings' || selected.capture !== null) return
+    } else {
+      if (!id(selected.captureId) || selected.capture?.id !== selected.captureId) return
+      expected[key] = selected.captureId
+    }
+  }
+  for (const flag of ['newTrades', 'ordinaryOrders', 'conditionalOrders']) {
+    const key = 'zero' + flag[0].toUpperCase() + flag.slice(1) + 'Confirmed'
+    if (bundle.zeroConfirmations?.[flag] !== (req[key] === true)) return
+    expected[key] = req[key] === true
+  }
+  return expected
+}
+
 // Passive transport proof only: neither submit a request nor infer freshness,
 // uniqueness of stored effects or new-plan eligibility from a pair of replies.
 function checkRunReceipt(pin, group, response, reused) {
@@ -613,6 +644,10 @@ function checkRunReceipt(pin, group, response, reused) {
   const req = JSON.parse(response.requestBody), body = JSON.parse(response.body)
   if (!isRecord(req) || !isRecord(body) || body.reused !== reused) return 'RUN_REUSE'
   const operation = JSON.parse(group.detail.body).operation
+  const task = JSON.parse(group.operation.body)
+  for (const row of [task, operation]) {
+    if (row.leaseOwner !== null || row.leaseToken !== null || row.leaseExpiresAt !== null) return 'RUN_LEASE'
+  }
   const input = JSON.parse(operation.inputJson)
   if (transition) {
     if (req.analysisOnly !== true || req.unchanged !== true || req.portfolioId !== input.portfolioId ||
@@ -650,9 +685,14 @@ function checkRunReceipt(pin, group, response, reused) {
     return 'BROKER_RECEIPT'
   const accepted = { confirmedBy:confirmation.confirmedBy.trim(), confirmedAt:confirmation.confirmedAt,
     checkHash:confirmation.checkHash }
-  for (const saved of [input, JSON.parse(group.operation.body).input]) {
-    if (!isDeepStrictEqual(saved.oneClickContext?.singleConfirmation, accepted)) return 'BROKER_CONFIRMATION'
-    if (!isDeepStrictEqual(saved.oneClickContext?.executionBoundary, boundary)) return 'BROKER_BOUNDARY'
+  const reconciliation = brokerReconciliation(pin, req, body.preflight.confirmationRequest, boundary)
+  if (!reconciliation) return 'BROKER_BUNDLE'
+  for (const saved of [input, task.input]) {
+    const ctx = saved.oneClickContext
+    if (ctx?.volatilityWorkflowSchemaVersion !== body.schemaVersion || ctx.singleConfirmationMode !== true ||
+        ctx.hostVisionOnly !== true || !isDeepStrictEqual(ctx.singleConfirmation, accepted)) return 'BROKER_CONFIRMATION'
+    if (!isDeepStrictEqual(ctx.executionBoundary, boundary)) return 'BROKER_BOUNDARY'
+    if (!isDeepStrictEqual(saved.brokerReconciliationInput, reconciliation)) return 'BROKER_RECONCILIATION'
   }
   if (boundary?.mode !== 'monitor_and_draft_only' || boundary.planDraftOnly !== true ||
       boundary.userMustExecuteInBroker !== true || boundary.formalTradingUnlocked !== false ||

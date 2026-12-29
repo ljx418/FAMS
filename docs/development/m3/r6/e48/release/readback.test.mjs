@@ -715,22 +715,34 @@ function pairedReceipts(transition = false) {
     const analysis = !broker && transition
     const idempotencyKey = 'private-receipt-' + channel
     const { reviewId, operationId, userId, sessionType } = p
-    const checkHash = sha256('confirmed-bundle')
-    const confirmation = { confirmed:true, acknowledgedDraftOnly:true, confirmedAt:T_UTC, confirmedBy:'user', checkHash }
+    const bundle = { schemaVersion:'fams.volatility-single-confirmation.v1', userId, sessionType,
+      captures:['holdings','trades','ordinaryOrders','conditionalOrders'].map(role => ({
+        role, captureId:role === 'holdings' ? 'holdings-a' : null,
+        capture:role === 'holdings' ? {id:'holdings-a', sha256:sha256('sample'), rows:[]} : null,
+      })),
+      zeroConfirmations:{newTrades:true, ordinaryOrders:true, conditionalOrders:true} }
+    const lease = {leaseOwner:null, leaseToken:null, leaseExpiresAt:null}
     const boundary = { mode:'monitor_and_draft_only', planDraftOnly:true, userMustExecuteInBroker:true,
       formalTradingUnlocked:false, autoTradeUnlocked:false, canCreateOrder:false, orderCreateAllowed:false,
       brokerConnectionAvailable:false }
+    bundle.executionBoundary = boundary
+    const checkHash = sha256(JSON.stringify(bundle))
+    const singleConfirmation = {confirmedAt:T_UTC, confirmedBy:'user'}
+    const confirmation = { confirmed:true, acknowledgedDraftOnly:true, ...singleConfirmation, checkHash }
+    const flags = {zeroNewTradesConfirmed:true, zeroOrdinaryOrdersConfirmed:true, zeroConditionalOrdersConfirmed:true}
     const req = analysis ? { portfolioId:'capture-a', ledgerId:'capture-b', ledgerSha256:sha256('capture-b'),
       portfolioSha256:sha256('portfolio'),
       analysisOnly:true, unchanged:true } : { userId, sessionType, idempotencyKey,
-        ...(broker ? { confirmation } : { portfolioChangedSinceLastCapture:false }) }
+        ...(broker ? { confirmation, ...flags } : { portfolioChangedSinceLastCapture:false }) }
     const requestBody = JSON.stringify(req)
     p.requestSha256 = sha256(requestBody)
-    change(group.detail, d => { d.operation.idempotencyKey = idempotencyKey })
+    change(group.detail, d => Object.assign(d.operation, lease, { idempotencyKey }))
+    change(group.operation, d => Object.assign(d, lease))
     if (broker) for (const res of [group.detail, group.operation]) change(res, d => {
       const input = d.input ?? JSON.parse(d.operation.inputJson)
-      input.oneClickContext = {singleConfirmation:{confirmedBy:'user', confirmedAt:T_UTC, checkHash},
-        executionBoundary:boundary}
+      input.oneClickContext = {singleConfirmation:{...singleConfirmation, checkHash}, singleConfirmationMode:true,
+        volatilityWorkflowSchemaVersion:'fams.volatility-workflow.v1', hostVisionOnly:true, executionBoundary:boundary}
+      input.brokerReconciliationInput = {holdingsCaptureId:'holdings-a', ...flags, singleConfirmation, persist:false}
       if (!d.input) d.operation.inputJson = JSON.stringify(input)
     })
     const path = analysis ? '/api/v1/positions/allocation-plan/default/review'
@@ -739,7 +751,8 @@ function pairedReceipts(transition = false) {
       const result = analysis ? { operationId, reviewId } : broker
         ? { kind:'workflow_run', schemaVersion:'fams.volatility-workflow.v1', status:reused ? 'completed' : 'queued',
           id:operationId, operationId, operation_id:operationId, reviewId, idempotencyKey, executionBoundary:boundary,
-          preflight:{singleConfirmationAccepted:true, confirmationRequest:{checkHash}} }
+          preflight:{singleConfirmationAccepted:true, confirmationRequest:{required:true, mode:'single_confirmation',
+            expiresInSeconds:900, checkHash, bundle}} }
         : { started:true, review:{ id:reviewId, operationId, userId, sessionType, status:'completed' },
           operation:{ id:operationId, userId, idempotencyKey, status:'completed' } }
       group[reused ? 'repeat' : 'first'] = { method:'POST', path, redirected:false, status:200,
@@ -784,6 +797,51 @@ test('recorded consent must agree with the command on both GETs, even when IDs m
     row.operation.inputJson = JSON.stringify(input)
   })
   assert(inspectChannelReceipts(pins,record).gaps.includes('tonghuashun:repeat:BROKER_BOUNDARY'))
+})
+
+test('a completed receipt cannot retain a lease or omit its release evidence', () => {
+  for (const channel of ['alipay','tonghuashun']) for (const slot of ['operation','detail']) {
+    for (const field of ['leaseOwner','leaseToken','leaseExpiresAt']) {
+      const {pins,record} = pairedReceipts(true)
+      change(record[channel][slot], d => { (d.operation ?? d)[field] = field === 'leaseExpiresAt' ? undefined : 'active' })
+      assert(!inspectChannelReceipts(pins,record).matched, channel + ':' + slot + ':' + field)
+    }
+  }
+})
+
+test('both GETs must preserve the exact reconciliation that the user confirmed', () => {
+  for (const slot of ['operation','detail']) for (const mutate of [
+    x => { x.zeroNewTradesConfirmed = false }, x => { delete x.zeroOrdinaryOrdersConfirmed },
+    x => { x.zeroConditionalOrdersConfirmed = false }, x => { x.holdingsCaptureId = 'other' },
+    x => { x.tradesCaptureId = 'extra' }, x => { x.singleConfirmation.confirmedBy = 'other' },
+    x => { x.persist = true },
+  ]) {
+    const {pins,record} = pairedReceipts()
+    change(record.tonghuashun[slot], d => {
+      const input = d.input ?? JSON.parse(d.operation.inputJson)
+      mutate(input.brokerReconciliationInput)
+      if (!d.input) d.operation.inputJson = JSON.stringify(input)
+    })
+    assert(!inspectChannelReceipts(pins,record).matched, slot)
+  }
+})
+
+test('neither broker response can change the confirmed source bundle underneath its hash', () => {
+  for (const slot of ['first','repeat']) {
+    const {pins,record} = pairedReceipts()
+    change(record.tonghuashun[slot], d => { d.preflight.confirmationRequest.bundle.captures[0].capture.rows.push({}) })
+    assert(!inspectChannelReceipts(pins,record).matched, slot)
+  }
+})
+
+test('explicit broker constraints must agree with the selected bundle, including for repinned requests', () => {
+  for (const extra of [{holdingsCaptureId:'holdings-a'}, {holdingsCaptureId:'other'}, {zeroNewTradesConfirmed:false}]) {
+    const {pins,record} = pairedReceipts()
+    const group = record.tonghuashun
+    group.first.requestBody = group.repeat.requestBody = JSON.stringify({...JSON.parse(group.first.requestBody), ...extra})
+    pins.tonghuashun.requestSha256 = sha256(group.first.requestBody)
+    assert.equal(inspectChannelReceipts(pins,record).matched, extra.holdingsCaptureId === 'holdings-a')
+  }
 })
 
 test('a named prior transition may not alias latest or the resulting operation', () => {

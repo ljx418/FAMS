@@ -863,9 +863,11 @@ E48_WORK="$W" node --experimental-import-meta-resolve --test dependencies.test.m
 **只处理已获准且已采集的回执。** 在本目录用 `node readback.mjs --channel-receipts PINS.json < RESPONSES.json`。沿用上节摘要与大小限制、[四份读回](#operation-links)及 [151 装配版本](#receiver151)。两路各在独立期望里加 `requestSha256`（原 POST 正文 UTF-8 字节），另在响应组提供 `first` 和 `repeat`，格式同上节，方法 POST，带原文字符串 `requestBody`。两次正文均须符合事前摘要。材料留私有区，不给脚本传密钥、会话头或真实库。
 
 - 首次须明确 `reused:false`，同参回执为 `true`。任务、复盘和读回逐一对应。支付宝原过渡专用 `/api/v1/positions/allocation-plan/default/review`，核持仓和专账或原任务引用，不作计划。申请新计划的一键路径 `/api/v1/daily-reviews/alipay-one-click/run` 另核嵌套任务、复盘与原键。两种意图不能互换。
-- 同花顺 `/api/v1/daily-reviews/run` 核实际受理、请求键、确认摘要、确认人和时刻、任务两份只读记录与仅草案边界。HTTP 200 但仍待确认不通过。
+- 同花顺 `/api/v1/daily-reviews/run` 核实际受理、请求键、确认人与时刻、仅草案边界。按服务的 JSON 序列化顺序重算确认包摘要。比对请求、确认包、任务和详情：持仓、成交、普通及条件委托编号以确认包选取为准，显式传入的编号必须吻合；三项零变更声明及仅核对不落账的约束必须一致。HTTP 200 但仍待确认不通过。
+- 两路已完成的任务及详情均须明确解除租约（`leaseOwner`、`leaseToken`、`leaseExpiresAt` 均为 null）。只约束新版首办与重复回执，不倒推旧记录。
 - 退出 0 且 `scope=first-and-repeat-receipts-only` 只证这组传输记录相符。时效、独立来源与资格、落库增量、改约束拒绝、历史成交和真实切换另验。未决只按原键查询，严禁为补齐回执重发。首办没有第二份回执时不能以历史代替。
 - 12 月 29 日自测：`node --test readback.test.mjs bplus/candidate-plan.test.mjs`，断网 44/44；含确认冲突、只读边界、前版、错键及命令行不回显反例。**没有发送新业务请求，没有当期正例。**
+- 12 月 29 日增量：原验收程序在租约残留、两端约束冲突、摘要未随内容更新、指定来源不符四组反例上误放行（38/42），修复后 42/42，连同候选计划 48/48。另以原服务 `volatilityWorkflowService.ts`（`9bd75b146613`）及合成读取输入检查自动选取和指定来源共 8 组，实际组包与待入队约束相符，在 `startReview` 写入前中断。此为离线合同自测，不是独立业务验收。
 
 ### 144 同一份回执核对任务与成交
 
