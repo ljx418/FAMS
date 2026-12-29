@@ -735,6 +735,60 @@ function checkReceipts({ gaps }, pins, record) {
   return { scope, matched: !gaps.length, gaps }
 }
 
+// Compare displayed amounts at the source precision; don't round away a difference.
+function displayed(value, scale = 100) {
+  const units = Math.round(value * scale)
+  return Number.isSafeInteger(units) && units / scale === value ? units : NaN
+}
+
+function holdingsAgree(account, seen, prior, header, rows) {
+  const ap = account === 'alipay'
+  const facts = prior[account]
+  const cash = displayed(header.availableCash)
+  const investments = displayed(ap ? header.investmentMarketValue : header.stockMarketValue)
+  if (!prior.both || prior.both.noNewTrades !== true || prior.both.noPendingTrades !== true ||
+      prior.both.noNewExternalDepositsOrWithdrawals !== true || seen.currency !== 'CNY' ||
+      !nonNegInt(cash) || !nonNegInt(investments) || !posInt(seen.totalCents) ||
+      displayed(header.totalAssets) !== seen.totalCents || cash + investments !== seen.totalCents ||
+      displayed(header.dayPnl) !== (ap ? seen.headerDayChangeCents : seen.todayPnlCents)) return false
+  if (ap) {
+    // The summary and the cash product can use different daily P&L periods.
+    if (seen.quantityBasis !== 'amount_only_no_total_fund_units' || facts.fundUnitsShown !== false ||
+        seen.rows[0][0] !== '余额宝' || seen.rows[0][1] !== cash || seen.headerTodayNetFlowCents !== 0) return false
+  } else if (seen.availableCashCents !== cash || displayed(header.cashBalance) !== cash ||
+      displayed(header.withdrawableCash) !== cash || seen.stockMarketValueCents !== investments ||
+      facts.ordinaryOrders !== 0 || facts.conditionalOrders !== 0 || facts.doNotBook !== true ||
+      facts.origin !== null || seen.originOfCashChange !== null || facts.differenceAcceptedForReconciliation !== true ||
+      !Number.isSafeInteger(facts.cashChangeCents) || facts.cashChangeCents !== seen.cashChangeVsPriorCents ||
+      !nonNegInt(facts.cashDifferenceToleranceCentsInclusive) ||
+      Math.abs(facts.cashChangeCents) > facts.cashDifferenceToleranceCentsInclusive) return false
+
+  const symbols = new Set(), names = new Set()
+  let sum = 0
+  for (const [index, { fields: p }] of rows.entries()) {
+    const value = displayed(p.marketValue), daily = displayed(p.dayPnl)
+    if (!nonNegInt(value) || !Number.isSafeInteger(daily) || typeof p.symbol !== 'string' ||
+        !/^\d{6}$/.test(p.symbol) || symbols.has(p.symbol)) return false
+    symbols.add(p.symbol)
+    sum += value
+    if (ap) {
+      if (typeof p.name !== 'string' || !p.name.trim() || names.has(p.name) ||
+          !isDeepStrictEqual(seen.rows[index + 1], [p.name, value, daily]) ||
+          displayed(p.holdingPnl) !== facts.holdingPnlCentsByName[p.name]) return false
+      names.add(p.name)
+    } else {
+      const quote = displayed(p.currentPrice, 1000)
+      if (!posInt(p.quantity) || !nonNegInt(p.availableQuantity) || !nonNegInt(p.frozenQuantity) ||
+          p.availableQuantity + p.frozenQuantity > p.quantity || !posInt(quote) ||
+          !Number.isSafeInteger(quote * p.quantity) || quote * p.quantity !== value * 10 ||
+          displayed(p.avgCost, 1000) !== facts.displayedCostsMilliCNYByCode[p.symbol] ||
+          !isDeepStrictEqual(seen.rows[index], [p.symbol, p.quantity, p.availableQuantity,
+            p.frozenQuantity, quote, value, daily])) return false
+    }
+  }
+  return sum === investments
+}
+
 // A standing declaration pins a dated validation sample, never a current run receipt.
 export function inspectValidationInputs(pins, record) {
   const result = (gap, day) => ({
@@ -773,7 +827,8 @@ export function inspectValidationInputs(pins, record) {
       if (bytes.toString('base64') !== image || sha256(bytes) !== seen.sha256) return result('IMAGE')
       const group = inputs.find(g => g.accountSource === account)
       const ap = account === 'alipay'
-      if (!group || group.sourceSha256 !== seen.sha256 || group.reportedDateCST !== day ||
+      if (!group || !Array.isArray(seen.rows) || !seen.rows.every(Array.isArray) ||
+          group.sourceSha256 !== seen.sha256 || group.reportedDateCST !== day ||
           group.imageClock !== seen.visibleTime || group.imageCalendarDate !== null ||
           (ap ? !/^([01]\d|2[0-3]):[0-5]\d$/.test(group.imageClock) : group.imageClock !== null) ||
           group.extraction.documentType !== (ap ? 'fund_portfolio' : 'holding')) return result('PROVENANCE')
@@ -782,6 +837,7 @@ export function inspectValidationInputs(pins, record) {
           rows.length !== (ap ? seen.rows.length - 1 : seen.rows.length) || !rows.length ||
           rows.some(r => r.rowType !== 'holding' || r.fields.accountId !== account ||
             (ap && (r.fields.valueBasis !== 'market_value_total' || r.fields.quantity != null)))) return result('ROWS')
+      if (!holdingsAgree(account, seen, prior, summary.fields, rows)) return result('HOLDINGS')
     }
     return result(null, day)
   } catch {

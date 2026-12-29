@@ -23,16 +23,29 @@ function validationSample(change = () => {}) {
   for (const accountId of ['alipay', 'tonghuashun']) {
     const ap = accountId === 'alipay', sourceSha256 = sha256(accountId), imageClock = ap ? '09:30' : null
     images[accountId] = Buffer.from(accountId).toString('base64')
-    observed[accountId] = { sha256: sourceSha256, visibleTime: imageClock, rows: ap ? [[], []] : [[]] }
+    observed[accountId] = { sha256: sourceSha256, visibleTime: imageClock, currency: 'CNY', totalCents: 1345,
+      ...(ap ? { rows: [['余额宝', 345, 2], ['Fund', 1000, -10]], headerDayChangeCents: -10,
+        quantityBasis: 'amount_only_no_total_fund_units', headerTodayNetFlowCents: 0 }
+        : { rows: [['001234', 10, 7, 3, 1000, 1000, -10]], availableCashCents: 345,
+          stockMarketValueCents: 1000, todayPnlCents: -10, cashChangeVsPriorCents: 1, originOfCashChange: null }) }
     inputs.push({ accountSource: accountId, sourceSha256, reportedDateCST: day, imageClock,
       imageCalendarDate: null, extraction: { documentType: ap ? 'fund_portfolio' : 'holding', rows: [
-        { rowType: 'account_summary', fields: { accountId } },
-        { rowType: 'holding', fields: ap ? { accountId, valueBasis: 'market_value_total' } : { accountId, quantity: 1 } },
+        { rowType: 'account_summary', fields: { accountId, totalAssets: 13.45, availableCash: 3.45, dayPnl: -0.1,
+          ...(ap ? { investmentMarketValue: 10 } : { stockMarketValue: 10, cashBalance: 3.45, withdrawableCash: 3.45 }) } },
+        { rowType: 'holding', fields: { accountId, symbol: '001234', marketValue: 10, dayPnl: -0.1,
+          ...(ap ? { name: 'Fund', holdingPnl: 0.2, valueBasis: 'market_value_total' }
+            : { quantity: 10, availableQuantity: 7, frozenQuantity: 3, currentPrice: 1, avgCost: 1.012 }) } },
       ] } })
   }
-  change(declaration, inputs)
+  const prior = {
+    both: { noNewTrades: true, noPendingTrades: true, noNewExternalDepositsOrWithdrawals: true },
+    alipay: { holdingPnlCentsByName: { Fund: 20 }, fundUnitsShown: false },
+    tonghuashun: { ordinaryOrders: 0, conditionalOrders: 0, cashChangeCents: 1, cashDifferenceToleranceCentsInclusive: 1,
+      origin: null, differenceAcceptedForReconciliation: true, doNotBook: true, displayedCostsMilliCNYByCode: { '001234': 1012 } },
+  }
+  change(declaration, inputs, observed, prior)
   files['observation.json'] = JSON.stringify(observed)
-  files['clarification-1.json'] = JSON.stringify({ parentSha256: sha256(files['observation.json']) })
+  files['clarification-1.json'] = JSON.stringify({ ...prior, parentSha256: sha256(files['observation.json']) })
   files['preview-input.json'] = JSON.stringify(inputs)
   declaration.artifacts = Object.fromEntries(Object.entries(files).map(([key, raw]) => [key, sha256(raw)]))
   files['clarification-2.json'] = JSON.stringify(declaration)
@@ -58,6 +71,36 @@ test('a dated holding sample survives midnight but cannot pass the channel recei
   }
   record.images.tonghuashun = record.images.alipay
   assert.deepEqual(inspectValidationInputs(pins, record).gaps, ['IMAGE'])
+})
+
+test('even a repinned sample cannot replace the observed holdings or turn a cash difference into an entry', () => {
+  const ap = g => g[0].extraction.rows[1].fields
+  const th = g => g[1].extraction.rows[1].fields
+  for (const change of [
+    (_, g) => { ap(g).marketValue += 0.01 },
+    (_, g) => { ap(g).holdingPnl = null },
+    (_, g) => { th(g).symbol = '1234' },
+    (_, g) => { th(g).quantity++ },
+    (_, g) => { th(g).currentPrice += 0.0001 },
+    (_, g) => { th(g).avgCost = '1.012' },
+    (_, g, o) => { th(g).currentPrice = 2; o.tonghuashun.rows[0][4] = 2000 },
+    (_, g, o) => { th(g).availableQuantity = 9; o.tonghuashun.rows[0][2] = 9 },
+    (_, g, o) => { g[0].extraction.rows[0].fields.totalAssets = 15; o.alipay.totalCents = 1500 },
+    (_, g, o) => { o.alipay.rows[0][1]++ },
+    (_, g, o, p) => { p.tonghuashun.doNotBook = false },
+    (_, g, o, p) => { p.tonghuashun.cashDifferenceToleranceCentsInclusive = 0 },
+    (_, g, o, p) => { p.tonghuashun.conditionalOrders = 1 },
+    (_, g, o, p) => { p.both.noPendingTrades = false },
+    (_, g, o) => { th(g).symbol = 1234; o.tonghuashun.rows[0][0] = 1234 },
+    (_, g, o) => { th(g).quantity = '10'; o.tonghuashun.rows[0][1] = '10' },
+    (_, g, o) => {
+      const rows = g[0].extraction.rows
+      rows[1].fields.marketValue = 5
+      o.alipay.rows[1][1] = 500
+      rows.push(structuredClone(rows[1]))
+      o.alipay.rows.push([...o.alipay.rows[1]])
+    },
+  ]) assert.equal(inspectValidationInputs(...validationSample(change)).matched, false)
 })
 
 test('a replacement declaration cannot silently refresh time, infer units, or authorize writes', () => {
