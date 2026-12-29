@@ -63,15 +63,23 @@ export function assertHistoryPageTools(files) {
 }
 
 export function assertCapturePageTools(files) {
-  const identity = 'CAP137'
-  const table = captureControlTarget()
+  return verifyCaptureTools(files, 'CAP137')
+}
+
+export function assertCaptureRowPageTools(files) {
+  return verifyCaptureTools(files, 'CAP144')
+}
+
+function verifyCaptureTools(files, identity) {
+  const table = captureControlTarget(identity)
   assert.deepEqual(table, controlManifest(identity))
   const target = assertTarget({
-    identity, table, receipt: captureReceipt(), toolNames: [...HISTORY_TOOL_NAMES],
+    identity, table, receipt: captureReceipt(identity), toolNames: [...HISTORY_TOOL_NAMES],
     rewritten: ['bplus-assemble.mjs', 'bplus-check.sh'],
     previous: controlManifest(OLD_CONTROL_IDENTITY),
   })
   const digests = verifyPageTools(files, target)
   assertNoPreviousResidue(files, identity, table, controlManifest(HISTORY_CONTROL_TARGET))
+  if (identity === 'CAP144') assertNoPreviousResidue(files, identity, table, controlManifest('CAP137'))
   return digests
 }

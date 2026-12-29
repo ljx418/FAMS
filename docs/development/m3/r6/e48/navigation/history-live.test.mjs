@@ -1,7 +1,4 @@
-// HIST（已核 127）live 入口自测：批次数据全部是合成值，只锁定闸门、固定形状与接线文本，
-// 不模拟任何真实装配、交接、页面、意图或持仓运行，也不声称任何真实批次通过。
-// 布局自适应：history-live.mjs 依赖未随包提供的运行时模块，本文件只按源码文本核其接线；
-// 纯内核 s1-page-kernel.mjs 一律实跑。
+// 默认纯内核与接线自测。可选原始预检只读，不发起装配、页面或持仓运行。
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -27,6 +24,37 @@ const verifySource = read('../controller/verify.mjs')
 const checkSource = read('../release/bplus-check.mjs')
 const SKIP = source => source ? false : '兄弟件不在本目录，正式布局实跑留总控'
 const times = (source, needle) => source.split(needle).length - 1
+
+// Optional local receipts exercise the complete parser without starting a browser.
+test('137 与 144 预检等长但不可交换；持仓入口拒绝旧批号', {
+  skip: !process.env.E48_CAPTURE_ROW_WORK && '需要 141 和 147 的原始预检',
+}, async t => {
+  const { checkCaptureLivePreflight, checkCaptureLive } = await import('./history-live.mjs')
+  const { withCapturePositionSession } = await import('./bplus-position.mjs')
+  const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const { tmpdir } = await import('node:os')
+  const work = process.env.E48_CAPTURE_ROW_WORK
+  const older = checkCaptureLivePreflight(work)
+  const current = checkCaptureLivePreflight(work, 'CAP144')
+  assert.equal(older.bytes, current.bytes)
+  assert.notEqual(older.sha, current.sha)
+  assert.deepEqual(checkCaptureLivePreflight(work, 'CAP137'), older)
+  const dir = mkdtempSync(join(tmpdir(), 'capture-row-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  mkdirSync(join(dir, 'e48'))
+  for (const [target, expected, other] of [['CAP137', older, current], ['CAP144', current, older]]) {
+    const bytes = readFileSync(join(work, 'e48', other.file))
+    writeFileSync(join(dir, 'e48', expected.file), bytes)
+    assert.throws(() => checkCaptureLivePreflight(dir, target), assert.AssertionError)
+    assert.throws(() => checkCaptureLive(bytes, target))
+  }
+  for (const target of ['HIST', 'cap144', '__proto__', null]) {
+    assert.throws(() => checkCaptureLivePreflight(work, target), /unknown capture preflight/)
+    assert.throws(() => withCapturePositionSession(work, {}, '149', target), /unknown capture position/)
+  }
+  assert.throws(() => withCapturePositionSession(work, {}, '148', 'CAP144'), assert.AssertionError)
+})
 
 const pendingLine = value => 'E48_PENDING ' + JSON.stringify(value)
 const reloadEvent = seq => pendingLine({ point: 'reload', seq, channel: 'alipay', key: 'k',
@@ -170,9 +198,10 @@ test('live 模块接线（源码核）：130 预检、browser-35 底料、封存
     for (const [needle, count] of [
       ['export const HISTORY_LIVE_INTENT_PLAN = intentPlan(HISTORY_LIVE_PREFLIGHT)', 1],
       ["tag: 'bpcheck141-', sha: '0f30b5b1974fe726ccf9dc4550aeccab2387552fd55c0734f22ef19b7d4ba2ce', bytes: 126103", 1],
-      ["return checkPreflight(work, 'CAP137', capturePreflight)", 1],
-      ["return checkLive(bytes, 'CAP137')", 1],
-      ["initialGate: identity === 'CAP137'", 1],
+      ["tag: 'bpcheck147-', sha: '43ffbda400a33a17ac73944919b7cc996aba4e3a72951a76c755907880b08914', bytes: 126103", 1],
+      ['return checkPreflight(work, target, capturePreflights[target])', 1],
+      ['return checkLive(bytes, target)', 1],
+      ['initialGate: isCaptureTarget(identity)', 1],
       ['export function checkHistoryLivePreflight(work) {', 1],
       ['export function checkHistoryLive(bytes) {', 1],
       ['export function withHistoryLive(work, files, { intents = false } = {}) {', 1],
@@ -181,7 +210,7 @@ test('live 模块接线（源码核）：130 预检、browser-35 底料、封存
       ["delete sources['entry.sh']", 1],
       ["sources['slots.mjs'] = files['slots.mjs']", 1],
       ['adapt(sources, ledger, identity)', 1],
-      ['plan: identity === \'CAP137\' ? captureIntentPlan : HISTORY_LIVE_INTENT_PLAN', 1],
+      ['plan: isCaptureTarget(identity) ? intentPlan(capturePreflights[identity]) : HISTORY_LIVE_INTENT_PLAN', 1],
       ['target: identity, stage: S1_STAGE_NAMES', 1],
       ["const result = checkIntentDetails(bytes, 'pre', target, S1_INTENT_EXPECT)", 1],
       ["const result = checkIntentDetails(bytes, 'live', target, S1_INTENT_EXPECT)", 1],
@@ -257,7 +286,8 @@ test('持仓审计与解码闸门：目标参数化，原 B107 缺省与原闸�
       assert.equal(times(positionAuditSource, "import { controlManifest, decodeAssembly, verifyStop } from '../controller/verify.mjs'"), 1)
       assert.equal(times(positionAuditSource, "import { checkStopEvidenceLines } from './history-position-stop.mjs'"), 1)
       assert.equal(times(positionAuditSource, "!l.startsWith('E48_POSITION_STOP ')"), 1)
-      assert.equal(times(positionAuditSource, "checkStopEvidenceLines(lines, target === 'HIST' || target === 'CAP137', verifyStop)"), 1)
+      assert.equal(times(positionAuditSource, "const capture = isCaptureTarget(target)"), 1)
+      assert.equal(times(positionAuditSource, "checkStopEvidenceLines(lines, target === 'HIST' || capture, verifyStop)"), 1)
       assert.equal(times(positionAuditSource, "assert.deepEqual(one('E48_PAGE_CONTROLLER'), { pid: stop.pid })"), 1)
       assert.equal(times(positionAuditSource, "decodeAssembly(bytes, target, 'positions')"), 1)
       assert.equal(times(positionAuditSource, 'controlManifest(target)'), 1)
@@ -266,7 +296,7 @@ test('持仓审计与解码闸门：目标参数化，原 B107 缺省与原闸�
     }
     if (verifySource) {
       assert.equal(times(verifySource,
-        "assert(entry === 'boot' || ((target === 'B107' || target === HISTORY_CONTROL_TARGET || target === 'CAP137') && entry === 'positions'))"), 1)
+        "assert(entry === 'boot' || ((target === 'B107' || target === HISTORY_CONTROL_TARGET || isCaptureTarget(target)) && entry === 'positions'))"), 1)
       assert.equal(times(verifySource,
         "assert(entry === 'boot' || (target === 'B107' && entry === 'positions'))"), 0)
     }

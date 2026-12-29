@@ -95,15 +95,29 @@ export function historyControlTarget() {
   return JSON.parse(JSON.stringify(HISTORY_TABLE))
 }
 
-// 137 changes backend C and R only. The original ledger, retention and
-// frontend targets still come from the byte-checked 127 preimage.
-export function captureReceipt() {
-  const bytes = readFileSync(new URL(CAPTURE_RECEIPT, import.meta.url))
-  assert.equal(sha(bytes), CAPTURE_RECEIPT_SHA, 'capture assembly receipt digest')
+// Both versions derive from 127; selecting a revision never supplies a path,
+// a custom digest or a replacement plan. Keep the default pinned to 137.
+const captures = Object.freeze({
+  CAP137: Object.freeze({ batch: 137, receiptPath: CAPTURE_RECEIPT, receiptSha: CAPTURE_RECEIPT_SHA }),
+  CAP144: Object.freeze({ batch: 144, receiptPath: '../release/bplus/assembly-144.json',
+    receiptSha: '51a4272c5b4cfc62f27b336577c31e36e205878a3bdd8733a203eed0bd89b2ae' }),
+})
+
+export const isCaptureTarget = target => typeof target === 'string' && Object.hasOwn(captures, target)
+
+export function captureProfile(target) {
+  assert(isCaptureTarget(target), 'unknown capture target')
+  return captures[target]
+}
+
+export function captureReceipt(target = 'CAP137') {
+  const { batch, receiptPath, receiptSha } = captureProfile(target)
+  const bytes = readFileSync(new URL(receiptPath, import.meta.url))
+  assert.equal(sha(bytes), receiptSha, 'capture assembly receipt digest')
   const receipt = JSON.parse(bytes)
   assertHistoryTableFile()
   const { plan, result } = receipt
-  assert.equal(receipt.batch, 137)
+  assert.equal(receipt.batch, batch)
   assert.equal(receipt.scope, 'OFFLINE_ASSEMBLY_ONLY')
   assert.deepEqual(receipt.unit, { exit: 0, outer: 0, swapPeakBytes: 0 })
   assert.equal(receipt.serviceStarted, false)
@@ -117,9 +131,9 @@ export function captureReceipt() {
   return receipt
 }
 
-export function captureControlTarget() {
+export function captureControlTarget(target = 'CAP137') {
   const { ledgerBefore, retainHash, web } = historyControlTarget()
-  return { ...captureReceipt().plan, ledgerBefore, retainHash, web }
+  return { ...captureReceipt(target).plan, ledgerBefore, retainHash, web }
 }
 
 // 与同目录 history-target.json 的原字节绑定：该文件必须逐字节等于 table127.json 的复制件。
@@ -232,11 +246,11 @@ export function assertHistoryAssemblyEvidence(receipt, observed) {
   return observed
 }
 
-export function assertCaptureAssemblyEvidence(observed) {
-  const receipt = captureReceipt()
+export function assertCaptureAssemblyEvidence(observed, target = 'CAP137') {
+  const receipt = captureReceipt(target)
   checkAssembly(receipt, observed, receipt.plan)
   const expected = HISTORY_LAYER_SEQUENCE.map(({ role, side }) => ({
-    label: 'cap137-' + (role === 'R' ? 'rollback-' : '') + side,
+    label: target.toLowerCase() + '-' + (role === 'R' ? 'rollback-' : '') + side,
     ...receipt.plan[role], links: 0, ok: true, problems: [],
   }))
   assert.deepEqual(observed.layers, expected, 'capture layer sequence and digests')

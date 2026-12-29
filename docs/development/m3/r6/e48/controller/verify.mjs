@@ -15,7 +15,7 @@ import {
   assertS1TableMatches, readS1LayerRows, s1ControlTarget, s1LayerLabel,
 } from './s1-target.mjs'
 import {
-  assertCaptureAssemblyEvidence, captureControlTarget,
+  assertCaptureAssemblyEvidence, captureControlTarget, isCaptureTarget,
   HISTORY_ASSEMBLY_RECEIPT, HISTORY_ASSEMBLY_RECEIPT_SHA, HISTORY_CONTROL_TARGET,
   assertHistoryAssemblyEvidence, assertHistoryReceipt, assertHistoryStreamCheck,
   assertHistoryTableFile, historyControlTarget, historyLayerLabel, readHistoryLayerRows,
@@ -25,14 +25,14 @@ const sha = b => createHash('sha256').update(b).digest('hex')
 const single = rows => { assert.equal(rows.length, 1); return rows[0] }
 const line = (lines, prefix) => single(lines.filter(x => x.startsWith(prefix))).slice(prefix.length)
 
-const sealedCandidate = target => target === 'B107' || target === 'CAP137'
+const sealedCandidate = target => target === 'B107' || isCaptureTarget(target)
   || target === S1_CONTROL_TARGET || target === HISTORY_CONTROL_TARGET
 export const isCandidate = target => ['C48','C60','C65','C84'].includes(target) || sealedCandidate(target)
 // HTTP comparisons cannot be used as switch or navigation profiles.
 const historyOnly = target => ['C69','C73'].includes(target)
 const hasOverlay = target => historyOnly(target) || isCandidate(target)
 export function controlManifest(target) {
-  if (target === 'CAP137') return captureControlTarget()
+  if (isCaptureTarget(target)) return captureControlTarget(target)
   if (target === 'B107') {
     const bytes = fs.readFileSync(new URL('./bplus-profile.json', import.meta.url))
     assert.equal(sha(bytes),'e25b899f4a1669c6a4bb8dfb1412398123b2ba1879fca68f9e898af9da6bd3b3')
@@ -99,7 +99,7 @@ export const buildPhases = target => sealedCandidate(target)
 
 // Common assembly and unit receipts. This alone is not a controller verdict.
 export function decodeAssembly(bytes, target, entry = 'boot') {
-  assert(entry === 'boot' || ((target === 'B107' || target === HISTORY_CONTROL_TARGET || target === 'CAP137') && entry === 'positions'))
+  assert(entry === 'boot' || ((target === 'B107' || target === HISTORY_CONTROL_TARGET || isCaptureTarget(target)) && entry === 'positions'))
   const { layers, prefix: marker } = controlProfile(target,true)
   const lines = bytes.toString().split(/\r?\n/)
   const probe = JSON.parse('{"phase":"e48-cgroup-probe",' + line(lines, '{"phase":"e48-cgroup-probe",'))
@@ -186,7 +186,7 @@ export function decodeAssembly(bytes, target, entry = 'boot') {
         const start = '{"label":"' + label + '",'
         assert.deepEqual(JSON.parse(start + line(lines,start)), { label, ...spec.R, links:0, ok:true, problems:[] })
       }
-    } else if (target === HISTORY_CONTROL_TARGET || target === 'CAP137') {
+    } else if (target === HISTORY_CONTROL_TARGET || isCaptureTarget(target)) {
       const spec = controlManifest(target)
       const phaseLines = lines.filter(s=>s.startsWith('{"phase":'))
       // 首段按已核无换行摘要锁定（127 真实首行与 126 相同）；仿造的 phase/ok 一律拒收。
@@ -212,15 +212,15 @@ export function decodeAssembly(bytes, target, entry = 'boot') {
         slots: lines.filter(s=>s.startsWith('E48_SOURCE_SLOT ')).map(s=>JSON.parse(s.slice(16))),
         layers: readHistoryLayerRows(lines),
       }
-      if (target === 'CAP137') {
-        assertCaptureAssemblyEvidence(observed)
+      if (isCaptureTarget(target)) {
+        assertCaptureAssemblyEvidence(observed, target)
       } else {
         const build = fs.readFileSync(new URL(HISTORY_ASSEMBLY_RECEIPT, import.meta.url))
         assert.equal(sha(build), HISTORY_ASSEMBLY_RECEIPT_SHA)
         assertHistoryAssemblyEvidence(assertHistoryReceipt(JSON.parse(build)), observed)
       }
       for (const side of ['input','runtime']) {
-        const label = target === 'CAP137' ? 'cap137-rollback-' + side : historyLayerLabel('R', side)
+        const label = isCaptureTarget(target) ? target.toLowerCase() + '-rollback-' + side : historyLayerLabel('R', side)
         const start = '{"label":"' + label + '",'
         assert.deepEqual(JSON.parse(start + line(lines,start)), { label, ...spec.R, links:0, ok:true, problems:[] })
       }

@@ -88,6 +88,44 @@ const realPipe = (rows = layerRows()) => [
 ]
 
 const receiptPath = fileURLToPath(new URL(HISTORY_ASSEMBLY_RECEIPT, import.meta.url))
+test('CAP144 binds the revised C to its own receipt, labels, slots and tools', async () => {
+  const { isCandidate, controlManifest } = await import('./verify.mjs')
+  for (const bad of ['CAP143', 'cap144', 'CAP144 ', 'latest', '__proto__', 144, null, ['CAP144']]) {
+    assert.equal(isCandidate(bad), false)
+    assert.throws(() => captureReceipt(bad), /unknown capture target/)
+  }
+  const evidence = target => {
+    const { result: assembled, slots, bundle, plan } = captureReceipt(target)
+    assert.equal(isCandidate(target), true)
+    assert.deepEqual(controlManifest(target), captureControlTarget(target))
+    const layers = HISTORY_LAYER_SEQUENCE.map(({ role, side }) => ({
+      label: target.toLowerCase() + (role === 'R' ? '-rollback-' : '-') + side,
+      ...plan[role], links: 0, ok: true, problems: [],
+    }))
+    return { assembled, slots, bundle, layers }
+  }
+  const row = captureReceipt('CAP144')
+  assert.equal(row.batch, 144)
+  assert.deepEqual(row.plan.N, captureReceipt().plan.N)
+  assert.deepEqual(row.plan.R, captureReceipt().plan.R)
+  assert.notDeepEqual(row.plan.C, captureReceipt().plan.C)
+  assert.throws(() => assertHistoryToolDigests(row.tools, captureReceipt().tools))
+  for (const target of ['CAP137', 'CAP144']) {
+    const good = evidence(target)
+    const other = evidence(target === 'CAP137' ? 'CAP144' : 'CAP137')
+    assert.equal(assertCaptureAssemblyEvidence(good, target), good)
+    for (const key of Object.keys(good)) {
+      assert.throws(() => assertCaptureAssemblyEvidence({ ...good, [key]: other[key] }, target))
+    }
+    for (const key of ['label', 'digest']) {
+      const layers = structuredClone(good.layers)
+      layers[0][key] = other.layers[0][key]
+      assert.throws(() => assertCaptureAssemblyEvidence({ ...good, layers }, target))
+    }
+  }
+  assert.throws(() => assertCaptureAssemblyEvidence(evidence('CAP144')))
+})
+
 test('CAP137 rejects legacy, incomplete and mixed evidence; fixtures do not assert a handoff', () => {
   const snapshot = captureReceipt()
   const spec = captureControlTarget()

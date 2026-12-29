@@ -29,35 +29,41 @@ function edit(bytes,tag,change) {
   return Buffer.from(lines.join('\n'))
 }
 
-if (process.env.E48_CAPTURE_LIVE) test('CAP137: changed tab reads and missing pending keys are not live evidence', async () => {
-  const { checkCaptureLive } = await import('./history-live.mjs')
-  const bytes = readFileSync(process.env.E48_CAPTURE_LIVE)
-  assert.equal(checkCaptureLive(bytes).visits, 19)
-  for (const tag of ['E48_PAGE_GATE', 'E48_PENDING', 'E48_KEYS']) {
-    const damaged = edit(bytes, tag)
-    assert.throws(() => checkCaptureLive(damaged))
-  }
-  const drift = edit(bytes, 'E48_TAB', row => {
-    row.calls[0]++
-    return row
+for (const [target, other, live, position] of [
+  ['CAP137', 'CAP144', process.env.E48_CAPTURE_LIVE, process.env.E48_CAPTURE_POSITION],
+  ['CAP144', 'CAP137', process.env.E48_CAPTURE_ROW_LIVE, process.env.E48_CAPTURE_ROW_POSITION],
+]) {
+  if (live) test(target + ': changed tab reads and missing pending keys are not live evidence', async () => {
+    const { checkCaptureLive } = await import('./history-live.mjs')
+    const bytes = readFileSync(live)
+    const check = pipe => checkCaptureLive(pipe, target)
+    assert.equal(check(bytes).visits, 19)
+    assert.throws(() => checkCaptureLive(bytes, other))
+    for (const tag of ['E48_PAGE_GATE', 'E48_PENDING', 'E48_KEYS']) {
+      assert.throws(() => check(edit(bytes, tag)))
+    }
+    const drift = edit(bytes, 'E48_TAB', row => {
+      row.calls[0]++
+      return row
+    })
+    assert.throws(() => check(drift))
   })
-  assert.throws(() => checkCaptureLive(drift))
-})
 
-if (process.env.E48_CAPTURE_POSITION) test('CAP137: only the original controller can confirm both sessions stopped', () => {
-  const bytes = readFileSync(process.env.E48_CAPTURE_POSITION)
-  const check = pipe => checkPositions(pipe, 'CAP137')
-  const { pids, observations } = check(bytes)
-  assert.equal(observations, 26)
-  for (const tag of ['E48_PAGE_GATE', 'E48_PAGE_CONTROLLER', 'E48_POSITION_STOP']) {
-    const damaged = edit(bytes, tag)
-    assert.throws(() => check(damaged))
-  }
-  const wrong = edit(bytes, 'E48_PAGE_CONTROLLER', () => ({ pid: pids[0] }))
-  assert.throws(() => check(wrong))
-  const sameBackend = edit(wrong, 'E48_POSITION_STOP', stop => ({ ...stop, pid: pids[0] }))
-  assert.throws(() => check(sameBackend))
-})
+  if (position) test(target + ': only the original controller can confirm both sessions stopped', () => {
+    const bytes = readFileSync(position)
+    const check = pipe => checkPositions(pipe, target)
+    const { pids, observations } = check(bytes)
+    assert.equal(observations, 26)
+    assert.throws(() => checkPositions(bytes, other))
+    for (const tag of ['E48_PAGE_GATE', 'E48_PAGE_CONTROLLER', 'E48_POSITION_STOP']) {
+      assert.throws(() => check(edit(bytes, tag)))
+    }
+    const wrong = edit(bytes, 'E48_PAGE_CONTROLLER', () => ({ pid: pids[0] }))
+    assert.throws(() => check(wrong))
+    const sameBackend = edit(wrong, 'E48_POSITION_STOP', stop => ({ ...stop, pid: pids[0] }))
+    assert.throws(() => check(sameBackend))
+  })
+}
 
 if (process.env.E48_B107_POSITION) test('B107 positions: real restart, expiry and re-entry are distinct', ()=>{
   const bytes = readFileSync(process.env.E48_B107_POSITION)

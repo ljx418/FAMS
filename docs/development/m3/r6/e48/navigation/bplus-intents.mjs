@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { readFileSync, readdirSync } from 'node:fs'
 import { checkIntentDetails } from './intent-audit.mjs'
+import { isCaptureTarget } from '../controller/history-target.mjs'
 import { read, sha } from '../integration/plan.mjs'
 
 // Only in the fresh synthetic page layout. Write the header before the
@@ -136,7 +137,7 @@ export function addIntents({ work, sources, files, live, once, pins,
   const lines = []
   const controls = bindControls(original, once)
   if (initialGate) {
-    assert.equal(target, 'CAP137')
+    assert(isCaptureTarget(target))
     controls['e48-control-k11.mjs'] = withInitialPageGate(controls['e48-control-k11.mjs'], once)
   }
   for (const [name,script] of Object.entries(controls)) {

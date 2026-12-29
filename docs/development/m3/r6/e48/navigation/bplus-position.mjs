@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { read, sha } from '../integration/plan.mjs'
 import { controlManifest } from '../controller/verify.mjs'
-import { HISTORY_CONTROL_TARGET } from '../controller/history-target.mjs'
+import { HISTORY_CONTROL_TARGET, isCaptureTarget } from '../controller/history-target.mjs'
 import { positionInputs } from './position-prepare.mjs'
 import { withInitialPageGate } from './bplus-intents.mjs'
 import { applyHistoryPositionStop, historyPositionStopBatch } from './history-position-stop.mjs'
@@ -117,13 +117,14 @@ export function withHistoryPositionSession(work, files, id = null) {
   return withSession(work, files, id, HISTORY_CONTROL_TARGET)
 }
 
-export function withCapturePositionSession(work, files, id) {
-  assert(historyPositionStopBatch(id) && Number(id) >= 143)
-  return withSession(work, files, id, 'CAP137')
+export function withCapturePositionSession(work, files, id, target = 'CAP137') {
+  assert(isCaptureTarget(target), 'unknown capture position target')
+  assert(historyPositionStopBatch(id) && Number(id) >= (target === 'CAP144' ? 149 : 143))
+  return withSession(work, files, id, target)
 }
 
 function withSession(work, files, id, target) {
-  const capture = target === 'CAP137'
+  const capture = isCaptureTarget(target)
   const root = work + '/e48/plan-a-integration/'
   const held = positionInputs(work, 'browser-95')
   const scripts = []
@@ -139,7 +140,7 @@ function withSession(work, files, id, target) {
     let data = source
     if (name === 'position-driver.mjs') {
       let text = rebind(source.toString(), controlManifest(target),
-        target, capture ? 'e48-positions-cap137' : 'e48-positions-hist')
+        target, capture ? 'e48-positions-' + target.toLowerCase() : 'e48-positions-hist')
       // 只有批号 >= 133 才加停止确认分型与成功证据；131/132 与冻结生成物保持原样。
       if (historyPositionStopBatch(id)) text = applyHistoryPositionStop(text)
       if (capture) {

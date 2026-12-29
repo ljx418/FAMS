@@ -1,4 +1,4 @@
-// HIST 127 与 CAP137 共用浏览器动作。只接收各自已核的 130 / 141 原始预检，
+// HIST 127、CAP137、CAP144 复用浏览器动作；每版只接受自己实测的预检，
 // 不读任何版本目录、不借旧票据、不回退旧预检。
 // 派生控制副本按限定名暂存，copy 到临时 tools 原名时再验摘要；本批十一件原工具必须保留。
 // 打包、布局、预算、浏览器配置与首事件保护与页面预检底座逐字同形，只把 profile 换成 chromium。
@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process'
 import { readdirSync } from 'node:fs'
 import { read, sha } from '../integration/plan.mjs'
 import { controlManifest } from '../controller/verify.mjs'
-import { HISTORY_CONTROL_TARGET, HISTORY_TOOL_NAMES } from '../controller/history-target.mjs'
+import { HISTORY_CONTROL_TARGET, HISTORY_TOOL_NAMES, isCaptureTarget } from '../controller/history-target.mjs'
 import { profileInputs } from './profile-prepare.mjs'
 import { addIntents } from './bplus-intents.mjs'
 import { adapt, once } from './bplus-pages.mjs'
@@ -18,9 +18,15 @@ import {
 } from './s1-page-kernel.mjs'
 
 // Keep the actual raw preflight pinned to its own assembly, never to a caller's hash.
-const capturePreflight = Object.freeze({
-  tag: 'bpcheck141-', sha: '0f30b5b1974fe726ccf9dc4550aeccab2387552fd55c0734f22ef19b7d4ba2ce', bytes: 126103,
-  result: HISTORY_LIVE_PREFLIGHT.result,
+const capturePreflights = Object.freeze({
+  CAP137: Object.freeze({
+    tag: 'bpcheck141-', sha: '0f30b5b1974fe726ccf9dc4550aeccab2387552fd55c0734f22ef19b7d4ba2ce', bytes: 126103,
+    result: HISTORY_LIVE_PREFLIGHT.result,
+  }),
+  CAP144: Object.freeze({
+    tag: 'bpcheck147-', sha: '43ffbda400a33a17ac73944919b7cc996aba4e3a72951a76c755907880b08914', bytes: 126103,
+    result: HISTORY_LIVE_PREFLIGHT.result,
+  }),
 })
 
 function intentPlan(preflight) {
@@ -31,7 +37,6 @@ function intentPlan(preflight) {
   })
 }
 export const HISTORY_LIVE_INTENT_PLAN = intentPlan(HISTORY_LIVE_PREFLIGHT)
-const captureIntentPlan = intentPlan(capturePreflight)
 
 function checkPreflight(work, target, pin) {
   const root = work + '/e48/'
@@ -48,8 +53,9 @@ export function checkHistoryLivePreflight(work) {
   return checkPreflight(work, HISTORY_CONTROL_TARGET, HISTORY_LIVE_PREFLIGHT)
 }
 
-export function checkCaptureLivePreflight(work) {
-  return checkPreflight(work, 'CAP137', capturePreflight)
+export function checkCaptureLivePreflight(work, target = 'CAP137') {
+  assert(isCaptureTarget(target), 'unknown capture preflight')
+  return checkPreflight(work, target, capturePreflights[target])
 }
 
 // live 复判：完整期望 + 未决读取统计，任何偏差一律拒绝。
@@ -57,8 +63,9 @@ export function checkHistoryLive(bytes) {
   return checkLive(bytes, HISTORY_CONTROL_TARGET)
 }
 
-export function checkCaptureLive(bytes) {
-  return checkLive(bytes, 'CAP137')
+export function checkCaptureLive(bytes, target = 'CAP137') {
+  assert(isCaptureTarget(target), 'unknown capture live target')
+  return checkLive(bytes, target)
 }
 
 function checkLive(bytes, target) {
@@ -104,8 +111,8 @@ function livePageTools(work, files, intents, ledger, identity) {
         'e48-h2.mjs': files['e48-h2.mjs'],
       },
       target: identity, stage: S1_STAGE_NAMES, sealed: true,
-      plan: identity === 'CAP137' ? captureIntentPlan : HISTORY_LIVE_INTENT_PLAN,
-      initialGate: identity === 'CAP137',
+      plan: isCaptureTarget(identity) ? intentPlan(capturePreflights[identity]) : HISTORY_LIVE_INTENT_PLAN,
+      initialGate: isCaptureTarget(identity),
     }))
   }
   for (const [name, data] of Object.entries(sources)) {
@@ -132,9 +139,9 @@ export function withHistoryLive(work, files, { intents = false } = {}) {
   return withLive(work, files, HISTORY_CONTROL_TARGET, intents)
 }
 
-export function withCaptureLive(work, files, intents) {
-  checkCaptureLivePreflight(work)
-  return withLive(work, files, 'CAP137', intents)
+export function withCaptureLive(work, files, intents, target = 'CAP137') {
+  checkCaptureLivePreflight(work, target)
+  return withLive(work, files, target, intents)
 }
 
 function withLive(work, files, identity, intents) {

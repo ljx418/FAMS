@@ -348,6 +348,13 @@ export function withHistoryPages(work, files, { intents = false } = {}) {
     ledger: controlManifest(identity).contract.rows.sha256, toolNames: HISTORY_TOOL_NAMES })
 }
 
+export function withCaptureRowIntentCheck(work, files, id) {
+  assert(typeof id === 'string' && /^[1-9]\d{2}$/.test(id) && Number(id) >= 147, 'CAPTURE_ROW_PAGE_ID')
+  const identity = 'CAP144'
+  return withBatchPages(work, files, { intents: true, identity, initialGate: true,
+    ledger: controlManifest(identity).contract.rows.sha256, toolNames: HISTORY_TOOL_NAMES })
+}
+
 export function withCaptureIntentCheck(work, files, id) {
   assert(/^[1-9]\d{2}$/.test(id) && Number(id) >= 140)
   const identity = 'CAP137'

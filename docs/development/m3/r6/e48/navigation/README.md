@@ -1,5 +1,14 @@
 # E48 · 导航边界和计时计划
 
+<a id="capture-row-live"></a>
+## 修订版 144 · Chromium 定向（12 月 29 日）
+
+[入口](../release/bplus-check.mjs)与[驱动](history-live.mjs)复用原档。预检 141 和 147 均 126,103 B，分别绑定原摘要、装配身份和内容，禁止互借。以下使用断网合成账本，时间含复建，不能计为正式切换、性能或当期真实首办。
+
+- **148** `--sealed-capture-row-intents`：N → C → R → C，控制器 54 项，19 次访问、保留 7 次旧页、13 份文档。60 位普通读取 72 次，未决 24 位 27 次，刷新 6 次，原键核回 3 次、错渠道禁用 2 次。R 重新加载仍无核对提示，须保留标记回 C 核对，不重办。169.560 秒，135,686 B，`acf63067d203ae605642d1b213993fcd0d495936778ed46758ac5a2ec07913b3`。
+- **149** `--sealed-capture-row-position-session`：两渠道各一条样本，4 个标签、两次同版重启，26 个观察点。旧身份被拒、可以重新登录；15 次请求含未认证和拒绝，读取未增写。控制器首次停止待确认；原协议在 21 ms 后核同代际、进程已退出待回收、无活成员、无端口，才确认停止。不是首次正常停止。94.387 秒，50,163 B，`3f1e4ce3e2ecfedfac428cdb10ba4449a2b5fa887e1687f2a49d849619f98688`。
+- [复判](bplus-audit.test.mjs)：在原断网环境用 `E48_CAPTURE_ROW_WORK` 指向工作根，`E48_CAPTURE_ROW_LIVE` / `E48_CAPTURE_ROW_POSITION` 指向本版原始管道，137 仍用旧变量。分别拒绝 20 和 24 项删改及串版，原件只读。见[控制交接](../release/bplus/README.md#capture-row-handoff)。
+
 <a id="capture-preflight"></a>
 ## 修订版 137 · 首次准入与页面预检
 

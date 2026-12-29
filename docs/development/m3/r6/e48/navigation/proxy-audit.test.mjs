@@ -29,10 +29,10 @@ const digest = ch => ch.repeat(64)
 const manifest = (indexC, C, R) => ({ web: { indexC, C, R } })
 const OLD_TARGETS = ['K11', 'K11L', 'K11LR', 'C48', 'C60', 'C65', 'C69', 'C73', 'C84']
 
-test('本版 web 目标集合：只有 B107、S126、HIST、CAP137，其余旧版逐字不改', () => {
+test('本版 web 目标集合：只有 B107、S126、HIST、CAP137、CAP144，其余旧版逐字不改', () => {
   assert.equal(S1_CONTROL_TARGET, 'S126')
   assert.equal(HISTORY_CONTROL_TARGET, 'HIST')
-  assert.deepEqual([...sealedWebTargets()].sort(), ['B107', 'CAP137', 'HIST', 'S126'])
+  assert.deepEqual([...sealedWebTargets()].sort(), ['B107', 'CAP137', 'CAP144', 'HIST', 'S126'])
   for (const old of OLD_TARGETS) assert.equal(sealedWebTargets().has(old), false, old)
   // 接线恰好一处，且旧的「只认 B107」写法已消失。
   assert.equal(source.split(
@@ -41,7 +41,7 @@ test('本版 web 目标集合：只有 B107、S126、HIST、CAP137，其余旧�
   assert.equal(source.split('function sealedWebFields(target, manifest) {').length - 1, 1)
 })
 
-test('正例：三个本版目标各按自己的已核 web 取值，互不串用', () => {
+test('正例：本版目标各按自己的已核 web 取值，互不串用', () => {
   const b107 = manifest(digest('a'), 9372225, 8412382)
   const s126 = manifest(digest('b'), 9398165, 8438384)
   const hist = manifest(digest('c'), 9500000, 8600000)
@@ -49,6 +49,7 @@ test('正例：三个本版目标各按自己的已核 web 取值，互不串用
   assert.deepEqual(sealedWebFields(S1_CONTROL_TARGET, s126), s126.web)
   assert.deepEqual(sealedWebFields(HISTORY_CONTROL_TARGET, hist), hist.web)
   assert.deepEqual(sealedWebFields('CAP137', hist), hist.web)
+  assert.deepEqual(sealedWebFields('CAP144', hist), hist.web)
   // 返回本版对象本身，不得回落成 K11 缺省。
   assert.notDeepEqual(sealedWebFields(HISTORY_CONTROL_TARGET, hist),
     { indexC: K11_DEFAULT_INDEX_C, C: K11_DEFAULT_C, R: K11_DEFAULT_R })

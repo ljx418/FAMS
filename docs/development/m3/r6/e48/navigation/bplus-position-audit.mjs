@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { controlManifest, decodeAssembly, verifyStop } from '../controller/verify.mjs'
+import { isCaptureTarget } from '../controller/history-target.mjs'
 import { browserMonitor } from './browser-audit.mjs'
 import { checkStopEvidenceLines } from './history-position-stop.mjs'
 import { checkInitialPageGate } from './bplus-audit.mjs'
@@ -89,8 +90,9 @@ export function checkPositions(bytes, target = 'B107') {
   const observations=checkRestarts(lines,pids,C.digest)
   // 新 HIST 成功复判内建强制：target === 'HIST' 必须有成功证据，实际调用 verifyStop，
   // 要求唯一、无失败、无诊断并存、顺序与正整数 pid；旧 B107 不要求。
-  const stop = checkStopEvidenceLines(lines, target === 'HIST' || target === 'CAP137', verifyStop)
-  if (target === 'CAP137') {
+  const capture = isCaptureTarget(target)
+  const stop = checkStopEvidenceLines(lines, target === 'HIST' || capture, verifyStop)
+  if (capture) {
     checkInitialPageGate(bytes, 'C')
     assert.deepEqual(one('E48_PAGE_CONTROLLER'), { pid: stop.pid })
     assert(!pids.includes(stop.pid))

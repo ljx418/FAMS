@@ -15,7 +15,7 @@ import {
   s1ControlTarget, s1LayerLabel,
 } from './s1-target.mjs'
 import {
-  CAPTURE_RECEIPT, CAPTURE_RECEIPT_SHA, captureControlTarget,
+  captureProfile, captureControlTarget, isCaptureTarget,
   HISTORY_ASSEMBLY_RECEIPT, HISTORY_ASSEMBLY_RECEIPT_SHA, HISTORY_CONTROL_TARGET,
   assertHistoryLabel, assertHistoryReceipt, assertHistoryTableFile, assertHistoryToolDigests,
   historyControlTarget, historyLayerLabel,
@@ -219,7 +219,7 @@ export function assertKernelFlags(context, withPrestart, fault, returnN) {
 // return-n 驱动选择：HIST 只走 withHistoryReturnDriver；原 N 路径逐字不变。
 export function returnDriverKind(context, returnN) {
   if (!returnN) return null
-  if (context.identity === 'CAP137') return 'capture'
+  if (isCaptureTarget(context.identity)) return 'capture'
   return context.historyReturn === true ? 'history' : 'original'
 }
 
@@ -687,7 +687,10 @@ async function joinKernel(context, work, space, files, withReceipts, withPrestar
     let text = base
     if (returnN) {
       const driver = await import('./return-driver.mjs')
-      if (kind === 'capture') text = await driver.withCaptureReturnDriver(base, work, manifest, custodyId)
+      if (kind === 'capture') {
+        const applyReturn = context.identity === 'CAP144' ? driver.withCaptureRowReturnDriver : driver.withCaptureReturnDriver
+        text = await applyReturn(base, work, manifest, custodyId)
+      }
       else if (kind === 'history') text = await driver.withHistoryReturnDriver(base, work, manifest, ...(custodyId === null ? [] : [custodyId]))
       else text = driver.withReturnDriver(base, target.budget)
     }
@@ -885,19 +888,19 @@ export async function joinHistoryHandoff(work, space, files, withReceipts = fals
 
 // No caller-supplied plan, limits or tool overrides. The common kernel
 // compares all five unjoined tools and the full regenerated manifest.
-async function captureContext(returnN = false) {
-  const { buildCapturePlan } = await import('../release/bplus/candidate-plan.mjs')
+async function captureContext(returnN = false, identity = 'CAP137') {
+  const { buildCapturePlan, buildCaptureRowPlan } = await import('../release/bplus/candidate-plan.mjs')
+  const { receiptPath, receiptSha } = captureProfile(identity)
   const context = {
-    identity: 'CAP137', target: captureControlTarget(),
-    receiptPath: CAPTURE_RECEIPT, receiptSha: CAPTURE_RECEIPT_SHA,
-    plan: buildCapturePlan, shareToolsDir: null,
+    identity, target: captureControlTarget(identity),
+    receiptPath, receiptSha,
+    plan: identity === 'CAP144' ? buildCaptureRowPlan : buildCapturePlan, shareToolsDir: null,
     allowPrestart: false, allowReturnN: false,
     verifyReceipt: (receipt, digests) => assertHistoryToolDigests(digests, receipt.tools),
     checkController(text) {
-      assert(!/--label (?:hist|s126|b107)-/.test(text))
-      for (const name of ['runtime', 'input', 'rollback-runtime', 'rollback-input']) {
-        assert.equal(text.split('--label cap137-' + name + ' ').length, 2)
-      }
+      const labels = Array.from(text.matchAll(/--label\s+((?:hist|s126|b107|cap\d+)-\S+)/g), match => match[1])
+      assert.deepEqual(labels, ['runtime', 'input', 'rollback-runtime', 'rollback-input']
+        .map(name => identity.toLowerCase() + '-' + name))
     },
   }
   return returnN ? { ...context, allowPrestart: true, allowReturnN: true } : context
@@ -913,15 +916,35 @@ export async function joinCaptureReturnNHandoff(work, space, files, id) {
   return joinKernel(await captureContext(true), work, space, files, true, true, true, true, id)
 }
 
-// Offline assembly only. Use 139's custody contract, not a second
-// implementation of the mount, history guard or recovery logic.
-export async function joinCaptureMountedHandoff(work, space, files, mode, pin) {
+export async function joinCaptureRowHandoff(work, space, files) {
+  return joinKernel(await captureContext(false, 'CAP144'), work, space, files, true, false, false, false)
+}
+
+export async function joinCaptureRowReturnNHandoff(work, space, files, id) {
+  assert(arguments.length === 4 && typeof id === 'string' && /^[1-9]\d{2}$/.test(id) &&
+    Number(id) >= 146, 'CAPTURE_ROW_CUSTODY_ID')
+  return joinKernel(await captureContext(true, 'CAP144'), work, space, files, true, true, true, true, id)
+}
+
+// Offline assembly only. Both use the same mount, history guard and
+// recovery logic. A caller may select a named entry, never the custody ID.
+async function mountedCapture(identity, work, space, files, mode, pin) {
   assert(mode === 'normal' || mode === 'return', 'MOUNTED_MODE')
   const mounted = assertMountedPin(pin)
-  if (mode === 'normal') {
-    return joinKernel(await captureContext(), work, space, files, true, false, false, false, null, mode, mounted)
-  }
-  return joinKernel(await captureContext(true), work, space, files, true, true, true, true, '139', mode, mounted)
+  const returning = mode === 'return'
+  const context = await captureContext(returning, identity)
+  const custody = identity === 'CAP144' ? '146' : '139'
+  return joinKernel(context, work, space, files, true, returning, returning, returning,
+    returning ? custody : null, mode, mounted)
+}
+
+export async function joinCaptureMountedHandoff(work, space, files, mode, pin) {
+  return mountedCapture('CAP137', work, space, files, mode, pin)
+}
+
+export async function joinCaptureRowMountedHandoff(work, space, files, mode, pin) {
+  assert.equal(arguments.length, 5, 'MOUNTED_ARGS')
+  return mountedCapture('CAP144', work, space, files, mode, pin)
 }
 
 // HIST 写前失败回退：唯一受限具名入口，withReceipts、withPrestart、fault、returnN 固定全 true；

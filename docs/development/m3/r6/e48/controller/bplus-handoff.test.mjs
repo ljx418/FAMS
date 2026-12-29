@@ -4,7 +4,7 @@ import test from 'node:test'
 import { read, sha } from '../integration/plan.mjs'
 import { absentAdvice, assertKernelFlags, assertMountedPin, controlRuntime, historyContext, historyReturnNMode,
   HISTORY_RETURN_N_OPTION, joinHistoryHandoff, joinHistoryMountedHandoff, joinHistoryReturnNHandoff,
-  joinCaptureMountedHandoff, joinCaptureReturnNHandoff, joinHistoryVolumeHandoff,
+  joinCaptureMountedHandoff, joinCaptureRowMountedHandoff, joinCaptureReturnNHandoff, joinHistoryVolumeHandoff,
   mountedHandoffUpdates, mountedVolumeController, mountedVolumeFragment,
   returnDriverKind, volumeHandoffUpdates } from './bplus-handoff.mjs'
 import { HISTORY_ASSEMBLY_RECEIPT, HISTORY_ASSEMBLY_RECEIPT_SHA, HISTORY_CONTROL_TARGET,
@@ -552,16 +552,20 @@ const mountedStat = (size, blocks, extra) => Object.assign({
 test('mounted handoff: only normal and return, and the pin is two exact decimal strings', async () => {
   assert.equal(joinHistoryMountedHandoff.length, 5)
   assert.equal(joinCaptureMountedHandoff.length, 5)
+  assert.equal(joinCaptureRowMountedHandoff.length, 5)
+  await assert.rejects(joinCaptureRowMountedHandoff('', '', {}, 'return', MOUNTED_PIN, '139'), /MOUNTED_ARGS/)
   for (const bad of [undefined, null, '', 'NORMAL', 'normal ', ' return', 'return-n', 128, true]) {
     await assert.rejects(() => joinHistoryMountedHandoff('/nonexistent-work', '/nonexistent-space', {}, bad, MOUNTED_PIN),
       (e) => String(e && e.message) === 'MOUNTED_MODE')
     await assert.rejects(joinCaptureMountedHandoff('', '', {}, bad, MOUNTED_PIN), /MOUNTED_MODE/)
+    await assert.rejects(joinCaptureRowMountedHandoff('', '', {}, bad, MOUNTED_PIN), /MOUNTED_MODE/)
   }
   for (const bad of [undefined, null, '45', ['45'], ['45', '1', '7'], [45, 123456], ['0', '1'], ['01', '1'],
     ['', '1'], ['4.5', '1'], ['-45', '1'], ['45', '18446744073709551616'], [' 45', '1'], ['45 ', '1'], ['4e2', '1']]) {
     assert.throws(() => assertMountedPin(bad), /MOUNTED_PIN/)
     await assert.rejects(() => joinHistoryMountedHandoff('/nonexistent-work', '/nonexistent-space', {}, 'normal', bad), /MOUNTED_PIN/)
     await assert.rejects(joinCaptureMountedHandoff('', '', {}, 'return', bad), /MOUNTED_PIN/)
+    await assert.rejects(joinCaptureRowMountedHandoff('', '', {}, 'return', bad), /MOUNTED_PIN/)
   }
   const pin = ['45', '18446744073709551615']
   const got = assertMountedPin(pin)
