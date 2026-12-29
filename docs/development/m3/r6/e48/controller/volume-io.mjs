@@ -205,6 +205,22 @@ async function seedExpiryControl() {
       dailyReviewRun:{create:{id,userId,status,sessionType:'manual',triggerSource:'manual',
         completedAt,generatedAt:completedAt,reportJson:JSON.stringify(report)}},
     }})
+    // Same stable synthetic scope as r6roundHot. Broker rows are keyed by
+    // explicit capture ID; neither is a capabilities snapshot.
+    if (switchScene === 'warm-research-down') {
+      const capturedAt = new Date(Date.now() - 60_000)
+      for (const accountSource of ['alipay','tonghuashun']) {
+        const documentType = accountSource === 'alipay' ? 'fund_portfolio' : 'holding'
+        const lookup = {userId,accountSource,documentType,status:'confirmed'}
+        assert.equal(await prisma.screenshotCapture.count({where:lookup}),0)
+        const bytes = Buffer.from('synthetic-cache-key:' + accountSource)
+        await prisma.screenshotCapture.create({data:{
+          ...lookup, mimeType:'application/octet-stream', storagePath:'synthetic/'+accountSource,
+          sizeBytes:bytes.length, sha256:createHash('sha256').update(bytes).digest('hex'),
+          capturedAt, confirmedAt:capturedAt,
+        }})
+      }
+    }
   } finally { await prisma.$disconnect() }
 }
 
@@ -241,15 +257,21 @@ async function checkExisting(version) {
 async function warmOffline() {
   const before = effects()
   for (const channel of ['alipay','tonghuashun']) {
+    let checkedAt = 0
     for (let i=0;i<2;i++) {
       const {status,json} = await http(BACKEND,'GET','/health/capabilities/'+channel)
       assert.equal(status,200)
       assert.equal(json.channel,channel)
       assert(json.technicalOnly && json.history.ready && !json.research.ready)
       assert.deepEqual(json.research.blockers,['research:UNAVAILABLE'])
-      if (i) assert.equal(json.basicCacheHit,true)
       console.log('E48_WARM '+JSON.stringify({i,channel,cache:json.basicCacheHit,
+        checkedAt:json.checkedAt,account:json.account.ready,last:json.research.lastSuccessAt,
         history:json.history.ready,research:json.research.blockers}))
+      assert.equal(json.basicCacheHit,i===1)
+      assert.equal(json.account.ready,true)
+      assert.equal(json.research.lastSuccessAt,null)
+      assert(Number.isSafeInteger(json.checkedAt) && json.checkedAt > checkedAt)
+      checkedAt = json.checkedAt
     }
   }
   assert.equal(before,effects())

@@ -693,7 +693,68 @@ function nativeLedger(updates, state) {
 }
 
 // 旧 107 的 context 逐字节保持原行为；S1 只换已核参数，不复制控制器。
-async function joinKernel(context, work, space, files, withReceipts, withPrestart, fault, returnN, custodyId = null, volume = null, mounted = null, state = null) {
+// The pre-cutover server predates the /daily-reviews/run principal guard.
+// Send the same split, foreign POST to N's guarded execution-fact entry.
+// This is a synthetic rejection probe, never a successful business write.
+function preCutoverProbe(source) {
+  assert.equal(sha(source), drain)
+  let code = sub(source, "const denied = JSON.stringify({userId:'foreign',brokerWorkflow:false,idempotencyKey:receipt.key})",
+    `assert.equal(receipt.key,'pre-cutover')
+  const denied = JSON.stringify({userId:'foreign',confirmed:true,idempotencyKey:receipt.key})`)
+  code = sub(code, "'POST '+path+'run HTTP/1.1',host,", "'POST /api/v1/portfolio-execution/batches HTTP/1.1',host,")
+  return sub(code, "assert.equal(JSON.parse(response(403).toString()).code,'ACCOUNT_MISMATCH')",
+    `const refusal = JSON.parse(response(403).toString())
+    assert.equal(refusal.code,'EXECUTION_FACT_LOCAL_PRINCIPAL_REQUIRED')
+    assert.equal(refusal.schemaVersion,'portfolio.execution-fact.error.v1')
+    assert.equal(refusal.retryable,false)
+    assert.deepEqual(refusal.permissionState,{
+      canCreateOrder:false,orderCreateAllowed:false,formalTradingUnlocked:false,autoTradeUnlocked:false,
+    })
+    r.log({phase:'pre-cutover-refused',code:refusal.code,status:403})`)
+}
+
+// N's stop command queries /health. Use the return-N verifier for that
+// exact interval, not an exemption for the traffic or either other server.
+function preCutoverWindows(source, windows) {
+  const stop = '      stopped=await stopVersion(cookie,leg)'
+  const call = '  await drain(r,{base:BACKEND},{id:review,key})'
+  const after = `  assert.equal(effects(),expected)
+  report({point:'settled',unchanged:true,commandId:stopped.commandId,pid:expectedPid})`
+  let text = sub(source, stop,
+    `      if (n) {
+        n.capture('n-before-stop')
+        beforeStop = n.verify('n-probe','strict','n-before-probe','n-before-stop')
+        assert.equal(effects(),expected)
+        t0 = Date.now()
+      }
+${stop}
+      if (n) {
+        const t1 = Date.now()
+        n.capture('n-after-stop')
+        duringStop = n.verify('n-stop','maintenance','n-before-stop','n-after-stop',{t0,t1})
+      }`)
+  text = sub(text,call,
+    `  const n = leg === 'N-before-C' ? (${windows.toString()})({DatabaseSync,APP_DB,createHash}) : null
+  let t0, beforeStop, duringStop
+  if (n) {
+    assert.equal(switchScene,'inflight')
+    assert.equal(effects(),expected)
+    n.capture('n-before-probe')
+  }
+${call}`)
+  return sub(text,after,
+    `  if (n) {
+    n.capture('n-settled')
+    const settled = n.verify('n-settled','strict','n-after-stop','n-settled')
+    const rawEqual = effects() === expected
+    assert.equal(rawEqual,!duringStop.changed)
+    report({point:'settled',rawEqual,windows:[beforeStop,duringStop,settled],commandId:stopped.commandId,pid:expectedPid})
+  } else {
+${after.split('\n').map(s=>'  '+s).join('\n')}
+  }`)
+}
+
+async function joinKernel(context, work, space, files, withReceipts, withPrestart, fault, returnN, custodyId = null, volume = null, mounted = null, state = null, scene = null) {
   assertKernelFlags(context, withPrestart, fault, returnN)
   const kind = returnDriverKind(context, returnN)
   assert.ok(custodyId === null || typeof custodyId === 'string', 'CUSTODY_ID')
@@ -756,8 +817,18 @@ async function joinKernel(context, work, space, files, withReceipts, withPrestar
     assert(mounted && context.identity === 'CAP185' && state[0] === mounted[0] && state[1] !== mounted[1])
     nativeLedger(updates,state)
     withNativeIO(updates,returnN,sub)
+    if (scene === 'inflight') {
+      assert.equal(returnN,false)
+      wire.next = preCutoverProbe(wire.next)
+      const key = 'e48-control-k11.mjs'
+      const { e48DbWindows } = await import('./return-driver.mjs')
+      const traffic = preCutoverWindows(updates[key].toString(), e48DbWindows)
+      execFileSync(process.execPath, ['--input-type=module', '--check'], {input: traffic})
+      updates[key] = Buffer.from(sub(traffic,drain,sha(wire.next)))
+    }
   }
   let controller = entry(old,updates,h2,withReceipts,context)
+  if (scene === 'inflight') controller = Buffer.from(sub(controller.toString(),drain,sha(wire.next)))
   if (context.checkController) context.checkController(controller.toString('utf8'))
   let returnProxy = null
   if (returnN) {
@@ -1032,14 +1103,14 @@ export async function joinReanchorReturnNHandoff(work, space, files, id) {
 
 // Offline assembly only. Both use the same mount, history guard and
 // recovery logic. A caller may select a named entry, never the custody ID.
-async function mountedCapture(identity, work, space, files, mode, pin, state = null) {
+async function mountedCapture(identity, work, space, files, mode, pin, state = null, scene = null) {
   assert(mode === 'normal' || mode === 'return', 'MOUNTED_MODE')
   const mounted = assertMountedPin(pin)
   const returning = mode === 'return'
   const context = await captureContext(returning, identity)
   const custody = { CAP137: '139', CAP144: '146', CAP151: '153', CAP175: '177', CAP185: '188' }[identity]
   return joinKernel(context, work, space, files, true, returning, returning, returning,
-    returning ? custody : null, mode, mounted, state)
+    returning ? custody : null, mode, mounted, state, scene)
 }
 
 export async function joinCaptureMountedHandoff(work, space, files, mode, pin) {
@@ -1097,7 +1168,7 @@ export async function joinReanchorWindows(work, space, files, mode, id, ticket, 
   assert(['calibration-n','calibration-r',...sequence].includes(scene))
   assert.equal(mode, ['calibration-n','startup-failure'].includes(scene) ? 'return' : 'normal')
   const v = windowsVolume(id, ticket)
-  await mountedCapture('CAP185',work,space,files,mode,v.code,v.state)
+  await mountedCapture('CAP185',work,space,files,mode,v.code,v.state,scene)
   const handoff = sub(files['handoff.sh'].toString(),'bind_post(){',
     'export E48_SWITCH_SCENE='+scene+'\nbind_post(){')
   execFileSync('/bin/bash',['-n'],{input:handoff})

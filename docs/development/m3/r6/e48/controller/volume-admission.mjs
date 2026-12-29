@@ -10,7 +10,8 @@ const receipt = 'a2080bdd3d0b10d96e655cd33276de233cb4f9e4721ec34499446e30170ce3a
 // E48 Windows synthetic roots only. The amendment does not increase the
 // per-run peak, release existing roots or change the WSL accounting pool.
 const originalKiB = 343 * 1024
-const retained = 'a569f3ac5cfcbc98198e8313d9f337cd8381c789428a114afdf3969084d5bee8'
+const retained = '5b5de4a9bcda5933a45029d0d7150b88074a245a3d5f96c56188f2fc16ee366a'
+const retainedCount = 10
 const peakKiB = 89 * 1024
 const retainedHeadroomKiB = 91848 - peakKiB
 const prefix = /^fams-r6-[0-9a-f]{8}$/
@@ -64,7 +65,7 @@ export function assess(before, after, blocks) {
   const at = before.findIndex(x=>x.name===pin.name)
   const id = before[at]?.id
   const usedKiB = Math.ceil(total(blocks) / 2)
-  const capKiB = hasRetainedSet(before) ? 492*1024 : originalKiB
+  const capKiB = hasRetainedSet(before) ? 716*1024 : originalKiB
   const freeKiB = capKiB - usedKiB
   const shortageKiB = Math.max(0,peakKiB + retainedHeadroomKiB - freeKiB)
   return {
@@ -112,10 +113,10 @@ export function observe() {
 // No free-form host path, old volume, or root supplied by the application.
 // Name and all three directory indices are checked outside and inside unshare.
 function hasRetainedSet(rows) {
-  if(rows.length<7 || rows.length>8) return false
+  if(rows.length<retainedCount || rows.length>retainedCount+1) return false
   const items = rows.map(r=>[r.name,r.id[1]]).sort(([a],[b])=>a<b?-1:a>b?1:0)
   const matches = rs=>digest(JSON.stringify(rs))===retained
-  return items.length===7 ? matches(items) : items.some((_,i)=>matches(items.filter((_,j)=>i!==j)))
+  return items.length===retainedCount ? matches(items) : items.some((_,i)=>matches(items.filter((_,j)=>i!==j)))
 }
 const psFiles = {
   'private-volume.ps1':'845c343a98418530c035827b88c56f51c5eef831960acc72cf4c6eca2354f8a6',
