@@ -4,19 +4,19 @@
 
 2026-12-17 · 生产事实仍以 M1-R 为准。模块化单体，按包替换。[R2](R2.md) 与 [R3](R3.md) 为独立候选；[R4 隔离验收](R4.md) 已通过，[R5 隔离验收](R5.md) 通过，[R6a](R6.md) 集成中，生产切换另审。
 
-> **12 月 30 日 · 候选 242 正在 R6a 验收，未批准切换。** [本轮接续](R6.md#r6-next-goal) · [源码与交付件](r6/e48/release/README.md#freeze242) · [28 项需求对照](r6/e48/release/coverage.md) · [人工验收](ROLLOUT.md#r6-human)。[B+ 解释边界](#bplus-boundary)不变。下列 R0、R1 是设计依据；[127 交接](R6.md#handoff127)只作历史对照。
+> **12 月 30 日 · 候选 242 同版演练已过，人工待验，未批准切换。** [本轮接续](R6.md#r6-next-goal) · [源码与交付件](r6/e48/release/README.md#freeze242) · [28 项需求对照](r6/e48/release/coverage.md) · [人工验收](ROLLOUT.md#r6-human)。[B+ 解释边界](#bplus-boundary)不变。下列 R0、R1 是设计依据；[127 交接](R6.md#handoff127)只作历史对照。
 
 <a id="review185"></a>
 <a id="review242"></a>
 ## 这次重构解决了什么
 
-**结论：可以更安全地接续旧业务，尚未证明每次扩展都更便宜。** 先核 242 的性能和回退，不在验收中继续扩大重构。实际运行版本和验收候选分列。
+**结论：可以更安全地接续旧业务，尚未证明每次扩展都更便宜。** 242 [同卷八场](r6/e48/controller/README.md#series242)已复算，正常最慢 45.552 秒，失败含回退最慢 76.032 秒。[本版四项偏差](ROLLOUT.md#limits242)不自动延续，不再扩大本轮重构。实际运行版本和验收候选分列。
 
 | 关心的问题 | 当前证据 | 差距与下一步 |
 |---|---|---|
 | 是不是代码变少了 | [17 组、目录明细与统计口径](EXTENSIONS.md#scale242)：候选前后端源码 601 件、231,670 非空行。剔除随包研究范围变化后，同范围净增 12,216 行（5.66%） | 直引 Prisma 的文件从 132 增到 139，跨组依赖 875 → 998。优先解除[核账读器对完整服务的依赖](EXTENSIONS.md#entry185) |
 | 能从主目录继续开发吗 | [逐模块核对](EXTENSIONS.md#source-gap242)：627 件中仅 177 件在分支同路径同内容。可比的 515 件源中，候选修改 97 件，另增 59 件 | 先在空目录核[封存源码](r6/e48/release/README.md#source242)；单次检出或提交暂存区都不能替代候选 |
-| 原业务能否不断档 | [242 双路受理与持仓](r6/e48/release/bplus/README.md#pair242)、[旧页面和重启](r6/e48/navigation/README.md#received242)经隔离验证。写前退 N，提交后只用 R | [553 项功能通过](r6/e48/regression/MATRIX.md#matrix242)，装后 v3 和 [HTTP](r6/e48/performance/README.md#http250) 超限；不能套用 185 演练。实账首办及完整观察期在另批安装后 |
+| 原业务能否不断档 | [242 双路受理与持仓](r6/e48/release/bplus/README.md#pair242)、[旧页面和重启](r6/e48/navigation/README.md#received242)经隔离验证。写前退 N，提交后只用 R | [553 项功能通过](r6/e48/regression/MATRIX.md#matrix242)，装后 v3 和 [HTTP](r6/e48/performance/README.md#http250) 原判超限、仅 242 接受；N 只豁免活动配置时间列，C 未写。实账首办及完整观察期在另批安装后 |
 | 新策略与报表怎么加 | [八域对照和三次扩展示例](EXTENSIONS.md#domains185)：历史按版本读，指标和来源可按合同接入，资格不随注册自动取得 | 新图形仍需展示适配；新写流程要覆盖受理、幂等、失联与恢复。下次实际扩展记录改动文件、共用入口变更、净工时和回归范围，再比较边际成本 |
 
 [L0 → L1 → L2 交互架构](../architecture/fams-development-overview-v2.html#target) · [独立 L0 图](domains.html) · [Archify 图源](domains.architecture.json) · [现状底图](../architecture/fams-architecture-panorama.html) · [迁移与双向追踪](CONTRACTS.md) · [扩展指南](EXTENSIONS.md) · [连续性](CONTINUITY.md)

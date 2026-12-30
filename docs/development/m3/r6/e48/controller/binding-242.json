@@ -1,0 +1,10 @@
+{
+  "ledger": "c16e5f6ee3e2e6a493f5d49f6cd3c3a156df239eb9bcbeff976ae11fa15e3fbf",
+  "config": "bb0aadc06f635a15e19f27091d28d5441f86886246d72df448ade615e49dc6ab",
+  "inputs": "86ec3889da77092fe02701c909560b0c66ff71f07363fcd367a87ba9a259bc9c",
+  "controller": "b8b5767b04982379cfb0bfb1239e654d7f85252515c2e7679b93bf0726f2654c",
+  "clients": "e50066f07f85dde2760428bad2ce4d79901c0a5302545b83bbd868b1b04dc8a2",
+  "installation": "0661ac205162ebebd18689361cb4afe3a0138daac76b246a7112a76861b4c7d1",
+  "environment": "7e1176a4d770b7702d86bf5b3d8df40f8278a330549c55b9f18ba15f685bb4ca",
+  "volume": "isolated-deployment-equivalent"
+}
