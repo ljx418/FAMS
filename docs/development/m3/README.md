@@ -4,7 +4,7 @@
 
 2026-12-17 · 生产事实仍以 M1-R 为准。模块化单体，按包替换。[R2](R2.md) 与 [R3](R3.md) 为独立候选；[R4 隔离验收](R4.md) 已通过，[R5 隔离验收](R5.md) 通过，[R6a](R6.md) 集成中，生产切换另审。
 
-> **12 月 30 日 · 候选 242 同版演练已过，人工待验，未批准切换。** [本轮接续](R6.md#r6-next-goal) · [源码与交付件](r6/e48/release/README.md#freeze242) · [28 项需求对照](r6/e48/release/coverage.md) · [人工验收](ROLLOUT.md#r6-human)。[B+ 解释边界](#bplus-boundary)不变。下列 R0、R1 是设计依据；[127 交接](R6.md#handoff127)只作历史对照。
+> **12 月 30 日 · [242 切换获批，停接前检查未过](r6/e48/release/README.md#field-hold242)，现役 N 未停。** [本轮接续](R6.md#r6-next-goal) · [源码与交付件](r6/e48/release/README.md#freeze242) · [28 项需求对照](r6/e48/release/coverage.md) · [委托复核](ROLLOUT.md#r6-human)。[B+ 解释边界](#bplus-boundary)不变。下列 R0、R1 是设计依据；[127 交接](R6.md#handoff127)只作历史对照。
 
 <a id="review185"></a>
 <a id="review242"></a>
