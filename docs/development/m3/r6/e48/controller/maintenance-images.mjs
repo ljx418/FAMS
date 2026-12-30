@@ -9,7 +9,7 @@ import { portRows } from '../scripts/fams-lifecycle-coordination.mjs'
 import os from 'node:os'
 import { createHash } from 'node:crypto'
 import { reviewPreimage } from '../release/bplus/change-inventory.mjs'
-import { imageAllocationKiB, threeBackupFootprint } from './volume-admission.mjs'
+import { fixtureSize, imageAllocationKiB, threeBackupFootprint } from './volume-admission.mjs'
 
 const root = '/work/C/app'
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -123,15 +123,23 @@ export function prepareImages() {
   const pin = assertRehearsal()
   expectedDevice=pin.code[0]
   const { rows, outside, keep, expected, stages } = imagePlan()
+  const source = '/work/C/test.db'
+  const seed = fs.lstatSync(source)
+  assert(seed.isFile() && seed.nlink === 1 && fs.realpathSync(source) === source &&
+    fs.statfsSync(source).type === 0x01021994, 'FIXTURE_NOT_IN_MEMORY')
+  const ledgerBytes = fixtureSize(seed.size, pin.ledgerBytes, pin.mode)
   if (pin.mode === 'windows') {
-    const source = '/work/C/test.db'
-    assert.equal(fs.statfsSync(source).type, 0x01021994, 'FIXTURE_NOT_IN_MEMORY')
     assert.equal(fs.statfsSync(root).bsize,4096,'WINDOWS_CLUSTER')
-    const budget = threeBackupFootprint(fs.statSync(source).size, {
-      imageKiB:imageAllocationKiB(rows,outside), source:'memory', extrasKiB:pin.extrasKiB,
+    const budget = threeBackupFootprint(ledgerBytes, {
+      imageKiB:imageAllocationKiB(rows,outside),
+      source:ledgerBytes === seed.size ? 'memory' : 'in-place', extrasKiB:pin.extrasKiB,
     })
     assert.equal(budget.shortageKiB,0,'THREE_BACKUP_WORKSET')
     assert.equal(budget.capacity,'FITS_ONLY','UNKNOWN_MAINTENANCE_PEAK')
+  } else if (ledgerBytes !== seed.size) {
+    const { bavail, bsize } = fs.statfsSync(root)
+    assert(bavail * bsize >= imageAllocationKiB(rows,outside) * 1024 + 4 * ledgerBytes + 32 * 1024**2,
+      'FIXTURE_MEMORY_HEADROOM')
   }
   const identities = new Map(), protectedIds = new Map()
   const state = () => digest([...expected].sort(([a],[b]) => ordinal(a,b)))
@@ -244,5 +252,5 @@ export function prepareImages() {
     pins.push(result)
     return result
   }
-  return { inspect, switchTo, initial, pins }
+  return { inspect, switchTo, initial, pins, ledgerBytes }
 }

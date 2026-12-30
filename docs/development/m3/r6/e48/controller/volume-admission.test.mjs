@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
-import { assess, evidence, identity, imageAllocationKiB, parseVolume, threeBackupFootprint } from './volume-admission.mjs'
+import { assess, evidence, fixtureSize, identity, imageAllocationKiB, parseVolume, threeBackupFootprint } from './volume-admission.mjs'
 
 const {name,id} = evidence()
 const root = [{name,id}]
@@ -56,6 +56,27 @@ test('242 slots deduplicate per path only and round every file by cluster',()=>{
   assert.throws(()=>imageAllocationKiB([{N,C,R:{...N,bytes:100}}],[]), /IMAGE_SIZE/)
   assert.throws(()=>imageAllocationKiB([{N:{...N,bytes:-1}}],[]), /FILE_SIZE/)
   assert.throws(()=>imageAllocationKiB([{}],[]), /EMPTY_IMAGE/)
+})
+
+test('in-place growth charges the requested file, not the small seed or a fifth copy',()=>{
+  const seed = 9003008, mib = 1024**2
+  assert.equal(fixtureSize(seed,undefined,'memory'),seed)
+  assert.equal(fixtureSize(seed,seed,'memory'),seed)
+  assert.equal(fixtureSize(seed,24*mib,'memory'),24*mib)
+  assert.throws(()=>fixtureSize(seed,24*mib+4096,'memory'), /FIXTURE_MEMORY_LIMIT/)
+  assert.throws(()=>fixtureSize(seed,4774*mib,'local'), /FIXTURE_MODE/)
+  assert.throws(()=>fixtureSize(seed+1,16*mib,'memory'), /FIXTURE_SEED/)
+  const oversized = 24*mib+4096
+  for (const mode of ['memory','windows']) {
+    assert.throws(()=>fixtureSize(oversized,undefined,mode), /FIXTURE_SEED/)
+    assert.throws(()=>fixtureSize(oversized,oversized,mode), /FIXTURE_SEED/)
+  }
+  for (const n of [null,0,'16777216',seed-4096,seed+4096,16*mib+1,4774*mib+4096])
+    assert.throws(()=>fixtureSize(seed,n,'windows'), /FIXTURE_SIZE/)
+  const size = fixtureSize(seed,4774*mib,'windows')
+  const result = threeBackupFootprint(size,{imageKiB:62384, source:'in-place'})
+  assert.equal(result.minimumKiB,19616700)
+  assert.equal(result.shortageKiB,19616700-89*1024)
 })
 
 test('the real 242 layout cannot launch on missing peaks or an unaccounted copy',()=>{

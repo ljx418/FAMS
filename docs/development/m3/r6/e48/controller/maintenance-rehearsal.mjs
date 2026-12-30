@@ -40,11 +40,58 @@ const env = { ...process.env, DATABASE_URL:'file:' + database, FAMS_SQLITE_DATAB
   FAMS_CONTROLLER_PORT:'4011', PORT:'4000', FAMS_SQLITE_BACKUP_ENABLED:'true' }
 delete env.FAMS_TEST_ISOLATED_DB
 const images = prepareImages()
+for (const suffix of ['-wal','-journal','-shm','.writer.lock']) assert(!fs.existsSync(database+suffix))
 fs.copyFileSync('/work/C/test.db', database, fs.constants.COPYFILE_EXCL)
+// Only the newly copied synthetic ledger is writable. A completed fixture
+// operation exercises the recovery scans without queuing any business work.
+function growFixture(bytes) {
+  const db = new DatabaseSync(database)
+  try {
+    const get = sql => db.prepare(sql).get()
+    assert.equal(get("SELECT email FROM User WHERE id='default'")?.email, 'default@example.invalid')
+    assert(get("SELECT id FROM DailyReviewRun WHERE id='history-bplus-saved'"))
+    assert.equal(get('PRAGMA page_size').page_size, 4096)
+    assert.equal(get('PRAGMA auto_vacuum').auto_vacuum, 0)
+    assert.equal(get('PRAGMA journal_mode').journal_mode, 'delete')
+    const pages = bytes / 4096
+    assert.equal(get('PRAGMA max_page_count=' + pages).max_page_count, pages)
+    const used = db.prepare('PRAGMA page_count')
+    const add = db.prepare(`INSERT INTO OperationTask
+      (id,operationId,name,status,outputJson,startedAt,completedAt,createdAt,updatedAt)
+      VALUES (?,'e48-size-parent','synthetic','completed',?,1,2,1,2)`)
+    // The last row keeps its inline portion; each additional 4 KiB overflow
+    // page stores 4092 bytes. The page cap rejects unexpected growth.
+    const payload = (id, n) => {
+      const length = 1024 + 4092*n
+      return JSON.stringify({synthetic:true,padding:sha(id).repeat(Math.ceil(length/64)).slice(0,length)})
+    }
+    db.exec('BEGIN IMMEDIATE')
+    db.exec(`INSERT INTO Operation
+      (id,userId,type,status,requestedAt,startedAt,completedAt,createdAt,updatedAt)
+      VALUES ('e48-size-parent','default','synthetic','completed',1,1,2,1,2)`)
+    let rows = 0
+    while (pages - used.get().page_count > 32) {
+      const id = 'e48-size-' + rows++
+      add.run(id,payload(id,2))
+    }
+    const id = 'e48-size-last'
+    add.run(id,payload(id,0))
+    assert.equal(get('PRAGMA freelist_count').freelist_count, 0)
+    db.prepare('UPDATE OperationTask SET outputJson=? WHERE id=?')
+      .run(payload(id,pages - used.get().page_count),id)
+    assert.equal(used.get().page_count, pages, 'FIXTURE_SIZE_DRIFT')
+    assert.equal(get('PRAGMA freelist_count').freelist_count, 0)
+    db.exec('COMMIT')
+    return rows+1
+  } finally { db.close() }
+}
+const seedBytes = fs.statSync(database).size
+const addedRows = images.ledgerBytes === seedBytes ? 0 : growFixture(images.ledgerBytes)
 const { runVerifiedSqliteBackup } = await import('/work/C/backend/dist/services/runtime/sqliteBackupService.js')
 const backupDir=root+'/backend/prisma/backups/automatic'
 const backups=[]
 const ledgerBytes=fs.statSync(database).size
+assert.equal(ledgerBytes,images.ledgerBytes,'FIXTURE_SIZE_DRIFT')
 async function checkBackups() {
   const names=[], seen=new Set()
   for(const item of backups) {
@@ -532,7 +579,7 @@ if (pin.dispatchControl === true) {
 }
 const first=await release(n,scene==='inflight',start=>{times.t0=start},dispatch)
 if(dispatch) assert.throws(()=>stopForHandoff(dispatch),/FIELD_ALREADY_DISPATCHED/)
-const workload={mode:pin.mode,ledgerBytes,backupCount:backups.length,
+const workload={mode:pin.mode,seedBytes,addedRows,ledgerBytes,backupCount:backups.length,
   backupBytes:backups.reduce((sum,b)=>sum+b.backupSizeBytes,0),closedPairMs:first.closedPairMs,
   readsMs:first.readsMs}
 for(const key of ['drainedAt','releasedAt','handoffAt']) times[key]=first[key]

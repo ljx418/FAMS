@@ -50,6 +50,19 @@ export function imageAllocationKiB(rows, outside) {
   return size
 }
 
+// Grow only the working copy of the small RAM seed. This does not authorize
+// a Windows run: its normal cluster, image and peak checks still apply.
+export function fixtureSize(seedBytes, requested, mode) {
+  assert(Number.isSafeInteger(seedBytes) && seedBytes > 0 && seedBytes <= 24 * 1024**2 &&
+    seedBytes % 4096 === 0, 'FIXTURE_SEED')
+  assert(mode === 'windows' || mode === 'memory', 'FIXTURE_MODE')
+  if (requested === undefined || requested === seedBytes) return seedBytes
+  assert(Number.isSafeInteger(requested) && requested % 4096 === 0 &&
+    requested >= seedBytes + 256 * 1024 && requested <= 4774 * 1024**2, 'FIXTURE_SIZE')
+  if (mode === 'memory') assert(requested <= 24 * 1024**2, 'FIXTURE_MEMORY_LIMIT')
+  return requested
+}
+
 // One Windows run. Extra KiB must include support files and directories,
 // transient journals, DB growth, logs and any restore files live in that phase.
 // A .partial renamed on this volume is the same allocation, not a fifth DB.
