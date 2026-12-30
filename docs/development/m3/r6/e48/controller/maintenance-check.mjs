@@ -2,11 +2,12 @@
 // after collecting the 658 and 359 business receipts. Never start a host app.
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import { createRequire } from 'node:module'
 import os from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createHash } from 'node:crypto'
 import { bootIdentity, lockLifecycle, normalRuntime, portRows } from '../scripts/fams-lifecycle-coordination.mjs'
-import { dbSnapshot, verifyGate } from './maintenance-reader.mjs'
+import { dbSnapshot, prepareReadConnection, readFence, verifyGate, watermarks } from './maintenance-reader.mjs'
 import { ticks } from './maintenance-start.mjs'
 import { checkClosed, openAfterReadback } from './maintenance-session.mjs'
 import { backupReady } from './maintenance-probe.mjs'
@@ -26,6 +27,38 @@ assert.equal(legacy.tonghuashun.reviewId, 'synthetic-conflict-review')
 const boot = bootIdentity()
 const sha = v => createHash('sha256').update(v).digest('hex')
 const digest = dbSnapshot(database)
+// Separate disposable fixture: change one task between full scans, never
+// during a real maintenance lease or in the fixture used for timing.
+if (process.argv[2] === '--cache-drift') {
+  assert.equal(process.argv.length, 3)
+  assert.equal(process.cwd(), '/work/C/backend')
+  assert(!fs.existsSync(database + '.writer.lock'))
+  const { databaseConfig, prisma } = await import('/work/C/backend/dist/db/prisma.js')
+  const { readUnresolvedRecoveryWork } = await import('/work/C/backend/dist/routes/taskRecovery.js')
+  const { PrismaClient } = createRequire('/work/C/backend/package.json')('@prisma/client')
+  assert.equal(databaseConfig.sqlitePath, database)
+  const other = new PrismaClient({ datasources:{ db:{ url:databaseConfig.url } } })
+  try {
+    await prepareReadConnection(prisma)
+    const version = await readFence(prisma)
+    const scan = () => watermarks(prisma, readUnresolvedRecoveryWork)
+    assert.equal(await scan(), await scan())
+    assert.equal(await readFence(prisma), version)
+    assert.equal(legacy.tonghuashun.operationId, 'synthetic-conflict-op')
+    await other.operationTask.create({ data:{
+      id:'late-synthetic-task', operationId:legacy.tonghuashun.operationId, name:'late', status:'queued',
+    } })
+    assert.notEqual(await readFence(prisma), version)
+    await assert.rejects(scan(), /UNSETTLED_operationTask/)
+    await prisma.$queryRawUnsafe('PRAGMA main.cache_size = -2000')
+    await assert.rejects(readFence(prisma), /READ_FENCE/)
+  } finally {
+    await other.$disconnect()
+    await prisma.$disconnect()
+  }
+  console.log('reader saw external commit; late task and changed cache refused')
+  process.exit(0)
+}
 const pending = process.argv[2] === '--pending'
 const slow = process.argv[2] === '--startup-hold'
 assert.deepEqual(process.argv.slice(2), pending ? ['--pending'] : slow ? ['--startup-hold'] : [])

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
@@ -141,6 +142,36 @@ export function evaluate(input, expectedBinding) {
   return { scope:'timing-only', initial, windows, timings }
 }
 
+function readPair(pair, total) {
+  assert(Array.isArray(pair) && pair.length === 2 && positive(total) &&
+    pair.every(t => positive(t) && t <= 45000) &&
+    Math.abs(pair[0] + pair[1] - total) < 0.001, 'FIELD_CLOSED_PAIR')
+  return pair
+}
+
+function opening(timing, total) {
+  assert(isRun(timing) && positive(total), 'FIELD_OPENING')
+  const { closedMs, launchMs, schedulerMs, historyMs } = timing
+  const parts = [closedMs, launchMs, schedulerMs, historyMs]
+  assert(parts.every(positive) && closedMs <= 45000 && launchMs <= 120000 &&
+    schedulerMs + historyMs <= 30000, 'FIELD_PHASE_LIMIT')
+  const other = total - parts.reduce((sum, ms) => sum + ms, 0)
+  assert(other >= -0.001, 'FIELD_OPEN_SPAN')
+  return [...parts, Math.max(0, other)]
+}
+
+// Do not offset a slow stage with savings on a different stage. Both serial
+// readers and every launch (including the failed attempt) spend real time.
+const extra = (floor, observed) => floor.reduce((ms, t, i) => ms + Math.max(0, t - observed[i]), 0)
+function openingDelta(floor, timing, total) {
+  const observed = opening(timing, total)
+  // Polls and history share one HTTP deadline, including when the slower
+  // poll and slower history were observed on different machines.
+  assert(Math.max(floor[2], observed[2]) + Math.max(floor[3], observed[3]) <= 30000,
+    'FIELD_HTTP_BUDGET')
+  return extra(floor, observed)
+}
+
 // Pre-stop rejection only. The target is independently reviewed and held by
 // the operator, never inferred from the synthetic ledger or a healthy port.
 export function evaluateField(input, expectedBinding, target) {
@@ -157,6 +188,9 @@ export function evaluateField(input, expectedBinding, target) {
   assert(positive(target.closedPairMs) && positive(target.openMs), 'FIELD_CLOCK')
   const minimumMs = target.closedPairMs + target.openMs
   assert(minimumMs <= latest.cutoffMs, 'FIELD_PREFIX_OVER_BUDGET')
+  const reads = readPair(target.readsMs, target.closedPairMs)
+  const phases = opening(target.timing, target.openMs)
+  assert(input.calibration.length === 2 && input.runs[5].recovered === 'R', 'FIELD_RECOVERY_PATHS')
   const tails = { N:[], R:[] }
   const prefixes = []
   for (const run of [...input.calibration, ...input.runs]) {
@@ -173,19 +207,39 @@ export function evaluateField(input, expectedBinding, target) {
         Math.min(run.positionReadyAt,run.volatilityReadyAt) - (run.decisionAt ?? run.handoffAt),
       'FIELD_TIME_RANGE')
     // A warm laboratory result must not buy time for a slower deployment.
-    const pairDelta = Math.max(0, target.closedPairMs - load.closedPairMs)
-    const openDelta = Math.max(0, target.openMs - load.openMs)
-    const firstOpen = committed ? Math.max(0, target.openMs - load.candidateOpenMs) :
-      run.recovered === 'C' ? openDelta : 0
+    const pairDelta = extra(reads, readPair(load.readsMs, load.closedPairMs))
+    const openDelta = openingDelta(phases, load.timing, load.openMs)
+    let firstOpen = openDelta
+    if (committed) firstOpen = openingDelta(phases, load.candidateTiming, load.candidateOpenMs)
+    if (run.recovered === 'N') {
+      assert(positive(load.candidateClosedMs) && load.candidateClosedMs <= 45000 &&
+        load.candidateClosedMs <= run.decisionAt - run.handoffAt, 'FIELD_FAILED_READ')
+      firstOpen = Math.max(0, phases[0] - load.candidateClosedMs)
+    }
     prefixes.push((run.decisionAt ?? run.t1) - run.t0 + pairDelta + firstOpen)
     if (run.recovered !== 'C') {
-      const repeat = committed ? Math.max(0, target.closedPairMs - recoveryPair) : 0
+      const repeat = committed ? extra(reads, readPair(load.returnReadsMs, recoveryPair)) : 0
       tails[run.recovered].push(run.t1 - run.decisionAt + repeat + openDelta)
     }
   }
   const { cutoffMs, slowestMs } = abortWindow(tails.N, tails.R)
   assert(prefixes.every(ms => ms <= cutoffMs), 'FIELD_MISSED_CUTOFF')
   return { scope:'field-budget-only', minimumMs, cutoffMs, slowestMs, prefixes, timings }
+}
+
+// The publisher holds its own reviewed receipt digest and live identity.
+// No reusable "pass" token: check the fence synchronously, before the first
+// restriction (including any lifecycle stop record), and charge it from t0.
+export function beginFieldHandoff({ input, binding, target }, observe, restrict) {
+  assert(isRun(input) && isRun(binding) && isRun(target), 'FIELD_RAW_INPUT')
+  const { cutoffMs, slowestMs } = evaluateField(input, binding, target)
+  const sealed = createHash('sha256').update(JSON.stringify([input, target])).digest('hex')
+  const expected = structuredClone({ binding, sealed, ledgerBytes:target.ledgerBytes,
+    backupCount:target.backupCount, backupBytes:target.backupBytes, held:true })
+  assert.equal(typeof restrict, 'function', 'FIELD_RESTRICTION')
+  assert.deepEqual(observe(), expected, 'FIELD_LIVE_DRIFT')
+  const t0 = performance.now()
+  return restrict(Object.freeze({ t0, decideBy:t0 + cutoffMs, recoverBy:t0 + 300000, slowestMs }))
 }
 
 // Explanatory progress over a contiguous prefix (0..6 runs) after two calibrated

@@ -21,6 +21,16 @@ const retainedHeadroomKiB = 91848 - peakKiB
 const prefix = /^fams-r6-[0-9a-f]{8}$/
 const total = xs => xs.reduce((s,x) => s+x,0)
 
+// 267-274: highest retained footprint with one 8,792 KiB ledger and
+// one matching backup. This is a planning floor, not a sampled peak.
+export function threeBackupFootprint(ledgerBytes) {
+  assert(Number.isSafeInteger(ledgerBytes) && ledgerBytes > 0, 'LEDGER_SIZE')
+  const ledgerKiB = Math.ceil(ledgerBytes / 1024)
+  const imageKiB = 76704 - 2 * 8792
+  const minimumKiB = imageKiB + 4 * ledgerKiB
+  return { minimumKiB, peakKiB, shortageKiB:Math.max(0,minimumKiB - peakKiB) }
+}
+
 export function evidence() {
   const bytes = fs.readFileSync(old)
   assert.equal(createHash('sha256').update(bytes).digest('hex'),receipt)

@@ -64,15 +64,26 @@ export function verifyGate(path, pid = process.pid) {
 const queryOnly = 'PRAGMA query_only'
 const version = 'PRAGMA data_version'
 const delta = 'SELECT total_changes() AS changes'
-const safeSql = new Set([queryOnly, version, delta])
-async function readFence(db) {
+const cache = 'PRAGMA cache_size'
+const cacheKiB = 64 * 1024
+const safeSql = new Set([queryOnly, version, delta, cache])
+
+// Keep the hot task pages on this one reader, never share a verdict or a
+// transaction across scans. The negative value is KiB, not a page count.
+export async function prepareReadConnection(db) {
+  await db.$queryRawUnsafe('PRAGMA query_only = ON')
+  await db.$queryRawUnsafe('PRAGMA main.cache_size = -' + cacheKiB)
+}
+
+export async function readFence(db) {
   const one = async sql => {
     const rows = await db.$queryRawUnsafe(sql)
     check(rows.length === 1 && Object.keys(rows[0]).length === 1, 'READ_FENCE')
     return Number(Object.values(rows[0])[0])
   }
   const v = await one(version)
-  check(Number.isSafeInteger(v) && v > 0 && await one(queryOnly) === 1 && await one(delta) === 0, 'READ_FENCE')
+  check(Number.isSafeInteger(v) && v > 0 && await one(queryOnly) === 1 &&
+    await one(delta) === 0 && await one(cache) === -cacheKiB, 'READ_FENCE')
   return v
 }
 
@@ -157,7 +168,7 @@ export async function withReader({ backend, pins, databaseIdentity, fence, role 
     }
     connected = true
     await db.$connect()
-    await db.$queryRawUnsafe('PRAGMA query_only = ON')
+    await prepareReadConnection(db)
     db.$use(async (params, next) => {
       const healthRead = params.action === 'queryRaw' && Array.isArray(params.args) &&
         params.args.length === 1 && safeSql.has(params.args[0])

@@ -3,6 +3,8 @@ import fs from 'node:fs'
 import { createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { assertRehearsal, prepareImages } from './maintenance-images.mjs'
+import { threeBackupFootprint } from './volume-admission.mjs'
+import { beginFieldHandoff } from './windows.mjs'
 import { bootIdentity, lockLifecycle, normalRuntime, portRows } from '../scripts/fams-lifecycle-coordination.mjs'
 import { probeGate } from '../scripts/fams-maintenance-gate.mjs'
 import { checkClosed, openAfterReadback } from './maintenance-session.mjs'
@@ -34,14 +36,48 @@ for (const suffix of ['-wal','-journal','.writer.lock']) assert(!fs.existsSync('
 const env = { ...process.env, DATABASE_URL:'file:' + database, FAMS_SQLITE_DATABASE_PATH:database,
   FAMS_CONTROLLER_PORT:'4011', PORT:'4000', FAMS_SQLITE_BACKUP_ENABLED:'true' }
 delete env.FAMS_TEST_ISOLATED_DB
+if (pin.mode === 'windows') {
+  const budget = threeBackupFootprint(fs.statSync('/work/C/test.db').size)
+  assert.equal(budget.shortageKiB, 0, 'THREE_BACKUP_WORKSET')
+}
 const images = prepareImages()
 fs.copyFileSync('/work/C/test.db', database, fs.constants.COPYFILE_EXCL)
 const { runVerifiedSqliteBackup } = await import('/work/C/backend/dist/services/runtime/sqliteBackupService.js')
-const { manifest } = await runVerifiedSqliteBackup({ databasePath:database,
-  backupDir:root+'/backend/prisma/backups/automatic',reason:'r6-isolated' })
-assert.equal(manifest.integrityCheck,'ok')
-assert.equal(manifest.foreignKeyViolationCount,0)
-assert.equal(sha(fs.readFileSync(manifest.backupPath)),manifest.sha256)
+const backupDir=root+'/backend/prisma/backups/automatic'
+const backups=[]
+const ledgerBytes=fs.statSync(database).size
+async function checkBackups() {
+  const names=[], seen=new Set()
+  for(const item of backups) {
+    const file=item.backupPath
+    assert(file.startsWith(backupDir+'/') && fs.realpathSync(file)===file)
+    assert.deepEqual(JSON.parse(fs.readFileSync(file+'.manifest.json')),item)
+    names.push(file,file+'.manifest.json')
+    const stat=fs.lstatSync(file,{bigint:true})
+    assert(stat.isFile() && stat.nlink===1n && stat.dev===fs.statSync(database,{bigint:true}).dev)
+    assert(!seen.has(stat.ino))
+    seen.add(stat.ino)
+    assert.equal(Number(stat.size),item.backupSizeBytes)
+    const digest=createHash('sha256')
+    for await(const chunk of fs.createReadStream(file,{highWaterMark:1024*1024})) digest.update(chunk)
+    assert.equal(digest.digest('hex'),item.sha256)
+  }
+  assert.deepEqual(fs.readdirSync(backupDir).map(f=>backupDir+'/'+f).sort(),names.sort())
+}
+// Three actual published backup/manifest pairs, not three references to one file.
+for(let i=0;i<3;i++) {
+  const {manifest:item,removed}=await runVerifiedSqliteBackup({
+    databasePath:database,backupDir,reason:'r6-isolated',
+  })
+  assert.deepEqual(removed,[])
+  assert.equal(item.sourceSizeBytes,ledgerBytes)
+  assert.equal(item.integrityCheck,'ok')
+  assert.equal(item.foreignKeyViolationCount,0)
+  if(i) assert(item.createdAt>backups.at(-1).createdAt)
+  backups.push(item)
+}
+await checkBackups()
+const manifest=backups.at(-1)
 const identity = () => {
   const f = fs.lstatSync(database,{bigint:true})
   assert(f.isFile() && f.nlink===1n)
@@ -98,7 +134,7 @@ async function open(role,web,digest,watermark) {
   const settings=options(role,web,digest,watermark)
   const events=[]
   const begin=now()
-  const {receipt,normal,ready}=await openAfterReadback({...settings,effect:row=>events.push(Object.keys(row)[0])})
+  const {receipt,normal,ready,timing}=await openAfterReadback({...settings,effect:row=>events.push(Object.keys(row)[0])})
   const openMs=now()-begin
   owned(ready)
   assert(Number.isSafeInteger(normal.backupPolls) && normal.backupPolls >= 0)
@@ -113,7 +149,7 @@ async function open(role,web,digest,watermark) {
   }
   await controllerHeld()
   console.log('ready',role,receipt.verdict,normal.verdict,extra?.verdict)
-  return {role,ready,web,receipt,normal,extra,openMs}
+  return {role,ready,web,receipt,normal,extra,openMs,timing}
 }
 
 async function stop(side,expected) {
@@ -188,16 +224,23 @@ function accounting() {
     const tables={}
     for(const {name} of keys) {
       assert(/^\w+$/.test(name))
-      const rows=db.prepare('SELECT * FROM "'+name+'" ORDER BY rowid').all()
-      if(name==='AnalysisWorkflowProfile') {
-        const active=rows.filter(r=>r.userId==='default' && r.workflowKey==='alipay_complete_research' &&
-          r.profileVersion==='1.6.0' && r.isActive===1)
-        assert.equal(active.length,1)
-        updated=active[0].updatedAt
-        assert(Number.isSafeInteger(updated))
-        delete active[0].updatedAt
+      // Hash the exact JSON array representation without retaining an entire
+      // table or building a single multi-gigabyte string.
+      const digest=createHash('sha256').update('[')
+      let first=true
+      for(const row of db.prepare('SELECT * FROM "'+name+'" ORDER BY rowid').iterate()) {
+        if(name==='AnalysisWorkflowProfile' && row.userId==='default' &&
+          row.workflowKey==='alipay_complete_research' && row.profileVersion==='1.6.0' && row.isActive===1) {
+          assert.equal(updated,undefined)
+          updated=row.updatedAt
+          assert(Number.isSafeInteger(updated))
+          delete row.updatedAt
+        }
+        if(!first) digest.update(',')
+        first=false
+        digest.update(JSON.stringify(row))
       }
-      tables[name]=hash(rows)
+      tables[name]=digest.update(']').digest('hex')
     }
     assert(updated)
     return {tables,updated}
@@ -270,8 +313,10 @@ async function release(live,traffic,begin) {
   const digest=dbSnapshot(database)
   const beginReads=now()
   const closed=await checkClosed(options(role,web,digest))
+  const firstDone=now()
   const second=await checkClosed(options(role,web,digest,closed.watermark))
   const closedPairMs=now()-beginReads
+  const readsMs=[firstDone-beginReads,closedPairMs-(firstDone-beginReads)]
   assert.notEqual(closed.pid,second.pid)
   assert.deepEqual(unchanged(stable,role),stable)
   const stoppedWeb=await stop('frontend',web)
@@ -280,7 +325,7 @@ async function release(live,traffic,begin) {
   assert.equal(dbSnapshot(database),digest)
   const handoffAt=now()
   record('drain',{role,stopped,stoppedWeb,response,closed,second,digest})
-  return {drainedAt,releasedAt,handoffAt,digest,watermark:closed.watermark,closedPairMs}
+  return {drainedAt,releasedAt,handoffAt,digest,watermark:closed.watermark,closedPairMs,readsMs}
 }
 
 function commits() {
@@ -365,9 +410,14 @@ async function noWrite(web,h) {
   fs.renameSync(file,save)
   fs.mkdirSync(file,{mode:0o700})
   const pre=accounting()
+  const begin=now()
+  let candidateClosedMs
   try {
     await assert.rejects(openAfterReadback({...options('C',web,h.digest,h.watermark),
-      effect:row=>effects.push(row)}),{code:'EISDIR',syscall:'open',path:file})
+      effect:row=>{
+        if(row.readback) candidateClosedMs=now()-begin
+        effects.push(row)
+      }}),{code:'EISDIR',syscall:'open',path:file})
     assert.deepEqual(effects,[
       {readback:'LEGACY_CHANNEL_CONFLICT_READ_ONLY',role:'C',watermark:h.watermark},
       {preStart:{stage:'pre-spawn-log-open',code:'EISDIR'}},
@@ -378,6 +428,7 @@ async function noWrite(web,h) {
     assert(!fs.existsSync(database+'.writer.lock'))
     assert.equal(life.observe('backend'),null)
     record('no-spawn',{failure:'EISDIR',effects,snapshot:h.digest})
+    return candidateClosedMs
   } finally {
     fence()
     assert.equal(sha(fs.readFileSync(save)),previous)
@@ -405,23 +456,32 @@ async function accept(live,stamp) {
   owned(live.ready)
   await controllerHeld()
   record('both-ready',{role:live.role,initial:hash(initial),after:hash(result),pid:live.ready.info.pid,
-    web:live.web.info.pid,receipt:live.receipt,normal:live.normal,extra:live.extra})
+    web:live.web.info.pid,receipt:live.receipt,normal:live.normal,extra:live.extra,timing:live.timing})
   return result
 }
 const times={decisionAt:null}
 const n=await open('N',await launch('frontend'),dbSnapshot(database))
 await rejectConcurrent()
+// A missing field review must not enter even the lifecycle's stopping state.
+// This rehearsal then follows its synthetic path, never a deployment permit.
+const prior=life.records('backend')
+assert.throws(()=>beginFieldHandoff({},fence,()=>stop('backend',n.ready)),/FIELD_RAW_INPUT/)
+assert.deepEqual(life.records('backend'),prior)
+owned(n.ready)
+await controllerHeld()
 const baseline=await readVersion(n)
+record('rejected-before-stop',{pid:n.ready.info.pid,reason:'FIELD_RAW_INPUT'})
 const first=await release(n,scene==='inflight',()=>{times.t0=now()})
-const workload={mode:pin.mode,ledgerBytes:manifest.sourceSizeBytes,backupCount:1,
-  backupBytes:manifest.backupSizeBytes,closedPairMs:first.closedPairMs}
+const workload={mode:pin.mode,ledgerBytes,backupCount:backups.length,
+  backupBytes:backups.reduce((sum,b)=>sum+b.backupSizeBytes,0),closedPairMs:first.closedPairMs,
+  readsMs:first.readsMs}
 for(const key of ['drainedAt','releasedAt','handoffAt']) times[key]=first[key]
 await rejectConcurrent()
 switchStopped('C',first)
 const web=await launch('frontend')
 let last,post,continuedOnce=false
 if(backN) {
-  await noWrite(web,first)
+  workload.candidateClosedMs=await noWrite(web,first)
   times.decisionAt=now()
   await stop('frontend',web)
   switchStopped('N',first)
@@ -435,8 +495,10 @@ if(backN) {
     post=await committed(last)
     times.decisionAt=now()
     workload.candidateOpenMs=last.openMs
+    workload.candidateTiming=last.timing
     const back=await release(last,true,()=>record('return',{}))
     workload.returnPairMs=back.closedPairMs
+    workload.returnReadsMs=back.readsMs
     switchStopped('R',back,scene==='interrupted-revert')
     last=await open('R',await launch('frontend'),back.digest,back.watermark)
     await accept(last,post.current)
@@ -452,6 +514,7 @@ owned(last.ready)
 assert.equal(identity(),syntheticLedger)
 times.verifiedAt=now()
 workload.openMs=last.openMs
+workload.timing=last.timing
 workload.backupScheduled=Number.isSafeInteger(last.normal.backupPolls)
 const recovered=last.role
 const recoveryLedger=identity()
@@ -471,7 +534,7 @@ if(backR) {
 const done=await finish(last)
 assert.equal(images.inspect(),images.pins.at(-1).after)
 assert.equal(identity(),syntheticLedger)
-assert.equal(sha(fs.readFileSync(manifest.backupPath)),manifest.sha256)
+await checkBackups()
 const result={scene,mode:pin.mode,syntheticLedger,recoveryLedger,times,recovered,continuedOnce,workload,
   slots:images.pins,controller:controller.info.pid,backup:manifest.sha256,done,notes}
 assert.equal(notes.filter(n=>n.label==='concurrent-refused').length,2)

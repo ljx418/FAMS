@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createHash } from 'node:crypto'
-import { abortWindow, evaluate, evaluateField, evaluateProgress, sequence } from './windows.mjs'
+import { abortWindow, beginFieldHandoff, evaluate, evaluateField, evaluateProgress, sequence } from './windows.mjs'
 
-// Numeric test vectors, not run logs. No clocks, business data, or services.
+// Numeric test vectors, not run logs. No business data or services.
 const h = s => createHash('sha256').update('control:' + s).digest('hex')
 const binding = { volume:'isolated-deployment-equivalent',
   ...Object.fromEntries(['ledger','config','inputs','controller','clients','installation','environment'].map(k=>[k,h(k)])) }
@@ -32,20 +32,25 @@ function series() {
 }
 const target = {
   binding, proof:h('field'), ledgerBytes:10000, backupCount:3, backupBytes:30000,
-  closedPairMs:1000, openMs:10000,
+  closedPairMs:1000, readsMs:[500,500], openMs:10000,
+  timing:{ closedMs:2000, launchMs:3000, schedulerMs:2000, historyMs:3000 },
 }
 function measured() {
   const data = series()
+  data.runs[5] = sample(5, sequence[5], 'R')
   for (const run of [...data.calibration,...data.runs]) run.workload = {
     mode:'windows', ledgerBytes:10000, backupCount:3, backupBytes:30000, backupScheduled:true,
-    closedPairMs:1000, openMs:10000,
-    ...(run.recovered === 'R' ? { candidateOpenMs:10000, returnPairMs:1000 } : {}),
+    closedPairMs:1000, readsMs:[...target.readsMs], openMs:10000, timing:{...target.timing},
+    ...(run.recovered === 'R' ? { candidateOpenMs:10000, candidateTiming:{...target.timing},
+      returnPairMs:1000, returnReadsMs:[...target.readsMs] } : {}),
+    ...(run.recovered === 'N' ? { candidateClosedMs:2000 } : {}),
   }
   return data
 }
 
 test('field check keeps the original laboratory evaluation separate and rejects missing scale', () => {
   const old = series()
+  old.runs[5] = sample(5, sequence[5], 'R')
   assert.equal(evaluate(old,binding).scope,'timing-only')
   assert.throws(() => evaluateField(old,binding), /FIELD_PROFILE_REQUIRED/)
   assert.throws(() => evaluateField(old,binding,target), /FIELD_WORKLOAD/)
@@ -73,9 +78,64 @@ test('field envelope applies to both calibrations and all six samples', () => {
   assert.throws(() => evaluateField(data,binding,target), /FIELD_COMMITTED/)
 })
 
+test('a reviewed record and live custody must match before any admission change', () => {
+  const input = measured()
+  const set = { input, binding, target }
+  const sealed = createHash('sha256').update(JSON.stringify([input,target])).digest('hex')
+  const live = { binding, sealed, ledgerBytes:10000, backupCount:3, backupBytes:30000, held:true }
+  let calls = 0
+  const stop = window => { calls++; return window }
+  for (const invalid of [{}, { input:evaluateField(input,binding,target),binding,target },
+    { ...set, target:{...target,proof:h('new-proof')} }, { ...set, input:series() }])
+    assert.throws(() => beginFieldHandoff(invalid,()=>live,stop))
+  for (const drift of [{held:false},{ledgerBytes:10001},{backupCount:4},{backupBytes:0},
+    {binding:{...binding,ledger:h('different')}},{sealed:h('other')}])
+    assert.throws(() => beginFieldHandoff(set,()=>({...live,...drift}),stop),/FIELD_LIVE_DRIFT/)
+  assert.throws(() => beginFieldHandoff(set,async()=>live,stop),/FIELD_LIVE_DRIFT/)
+  assert.equal(calls,0)
+  const out = beginFieldHandoff(set,()=>live,stop)
+  assert.equal(calls,1)
+  assert(Object.isFrozen(out))
+  assert(Math.abs(out.decideBy - out.t0 - 120000) < 0.001)
+  assert(Math.abs(out.recoverBy - out.t0 - 300000) < 0.001)
+  assert(out.recoverBy - out.decideBy >= out.slowestMs + 30000)
+})
+
+test('field evidence must account for each cold read and recovery phase', () => {
+  const data = measured()
+  for (const patch of [{readsMs:[1000]}, {readsMs:[0,1000]}, {readsMs:[400,500]},
+    {closedPairMs:46000, readsMs:[45001,999]}, {timing:undefined},
+    {timing:{...target.timing, closedMs:0}}, {openMs:9999}])
+    assert.throws(() => evaluateField(data,binding,{...target,...patch}), /FIELD_/)
+  const wrongPath = measured()
+  wrongPath.runs[5] = sample(5,sequence[5],'N')
+  assert.throws(() => evaluateField(wrongPath,binding,target), /FIELD_RECOVERY_PATHS/)
+  const extraCalibration = measured()
+  extraCalibration.calibration.unshift(sample(-3,'calibration','N'))
+  assert.throws(() => evaluateField(extraCalibration,binding,target), /FIELD_RECOVERY_PATHS/)
+  for (const [index, key] of [[1,'candidateClosedMs'],[3,'candidateTiming'],[5,'returnReadsMs']]) {
+    const missing = measured()
+    delete missing.runs[index].workload[key]
+    assert.throws(() => evaluateField(missing,binding,target), /FIELD_/)
+  }
+})
+
+test('equal totals do not conceal a slower stage or a failed pre-launch read', () => {
+  const floor = { ...target, readsMs:[200,800], timing:{...target.timing, closedMs:3000,launchMs:2000} }
+  const out = evaluateField(measured(),binding,floor)
+  assert.deepEqual(out.prefixes.slice(2),[81300,61300,81300,61300,81300,61300])
+  assert.equal(out.slowestMs,81300)
+  const data = measured()
+  data.runs[3].workload.candidateTiming.historyMs = 20000
+  data.runs[3].workload.candidateOpenMs = 27000
+  assert.throws(() => evaluateField(data,binding,{
+    ...target,openMs:28000,timing:{...target.timing,schedulerMs:20000}
+  }),/FIELD_HTTP_BUDGET/)
+})
+
 test('field accounting charges both openings and both drain pairs on committed recovery', () => {
   const data = measured()
-  const stress = { ...target, closedPairMs:11000, openMs:30000 }
+  const stress = { ...target, closedPairMs:11000, readsMs:[5500,5500], openMs:30000 }
   const out = evaluateField(data,binding,stress)
   assert.equal(out.prefixes[2],110000)
   assert.equal(out.prefixes[3],70000)

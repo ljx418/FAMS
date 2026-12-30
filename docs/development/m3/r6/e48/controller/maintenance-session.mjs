@@ -93,6 +93,7 @@ export function checkClosed(options) {
 }
 
 export async function openAfterReadback({ effect, timeout, backup, ...options }) {
+  const start = performance.now()
   requireIt(typeof effect === 'function' && Number.isSafeInteger(timeout) &&
     timeout > 0 && timeout <= 120000, 'LAUNCH_CONTRACT')
   const confirmed = structuredClone(backup)
@@ -111,6 +112,7 @@ export async function openAfterReadback({ effect, timeout, backup, ...options })
   requireIt(expectation.database === database, 'DATABASE_MISMATCH')
   runtime.verifyNormalStartup(expectation)
   return whileClosed({ ...options, env }, async (receipt, input, verify, custody) => {
+    const closed = performance.now()
     effect({ readback:receipt.verdict, role:receipt.role, watermark:receipt.watermark })
     let started
     const launchFence = () => started ? custody() : verify()
@@ -133,6 +135,7 @@ export async function openAfterReadback({ effect, timeout, backup, ...options })
       }
       throw error
     })
+    const listening = performance.now()
     const gate = database.slice(0, database.lastIndexOf('/')) + '/.fams-writer-admission.gate'
     function guard() {
       custody()
@@ -146,10 +149,18 @@ export async function openAfterReadback({ effect, timeout, backup, ...options })
       requireIt(!status.busy && !status.missingBackup &&
         body.runtimeHealth.recoveryReadiness.backupPath === confirmed.backupPath, 'NORMAL_NOT_QUIET')
     }
-    const normal = await probe({ ...input, loaded }, undefined, { guard, quiet, backup:confirmed })
+    let scheduled
+    const normal = await probe({ ...input, loaded }, undefined, {
+      guard, backup:confirmed, quiet:body => {
+        quiet(body)
+        scheduled ??= performance.now()
+      },
+    })
     guard()
-    requireIt(normal.verdict === receipt.verdict && normal.service === 'normal' &&
+    requireIt(scheduled !== undefined && normal.verdict === receipt.verdict && normal.service === 'normal' &&
       runtime.observe('backend')?.info.startTime === ready.info.startTime, 'NORMAL_READBACK')
-    return { receipt, normal, ready }
+    const timing = { closedMs:closed-start, launchMs:listening-closed,
+      schedulerMs:scheduled-listening, historyMs:performance.now()-scheduled }
+    return { receipt, normal, ready, timing }
   })
 }

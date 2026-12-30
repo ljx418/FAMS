@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
-import { assess, evidence, identity, parseVolume } from './volume-admission.mjs'
+import { assess, evidence, identity, parseVolume, threeBackupFootprint } from './volume-admission.mjs'
 
 const {name,id} = evidence()
 const root = [{name,id}]
@@ -40,6 +40,13 @@ test('root swaps, aliases, unknowns, dropped or unsafe accounting fail closed',(
   }
   for(const counts of [[],[1,2],[-1],[1.1],[NaN],[Infinity],[2**53],['1']])
     assert.throws(()=>assess(root,root,counts))
+})
+
+test('a third backup cannot consume the old maintenance reserve',()=>{
+  assert.deepEqual(threeBackupFootprint(9003008),{minimumKiB:94288,peakKiB:91136,shortageKiB:3152})
+  assert.equal(threeBackupFootprint(9003009).shortageKiB,3156)
+  for (const value of [0, -1, 0.5, '9003008', Infinity])
+    assert.throws(()=>threeBackupFootprint(value),/LEDGER_SIZE/)
 })
 
 test('missing original roots cannot give an arbitrary batch maintenance capacity',()=>{
