@@ -1,30 +1,130 @@
 diff --git a/backend/src/services/runtime/sqliteBackupService.ts b/backend/src/services/runtime/sqliteBackupService.ts
 --- a/backend/src/services/runtime/sqliteBackupService.ts
 +++ b/backend/src/services/runtime/sqliteBackupService.ts
-@@ -2,3 +2,3 @@
+@@ -1,5 +1,5 @@
+ import { execFile } from 'node:child_process'
  import { createHash } from 'node:crypto'
 -import { createReadStream } from 'node:fs'
 +import { createReadStream, type BigIntStats } from 'node:fs'
  import { mkdir, open, readFile, readdir, rename, stat, unlink, writeFile } from 'node:fs/promises'
+ import { basename, dirname, join, resolve } from 'node:path'
 @@ -40,7 +40,7 @@
  const compactTimestamp = (date: Date) => date.toISOString().replace(/[-:.]/g, '').replace('Z', 'Z')
 -
--const hashFile = (path: string) => new Promise<string>((resolveHash, reject) => {
--  const digest = createHash('sha256')
--  const stream = createReadStream(path)
 +
-+const hashFile = (path: string, options?: { highWaterMark: number }) => new Promise<string>((resolveHash, reject) => {
-+  const digest = createHash('sha256')
+-const hashFile = (path: string) => new Promise<string>((resolveHash, reject) => {
++const hashFile = (path: string, options?: { highWaterMark: number; signal?: AbortSignal }) => new Promise<string>((resolveHash, reject) => {
+   const digest = createHash('sha256')
+-  const stream = createReadStream(path)
 +  const stream = createReadStream(path, options)
    stream.on('data', (chunk) => digest.update(chunk))
    stream.on('error', reject)
-@@ -249,23 +249,45 @@
+@@ -166,12 +166,16 @@
+ class SqliteBackupService {
+   private timer: NodeJS.Timeout | null = null
+-  private running: Promise<Awaited<ReturnType<typeof runVerifiedSqliteBackup>>> | null = null
++  private cycle = new AbortController()
++  private startup: Promise<void> | null = null
++  private running: { signal: AbortSignal; result: ReturnType<typeof runVerifiedSqliteBackup> } | null = null
+   private logger: BackupLogger | null = null
+-  private stopped = false
+   private state: Record<string, unknown> = { status: 'stopped', enabled: false }
+-
++
+   start(logger: BackupLogger) {
++    this.cycle.abort()
++    this.cycle = new AbortController()
++    if (this.timer) clearTimeout(this.timer)
++    this.timer = null
+     this.logger = logger
+-    this.stopped = false
+     const database = resolveDatabaseUrl()
+     const enabled = database.kind === 'sqlite' && Boolean(database.sqlitePath)
+@@ -187,12 +191,14 @@
+       backupDir: this.backupDir(database.sqlitePath),
+     }
+-    void this.initializeSchedule(database.sqlitePath)
++    this.startup = this.initializeSchedule(database.sqlitePath, this.cycle.signal)
+   }
+-
++
+   async stop() {
+-    this.stopped = true
++    const cycle = this.cycle
++    cycle.abort()
+     if (this.timer) clearTimeout(this.timer)
+     this.timer = null
+-    await this.running?.catch(() => undefined)
++    await Promise.allSettled([this.running?.result, this.startup])
++    if (cycle !== this.cycle) return
+     this.state = { ...this.state, status: 'stopped', nextRunAt: null }
+   }
+@@ -204,9 +210,14 @@
+   async runNow(reason = 'manual') {
+-    if (this.stopped) throw new Error('sqlite_backup_service_stopped')
+-    if (this.running) return this.running
++    const { signal } = this.cycle
++    if (signal.aborted) throw new Error('sqlite_backup_service_stopped')
++    if (this.running) {
++      if (this.running.signal !== signal) throw new Error('sqlite_backup_service_retiring')
++      return this.running.result
++    }
+     const database = resolveDatabaseUrl()
+     if (database.kind !== 'sqlite' || !database.sqlitePath) {
+       return { status: 'skipped' as const, reason: 'not_sqlite' }
+     }
++    const logger = this.logger
+     const run = (async () => {
+       this.state = { ...this.state, status: 'running', startedAt: new Date().toISOString(), reason }
+@@ -218,5 +229,5 @@
+           retention: positiveInteger(process.env.FAMS_SQLITE_BACKUP_RETENTION, 3),
+         })
+-        this.state = {
++        if (signal === this.cycle.signal) this.state = {
+           ...this.state,
+           status: 'healthy',
+@@ -226,10 +237,12 @@
+           lastError: null,
+         }
+-        this.logger?.info({ backupPath: result.manifest.backupPath, removed: result.removed }, 'Verified SQLite backup completed')
++        logger?.info({ backupPath: result.manifest.backupPath, removed: result.removed }, 'Verified SQLite backup completed')
+         return result
+       } catch (error) {
+         const message = error instanceof Error ? error.message : String(error)
+-        this.state = { ...this.state, status: 'failed', lastFailedAt: new Date().toISOString(), lastError: message }
+-        this.logger?.error({ error: message }, 'Verified SQLite backup failed')
++        if (signal === this.cycle.signal) {
++          this.state = { ...this.state, status: 'failed', lastFailedAt: new Date().toISOString(), lastError: message }
++        }
++        logger?.error({ error: message }, 'Verified SQLite backup failed')
+         throw error
+       } finally {
+@@ -237,5 +250,5 @@
+       }
+     })()
+-    this.running = run
++    this.running = { signal, result: run }
+     return run
+   }
+@@ -245,56 +258,90 @@
+   }
+-
++
+-  private async latestVerifiedManifest(databasePath: string) {
++  private async latestVerifiedManifest(databasePath: string, signal?: AbortSignal) {
+     const backupDir = this.backupDir(databasePath)
      const files = await readdir(backupDir).catch(() => [])
      const candidates: SqliteBackupManifest[] = []
 -    for (const file of files.filter((entry) => entry.endsWith('.manifest.json'))) {
--      try {
--        const manifestPath = join(backupDir, file)
--        const manifest = JSON.parse(await readFile(manifestPath, 'utf8')) as SqliteBackupManifest
++    const same = (a: BigIntStats, b: BigIntStats) =>
++      a.dev === b.dev && a.ino === b.ino && a.size === b.size
++      && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs
++    const verify = async (file: string) => {
+       try {
+         const manifestPath = join(backupDir, file)
++        const before = await stat(manifestPath, { bigint: true })
++        if (!before.isFile()) return null
+         const manifest = JSON.parse(await readFile(manifestPath, 'utf8')) as SqliteBackupManifest
 -        if (manifest.schemaVersion !== BACKUP_SCHEMA_VERSION || resolve(manifest.databasePath) !== resolve(databasePath)) continue
 -        const [backupStat, manifestStat] = await Promise.all([stat(manifest.backupPath), stat(manifestPath)])
 -        if (!backupStat.isFile()
@@ -36,19 +136,6 @@ diff --git a/backend/src/services/runtime/sqliteBackupService.ts b/backend/src/s
 -        const actualSha256 = await hashFile(manifest.backupPath)
 -        if (actualSha256.toLowerCase() !== manifest.sha256.toLowerCase()) continue
 -        candidates.push(manifest)
--      } catch {
--        // Only fully readable, published manifest/file pairs affect scheduling.
--      }
--    }
-+    const same = (a: BigIntStats, b: BigIntStats) =>
-+      a.dev === b.dev && a.ino === b.ino && a.size === b.size
-+      && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs
-+    const verify = async (file: string) => {
-+      try {
-+        const manifestPath = join(backupDir, file)
-+        const before = await stat(manifestPath, { bigint: true })
-+        if (!before.isFile()) return null
-+        const manifest = JSON.parse(await readFile(manifestPath, 'utf8')) as SqliteBackupManifest
 +        if (manifest.schemaVersion !== BACKUP_SCHEMA_VERSION || resolve(manifest.databasePath) !== resolve(databasePath)) return null
 +        const backup = await stat(manifest.backupPath, { bigint: true })
 +        if (!backup.isFile() || Number(backup.size) !== Number(manifest.backupSizeBytes)
@@ -57,21 +144,24 @@ diff --git a/backend/src/services/runtime/sqliteBackupService.ts b/backend/src/s
 +
 +        // Read every byte. Check file identity again after the parallel reads,
 +        // including the time spent waiting for the slowest sibling.
-+        const actual = await hashFile(manifest.backupPath, { highWaterMark: 4 * 1024 * 1024 })
++        const actual = await hashFile(manifest.backupPath, { highWaterMark: 4 * 1024 * 1024, signal })
 +        if (actual.toLowerCase() !== manifest.sha256.toLowerCase()) return null
 +        return { manifest, manifestPath, backup, before }
-+      } catch {
+       } catch {
+-        // Only fully readable, published manifest/file pairs affect scheduling.
 +        return null
-+      }
-+    }
+       }
+     }
 +    const names = files.filter((entry) => entry.endsWith('.manifest.json'))
 +    const verified = []
 +    for (let i = 0; i < names.length; i += 3) {
++      if (signal?.aborted) return null
 +      // Preserve directory order for tied timestamps and bound open streams.
 +      const group = await Promise.all(names.slice(i, i + 3).map(verify))
 +      for (const row of group) if (row) verified.push(row)
 +    }
 +    for (const row of verified) {
++      if (signal?.aborted) return null
 +      try {
 +        const [payload, descriptor] = await Promise.all([
 +          stat(row.manifest.backupPath, { bigint: true }), stat(row.manifestPath, { bigint: true }),
@@ -83,3 +173,59 @@ diff --git a/backend/src/services/runtime/sqliteBackupService.ts b/backend/src/s
 +    }
      return candidates.sort((left, right) => right.createdAt.localeCompare(left.createdAt))[0] || null
    }
+-
++
+-  private async initializeSchedule(databasePath: string) {
++  private async initializeSchedule(databasePath: string, signal: AbortSignal) {
++    // A new start can arrive before the previous stop has finished draining.
++    if (this.startup) await this.startup
++    if (this.running?.signal.aborted) await this.running.result.catch(() => undefined)
++    if (signal.aborted) return
+     const initialDelay = positiveInteger(process.env.FAMS_SQLITE_BACKUP_INITIAL_DELAY_MS, DEFAULT_INITIAL_DELAY_MS)
+     const interval = positiveInteger(process.env.FAMS_SQLITE_BACKUP_INTERVAL_MS, DEFAULT_INTERVAL_MS)
+-    const latest = await this.latestVerifiedManifest(databasePath).catch(() => null)
+-    if (this.stopped) return
+-    const completedAtMs = latest ? Date.parse(latest.createdAt) : Number.NaN
++    const latest = await this.latestVerifiedManifest(databasePath, signal).catch(() => null)
++    // A manual run may have published a newer result while the old files were read.
++    while (!signal.aborted && this.running) await this.running.result.catch(() => undefined)
++    if (signal.aborted) return
++    if (this.state.status === 'initializing') {
++      this.state = {
++        ...this.state,
++        status: 'scheduled',
++        lastCompletedAt: latest?.createdAt || null,
++        lastBackupPath: latest?.backupPath || null,
++        lastBackupSha256: latest?.sha256 || null,
++      }
++    }
++    const completedAtMs = typeof this.state.lastCompletedAt === 'string'
++      ? Date.parse(this.state.lastCompletedAt) : Number.NaN
+     const remaining = Number.isFinite(completedAtMs) ? interval - (Date.now() - completedAtMs) : 0
+     const delay = remaining > 1_000 ? remaining : initialDelay
+-    this.state = {
+-      ...this.state,
+-      status: 'scheduled',
+-      lastCompletedAt: latest?.createdAt || null,
+-      lastBackupPath: latest?.backupPath || null,
+-      lastBackupSha256: latest?.sha256 || null,
+-      nextRunAt: new Date(Date.now() + delay).toISOString(),
+-    }
++    this.state = { ...this.state, nextRunAt: new Date(Date.now() + delay).toISOString() }
+     this.schedule(delay)
+   }
+-
++
+   private schedule(delay: number) {
+-    if (this.stopped) return
++    const { signal } = this.cycle
++    if (signal.aborted) return
+     if (this.timer) clearTimeout(this.timer)
+     this.timer = setTimeout(() => {
+-      if (this.stopped) return
++      if (signal.aborted) return
+       void this.runNow('scheduled').catch(() => undefined).finally(() => {
+-        if (this.stopped) return
++        if (signal.aborted) return
+         const interval = positiveInteger(process.env.FAMS_SQLITE_BACKUP_INTERVAL_MS, DEFAULT_INTERVAL_MS)
+         this.state = { ...this.state, nextRunAt: new Date(Date.now() + interval).toISOString() }

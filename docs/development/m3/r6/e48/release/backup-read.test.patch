@@ -2,7 +2,7 @@ diff --git a/tests/r6-scheduled-read.test.mjs b/tests/r6-scheduled-read.test.mjs
 new file mode 100644
 --- /dev/null
 +++ b/tests/r6-scheduled-read.test.mjs
-@@ -0,0 +1,79 @@
+@@ -0,0 +1,229 @@
 +import assert from 'node:assert/strict'
 +import fs from 'node:fs'
 +import { syncBuiltinESMExports } from 'node:module'
@@ -81,4 +81,154 @@ new file mode 100644
 +    fs.writeFileSync(m.backupPath, bytes)
 +  }
 +  assert.equal(await selected(), null)
++})
++
++const logger = { info() {}, warn() {}, error() {} }
++
++async function waitForSchedule(svc) {
++  const deadline = Date.now() + 2000
++  while (!svc.getStatus().nextRunAt) {
++    assert(Date.now() < deadline, 'scheduler did not settle')
++    await new Promise(resolve => setTimeout(resolve, 5))
++  }
++}
++
++async function holdStartup(t, log = logger, settings = {}) {
++  const root = fs.mkdtempSync(join(tmpdir(), 'r6-start-'))
++  const databasePath = join(root, 'test.db'), backupDir = join(root, 'backups')
++  const svc = new sqliteBackupService.constructor()
++  const env = {
++    FAMS_SQLITE_BACKUP_DIR: backupDir, FAMS_SQLITE_BACKUP_ENABLED: 'true',
++    DATABASE_URL: 'file:' + databasePath, FAMS_SQLITE_DATABASE_PATH: databasePath,
++    FAMS_SQLITE_BACKUP_INTERVAL_MS: '3600000', FAMS_SQLITE_BACKUP_INITIAL_DELAY_MS: '60000', ...settings,
++  }
++  const saved = Object.fromEntries(Object.keys(env).map(k => [k, process.env[k]]))
++  const original = fs.createReadStream
++  let reader, entered
++  const paused = new Promise(resolve => { entered = resolve })
++  t.after(async () => {
++    fs.createReadStream = original
++    syncBuiltinESMExports()
++    reader?.resume()
++    await svc.stop()
++    for (const [k, v] of Object.entries(saved)) {
++      if (v === undefined) delete process.env[k]
++      else process.env[k] = v
++    }
++    fs.rmSync(root, { recursive: true, force: true })
++  })
++  Object.assign(process.env, env)
++  const db = new DatabaseSync(databasePath)
++  let first
++  try {
++    db.exec('CREATE TABLE probe (id INTEGER PRIMARY KEY)')
++    first = await runVerifiedSqliteBackup({
++      databasePath, backupDir, reason: 'before', now: new Date(Date.now() - 120000),
++    })
++    db.exec('INSERT INTO probe DEFAULT VALUES')
++  } finally { db.close() }
++
++  // Pause only the real old read. Both backups, hashes and SQLite checks are real.
++  fs.createReadStream = (name, options) => {
++    const stream = original(name, options)
++    if (!reader && name === first.manifest.backupPath) {
++      reader = stream
++      stream.once('data', () => { stream.pause(); entered() })
++    }
++    return stream
++  }
++  syncBuiltinESMExports()
++  svc.start(log)
++  await paused
++  assert.equal(svc.getStatus().status, 'initializing')
++  return { svc, reader, first: first.manifest, databasePath, backupDir }
++}
++
++test('a manual backup and its duplicate win over the old scan', { timeout: 5000 }, async t => {
++  const { svc, reader, first, backupDir } = await holdStartup(t)
++  const [m, duplicate] = await Promise.all([svc.runNow('manual_control'), svc.runNow('manual_control')])
++  assert.equal(m.status, 'completed')
++  assert.equal(duplicate.manifestPath, m.manifestPath)
++  assert.notEqual(first.sha256, m.manifest.sha256)
++  assert.equal(fs.readdirSync(backupDir).filter(p => p.endsWith('.manifest.json')).length, 2)
++  reader.resume()
++  await waitForSchedule(svc)
++  const status = svc.getStatus()
++  assert.equal(status.status, 'healthy')
++  assert.equal(status.lastBackupPath, m.manifest.backupPath)
++  assert.equal(status.lastBackupSha256, m.manifest.sha256)
++  assert.equal(status.lastCompletedAt, m.manifest.createdAt)
++  assert(Math.abs(Date.parse(status.nextRunAt) - Date.parse(m.manifest.createdAt) - 3600000) < 1000)
++})
++
++test('a failed manual backup remains visible when startup finishes', { timeout: 5000 }, async t => {
++  const { svc, reader, databasePath, backupDir } = await holdStartup(t)
++  process.env.FAMS_SQLITE_BACKUP_DIR = databasePath
++  await assert.rejects(svc.runNow('manual_control'), { code: 'EEXIST' })
++  process.env.FAMS_SQLITE_BACKUP_DIR = backupDir
++  reader.resume()
++  await waitForSchedule(svc)
++  const status = svc.getStatus()
++  assert.equal(status.status, 'failed')
++  assert.match(status.lastError, /EEXIST/)
++  assert(Number.isFinite(Date.parse(status.nextRunAt)))
++})
++
++test('stop drains the scan; disabled restart stays disabled until a new enabled start', { timeout: 5000 }, async t => {
++  const { svc, reader, first } = await holdStartup(t)
++  await svc.stop()
++  assert.equal(reader.closed, true)
++  assert.equal(svc.getStatus().status, 'stopped')
++  await assert.rejects(svc.runNow(), /service_stopped/)
++  process.env.FAMS_SQLITE_BACKUP_ENABLED = 'false'
++  svc.start(logger)
++  assert.equal(svc.getStatus().status, 'disabled')
++  assert.equal(svc.timer, null)
++  process.env.FAMS_SQLITE_BACKUP_ENABLED = 'true'
++  svc.start(logger)
++  await waitForSchedule(svc)
++  assert.equal(svc.getStatus().status, 'scheduled')
++  assert.equal(svc.getStatus().lastBackupSha256, first.sha256)
++  assert(svc.timer)
++})
++
++test('restarting during a scheduled write drains once and never re-arms the retired timer', { timeout: 5000 }, async t => {
++  const completed = []
++  const { svc, reader, backupDir } = await holdStartup(t, {
++    ...logger, info: details => completed.push(details.backupPath),
++  }, { FAMS_SQLITE_BACKUP_INTERVAL_MS: '60000', FAMS_SQLITE_BACKUP_INITIAL_DELAY_MS: '25' })
++  const original = fs.createReadStream
++  let writer
++  fs.createReadStream = (name, options) => {
++    const stream = original(name, options)
++    if (name.endsWith('.db.partial')) {
++      stream.once('data', () => { stream.pause(); writer = stream })
++    }
++    return stream
++  }
++  syncBuiltinESMExports()
++  try {
++    reader.resume()
++    const deadline = Date.now() + 2000
++    while (!writer) {
++      assert(Date.now() < deadline, 'scheduled backup did not enter verification')
++      await new Promise(resolve => setTimeout(resolve, 5))
++    }
++    assert.equal(svc.getStatus().status, 'running')
++    const stopping = svc.stop()
++    process.env.FAMS_SQLITE_BACKUP_ENABLED = 'false'
++    svc.start(logger)
++    await assert.rejects(svc.runNow(), /service_retiring/)
++    writer.resume()
++    await stopping
++    await new Promise(resolve => setImmediate(resolve))
++    assert.equal(svc.getStatus().status, 'disabled')
++    assert.equal(svc.timer, null)
++    assert.equal(completed.length, 1)
++    assert.equal(fs.readdirSync(backupDir).filter(p => p.endsWith('.manifest.json')).length, 2)
++    process.env.FAMS_SQLITE_BACKUP_ENABLED = 'true'
++    svc.start(logger)
++    await waitForSchedule(svc)
++    assert.equal(svc.getStatus().lastBackupPath, completed[0])
++  } finally { writer?.resume() }
 +})
