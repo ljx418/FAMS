@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
-import { assess, evidence, fixtureSize, identity, imageAllocationKiB, parseVolume, threeBackupFootprint } from './volume-admission.mjs'
+import { assess, evidence, fixtureSize, identity, imageAllocationKiB, parseVolume, threeBackupFootprint,
+  temporaryHeadroom, temporaryPlan } from './volume-admission.mjs'
 
 const {name,id} = evidence()
 const root = [{name,id}]
@@ -108,6 +109,61 @@ test('phase high water mark includes live files but never double counts a rename
   assert.equal(cost(edge+1).capacity,'INSUFFICIENT')
   for (const n of [0, -1, null, Infinity, 2**53]) assert.throws(()=>cost(n),/PHASE_ALLOCATION/)
   assert.throws(()=>cost(Number.MAX_SAFE_INTEGER),/VOLUME_OVERFLOW/)
+})
+
+const tmpPin = {
+  mode:'windows',code:['73','92'],state:['73','93'],
+  temporary:{id:'299',ticket:'299:fams-r6-11111111:73:91:92:93',root:['73','91']},
+}
+const tmpMounts = ['code','state'].map((role,i) =>
+  '101 2 0:73 /Users/Administrator/AppData/Local/Temp/fams-r6-11111111/'+role+'-299 '+
+  '/work/C/app'+(i?'/backend/prisma':'')+' rw,nosuid,nodev,noexec - 9p C: rw').join('\n')
+const extra = { seed:1024, backup1:2048, backup2:2048, backup3:2048, launch:4096, rollback:8192, retirement:1024 }
+const layout = {imageKiB:62384,source:'in-place',extrasKiB:extra}
+const bytes = 4774*1024**2
+const tmp = (pin=tmpPin, files=layout, mounts=tmpMounts) => temporaryPlan(pin,bytes,files,mounts)
+const onC = kib => ({bsize:4096,bavail:kib/4,type:0x01021997})
+const floor = 20*1024**2 + 256*1024
+
+test('separate temporary allocation requires both new C: mounts and matching identities',()=>{
+  assert.equal(threeBackupFootprint(bytes,layout).capacity,'INSUFFICIENT')
+  assert.equal(tmp().projectedKiB,19616700+8192)
+  for (const pin of [{mode:'memory'},{code:tmpPin.state},{state:tmpPin.code},
+    {temporary:{...tmpPin.temporary,root:tmpPin.code}}])
+    assert.throws(()=>tmp({...tmpPin,...pin}),/TEMPORARY_(SCOPE|IDENTITY)/)
+  const old = { id:'298',root:tmpPin.temporary.root,ticket:tmpPin.temporary.ticket.replace('299','298') }
+  assert.throws(()=>tmp({...tmpPin,temporary:old}),/TEMPORARY_SCOPE/)
+  for (const mounts of ['',tmpMounts.replace('state-299','state-298'),tmpMounts.replace('code-299','code-200'),
+    tmpMounts.replace('9p','tmpfs'),tmpMounts+'\n'+tmpMounts])
+    assert.throws(()=>tmp(tmpPin,layout,mounts),/TEMPORARY_MOUNT/)
+  assert.throws(()=>tmp(tmpPin,{...layout,extrasKiB:undefined}),/UNKNOWN_MAINTENANCE_PEAK/)
+  assert.throws(()=>tmp(tmpPin,{...layout,source:'retained-copy'}),/SOURCE_PLACEMENT/)
+})
+
+test('stage admission uses live free space, reserves rollback, and fails one cluster below floor',()=>{
+  const plan = tmp(), entry = floor + plan.projectedKiB
+  const full = {size:bytes,blocks:bytes/512}
+  for (const [i,name] of Object.keys(plan.phases).entries()) {
+    const count = Math.min(i,4), files = Array(count).fill(full)
+    const need = entry - count*plan.ledgerKiB - (name === 'retirement' ? extra.rollback-extra.retirement : 0)
+    const {remainingKiB} = temporaryHeadroom(plan,name,onC(need),files)
+    assert.equal(need-remainingKiB,20*1024**2)
+    assert.throws(()=>temporaryHeadroom(plan,name,onC(need-4),files),/TEMPORARY_HEADROOM/)
+  }
+  const partial = {size:bytes,blocks:8}
+  assert.equal(temporaryHeadroom(plan,'seed',onC(entry-4),[partial]).freeKiB,entry-4)
+  assert.throws(()=>temporaryHeadroom(plan,'seed',onC(entry-8),[partial]),/TEMPORARY_HEADROOM/)
+  assert.throws(()=>temporaryHeadroom(plan,'backup1',onC(entry),[full,full,partial]),/EXCESS_PAYLOADS/)
+  assert.throws(()=>temporaryHeadroom(plan,'seed',onC(entry),[{...full,size:bytes+1}]),/LEDGER_BOUND/)
+  assert.throws(()=>temporaryHeadroom(plan,'launch',onC(entry),[{...full,size:bytes+extra.launch*1024+1}]),/LEDGER_BOUND/)
+  assert.throws(()=>temporaryHeadroom(plan,'fake',onC(entry),[]),/UNKNOWN_PHASE/)
+  assert.throws(()=>temporaryHeadroom(plan,'seed',onC(entry),[{...full,blocks:NaN}]),/UNKNOWN_ALLOCATION/)
+  for (const support of [-1,NaN,extra.seed+1])
+    assert.throws(()=>temporaryHeadroom(plan,'seed',onC(entry),[],support),/SUPPORT_BOUND/)
+  assert.throws(()=>temporaryHeadroom(plan,'launch',onC(entry),
+    [{...full,size:bytes+1}],extra.launch),/SUPPORT_BOUND/)
+  for (const bad of [{bsize:8192},{type:0x01021994},{bavail:NaN},{bavail:2**53},{bavail:-1}])
+    assert.throws(()=>temporaryHeadroom(plan,'seed',{...onC(entry),...bad},[]),/TEMPORARY_VOLUME/)
 })
 
 test('missing original roots cannot give an arbitrary batch maintenance capacity',()=>{

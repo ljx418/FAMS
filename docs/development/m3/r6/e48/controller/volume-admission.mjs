@@ -17,6 +17,8 @@ const retainedCount = 10
 const maintenanceSet = 'de0aa5058b6572b1099ddc61b381739bcfd73224ae22419421e02c63f352ca34'
 const absentKiB = 258444
 const peakKiB = 89 * 1024
+const freeFloorKiB = 20 * 1024**2
+const reserveKiB = 256 * 1024
 const retainedHeadroomKiB = 91848 - peakKiB
 const prefix = /^fams-r6-[0-9a-f]{8}$/
 const total = xs => xs.reduce((s,x) => s+x,0)
@@ -91,6 +93,60 @@ export function threeBackupFootprint(ledgerBytes, layout) {
   const projectedKiB = Math.max(...Object.values(phases))
   return { ...report(minimum), phases, projectedKiB, shortageKiB:Math.max(0,projectedKiB - peakKiB),
     capacity:projectedKiB > peakKiB ? 'INSUFFICIENT' : 'FITS_ONLY' }
+}
+
+// Only a fresh, separately metered C: workspace can use this contract. The
+// historical 89 MiB pool, including its absent roots, is not a source of credit.
+export function temporaryPlan(pin, ledgerBytes, layout, mountInfo) {
+  const { id, ticket, root } = pin.temporary
+  const volume = parseVolume(id,ticket)
+  assert(pin.mode === 'windows' && Number(id) >= 299, 'TEMPORARY_SCOPE')
+  assert.deepEqual([root,pin.code,pin.state],[volume.root,volume.code,volume.state],'TEMPORARY_IDENTITY')
+  const mounts = mountInfo.split('\n').map(line => line.split(' '))
+  for (const [role, path] of [['code','/work/C/app'],['state','/work/C/app/backend/prisma']]) {
+    const entries = mounts.filter(fields => fields[4] === path)
+    assert.equal(entries.length,1,'TEMPORARY_MOUNT')
+    const [entry] = entries
+    assert(entry[3] === volume.dir.slice('/mnt/c'.length)+'/'+role+'-'+id &&
+      entry[entry.indexOf('-')+1] === '9p','TEMPORARY_MOUNT')
+  }
+  assert(['memory','in-place'].includes(layout.source), 'SOURCE_PLACEMENT')
+  const { phases, projectedKiB } = threeBackupFootprint(ledgerBytes,layout)
+  assert(phases && Number.isSafeInteger(projectedKiB + freeFloorKiB + reserveKiB),'UNKNOWN_MAINTENANCE_PEAK')
+  return { phases, projectedKiB, ledgerKiB:allocatedKiB(ledgerBytes), extrasKiB:{...layout.extrasKiB} }
+}
+
+// Keep future rollback and cleanup peaks in scope. Only allocated payload
+// blocks still on this volume are credited, never a caller's free-space sample.
+function freeOnWindows(stat) {
+  assert(stat.type === 0x01021997 && stat.bsize === 4096 &&
+    Number.isSafeInteger(stat.bavail) && stat.bavail >= 0 && Number.isSafeInteger(stat.bavail * 4),
+    'TEMPORARY_VOLUME')
+  return stat.bavail * 4
+}
+
+export function temporaryHeadroom(plan, phase, stat, payloads, supportKiB = 0) {
+  const steps = Object.keys(plan.phases)
+  const at = steps.indexOf(phase)
+  assert(at >= 0, 'UNKNOWN_PHASE')
+  assert(payloads.length <= Math.min(at + 1,4), 'EXCESS_PAYLOADS')
+  let allocated = 0, excess = 0
+  for (const { size, blocks } of payloads) {
+    assert(Number.isSafeInteger(size) && size >= 0 && Number.isSafeInteger(blocks) && blocks >= 0,
+      'UNKNOWN_ALLOCATION')
+    const used = allocatedKiB(size)
+    excess += Math.max(0,used-plan.ledgerKiB)
+    allocated += Math.min(used,Math.floor(blocks / 2),plan.ledgerKiB)
+  }
+  assert(excess === 0 || (at > 3 && excess <= plan.extrasKiB[phase]),
+    'LEDGER_BOUND')
+  assert(Number.isSafeInteger(supportKiB) && supportKiB >= 0 &&
+    supportKiB <= plan.extrasKiB[phase] - excess, 'SUPPORT_BOUND')
+  const livePeak = Math.max(...steps.slice(at).map(k => plan.phases[k]))
+  const remainingKiB = livePeak - allocated + reserveKiB
+  const freeKiB = freeOnWindows(stat)
+  assert(remainingKiB >= reserveKiB && freeKiB - remainingKiB >= freeFloorKiB, 'TEMPORARY_HEADROOM')
+  return { phase, freeKiB, remainingKiB }
 }
 
 export function evidence() {
@@ -252,12 +308,30 @@ export function windowsVolume(id,ticket,maintenance = false) {
   return v
 }
 
+function checkTemporaryDisk() {
+  const info = execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',
+    'Get-CimInstance Win32_LogicalDisk -Filter "DeviceID=\'C:\'" | Select-Object VolumeSerialNumber,FileSystem | ConvertTo-Json -Compress'],
+    {encoding:'utf8',timeout:15000})
+  assert.deepEqual(JSON.parse(info.trim()),{VolumeSerialNumber:'7AD67464',FileSystem:'NTFS'},'TEMPORARY_DISK')
+  assert(freeOnWindows(fs.statfsSync(temp)) >= freeFloorKiB + reserveKiB + 12,'TEMPORARY_HEADROOM')
+}
+
+// Called by the host before binding the two empty directories into the
+// isolated harness. Never treat an old ticket or a supplied size as admission.
+export function temporaryWindowsPin(id,ticket) {
+  assert(Number(id) >= 299, 'TEMPORARY_SCOPE')
+  const { root, code, state } = windowsVolume(id,ticket,true)
+  checkTemporaryDisk()
+  return { mode:'windows', code, state, temporary:{id,ticket,root} }
+}
+
 function allocate(id,maintenance = false) {
   if (maintenance) assert(Number(id)>=263,'MAINTENANCE_BATCH')
   batch(id)
   retainedOnly(undefined,maintenance)
   const report = observe(maintenance)
   assert((maintenance ? report.roots===5 && report.reservedAbsentKiB===absentKiB : report.matchesOriginalIndex) && report.capacity==='FITS_ONLY','WINDOWS_BUDGET')
+  if (maintenance && Number(id) >= 299) checkTemporaryDisk()
   const name = ps('private-volume.ps1')
   assert(prefix.test(name))
   retainedOnly(name,maintenance)

@@ -9,7 +9,7 @@ import { portRows } from '../scripts/fams-lifecycle-coordination.mjs'
 import os from 'node:os'
 import { createHash } from 'node:crypto'
 import { reviewPreimage } from '../release/bplus/change-inventory.mjs'
-import { fixtureSize, imageAllocationKiB, threeBackupFootprint } from './volume-admission.mjs'
+import { fixtureSize, imageAllocationKiB, threeBackupFootprint, temporaryPlan, temporaryHeadroom } from './volume-admission.mjs'
 
 const root = '/work/C/app'
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -37,6 +37,7 @@ export function assertRehearsal() {
   const pin = JSON.parse(read('test-volume.json'))
   const native = pin.mode === 'windows'
   assert(native || pin.mode === 'memory')
+  if (pin.temporary !== undefined) assert(native,'TEMPORARY_SCOPE')
   const state = root + '/backend/prisma'
   for (const [file, expected] of [[root,pin.code],[state,pin.state]]) {
     assert.equal(fs.realpathSync(file), file)
@@ -119,6 +120,44 @@ export function interruptedPrefix() {
   process.exitCode=75
 }
 
+// These two bind mounts are the only writable Windows trees in the harness.
+// Recheck their identities, not just the available blocks of an arbitrary path.
+function temporaryMeter(pin, ledgerBytes, layout) {
+  const plan = temporaryPlan(pin,ledgerBytes,layout,fs.readFileSync('/proc/self/mountinfo','utf8'))
+  const state = root+'/backend/prisma'
+  const backup = /^backups\/automatic\/dev-\d{8}T\d{9}Z\.db(?:\.partial)?$/
+  let phase = 'seed'
+  let last = -Infinity
+  const sample = next => {
+    if (next) phase = next
+    if (!next && performance.now()-last < 500) return
+    assert.deepEqual(assertRehearsal(),pin)
+    const payloads = []
+    let supportKiB = 0
+    const inspect = (file,relative) => {
+      const st = fs.lstatSync(file,{throwIfNoEntry:false})
+      if (!st) return // a partial may have just been atomically published
+      assert(String(st.dev) === pin.state[0],'TEMPORARY_DEVICE')
+      if (st.isDirectory()) {
+        supportKiB += 4
+        for (const name of fs.readdirSync(file)) inspect(file+'/'+name,relative+name+'/')
+        return
+      }
+      assert(st.isFile() && st.nlink === 1,'TEMPORARY_FILE')
+      const name = relative.slice(0,-1)
+      if (name === 'dev.db' || backup.test(name)) payloads.push(st)
+      else supportKiB += Math.max(Math.ceil(st.size/4096)*4,Math.ceil(st.blocks/2))
+    }
+    inspect(state,'')
+    for (const dir of ['logs','.runtime','.maintenance-lease']) inspect(root+'/'+dir,dir+'/')
+    const result = temporaryHeadroom(plan,phase,fs.statfsSync(state),payloads,supportKiB)
+    if (next) console.log('VOLUME',JSON.stringify(result))
+    last = performance.now()
+  }
+  sample('seed')
+  return sample
+}
+
 export function prepareImages() {
   const pin = assertRehearsal()
   expectedDevice=pin.code[0]
@@ -128,14 +167,19 @@ export function prepareImages() {
   assert(seed.isFile() && seed.nlink === 1 && fs.realpathSync(source) === source &&
     fs.statfsSync(source).type === 0x01021994, 'FIXTURE_NOT_IN_MEMORY')
   const ledgerBytes = fixtureSize(seed.size, pin.ledgerBytes, pin.mode)
+  let capacity = () => {}
   if (pin.mode === 'windows') {
     assert.equal(fs.statfsSync(root).bsize,4096,'WINDOWS_CLUSTER')
-    const budget = threeBackupFootprint(ledgerBytes, {
+    const layout = {
       imageKiB:imageAllocationKiB(rows,outside),
       source:ledgerBytes === seed.size ? 'memory' : 'in-place', extrasKiB:pin.extrasKiB,
-    })
-    assert.equal(budget.shortageKiB,0,'THREE_BACKUP_WORKSET')
-    assert.equal(budget.capacity,'FITS_ONLY','UNKNOWN_MAINTENANCE_PEAK')
+    }
+    if (pin.temporary !== undefined) capacity = temporaryMeter(pin,ledgerBytes,layout)
+    else {
+      const budget = threeBackupFootprint(ledgerBytes,layout)
+      assert.equal(budget.shortageKiB,0,'THREE_BACKUP_WORKSET')
+      assert.equal(budget.capacity,'FITS_ONLY','UNKNOWN_MAINTENANCE_PEAK')
+    }
   } else if (ledgerBytes !== seed.size) {
     const { bavail, bsize } = fs.statfsSync(root)
     assert(bavail * bsize >= imageAllocationKiB(rows,outside) * 1024 + 4 * ledgerBytes + 32 * 1024**2,
@@ -145,6 +189,7 @@ export function prepareImages() {
   const state = () => digest([...expected].sort(([a],[b]) => ordinal(a,b)))
   fs.mkdirSync(pool, { mode:0o700 })
   const write = (file, bytes) => {
+    capacity()
     assert(file.startsWith(root + '/') && path.resolve(file) === file)
     fs.mkdirSync(path.dirname(file), { recursive:true, mode:0o700 })
     fs.writeFileSync(file, bytes, { flag:'wx', mode:0o600 })
@@ -201,6 +246,7 @@ export function prepareImages() {
   const pins = []
   let role = 'N'
   function switchTo(next, fence, interrupt = false) {
+    capacity(next === 'C' ? 'launch' : 'rollback')
     assert.deepEqual(assertRehearsal(), pin)
     const from = role
     const leg = { NC:0, CR:1, RC:2, CN:0 }[from + next]
@@ -252,5 +298,5 @@ export function prepareImages() {
     pins.push(result)
     return result
   }
-  return { inspect, switchTo, initial, pins, ledgerBytes }
+  return { inspect, switchTo, initial, pins, ledgerBytes, capacity }
 }

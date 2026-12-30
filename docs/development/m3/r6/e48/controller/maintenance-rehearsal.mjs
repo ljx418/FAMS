@@ -40,6 +40,8 @@ const env = { ...process.env, DATABASE_URL:'file:' + database, FAMS_SQLITE_DATAB
   FAMS_CONTROLLER_PORT:'4011', PORT:'4000', FAMS_SQLITE_BACKUP_ENABLED:'true' }
 delete env.FAMS_TEST_ISOLATED_DB
 const images = prepareImages()
+const meter = pin.temporary ? setInterval(images.capacity,700).unref() : null
+images.capacity('seed')
 for (const suffix of ['-wal','-journal','-shm','.writer.lock']) assert(!fs.existsSync(database+suffix))
 fs.copyFileSync('/work/C/test.db', database, fs.constants.COPYFILE_EXCL)
 // Only the newly copied synthetic ledger is writable. A completed fixture
@@ -71,6 +73,7 @@ function growFixture(bytes) {
       VALUES ('e48-size-parent','default','synthetic','completed',1,1,2,1,2)`)
     let rows = 0
     while (pages - used.get().page_count > 32) {
+      if (rows % 128 === 0) images.capacity()
       const id = 'e48-size-' + rows++
       add.run(id,payload(id,2))
     }
@@ -112,6 +115,7 @@ async function checkBackups() {
 }
 // Three actual published backup/manifest pairs, not three references to one file.
 for(let i=0;i<3;i++) {
+  images.capacity('backup'+(i+1))
   const {manifest:item,removed}=await runVerifiedSqliteBackup({
     databasePath:database,backupDir,reason:'r6-isolated',
   })
@@ -125,6 +129,7 @@ for(let i=0;i<3;i++) {
   backups.push(item)
 }
 await checkBackups()
+images.capacity('launch')
 const manifest=backups.at(-1)
 const identity = () => {
   const f = fs.lstatSync(database,{bigint:true})
@@ -140,6 +145,7 @@ const owner = JSON.stringify({ schemaVersion:'fams.readback-custody.v1',pid:proc
   authorizedPins:hash({alipay:legacy.alipay,tonghuashun:legacy.tonghuashun}) })
 fs.writeFileSync(lease+'/owner.json',owner,{flag:'wx',mode:0o600})
 function fence() {
+  images.capacity()
   lock.verify()
   life.checkBoot()
   assert.equal(identity(),syntheticLedger)
@@ -642,10 +648,12 @@ if(backR) {
   assert(!process.exitCode)
 }
 const done=await finish(last)
+images.capacity('retirement')
 assert.equal(images.inspect(),images.pins.at(-1).after)
 assert.equal(identity(),syntheticLedger)
 await checkBackups()
 const result={scene,mode:pin.mode,syntheticLedger,recoveryLedger,times,recovered,continuedOnce,workload,
   slots:images.pins,controller:controller.info.pid,backup:manifest.sha256,done,notes}
 assert.equal(notes.filter(n=>n.label==='concurrent-refused').length,2)
+clearInterval(meter)
 console.log(dispatch ? 'DISPATCH_CONTROL' : 'HANDOVER',JSON.stringify(result))
