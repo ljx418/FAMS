@@ -12,6 +12,10 @@ const receipt = 'a2080bdd3d0b10d96e655cd33276de233cb4f9e4721ec34499446e30170ce3a
 const originalKiB = 343 * 1024
 const retained = '5b5de4a9bcda5933a45029d0d7150b88074a245a3d5f96c56188f2fc16ee366a'
 const retainedCount = 10
+// Only the five 202/203/212/215/220 runs were still visible on Dec 30.
+// Reserve the entire historical allocation of the unseen group, not free space.
+const maintenanceSet = 'de0aa5058b6572b1099ddc61b381739bcfd73224ae22419421e02c63f352ca34'
+const absentKiB = 258444
 const peakKiB = 89 * 1024
 const retainedHeadroomKiB = 91848 - peakKiB
 const prefix = /^fams-r6-[0-9a-f]{8}$/
@@ -46,7 +50,7 @@ export function identity(st) {
   return [String(st.dev),String(st.ino)]
 }
 
-export function assess(before, after, blocks) {
+export function assess(before, after, blocks, maintenance = false) {
   assert.deepEqual(after,before,'changed volume roots')
   const pin = evidence()
   assert(Array.isArray(before) && before.length > 0 && before.length === blocks.length)
@@ -65,11 +69,12 @@ export function assess(before, after, blocks) {
   const at = before.findIndex(x=>x.name===pin.name)
   const id = before[at]?.id
   const usedKiB = Math.ceil(total(blocks) / 2)
-  const capKiB = hasRetainedSet(before) ? 716*1024 : originalKiB
+  if (maintenance) assert(hasRetainedSet(before,5,maintenanceSet), 'MAINTENANCE_ROOTS')
+  const capKiB = maintenance ? 716*1024-absentKiB : hasRetainedSet(before) ? 716*1024 : originalKiB
   const freeKiB = capKiB - usedKiB
   const shortageKiB = Math.max(0,peakKiB + retainedHeadroomKiB - freeKiB)
   return {
-    scope:'metadata-only', historicalReceipt:receipt, roots:before.length,
+    scope:'metadata-only', ...(maintenance ? { reservedAbsentKiB:absentKiB } : {}), historicalReceipt:receipt, roots:before.length,
     originalDevice:pin.id[0], observedDevice:id?.[0]??null,
     matchesOriginalIndex:id?.[1]===pin.id[1],
     matchesOriginalIdentity:id?.[0]===pin.id[0] && id[1]===pin.id[1],
@@ -82,7 +87,7 @@ export function assess(before, after, blocks) {
 }
 
 const temp = '/mnt/c/Users/Administrator/AppData/Local/Temp'
-export function observe() {
+export function observe(maintenance = false) {
   assert.equal(fs.realpathSync(temp),temp)
   const dev = fs.lstatSync(temp,{bigint:true}).dev
   assert.equal(fs.statfsSync(temp).type,0x01021997)
@@ -107,16 +112,16 @@ export function observe() {
     assert(/^\d+$/.test(count))
     return Number(count)
   })
-  return assess(first, roots(), blocks)
+  return assess(first, roots(), blocks, maintenance)
 }
 
 // No free-form host path, old volume, or root supplied by the application.
 // Name and all three directory indices are checked outside and inside unshare.
-function hasRetainedSet(rows) {
-  if(rows.length<retainedCount || rows.length>retainedCount+1) return false
+function hasRetainedSet(rows, count = retainedCount, expected = retained) {
+  if(rows.length<count || rows.length>count+1) return false
   const items = rows.map(r=>[r.name,r.id[1]]).sort(([a],[b])=>a<b?-1:a>b?1:0)
-  const matches = rs=>digest(JSON.stringify(rs))===retained
-  return items.length===retainedCount ? matches(items) : items.some((_,i)=>matches(items.filter((_,j)=>i!==j)))
+  const matches = rs=>digest(JSON.stringify(rs))===expected
+  return items.length===count ? matches(items) : items.some((_,i)=>matches(items.filter((_,j)=>i!==j)))
 }
 const psFiles = {
   'private-volume.ps1':'845c343a98418530c035827b88c56f51c5eef831960acc72cf4c6eca2354f8a6',
@@ -149,17 +154,18 @@ function directory(p) {
   return identity(st)
 }
 
-function retainedOnly(extra) {
+function retainedOnly(extra, maintenance) {
   assert.equal(fs.realpathSync(temp),temp)
   const dirs = fs.readdirSync(temp).filter(n=>prefix.test(n) && n!==extra).sort()
-  assert.equal(digest(JSON.stringify(dirs.map(n=>[n,directory(temp+'/'+n)[1]]))),retained,'RETAINED_ROOTS')
+  assert.equal(digest(JSON.stringify(dirs.map(n=>[n,directory(temp+'/'+n)[1]]))),maintenance ? maintenanceSet : retained,'RETAINED_ROOTS')
   const {bsize,bavail} = fs.statfsSync(temp)
   assert(bsize*bavail>(peakKiB+retainedHeadroomKiB)*1024,'WINDOWS_SPACE')
 }
 
-export function windowsVolume(id,ticket) {
+export function windowsVolume(id,ticket,maintenance = false) {
+  if (maintenance) assert(Number(id)>=263,'MAINTENANCE_BATCH')
   const v = parseVolume(id,ticket)
-  retainedOnly(v.name)
+  retainedOnly(v.name,maintenance)
   assert.deepEqual(directory(v.dir),v.root)
   assert.deepEqual(fs.readdirSync(v.dir).sort(),['code-'+id,'state-'+id])
   assert.equal(ps('private-volume.ps1','-Check',v.name),v.name)
@@ -170,18 +176,19 @@ export function windowsVolume(id,ticket) {
     assert.deepEqual(fs.readdirSync(p),[],'WINDOWS_BUSY')
   }
   assert.deepEqual(directory(v.dir),v.root)
-  assert.equal(observe().capacity,'FITS_ONLY')
+  assert.equal(observe(maintenance).capacity,'FITS_ONLY')
   return v
 }
 
-function allocate(id) {
+function allocate(id,maintenance = false) {
+  if (maintenance) assert(Number(id)>=263,'MAINTENANCE_BATCH')
   batch(id)
-  retainedOnly()
-  const report = observe()
-  assert(report.matchesOriginalIndex && report.capacity==='FITS_ONLY','WINDOWS_BUDGET')
+  retainedOnly(undefined,maintenance)
+  const report = observe(maintenance)
+  assert((maintenance ? report.roots===5 && report.reservedAbsentKiB===absentKiB : report.matchesOriginalIndex) && report.capacity==='FITS_ONLY','WINDOWS_BUDGET')
   const name = ps('private-volume.ps1')
   assert(prefix.test(name))
-  retainedOnly(name)
+  retainedOnly(name,maintenance)
   const root = temp+'/'+name
   const pin = directory(root)
   assert.deepEqual(fs.readdirSync(root),[])
@@ -192,17 +199,18 @@ function allocate(id) {
     return directory(p)[1]
   })
   const ticket = [id,name,...pin,...indices].join(':')
-  windowsVolume(id,ticket)
+  windowsVolume(id,ticket,maintenance)
   return ticket
 }
 
 if(process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url) {
-  if(process.argv.length===4 && ['--allocate-185','--allocate-242'].includes(process.argv[2])) {
+  if(process.argv.length===4 && ['--allocate-185','--allocate-242','--allocate-maintenance'].includes(process.argv[2])) {
     if(process.argv[2]==='--allocate-242') assert(Number(process.argv[3])>=253,'transition switch batch')
-    console.log(allocate(process.argv[3]))
+    console.log(allocate(process.argv[3],process.argv[2]==='--allocate-maintenance'))
   } else {
-    assert.deepEqual(process.argv.slice(2),['--observe'])
-    const report = observe()
+    const maintenance = process.argv[2]==='--observe-maintenance'
+    assert.deepEqual(process.argv.slice(2),[maintenance ? '--observe-maintenance' : '--observe'])
+    const report = observe(maintenance)
     console.log(JSON.stringify(report,null,2))
     if(report.shortageKiB) process.exitCode=2
   }

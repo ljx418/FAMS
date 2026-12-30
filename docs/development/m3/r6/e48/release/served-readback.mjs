@@ -11,7 +11,7 @@ const check = condition => { if (!condition) throw Error('mismatch') }
 const mib = 1024 * 1024
 
 // The controller supplies the reviewed boot, PID and /proc start ticks, not health.startedAt.
-function owner(loaded, port) {
+export function owner(loaded, port) {
   const proc = port === 4000 ? loaded.api : loaded.web
   check(Number.isSafeInteger(proc.pid) && proc.pid > 1 && /^[1-9]\d*$/.test(proc.startTicks))
   check(fs.readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim() === loaded.bootId)
@@ -46,10 +46,15 @@ async function bounded(stream, max) {
 }
 
 // One fresh loopback connection per GET. Node http.get never follows redirects.
-async function localGet(port, path, signal, limit) {
+export async function localGet(port, path, signal, limit, maintenanceKey) {
+  const headers = { 'Cache-Control':'no-store', 'Accept-Encoding':'identity' }
+  if (maintenanceKey !== undefined) {
+    check(port === 4000 && /^[a-f0-9]{64}$/.test(maintenanceKey))
+    headers['x-fams-maintenance'] = maintenanceKey
+  }
   const res = await new Promise((resolve, reject) => {
     const req = http.get({ host:'127.0.0.1', port, path, signal, agent:false,
-      headers:{ 'Cache-Control':'no-store', 'Accept-Encoding':'identity' } }, resolve)
+      headers }, resolve)
     req.on('error', reject)
     req.on('upgrade', (_, socket) => { socket.destroy(); reject(Error('upgrade')) })
   })
@@ -83,7 +88,7 @@ function webFiles(plan) {
   })
 }
 
-function health(response) {
+export function health(response) {
   const h = JSON.parse(text(response.bytes))
   check(response.contentType.split(';')[0].trim() === 'application/json' &&
     h.schemaVersion === 'fams.health.v1' && h.service === 'fams-backend' &&

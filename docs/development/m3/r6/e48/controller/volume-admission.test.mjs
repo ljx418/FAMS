@@ -42,6 +42,15 @@ test('root swaps, aliases, unknowns, dropped or unsafe accounting fail closed',(
     assert.throws(()=>assess(root,root,counts))
 })
 
+test('missing original roots cannot give an arbitrary batch maintenance capacity',()=>{
+  const unknown = Array.from({length:5}, (_,i)=>({name:'fams-r6-0000000'+i,id:['72',String(i+1)]}))
+  for (const current of [unknown,[...unknown,root[0]]]) {
+    const blocks = current.map(()=>0)
+    assert.throws(()=>assess(current,current,blocks,true),/MAINTENANCE_ROOTS/)
+    assert.equal(assess(current,current,blocks).capKiB,343*1024)
+  }
+})
+
 test('whole KiB reserve rounds up and capacity is never authority',()=>{
   const ok = assess(root,root,[259384*2])
   assert.equal(ok.matchesOriginalIdentity,true)
