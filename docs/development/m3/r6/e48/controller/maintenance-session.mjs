@@ -8,7 +8,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { ticks } from './maintenance-start.mjs'
 import { dbSnapshot, fileIdentity, verifyGate } from './maintenance-reader.mjs'
 import { probe, target } from './maintenance-probe.mjs'
-import { beginFieldHandoff } from './windows.mjs'
+import { beginFieldHandoff, checkOpening } from './windows.mjs'
 
 const sha = b => createHash('sha256').update(b).digest('hex')
 const requireIt = (value, code) => { if (!value) throw Error(code) }
@@ -145,9 +145,17 @@ function bindClock(options, opening = false) {
 
 const allowance = (clock, limit) => clock === undefined ? limit : clock.remaining(limit)
 
-async function whileClosed({root, env, lease, fence, input:source, database, digest, expectedWatermark, clock}, advance) {
-  const start = performance.now()
-  const deadline = start + allowance(clock, 45000)
+// Synchronous checks (including custody) spend the same window as the I/O.
+function phaseRemaining(clock, start, limit, code) {
+  const shared = allowance(clock, limit)
+  const local = Math.floor(start + limit - performance.now())
+  requireIt(local > 0, code)
+  return Math.min(shared, local)
+}
+
+async function whileClosed({root, env, lease, fence, input:source, database, digest, expectedWatermark, clock},
+  advance, start = performance.now()) {
+  const deadline = Math.min(start + 45000, performance.now() + allowance(clock, 45000))
   const input = { role:source.role, mode:source.mode, pins:structuredClone(source.pins),
     loaded:structuredClone(source.loaded), ledger:Buffer.from(source.ledger) }
   const { probeGate } = await import('../scripts/fams-maintenance-gate.mjs')
@@ -253,11 +261,13 @@ export async function openAfterReadback({ effect, timeout, backup, ...options })
   runtime.verifyNormalStartup(expectation)
   return whileClosed({ ...options, env }, async (receipt, input, verify, custody) => {
     const closed = performance.now()
+    requireIt(closed - start <= 45000, 'MAINTENANCE_TIMEOUT')
     effect({ readback:receipt.verdict, role:receipt.role, watermark:receipt.watermark })
     let started
     const launchFence = () => started ? custody() : verify()
+    const launchRemaining = () => phaseRemaining(clock, closed, timeout, 'LAUNCH_TIMEOUT')
     const ready = await runtime.launch('backend', {
-      expectation, timeout:allowance(clock, timeout), checkWindow:() => allowance(clock, 1),
+      expectation, timeout:launchRemaining(), checkWindow:launchRemaining,
       // The publisher owns this exact lease. Once the launcher has spawned,
       // vacancy no longer applies; keep custody through registration.
       fence:launchFence,
@@ -276,6 +286,7 @@ export async function openAfterReadback({ effect, timeout, backup, ...options })
       throw error
     })
     const listening = performance.now()
+    requireIt(listening - closed <= timeout, 'LAUNCH_TIMEOUT')
     const gate = database.slice(0, database.lastIndexOf('/')) + '/.fams-writer-admission.gate'
     function guard() {
       custody()
@@ -291,7 +302,7 @@ export async function openAfterReadback({ effect, timeout, backup, ...options })
     }
     let scheduled
     const normal = await probe({ ...input, loaded }, undefined, {
-      guard, backup:confirmed, timeout:allowance(clock, 30000), quiet:body => {
+      guard, backup:confirmed, timeout:phaseRemaining(clock, listening, 30000, 'NORMAL_READBACK_TIMEOUT'), quiet:body => {
         quiet(body)
         scheduled ??= performance.now()
       },
@@ -302,7 +313,8 @@ export async function openAfterReadback({ effect, timeout, backup, ...options })
     allowance(clock, 1)
     const timing = { closedMs:closed-start, launchMs:listening-closed,
       schedulerMs:scheduled-listening, historyMs:performance.now()-scheduled }
+    checkOpening(timing, timeout)
     verified?.()
     return { receipt, normal, ready, timing }
-  })
+  }, start)
 }

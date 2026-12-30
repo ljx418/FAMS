@@ -149,12 +149,19 @@ function readPair(pair, total) {
   return pair
 }
 
-function opening(timing, total) {
-  assert(isRun(timing) && positive(total), 'FIELD_OPENING')
+// Apply the same stage limits before declaring readiness and at receipt review.
+export function checkOpening(timing, launchLimit = 120000) {
+  assert(isRun(timing) && positive(launchLimit) && launchLimit <= 120000, 'FIELD_OPENING')
   const { closedMs, launchMs, schedulerMs, historyMs } = timing
   const parts = [closedMs, launchMs, schedulerMs, historyMs]
-  assert(parts.every(positive) && closedMs <= 45000 && launchMs <= 120000 &&
+  assert(parts.every(positive) && closedMs <= 45000 && launchMs <= launchLimit &&
     schedulerMs + historyMs <= 30000, 'FIELD_PHASE_LIMIT')
+  return parts
+}
+
+function opening(timing, total) {
+  assert(positive(total), 'FIELD_OPENING')
+  const parts = checkOpening(timing)
   const other = total - parts.reduce((sum, ms) => sum + ms, 0)
   assert(other >= -0.001, 'FIELD_OPEN_SPAN')
   return [...parts, Math.max(0, other)]

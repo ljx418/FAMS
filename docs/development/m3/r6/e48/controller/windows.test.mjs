@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import { fieldFiles, stopForHandoff, checkClosed, openAfterReadback } from './maintenance-session.mjs'
 import { fileIdentity } from './maintenance-reader.mjs'
-import { abortWindow, beginFieldHandoff, evaluate, evaluateField, evaluateProgress, sequence } from './windows.mjs'
+import { abortWindow, beginFieldHandoff, checkOpening, evaluate, evaluateField, evaluateProgress, sequence } from './windows.mjs'
 
 import { h, binding, sample, series, target, measured } from './window-controls.mjs'
 
@@ -179,6 +179,16 @@ test('unknown outcome holds custody; known commit selects R and cannot restart t
       assert.throws(() => clock.remaining(1), /FIELD_LEASE_DRIFT/)
     }
   }
+})
+
+test('registration starts the shared scheduler and history budget, including synchronous checks', () => {
+  const atLimit = { closedMs:45000, launchMs:60000, schedulerMs:28000, historyMs:2000 }
+  assert.deepEqual(checkOpening(atLimit,60000), [45000,60000,28000,2000])
+  for (const k of Object.keys(atLimit)) {
+    assert.throws(() => checkOpening({ ...atLimit, [k]:atLimit[k] + 0.001 },60000), /FIELD_PHASE_LIMIT/)
+  }
+  assert.throws(() => checkOpening({ ...atLimit, schedulerMs:30106.528, historyMs:123.413 }), /FIELD_PHASE_LIMIT/)
+  assert.throws(() => checkOpening(atLimit,120001), /FIELD_OPENING/)
 })
 
 test('field evidence must account for each cold read and recovery phase', () => {
