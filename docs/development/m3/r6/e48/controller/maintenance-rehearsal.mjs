@@ -262,7 +262,7 @@ function writer(ready) {
   assert(info.isFile() && info.nlink===1n && w.nonce && w.pid===ready.info.pid && w.databasePath===database)
   return {pid:w.pid,inode:String(info.ino),nonce:w.nonce}
 }
-async function readVersion(live) {
+async function readVersion(live,expected) {
   const {role,ready,web}=live
   const q=input(role,web)
   q.loaded.api={pid:ready.info.pid,startTicks:ready.info.startTime}
@@ -270,17 +270,22 @@ async function readVersion(live) {
   const version=()=>db.prepare('PRAGMA data_version').get().data_version
   const start=Date.now()
   try {
-    const stamp=accounting()
-    const v=version(), before=commits()
+    // The incoming comparison and the probe baseline use the same full
+    // snapshot. Reject a competing commit during either table walk.
+    const v=version()
+    const stamp=expected ? unchanged(expected,role) : accounting()
+    const before=commits()
+    assert.equal(version(),v,'COMMIT_DURING_BASELINE')
     const h=await probe(q)
     const delta=version()-v
     const after=unchanged(stamp,role)
     const writes=commits()-before
+    assert.equal(version()-v,delta,'COMMIT_DURING_READBACK')
     assert.equal(writes,role==='N'?2:0,'HEALTH_COMMITS:'+role+':'+writes)
     if(role!=='N') assert.equal(delta,0)
     else assert(after.updated>stamp.updated && after.updated>=start && after.updated<=Date.now())
     record('ordinary-read',{role,delta,writes,profile:after.updated!==stamp.updated,verdict:h.verdict})
-    return after
+    return {initial:stamp,after}
   } finally {db.close()}
 }
 async function release(live,traffic,begin) {
@@ -450,8 +455,7 @@ function switchStopped(role,h,interrupt=false) {
   record('switched',leg)
 }
 async function accept(live,stamp) {
-  const initial=unchanged(stamp,live.role)
-  const result=await readVersion(live)
+  const {initial,after:result}=await readVersion(live,stamp)
   assert(live.ready.info.pid!==live.receipt.pid)
   owned(live.ready)
   await controllerHeld()
@@ -469,7 +473,7 @@ assert.throws(()=>beginFieldHandoff({},fence,()=>stop('backend',n.ready)),/FIELD
 assert.deepEqual(life.records('backend'),prior)
 owned(n.ready)
 await controllerHeld()
-const baseline=await readVersion(n)
+const {after:baseline}=await readVersion(n)
 record('rejected-before-stop',{pid:n.ready.info.pid,reason:'FIELD_RAW_INPUT'})
 const first=await release(n,scene==='inflight',()=>{times.t0=now()})
 const workload={mode:pin.mode,ledgerBytes,backupCount:backups.length,
