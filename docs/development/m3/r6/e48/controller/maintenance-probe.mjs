@@ -77,7 +77,7 @@ export async function probe(input, auth, startup) {
   const api = owner(loaded, 4000), web = owner(loaded, 3000)
   const timeout = startup?.timeout ?? 30000
   check(Number.isSafeInteger(timeout) && timeout > 0 && timeout <= 30000, 'PROBE_WINDOW')
-  const budget = AbortSignal.timeout(timeout)
+  let budget = AbortSignal.timeout(timeout)
   let remaining = 32 * mib, requests = 0
   const get = async (port, path, limit = 8 * mib) => {
     check(owner(loaded, port) === (port === 4000 ? api : web), 'OWNER')
@@ -105,11 +105,20 @@ export async function probe(input, auth, startup) {
     return uptime
   }
   let start = await observe(true)
+  if (start === null) {
+    budget.throwIfAborted()
+    // Switch deadlines once, only on the expected enabled scheduler.
+    // A later initializing response cannot renew the deadline.
+    budget = AbortSignal.timeout(startup.initializing())
+  }
   while (start === null) {
-    // The 30 s request group budget includes all initialization observations.
     await delay(1000, undefined, { signal:budget })
     backupPolls++
     start = await observe(true)
+  }
+  if (backupPolls) {
+    budget.throwIfAborted()
+    budget = AbortSignal.timeout(startup.resumeReadback())
   }
   for (const [i, file] of files.entries()) {
     const res = await get(3000, file.path, file.bytes)

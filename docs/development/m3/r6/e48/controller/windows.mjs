@@ -150,14 +150,22 @@ function readPair(pair, total) {
 }
 
 export const rehearsalLaunchMs = 60000
+export const backupStartupMs = 180000
+export const readbackMs = 30000
 
 // Apply the same stage limits before declaring readiness and at receipt review.
 export function checkOpening(timing, launchLimit = 120000) {
   assert(isRun(timing) && positive(launchLimit) && launchLimit <= 120000, 'FIELD_OPENING')
   const { closedMs, launchMs, schedulerMs, historyMs } = timing
+  const { backupPolls = 0, initializingMs = 0 } = timing
+  assert(Number.isSafeInteger(backupPolls) && backupPolls >= 0 &&
+    (backupPolls === 0 ? initializingMs === 0 :
+      positive(initializingMs) && initializingMs < schedulerMs &&
+      initializingMs >= backupPolls * 990), 'FIELD_BACKUP_WAIT')
   const parts = [closedMs, launchMs, schedulerMs, historyMs]
   assert(parts.every(positive) && closedMs <= 45000 && launchMs <= launchLimit &&
-    schedulerMs + historyMs <= 30000, 'FIELD_PHASE_LIMIT')
+    schedulerMs <= backupStartupMs && schedulerMs - initializingMs + historyMs <= readbackMs,
+    'FIELD_PHASE_LIMIT')
   return parts
 }
 
@@ -166,7 +174,11 @@ function opening(timing, total, launchLimit) {
   const parts = checkOpening(timing, launchLimit)
   const other = total - parts.reduce((sum, ms) => sum + ms, 0)
   assert(other >= -0.001, 'FIELD_OPEN_SPAN')
-  return [...parts, Math.max(0, other)]
+  // Only the observed initializing interval is outside the HTTP budget.
+  // Keep its full cost in the timeline, even on the return to N or R.
+  const wait = timing.initializingMs ?? 0
+  parts[2] -= wait
+  return [...parts, Math.max(0, other), wait]
 }
 
 // Do not offset a slow stage with savings on a different stage. Both serial
@@ -199,6 +211,15 @@ export function evaluateField(input, expectedBinding, target) {
   // Keep separate envelopes for each image and each releasing side. A late
   // sample can raise a stage cost for the very first calibration.
   const starts = { N:[...phases], C:[...phases], R:[...phases] }
+  // A separately measured original image can raise the no-write return
+  // floor. It never discounts any common cost or substitutes for a run.
+  if (target.noWriteOpening !== undefined) {
+    const baseline = target.noWriteOpening
+    assert(isRun(baseline) && baseline.role === 'N', 'FIELD_ORIGINAL_OPENING')
+    digest(baseline.proof)
+    assert(baseline.proof !== target.proof, 'FIELD_ORIGINAL_PROOF')
+    measure(starts.N, opening(baseline.timing, baseline.openMs))
+  }
   const drains = { N:[...reads], C:[...reads] }
   const samples = [...input.calibration, ...input.runs].map(run => {
     const load = run.workload
@@ -228,8 +249,10 @@ export function evaluateField(input, expectedBinding, target) {
     }
     return { run, pair, first, last, repeat }
   })
-  for (const [, , scheduler, history] of Object.values(starts))
-    assert(scheduler + history <= 30000, 'FIELD_HTTP_BUDGET')
+  for (const [, , scheduler, history, , wait] of Object.values(starts)) {
+    assert(scheduler + history <= readbackMs, 'FIELD_HTTP_BUDGET')
+    assert(scheduler + wait <= backupStartupMs, 'FIELD_BACKUP_BUDGET')
+  }
   const tails = { N:[], R:[] }
   const prefixes = []
   for (const { run, pair, first, last, repeat } of samples) {

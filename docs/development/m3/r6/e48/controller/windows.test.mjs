@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import { fieldFiles, stopForHandoff, checkClosed, openAfterReadback } from './maintenance-session.mjs'
 import { fileIdentity } from './maintenance-reader.mjs'
+import { backupReady } from './maintenance-probe.mjs'
 import { abortWindow, beginFieldHandoff, checkOpening, evaluate, evaluateField, evaluateProgress, sequence } from './windows.mjs'
 
 import { h, binding, sample, series, target, measured } from './window-controls.mjs'
@@ -189,6 +190,76 @@ test('registration starts the shared scheduler and history budget, including syn
   }
   assert.throws(() => checkOpening({ ...atLimit, schedulerMs:30106.528, historyMs:123.413 }), /FIELD_PHASE_LIMIT/)
   assert.throws(() => checkOpening(atLimit,120001), /FIELD_OPENING/)
+})
+
+test('only the enabled, bound scheduler can wait; a mismatched backup never becomes ready', () => {
+  const now = 1000
+  const expected = { databasePath:'/work/db', backupPath:'/work/backups/db', sha256:h('backup'),
+    createdAt:new Date(0).toISOString() }
+  const pending = { schemaVersion:'fams.sqlite-backup-scheduler.v1', enabled:true,
+    databasePath:expected.databasePath, status:'initializing' }
+  assert.equal(backupReady(pending,expected,now),false)
+  for (const patch of [{enabled:false},{schemaVersion:'unknown'},{databasePath:'/other'}])
+    assert.throws(() => backupReady({...pending,...patch},expected,now), /BACKUP_SCHEDULER/)
+  const ready = { ...pending, status:'scheduled', lastBackupPath:expected.backupPath,
+    lastBackupSha256:expected.sha256, lastCompletedAt:expected.createdAt, nextRunAt:new Date(now+1).toISOString() }
+  assert.equal(backupReady(ready,expected,now),true)
+  for (const patch of [{status:'error'},{lastBackupPath:'/other'},{lastBackupSha256:h('wrong')},
+    {lastCompletedAt:ready.nextRunAt},{nextRunAt:new Date(now).toISOString()}])
+    assert.throws(() => backupReady({...ready,...patch},expected,now), /BACKUP_MISMATCH/)
+})
+
+test('only measured backup initialization can sit outside the normal HTTP window', () => {
+  const cold = { ...target.timing, schedulerMs:180000, initializingMs:178000,
+    backupPolls:170, historyMs:28000 }
+  assert.deepEqual(checkOpening(cold), [2000,3000,180000,28000])
+  for (const patch of [{ backupPolls:0 }, { backupPolls:1.1 }, { backupPolls:180 },
+    { backupPolls:undefined }, { initializingMs:undefined }, { initializingMs:0 },
+    { initializingMs:180000 }, { initializingMs:-1 }, { initializingMs:NaN }])
+    assert.throws(() => checkOpening({...cold,...patch}), /FIELD_BACKUP_WAIT/)
+  for (const patch of [{ schedulerMs:180001, initializingMs:178001 },
+    { historyMs:28001 }, { initializingMs:177999 }])
+    assert.throws(() => checkOpening({...cold,...patch}), /FIELD_PHASE_LIMIT/)
+})
+
+test('a slower original image only raises the N tail, retaining the full reserve', () => {
+  const original = { role:'N', proof:h('original'), openMs:120000,
+    timing:{ ...target.timing, schedulerMs:112000, initializingMs:110000, backupPolls:105 } }
+  const floor = { ...target, noWriteOpening:original }
+  const out = evaluateField(measured(),binding,floor)
+  assert.deepEqual(out.recoveryMs,{N:190000,R:80000})
+  assert.equal(out.cutoffMs,80000)
+  assert.equal(out.headroomMs,0)
+  assert.throws(() => evaluateField(measured(),binding,{...floor,
+    noWriteOpening:{...original,openMs:120001}}), /FIELD_MISSED_CUTOFF/)
+  for (const patch of [{role:'C'},{proof:target.proof},{proof:null},{openMs:119999}])
+    assert.throws(() => evaluateField(measured(),binding,{...floor,
+      noWriteOpening:{...original,...patch}}), /FIELD_|MISSING_DIGEST/)
+})
+
+test('charge actual initializing time once, including both sides of a committed rollback', () => {
+  const data = measured()
+  const run = data.runs[3]
+  const wait = { ...target.timing, schedulerMs:32000, initializingMs:30000, backupPolls:29 }
+  Object.assign(run.workload,{ candidateTiming:wait, candidateOpenMs:40000,
+    timing:wait, openMs:40000 })
+  const out = evaluateField(data,binding,target)
+  assert.equal(out.prefixes[5],60000)
+  assert.equal(out.prefixes[2],110000)
+  assert.deepEqual(out.recoveryMs,{N:80000,R:110000})
+  run.workload.candidateOpenMs = 39999
+  assert.throws(() => evaluateField(data,binding,target), /FIELD_OPEN_SPAN/)
+})
+
+test('a short poll cannot conceal an overrun across the same image', () => {
+  const data = measured()
+  const last = data.runs[1]
+  retime(last,last.decisionAt+190000)
+  Object.assign(last.workload, { openMs:186000,
+    timing:{...target.timing,historyMs:2000,schedulerMs:179000,initializingMs:178000,backupPolls:170} })
+  data.calibration[0].workload.timing.schedulerMs = 3000
+  data.calibration[0].workload.openMs = 11000
+  assert.throws(() => evaluateField(data,binding,target), /FIELD_BACKUP_BUDGET/)
 })
 
 test('field evidence must account for each cold read and recovery phase', () => {

@@ -8,7 +8,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { ticks } from './maintenance-start.mjs'
 import { dbSnapshot, fileIdentity, verifyGate } from './maintenance-reader.mjs'
 import { probe, target } from './maintenance-probe.mjs'
-import { beginFieldHandoff, checkOpening } from './windows.mjs'
+import { backupStartupMs, beginFieldHandoff, checkOpening, readbackMs } from './windows.mjs'
 
 const sha = b => createHash('sha256').update(b).digest('hex')
 const requireIt = (value, code) => { if (!value) throw Error(code) }
@@ -300,11 +300,23 @@ export async function openAfterReadback({ effect, timeout, backup, ...options })
       requireIt(!status.busy && !status.missingBackup &&
         body.runtimeHealth.recoveryReadiness.backupPath === confirmed.backupPath, 'NORMAL_NOT_QUIET')
     }
-    let scheduled
+    let scheduled, pending
+    const httpRemaining = start => phaseRemaining(clock, start, readbackMs, 'NORMAL_READBACK_TIMEOUT')
     const normal = await probe({ ...input, loaded }, undefined, {
-      guard, backup:confirmed, timeout:phaseRemaining(clock, listening, 30000, 'NORMAL_READBACK_TIMEOUT'), quiet:body => {
+      guard, backup:confirmed, timeout:httpRemaining(listening),
+      initializing() {
+        httpRemaining(listening)
+        pending = performance.now()
+        return phaseRemaining(clock, listening, backupStartupMs, 'BACKUP_STARTUP_TIMEOUT')
+      },
+      resumeReadback() {
+        phaseRemaining(clock, listening, backupStartupMs, 'BACKUP_STARTUP_TIMEOUT')
+        return httpRemaining(listening + (scheduled - pending))
+      },
+      quiet:body => {
+        const observed = performance.now()
         quiet(body)
-        scheduled ??= performance.now()
+        scheduled ??= observed
       },
     })
     guard()
@@ -312,7 +324,8 @@ export async function openAfterReadback({ effect, timeout, backup, ...options })
       runtime.observe('backend')?.info.startTime === ready.info.startTime, 'NORMAL_READBACK')
     allowance(clock, 1)
     const timing = { closedMs:closed-start, launchMs:listening-closed,
-      schedulerMs:scheduled-listening, historyMs:performance.now()-scheduled }
+      schedulerMs:scheduled-listening, historyMs:performance.now()-scheduled,
+      ...(normal.backupPolls ? { backupPolls:normal.backupPolls, initializingMs:scheduled-pending } : {}) }
     checkOpening(timing, timeout)
     verified?.()
     return { receipt, normal, ready, timing }
