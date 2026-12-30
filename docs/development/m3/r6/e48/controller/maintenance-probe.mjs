@@ -75,7 +75,9 @@ export async function probe(input, auth, startup) {
   const { paths, files } = target(input)
   check(auth ? digest(auth.secret) && digest(auth.watermark) : auth === undefined, 'CREDENTIAL')
   const api = owner(loaded, 4000), web = owner(loaded, 3000)
-  const budget = AbortSignal.timeout(30000)
+  const timeout = startup?.timeout ?? 30000
+  check(Number.isSafeInteger(timeout) && timeout > 0 && timeout <= 30000, 'PROBE_WINDOW')
+  const budget = AbortSignal.timeout(timeout)
   let remaining = 32 * mib, requests = 0
   const get = async (port, path, limit = 8 * mib) => {
     check(owner(loaded, port) === (port === 4000 ? api : web), 'OWNER')

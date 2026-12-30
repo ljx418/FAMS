@@ -5,11 +5,11 @@ import { DatabaseSync } from 'node:sqlite'
 import { assertRehearsal, prepareImages } from './maintenance-images.mjs'
 import { threeBackupFootprint } from './volume-admission.mjs'
 import { beginFieldHandoff } from './windows.mjs'
-import { bootIdentity, lockLifecycle, normalRuntime, portRows } from '../scripts/fams-lifecycle-coordination.mjs'
+import { bootIdentity, lockLifecycle, normalRuntime, portRows } from '../scripts/fams-maintenance-lifecycle.mjs'
 import { probeGate } from '../scripts/fams-maintenance-gate.mjs'
-import { checkClosed, openAfterReadback } from './maintenance-session.mjs'
+import { checkClosed, fieldFiles, openAfterReadback, stopForHandoff } from './maintenance-session.mjs'
 import { ticks } from './maintenance-start.mjs'
-import { dbSnapshot, verifyGate } from './maintenance-reader.mjs'
+import { dbSnapshot, fileIdentity, verifyGate } from './maintenance-reader.mjs'
 import { probe } from './maintenance-probe.mjs'
 import { ledgerWalk } from './continuation-live.mjs'
 import { effects, duplicate, changedPayload } from '/work/tests/evidence.mjs'
@@ -18,6 +18,7 @@ import { drain as drainN } from '/work/tests/wire-n.mjs'
 // Disposable 242 rehearsal, never an installer. Synthetic fixture data only.
 
 const pin = assertRehearsal()
+if (pin.dispatchControl === true) assert.equal(pin.mode,'memory')
 const root = '/work/C/app', database = root + '/backend/prisma/dev.db'
 const runtime = root + '/.runtime', lease = root + '/.maintenance-lease'
 const api = 'http://127.0.0.1:4000', control = 'http://127.0.0.1:4011'
@@ -25,7 +26,10 @@ const read = f => fs.readFileSync('/work/' + f)
 const json = f => JSON.parse(read(f))
 const sha = b => createHash('sha256').update(b).digest('hex')
 const hash = o => sha(JSON.stringify(o))
-const now = () => Number(process.hrtime.bigint() / 1000n) / 1000
+const now = pin.dispatchControl === true ? () => performance.now() :
+  () => Number(process.hrtime.bigint() / 1000n) / 1000
+let clock
+const limit = ms => clock ? clock.remaining(ms) : ms
 const boot = bootIdentity(), ledger = read('ledger.json')
 const { plan } = json('release/bplus/assembly-242.json')
 const legacy = json('legacy.json'), strict = json('pins.json')
@@ -116,7 +120,7 @@ function owned(ready) {
   assert.equal(w.databasePath,database)
   verifyGate(root+'/backend/prisma/.fams-writer-admission.gate',w.pid)
 }
-const launch = side => life.launch(side,{fence,timeout:20000})
+const launch = side => life.launch(side,{fence,timeout:limit(20000),checkWindow:()=>limit(1)})
 const controller = await launch('controller')
 async function controllerHeld() {
   fence()
@@ -128,7 +132,7 @@ function input(role,web) {
   return {role,mode:'archive',ledger,loaded,pins:{...legacy,backend:loaded.backend}}
 }
 const options = (role,web,digest,expectedWatermark) => ({
-  root,env,lease,fence,input:input(role,web),database,digest,expectedWatermark,backup:manifest,timeout:60000,
+  root,env,lease,fence,input:input(role,web),database,digest,expectedWatermark,backup:manifest,timeout:60000,clock,
 })
 async function open(role,web,digest,watermark) {
   const settings=options(role,web,digest,watermark)
@@ -153,7 +157,7 @@ async function open(role,web,digest,watermark) {
 }
 
 async function stop(side,expected) {
-  const budget={startedAt:Date.now(),timeoutMs:20000}, recordsBefore=life.records(side)
+  const budget={startedAt:Date.now(),timeoutMs:limit(20000)}, recordsBefore=life.records(side)
   try {
     await life.stop(side,expected,fence,budget.timeoutMs)
     return {side,pid:expected.info.pid,mode:'first-attempt'}
@@ -288,7 +292,7 @@ async function readVersion(live,expected) {
     return {initial:stamp,after}
   } finally {db.close()}
 }
-async function release(live,traffic,begin) {
+async function release(live,traffic,begin,dispatch) {
   const {ready,role,web}=live
   owned(ready)
   await controllerHeld()
@@ -297,8 +301,14 @@ async function release(live,traffic,begin) {
   const close=async()=>{
     assert(!called)
     called=true
-    begin()
-    stopped=await stop('backend',ready)
+    if (dispatch) {
+      clock=await stopForHandoff(dispatch)
+      begin(clock.t0)
+      stopped={side:'backend',pid:ready.info.pid,mode:'reviewed-control'}
+    } else {
+      begin(now())
+      stopped=await stop('backend',ready)
+    }
   }
   if(traffic) {
     const exercise=role==='N'?drainN:drain
@@ -448,6 +458,7 @@ const backR=['calibration-r','committed-lost-ack','interrupted-revert'].includes
 assert(backN || backR || ['idle','inflight','warm-research-down'].includes(scene))
 
 function switchStopped(role,h,interrupt=false) {
+  limit(1)
   assert.equal(dbSnapshot(database),h.digest)
   const leg=images.switchTo(role,vacant,interrupt)
   if(interrupt) assert.equal(leg.resumedAt,973)
@@ -464,6 +475,21 @@ async function accept(live,stamp) {
   return result
 }
 const times={decisionAt:null}
+if (pin.dispatchControl === true && scene === 'idle') {
+  // Exhaust the window exactly when readiness completes. Cleanup still needs
+  // custody, but neither PID member may be published after the cutoff.
+  const saved=life.records('frontend'), effects=[]
+  let late=false
+  await assert.rejects(life.launch('frontend',{
+    fence,timeout:20000,effect:value=>effects.push(value),
+    checkReady:async ready=>{await life.checkReady('frontend',ready);late=true},
+    checkWindow:()=>assert(!late,'CONTROL_LATE_READY'),
+  }), /CONTROL_LATE_READY/)
+  assert.equal(effects.at(-1).cleanup,'stopped')
+  assert(!effects.some(e=>e.handoff))
+  assert.deepEqual(life.records('frontend'),saved)
+  assert.equal(portRows(3000).length,0)
+}
 const n=await open('N',await launch('frontend'),dbSnapshot(database))
 await rejectConcurrent()
 // A missing field review must not enter even the lifecycle's stopping state.
@@ -475,7 +501,38 @@ owned(n.ready)
 await controllerHeld()
 const {after:baseline}=await readVersion(n)
 record('rejected-before-stop',{pid:n.ready.info.pid,reason:'FIELD_RAW_INPUT'})
-const first=await release(n,scene==='inflight',()=>{times.t0=now()})
+// A separate RAM-only contract test supplies numerical vectors, not field
+// receipts. Its output deliberately cannot be read by the HANDOVER collector.
+let dispatch
+if (pin.dispatchControl === true) {
+  if (scene === 'idle') {
+    // Induce a last-moment refusal, after the record and before TERM.
+    await assert.rejects(life.stopReviewed(n.ready,fence,()=>{
+      if (life.records('backend').stopping) throw Error('CONTROL_LATE_DRIFT')
+      return 20000
+    }), error=>error.message==='CONTROL_LATE_DRIFT' && error.signalStarted===false)
+    assert.deepEqual(life.records('backend'),prior)
+    owned(n.ready)
+  }
+  const { review, sealed, binding }=json('tests/dispatch.json')
+  const files=fieldFiles({database,backupDir}).files
+  const journal='/work/dispatch-journal'
+  fs.mkdirSync(journal,{mode:0o700})
+  const approved={binding,sealed,files,owner:fileIdentity(lease+'/owner.json'),journal}
+  dispatch={review,approved,lease,database,backupDir,runtime:life,expected:n.ready,fence,
+    liveBinding:()=>{
+      assert.deepEqual(life.observe('backend',{ignoreStopping:true}),n.ready)
+      verifyGate(root+'/backend/prisma/.fams-writer-admission.gate',n.ready.info.pid)
+      return binding
+    }}
+  for(const drift of [{files:hash('other')},{sealed:hash('other')},{owner:'old'}]) {
+    assert.throws(()=>stopForHandoff({...dispatch,approved:{...approved,...drift}}),/FIELD_/)
+    assert.deepEqual(life.records('backend'),prior)
+    owned(n.ready)
+  }
+}
+const first=await release(n,scene==='inflight',start=>{times.t0=start},dispatch)
+if(dispatch) assert.throws(()=>stopForHandoff(dispatch),/FIELD_ALREADY_DISPATCHED/)
 const workload={mode:pin.mode,ledgerBytes,backupCount:backups.length,
   backupBytes:backups.reduce((sum,b)=>sum+b.backupSizeBytes,0),closedPairMs:first.closedPairMs,
   readsMs:first.readsMs}
@@ -486,7 +543,8 @@ const web=await launch('frontend')
 let last,post,continuedOnce=false
 if(backN) {
   workload.candidateClosedMs=await noWrite(web,first)
-  times.decisionAt=now()
+  times.decisionAt=clock?.recover({outcome:'no-write',externalEffects:0,
+    proof:hash([first.digest,workload.candidateClosedMs])}).decisionAt ?? now()
   await stop('frontend',web)
   switchStopped('N',first)
   last=await open('N',await launch('frontend'),first.digest,first.watermark)
@@ -497,7 +555,7 @@ if(backN) {
   if(scene==='warm-research-down') await warm(last)
   if(backR) {
     post=await committed(last)
-    times.decisionAt=now()
+    times.decisionAt=clock?.recover({outcome:'committed',externalEffects:0,proof:hash(post)}).decisionAt ?? now()
     workload.candidateOpenMs=last.openMs
     workload.candidateTiming=last.timing
     const back=await release(last,true,()=>record('return',{}))
@@ -522,6 +580,8 @@ workload.timing=last.timing
 workload.backupScheduled=Number.isSafeInteger(last.normal.backupPolls)
 const recovered=last.role
 const recoveryLedger=identity()
+clock?.finish(recovered)
+clock=undefined
 times.t1=now()
 console.log('window',scene,recovered,Math.ceil(times.t1-times.t0))
 if(backR) {
@@ -542,4 +602,4 @@ await checkBackups()
 const result={scene,mode:pin.mode,syntheticLedger,recoveryLedger,times,recovered,continuedOnce,workload,
   slots:images.pins,controller:controller.info.pid,backup:manifest.sha256,done,notes}
 assert.equal(notes.filter(n=>n.label==='concurrent-refused').length,2)
-console.log('HANDOVER',JSON.stringify(result))
+console.log(dispatch ? 'DISPATCH_CONTROL' : 'HANDOVER',JSON.stringify(result))

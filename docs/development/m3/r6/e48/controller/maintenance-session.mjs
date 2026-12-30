@@ -4,16 +4,150 @@ import fs from 'node:fs'
 import { createHash } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
 import { ticks } from './maintenance-start.mjs'
 import { dbSnapshot, fileIdentity, verifyGate } from './maintenance-reader.mjs'
 import { probe, target } from './maintenance-probe.mjs'
+import { beginFieldHandoff } from './windows.mjs'
 
 const sha = b => createHash('sha256').update(b).digest('hex')
 const requireIt = (value, code) => { if (!value) throw Error(code) }
 const cap = 2048
 
-async function whileClosed({root, env, lease, fence, input:source, database, digest, expectedWatermark}, advance) {
-  const deadline = performance.now() + 45000
+// Small, synchronous final comparison with the separately verified file set.
+// The full backup readback belongs to preflight, before admission is restricted.
+export function fieldFiles({ database, backupDir }) {
+  const ledger = fileIdentity(database)
+  const dir = fs.lstatSync(backupDir, { bigint:true })
+  requireIt(dir.isDirectory() && fs.realpathSync(backupDir) === backupDir &&
+    dir.dev === fs.lstatSync(database, { bigint:true }).dev, 'FIELD_VOLUME')
+  const names = fs.readdirSync(backupDir).sort()
+  const copies = names.filter(n => n.endsWith('.db'))
+  requireIt(copies.length > 0 && names.length === 2 * copies.length, 'FIELD_BACKUP_SET')
+  let backupBytes = 0
+  const pairs = copies.map(name => {
+    const file = backupDir + '/' + name, manifest = file + '.manifest.json'
+    const copy = fileIdentity(file), receipt = fileIdentity(manifest)
+    const bytes = fs.lstatSync(file).size
+    requireIt(fs.lstatSync(manifest).size <= 65536, 'FIELD_MANIFEST_SIZE')
+    const raw = fs.readFileSync(manifest)
+    const row = JSON.parse(raw)
+    requireIt(row.schemaVersion === 'fams.sqlite-verified-backup.v1' &&
+      row.databasePath === database && row.backupPath === file && row.backupSizeBytes === bytes &&
+      row.integrityCheck === 'ok' && row.foreignKeyViolationCount === 0 &&
+      /^[a-f0-9]{64}$/.test(row.sha256) && fileIdentity(file) === copy &&
+      fileIdentity(manifest) === receipt, 'FIELD_MANIFEST')
+    backupBytes += bytes
+    return [name, copy, receipt, sha(raw)]
+  })
+  const ledgerBytes = fs.lstatSync(database).size
+  requireIt(fileIdentity(database) === ledger && Number.isSafeInteger(backupBytes) &&
+    JSON.stringify(names) === JSON.stringify(fs.readdirSync(backupDir).sort()), 'FIELD_FILES_CHANGED')
+  return { ledgerBytes, backupCount:copies.length, backupBytes,
+    files:sha(JSON.stringify([database, ledger, backupDir, String(dir.ino), pairs])) }
+}
+
+const sessions = new WeakMap()
+
+// The publisher owns one private, non-reusable journal per approved batch.
+// Even an interrupted claim remains occupied: never retry an unknown effect.
+function claimStop(journal, summary) {
+  const dir = fs.openSync(journal, fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW)
+  try {
+    const slot = '/proc/self/fd/' + dir + '/field-stop.json'
+    const data = JSON.stringify(summary) + '\n'
+    fs.writeFileSync(slot, data, { flag:'wx', mode:0o600, flush:true })
+    fs.fsyncSync(dir)
+    requireIt(fs.readFileSync(slot,'utf8') === data, 'FIELD_JOURNAL')
+    return fileIdentity(journal + '/field-stop.json')
+  } finally { fs.closeSync(dir) }
+}
+
+export function stopForHandoff({ review, approved, lease, database, backupDir, runtime, expected,
+  fence, liveBinding }) {
+  const { sealed, files, owner, binding, journal } = structuredClone(approved)
+  requireIt(typeof runtime.stopReviewed === 'function' && typeof journal === 'string' &&
+    fs.realpathSync(journal) === journal && fs.lstatSync(journal).isDirectory(), 'FIELD_EXECUTOR')
+  const claim = journal + '/field-stop.json'
+  requireIt(!fs.lstatSync(claim, { throwIfNoEntry:false }), 'FIELD_ALREADY_DISPATCHED')
+  let claimed
+  const file = lease + '/owner.json'
+  const custody = () => {
+    requireIt(fence() === true && fileIdentity(file) === owner &&
+      fs.readdirSync(lease).length === 1, 'FIELD_LEASE_DRIFT')
+    if (claimed) requireIt(fileIdentity(claim) === claimed, 'FIELD_JOURNAL_DRIFT')
+    return true
+  }
+  const observe = () => {
+    const { files:current, ...load } = fieldFiles({ database, backupDir })
+    requireIt(current === files, 'FIELD_FILES_DRIFT')
+    const actual = liveBinding()
+    requireIt(isDeepStrictEqual(actual, binding), 'FIELD_BINDING_DRIFT')
+    return { binding:actual, sealed, ...load, held:custody() }
+  }
+  return beginFieldHandoff(review, observe, async window => {
+    claimed = claimStop(journal, { sealed, files, owner:sha(owner), pid:process.pid, ...window })
+    let recovery, finished = false, verified
+    const openings = new Set()
+    const remaining = limit => {
+      requireIt(!finished, 'FIELD_FINISHED')
+      custody()
+      const ms = Math.floor((recovery ? window.recoverBy : window.decideBy) - performance.now())
+      requireIt(ms > 0, recovery ? 'FIELD_RECOVERY_TIMEOUT' : 'FIELD_DECISION_TIMEOUT')
+      return Math.min(ms, limit)
+    }
+    await runtime.stopReviewed(expected, custody, () => {
+      observe()
+      return remaining(20000)
+    })
+    const clock = Object.freeze({
+      ...window, remaining, custody,
+      recover(evidence) {
+        requireIt(!finished && !recovery, 'FIELD_ALREADY_DECIDED')
+        finished = true
+        custody()
+        const { outcome, externalEffects, proof } = evidence ?? {}
+        requireIt(externalEffects === 0 && typeof proof === 'string' && /^[a-f0-9]{64}$/.test(proof) &&
+          (outcome === 'no-write' || outcome === 'committed'), 'FIELD_UNKNOWN_EFFECT')
+        const decisionAt = performance.now()
+        requireIt(decisionAt < window.recoverBy, 'FIELD_RECOVERY_TIMEOUT')
+        recovery = Object.freeze({ role:outcome === 'no-write' ? 'N' : 'R', decisionAt, proof })
+        finished = false
+        return recovery
+      },
+      finish(role) {
+        remaining(1)
+        requireIt(role === (recovery?.role ?? 'C') && verified === role, 'FIELD_WRONG_TARGET')
+        finished = true
+        requireIt(!recovery || recovery.decisionAt <= window.decideBy, 'FIELD_MISSED_CUTOFF')
+      },
+    })
+    sessions.set(clock, (options, opening) => {
+      remaining(1)
+      requireIt(options.database === database && options.lease === lease, 'FIELD_SCOPE')
+      if (!opening) return
+      const role = options.input.role
+      requireIt(role === (recovery?.role ?? 'C'), 'FIELD_WRONG_TARGET')
+      requireIt(!openings.has(role), 'FIELD_ALREADY_OPENED')
+      openings.add(role)
+      return () => { verified = role }
+    })
+    return clock
+  })
+}
+
+function bindClock(options, opening = false) {
+  if (options.clock === undefined) return
+  const bind = sessions.get(options.clock)
+  requireIt(bind, 'FIELD_SESSION')
+  return bind(options, opening)
+}
+
+const allowance = (clock, limit) => clock === undefined ? limit : clock.remaining(limit)
+
+async function whileClosed({root, env, lease, fence, input:source, database, digest, expectedWatermark, clock}, advance) {
+  const start = performance.now()
+  const deadline = start + allowance(clock, 45000)
   const input = { role:source.role, mode:source.mode, pins:structuredClone(source.pins),
     loaded:structuredClone(source.loaded), ledger:Buffer.from(source.ledger) }
   const { probeGate } = await import('../scripts/fams-maintenance-gate.mjs')
@@ -27,6 +161,7 @@ async function whileClosed({root, env, lease, fence, input:source, database, dig
   const leaseHash = sha(fs.readFileSync(file)), leaseIdentity = fileIdentity(file)
   const parent = { pid:process.pid, startTicks:ticks(process.pid) }
   function custody() {
+    clock?.custody()
     requireIt(fence() === true && leaseIdentity === fileIdentity(file) &&
       leaseHash === sha(fs.readFileSync(file)) && boot.bootId === loaded.bootId &&
       fs.readdirSync(lease).length === 1 && !fs.lstatSync(root + '/.runtime/fams-code-recovery-pending.json',
@@ -43,6 +178,7 @@ async function whileClosed({root, env, lease, fence, input:source, database, dig
   }
   function verify() {
     verifyClosed()
+    allowance(clock, 1)
     requireIt(performance.now() <= deadline, 'MAINTENANCE_TIMEOUT')
   }
   verify()
@@ -73,6 +209,7 @@ async function whileClosed({root, env, lease, fence, input:source, database, dig
     throw Error(late ? reason + ':MAINTENANCE_TIMEOUT' : reason)
   }
   requireIt(!late, 'MAINTENANCE_TIMEOUT')
+  allowance(clock, 1)
   const result = JSON.parse(out)
   requireIt(Array.isArray(result.scanMs) && result.scanMs.length === 2 &&
     [...result.scanMs, result.httpMs].every(ms => Number.isSafeInteger(ms) && ms >= 0 && ms <= 45000) &&
@@ -89,11 +226,14 @@ async function whileClosed({root, env, lease, fence, input:source, database, dig
 // The receipt is consumed inside the same locked call, not a reusable launch
 // token. The owner keeps the lease through normal readiness and history checks.
 export function checkClosed(options) {
+  bindClock(options)
   return whileClosed(options)
 }
 
 export async function openAfterReadback({ effect, timeout, backup, ...options }) {
   const start = performance.now()
+  const { clock } = options
+  const verified = bindClock(options, true)
   requireIt(typeof effect === 'function' && Number.isSafeInteger(timeout) &&
     timeout > 0 && timeout <= 120000, 'LAUNCH_CONTRACT')
   const confirmed = structuredClone(backup)
@@ -117,7 +257,7 @@ export async function openAfterReadback({ effect, timeout, backup, ...options })
     let started
     const launchFence = () => started ? custody() : verify()
     const ready = await runtime.launch('backend', {
-      expectation, timeout,
+      expectation, timeout:allowance(clock, timeout), checkWindow:() => allowance(clock, 1),
       // The publisher owns this exact lease. Once the launcher has spawned,
       // vacancy no longer applies; keep custody through registration.
       fence:launchFence,
@@ -151,7 +291,7 @@ export async function openAfterReadback({ effect, timeout, backup, ...options })
     }
     let scheduled
     const normal = await probe({ ...input, loaded }, undefined, {
-      guard, backup:confirmed, quiet:body => {
+      guard, backup:confirmed, timeout:allowance(clock, 30000), quiet:body => {
         quiet(body)
         scheduled ??= performance.now()
       },
@@ -159,8 +299,10 @@ export async function openAfterReadback({ effect, timeout, backup, ...options })
     guard()
     requireIt(scheduled !== undefined && normal.verdict === receipt.verdict && normal.service === 'normal' &&
       runtime.observe('backend')?.info.startTime === ready.info.startTime, 'NORMAL_READBACK')
+    allowance(clock, 1)
     const timing = { closedMs:closed-start, launchMs:listening-closed,
       schedulerMs:scheduled-listening, historyMs:performance.now()-scheduled }
+    verified?.()
     return { receipt, normal, ready, timing }
   })
 }

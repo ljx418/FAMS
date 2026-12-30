@@ -47,9 +47,9 @@ export function sidecar(parcel) {
 // These are the operator modules exercised together, not a glob of the worktree.
 const pins = {
   'controller/maintenance-reader.mjs':'f372066ec8f70e67164f859a9f4cd3e4150c9542b797f5cf04f3868b12b76116',
-  'controller/maintenance-probe.mjs':'82570613821ee0d82897d1d36f55d5c4a4c40cc7ae1d215845ba90e8f098e8b1',
+  'controller/maintenance-probe.mjs':'8b6e7c80b047d0cf6edeca1c72011373be6514eff22749baef72a79bf8322eac',
   'controller/maintenance-start.mjs':'5f05946ed2276623a1a47a797bd768dd58671b8002484f116b439014025006d6',
-  'controller/maintenance-session.mjs':'63d607de55059a03b1748c9259a69c233eadfb513d78c8f2958c8cea5f7dccfc',
+  'controller/maintenance-session.mjs':'b7ee6a2d4cba1278395f49fcfcbe35fd49003099edac20ce5d85c5d26f7173cd',
   'controller/windows.mjs':'453762a889fa74c3231eb07bfa860e59599330f5702a2c48bb77bbdb96f23b8e',
   'release/legacy-history.mjs':'5ce2777b462c8feae848bf6055f7c7f5702e42982ab476c74f9be9dcbd127d51',
   'release/readback.mjs':'85baa4d4085c701edb0c6a1bc64d60f4c212b57a6dca838af3c3a2ec53448baa',

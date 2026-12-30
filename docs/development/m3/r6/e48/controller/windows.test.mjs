@@ -1,52 +1,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createHash } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
+import fs from 'node:fs'
+import { fieldFiles, stopForHandoff, checkClosed, openAfterReadback } from './maintenance-session.mjs'
+import { fileIdentity } from './maintenance-reader.mjs'
 import { abortWindow, beginFieldHandoff, evaluate, evaluateField, evaluateProgress, sequence } from './windows.mjs'
 
-// Numeric test vectors, not run logs. No business data or services.
-const h = s => createHash('sha256').update('control:' + s).digest('hex')
-const binding = { volume:'isolated-deployment-equivalent',
-  ...Object.fromEntries(['ledger','config','inputs','controller','clients','installation','environment'].map(k=>[k,h(k)])) }
-function sample(i,scenario,recovered) {
-  const t0 = (i+3) * 400000
-  const decisionAt = recovered === 'C' ? null : t0 + 60000
-  const t1 = (decisionAt ?? t0) + 80000
-  const syntheticLedger = h('db'+i)
-  return {
-    seq:i+1, scenario, recovered, binding:{...binding}, syntheticLedger, receipt:h('run'+i),
-    elapsedOrigin:'first-admission-stop', t0, t1, decisionAt,
-    drainedAt:t0+5000, releasedAt:t0+6000, handoffAt:t0+8000,
-    positionReadyAt:t1-4000, volatilityReadyAt:t1-3000, verifiedAt:t1-2000,
-    peakWriters:1, newFailures:0, losses:0, replays:0, error:null,
-    outcome:recovered === 'R' ? 'committed' : 'no-write', externalEffects:0,
-    continuedOnce:recovered === 'R', resumedSameBatch:i===5, recoveryLedger:syntheticLedger,
-    proof:Object.fromEntries(['drain','controller','writer','boot','capabilities','business','release',
-      'resources','failure','rollback'].map(k=>[k,h(k+i)])),
-  }
-}
-function series() {
-  return {
-    calibration:[sample(-2,'calibration','N'),sample(-1,'calibration','R')],
-    runs:sequence.map((name,i)=>sample(i,name,['C','N','C','R','C','N'][i])),
-  }
-}
-const target = {
-  binding, proof:h('field'), ledgerBytes:10000, backupCount:3, backupBytes:30000,
-  closedPairMs:1000, readsMs:[500,500], openMs:10000,
-  timing:{ closedMs:2000, launchMs:3000, schedulerMs:2000, historyMs:3000 },
-}
-function measured() {
-  const data = series()
-  data.runs[5] = sample(5, sequence[5], 'R')
-  for (const run of [...data.calibration,...data.runs]) run.workload = {
-    mode:'windows', ledgerBytes:10000, backupCount:3, backupBytes:30000, backupScheduled:true,
-    closedPairMs:1000, readsMs:[...target.readsMs], openMs:10000, timing:{...target.timing},
-    ...(run.recovered === 'R' ? { candidateOpenMs:10000, candidateTiming:{...target.timing},
-      returnPairMs:1000, returnReadsMs:[...target.readsMs] } : {}),
-    ...(run.recovered === 'N' ? { candidateClosedMs:2000 } : {}),
-  }
-  return data
-}
+import { h, binding, sample, series, target, measured } from './window-controls.mjs'
 
 test('field check keeps the original laboratory evaluation separate and rejects missing scale', () => {
   const old = series()
@@ -99,6 +60,125 @@ test('a reviewed record and live custody must match before any admission change'
   assert(Math.abs(out.decideBy - out.t0 - 120000) < 0.001)
   assert(Math.abs(out.recoverBy - out.t0 - 300000) < 0.001)
   assert(out.recoverBy - out.decideBy >= out.slowestMs + 30000)
+})
+
+// Isolated controller controls only. No real receipts or deployment authority.
+function controlled(t) {
+  const root = fs.mkdtempSync('/dev/shm/fams-window-')
+  const database = root + '/test.db', backupDir = root + '/backups', lease = root + '/lease'
+  const owner = lease + '/owner.json'
+  t.after(() => fs.rmSync(root, { recursive:true }))
+  fs.mkdirSync(backupDir)
+  fs.mkdirSync(lease)
+  fs.writeFileSync(owner, '{}')
+  fs.writeFileSync(database, Buffer.alloc(10000, 42))
+  for (let i = 0; i < 3; i++) {
+    const backupPath = backupDir + '/' + i + '.db'
+    fs.copyFileSync(database, backupPath)
+    fs.writeFileSync(backupPath + '.manifest.json', JSON.stringify({
+      schemaVersion:'fams.sqlite-verified-backup.v1', databasePath:database, backupPath,
+      backupSizeBytes:10000, integrityCheck:'ok', foreignKeyViolationCount:0,
+      sha256:createHash('sha256').update(fs.readFileSync(backupPath)).digest('hex'),
+    }))
+  }
+  const review = { input:measured(), binding, target }
+  const sealed = createHash('sha256').update(JSON.stringify([review.input,target])).digest('hex')
+  const approved = { binding, sealed, journal:root, files:fieldFiles({ database, backupDir }).files,
+    owner:fileIdentity(owner) }
+  const calls = []
+  const runtime = { async stopReviewed(expected, fence, admission) {
+    fence()
+    calls.push(['backend', expected, admission()])
+    fence()
+  } }
+  const args = { review, approved, lease, database, backupDir, runtime, expected:123,
+    liveBinding:() => binding, fence:() => true }
+  return { args, calls, owner }
+}
+
+test('field stop rejects mismatches before the lifecycle writes its first record', t => {
+  const { args, calls, owner } = controlled(t)
+  for (const patch of [
+    { approved:{ ...args.approved, sealed:h('other') } },
+    { liveBinding:() => ({ ...binding, environment:h('other') }) },
+    { fence:async () => true }, { review:{} },
+  ]) assert.throws(() => stopForHandoff({ ...args, ...patch }), /FIELD_/)
+  fs.renameSync(owner, args.database + '.previous')
+  fs.writeFileSync(owner, '{}')
+  assert.throws(() => stopForHandoff(args), /FIELD_LEASE_DRIFT/)
+  fs.appendFileSync(args.database, 'x')
+  assert.throws(() => stopForHandoff(args), /FIELD_FILES_DRIFT/)
+  assert.deepEqual(calls, [])
+})
+
+test('backup identity, active partial and ledger size are independently binding', t => {
+  const { args, calls } = controlled(t)
+  const path = args.backupDir + '/0.db'
+  fs.copyFileSync(path, path + '.partial')
+  assert.throws(() => stopForHandoff(args), /FIELD_BACKUP_SET/)
+  fs.renameSync(path + '.partial', path)
+  assert.throws(() => stopForHandoff(args), /FIELD_FILES_DRIFT/)
+  fs.truncateSync(args.database, 9999)
+  args.approved.files = fieldFiles(args).files
+  assert.throws(() => stopForHandoff(args), /FIELD_LIVE_DRIFT/)
+  assert.deepEqual(calls, [])
+})
+
+test('one dispatch per owner, one monotonic budget through recovery and no invented success', async t => {
+  let ms = 400
+  t.mock.method(performance, 'now', () => ms)
+  const { args, calls } = controlled(t)
+  const clock = await stopForHandoff(args)
+  assert.deepEqual(calls, [['backend',123,20000]])
+  assert.throws(() => stopForHandoff(args), /FIELD_ALREADY_DISPATCHED/)
+  assert.throws(() => checkClosed({ ...args, clock, lease:'elsewhere' }), /FIELD_SCOPE/)
+  assert.throws(() => checkClosed({ ...args, clock:{...clock} }), /FIELD_SESSION/)
+  ms += 119999
+  assert.equal(clock.remaining(45000),1)
+  ms += 1
+  assert.throws(() => clock.remaining(45000), /FIELD_DECISION_TIMEOUT/)
+  const effect = { outcome:'no-write', externalEffects:0, proof:h('failure') }
+  assert.equal(clock.recover(effect).role,'N')
+  assert.throws(() => clock.recover(effect), /FIELD_ALREADY_DECIDED/)
+  assert.throws(() => clock.finish('N'), /FIELD_WRONG_TARGET/)
+  await assert.rejects(openAfterReadback({ ...args, clock, input:{role:'R'} }), /FIELD_WRONG_TARGET/)
+  ms += 179999
+  assert.equal(clock.remaining(30000),1)
+  ms += 1
+  assert.throws(() => clock.remaining(30000), /FIELD_RECOVERY_TIMEOUT/)
+})
+
+test('a fresh process cannot dispatch again after an uncertain first stop', async t => {
+  const { args } = controlled(t)
+  args.runtime.stopReviewed = () => { throw Error('uncertain stop') }
+  await assert.rejects(stopForHandoff(args), /uncertain stop/)
+  const session = new URL('./maintenance-session.mjs', import.meta.url)
+  const src = `
+    import assert from 'node:assert/strict'
+    import { stopForHandoff } from '${session}'
+    const approved = { journal:process.argv[1] }
+    const runtime = { stopReviewed:() => assert.fail('second dispatch') }
+    assert.throws(() => stopForHandoff({ approved, runtime }), /FIELD_ALREADY_DISPATCHED/)
+  `
+  execFileSync(process.execPath, ['--input-type=module','-e',src,args.approved.journal])
+})
+
+test('unknown outcome holds custody; known commit selects R and cannot restart the clock', async t => {
+  for (const outcome of [null,undefined,'unknown','committed']) {
+    const { args, owner } = controlled(t)
+    const clock = await stopForHandoff(args)
+    const proof = { outcome, externalEffects:0, proof:h('rollback') }
+    if (outcome !== 'committed') {
+      assert.throws(() => clock.recover(outcome ? proof : outcome), /FIELD_UNKNOWN_EFFECT/)
+      assert.throws(() => clock.recover({ ...proof, outcome:'no-write' }), /FIELD_ALREADY_DECIDED/)
+      assert.throws(() => clock.remaining(1), /FIELD_FINISHED/)
+    } else {
+      assert.equal(clock.recover(proof).role,'R')
+      fs.renameSync(owner,args.database + '.old')
+      fs.writeFileSync(owner,'{}')
+      assert.throws(() => clock.remaining(1), /FIELD_LEASE_DRIFT/)
+    }
+  }
 })
 
 test('field evidence must account for each cold read and recovery phase', () => {

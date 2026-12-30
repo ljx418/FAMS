@@ -23,16 +23,58 @@ const args=[entry]`)
       throw Error('RETAINED_PROFILE_REQUIRED')`)
 }
 
-// This affects only the operator's launch-failure cleanup. An unregistered
-// backend may already own the writer; a missing listener is not proof of idle.
+// Operator-only hooks on the exact retained lifecycle. Custody also protects
+// cleanup, but a spent admission window must not prevent safe cleanup.
 export function maintenanceLifecycle(source) {
   const original = "if (side === 'backend' && listeners.length) {"
   if (typeof source !== 'string' || createHash('sha256').update(source).digest('hex') !==
       '24f2fe7ca0916c3c72f97dbbf8d79a3d47ff1b5d4bf443fad377024e8398d32d' ||
       source.split(original).length !== 2) throw Error('LIFECYCLE_PREIMAGE')
-  return source.replace(original, `if (side === 'backend') {
+  const once = (from, to) => {
+    if (source.split(from).length !== 2) throw Error('LIFECYCLE_ANCHOR')
+    source = source.replace(from, to)
+  }
+  once(original, `if (side === 'backend') {
           requireThat(listeners.length > 0, 'SERVICE_STOP_PENDING',
             'Backend startup not observable; retain custody without TERM');`)
+  once('beforeSignal = async () => {}) {', 'beforeSignal = async () => {}, admission) {')
+  once('writeCas(files.stopping, saved.stopping, record, () => {',
+    `if (admission) {
+      requireThat(!saved.stopping, 'PID_CAS_CONFLICT', 'Existing stop record');
+      admission();
+    }
+    writeCas(files.stopping, saved.stopping, record, () => {
+      admission?.();`)
+  once('try { await beforeSignal(); }', `try {
+      await beforeSignal();
+      fence();
+      requireThat(same(records(side), recorded), 'PID_CAS_CONFLICT', 'PID records changed before SIGTERM');
+      assert.deepEqual(observe(side, { ignoreStopping: true }), expected);
+      if (admission) timeout = Math.min(timeout, admission());
+    }`)
+  once(`    fence();
+    requireThat(same(records(side), recorded), 'PID_CAS_CONFLICT', 'PID records changed before SIGTERM');
+    assert.deepEqual(observe(side, { ignoreStopping: true }), expected);
+    try {`, '    try {')
+  once('return { boot: initialBoot, checkBoot, observe, records, launch, stop, resumeFrontend };',
+    `const stopReviewed = (expected, custody, admission) =>
+    stop('backend', expected, custody, admission(), undefined, admission);
+  return { boot: initialBoot, checkBoot, observe, records, launch, stop, stopReviewed, resumeFrontend };`)
+  once('async function launch(side, { env, fence, checkReady,',
+    'async function launch(side, { env, fence, checkWindow, checkReady,')
+  once('stopTimeout = 20_000 }) {\n    fence();\n    const previous = records(side);',
+    `stopTimeout = 20_000 }) {
+    const active = () => { fence(); checkWindow?.(); };
+    active();
+    const previous = records(side);`)
+  once('child = spawn(service.executable, service.args, {',
+    'active();\n        child = spawn(service.executable, service.args, {')
+  once('await registered(initial);', 'active();\n        await registered(initial);')
+  once('const deadline = Date.now() + timeout;\n      while (Date.now() < deadline) {\n        fence();',
+    'const deadline = performance.now() + timeout;\n      while (performance.now() < deadline) {\n        active();')
+  once('          publish(side, ready, previous, fence, effect);',
+    '          active();\n          publish(side, ready, previous, active, effect);')
+  return source
 }
 
 export function supplement(read) {
