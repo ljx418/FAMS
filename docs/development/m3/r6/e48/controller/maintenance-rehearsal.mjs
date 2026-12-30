@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import { createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { assertRehearsal, prepareImages } from './maintenance-images.mjs'
+import { rehearsalAccounting } from './rehearsal-accounting.mjs'
 import { beginFieldHandoff, rehearsalLaunchMs } from './windows.mjs'
 import { bootIdentity, lockLifecycle, normalRuntime, portRows } from '../scripts/fams-maintenance-lifecycle.mjs'
 import { probeGate } from '../scripts/fams-maintenance-gate.mjs'
@@ -213,7 +214,7 @@ async function stop(side,expected) {
     return {side,pid:expected.info.pid,mode:'first-attempt'}
   } catch(error) {
     if(error.code!=='SERVICE_STOP_PENDING') throw error
-    const {processIdentity,groupMembers}=await import('../scripts/mainline-publication-safety.mjs')
+    const {processIdentity,groupMembers}=await import('../scripts/fams-maintenance-safety.mjs')
     const {createStopConfirmation,confirmPendingStop}=await import('/work/tests/stopConfirmation.mjs')
     const probe=createStopConfirmation({portRows,processIdentity,groupMembers,
       records:life.records,observe:life.observe,fence,boot:()=>life.boot})
@@ -269,39 +270,9 @@ async function http(base,method,path,body) {
   const json=await res.json()
   return {status:res.status,json,code:json.code??json.error?.code}
 }
-function accounting() {
-  const db=new DatabaseSync(database,{readOnly:true})
-  try {
-    db.exec('BEGIN')
-    const keys=db.prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name").all()
-    let updated
-    const tables={}
-    for(const {name} of keys) {
-      assert(/^\w+$/.test(name))
-      // Hash the exact JSON array representation without retaining an entire
-      // table or building a single multi-gigabyte string.
-      const digest=createHash('sha256').update('[')
-      let first=true
-      for(const row of db.prepare('SELECT * FROM "'+name+'" ORDER BY rowid').iterate()) {
-        if(name==='AnalysisWorkflowProfile' && row.userId==='default' &&
-          row.workflowKey==='alipay_complete_research' && row.profileVersion==='1.6.0' && row.isActive===1) {
-          assert.equal(updated,undefined)
-          updated=row.updatedAt
-          assert(Number.isSafeInteger(updated))
-          delete row.updatedAt
-        }
-        if(!first) digest.update(',')
-        first=false
-        digest.update(JSON.stringify(row))
-      }
-      tables[name]=digest.update(']').digest('hex')
-    }
-    assert(updated)
-    return {tables,updated}
-  } finally {db.close()}
-}
-function unchanged(before,role) {
-  const after=accounting()
+const {read:accounting, summary:accounted}=rehearsalAccounting(database,addedRows)
+async function unchanged(before,role) {
+  const after=await accounting()
   assert.deepEqual(Object.keys(after.tables),Object.keys(before.tables))
   for (const key of Object.keys(after.tables)) assert.equal(after.tables[key],before.tables[key],'TABLE_DRIFT:'+key)
   if(role!=='N') assert.equal(after.updated,before.updated,'PROFILE_DRIFT:'+role)
@@ -327,12 +298,12 @@ async function readVersion(live,expected) {
     // The incoming comparison and the probe baseline use the same full
     // snapshot. Reject a competing commit during either table walk.
     const v=version()
-    const stamp=expected ? unchanged(expected,role) : accounting()
+    const stamp=expected ? await unchanged(expected,role) : await accounting()
     const before=commits()
     assert.equal(version(),v,'COMMIT_DURING_BASELINE')
     const h=await probe(q)
     const delta=version()-v
-    const after=unchanged(stamp,role)
+    const after=await unchanged(stamp,role)
     const writes=commits()-before
     assert.equal(version()-v,delta,'COMMIT_DURING_READBACK')
     assert.equal(writes,role==='N'?2:0,'HEALTH_COMMITS:'+role+':'+writes)
@@ -346,7 +317,7 @@ async function release(live,traffic,begin,dispatch) {
   const {ready,role,web}=live
   owned(ready)
   await controllerHeld()
-  const stable=accounting()
+  const stable=await accounting()
   let response,stopped,called=false
   const close=async()=>{
     assert(!called)
@@ -383,7 +354,7 @@ async function release(live,traffic,begin,dispatch) {
   const closedPairMs=now()-beginReads
   const readsMs=[firstDone-beginReads,closedPairMs-(firstDone-beginReads)]
   assert.notEqual(closed.pid,second.pid)
-  assert.deepEqual(unchanged(stable,role),stable)
+  assert.deepEqual(await unchanged(stable,role),stable)
   const stoppedWeb=await stop('frontend',web)
   await controllerHeld()
   vacant()
@@ -403,7 +374,7 @@ function commits() {
 }
 
 async function warm(live) {
-  const before=accounting()
+  const before=await accounting()
   const cache=[]
   for(const channel of ['alipay','tonghuashun']) {
     let previous=0
@@ -424,7 +395,7 @@ async function warm(live) {
     }
   }
   owned(live.ready)
-  unchanged(before,'C')
+  await unchanged(before,'C')
   record('warm',{cache})
 }
 
@@ -441,25 +412,25 @@ async function continued(live,row) {
     calls.push([path,status])
     return res.json
   }}
-  const pre=accounting()
+  const pre=await accounting()
   await duplicate(endpoint,row)
   const mismatch=await changedPayload(endpoint,row)
   assert.deepEqual(mismatch,{tree:endpoint.tree,status:409,code:'CONFLICT',reused:false,blocked:true})
   assert.deepEqual(calls,[['/api/v1/daily-reviews/'+row.id+'?userId=default',200],['/api/v1/daily-reviews/run',200]])
-  assert.deepEqual(unchanged(pre,live.role),pre)
+  assert.deepEqual(await unchanged(pre,live.role),pre)
   record('same-key',{role:live.role,id:hash(row),calls:hash(calls),mismatch})
 }
 async function committed(live) {
   assert.equal(live.role,'C')
-  const before=accounting()
+  const before=await accounting()
   await walk.first()
-  const after=accounting()
+  const after=await accounting()
   const changed=Object.keys(after.tables).filter(t=>after.tables[t]!==before.tables[t])
   assert.deepEqual(changed,['TradeIngestionBatch','TradeIngestionRow','TradeReconciliationRun'])
   owned(live.ready)
   const row=await lost(4000)
   assert(row.id && row.operationId && row.key==='round-no-ack')
-  const current=accounting()
+  const current=await accounting()
   record('unread-commit',{id:hash(row),before:hash(before),after:hash(current),
     changed:Object.keys(current.tables).filter(t=>current.tables[t]!==after.tables[t])})
   assert.deepEqual(Object.keys(current.tables).filter(t=>current.tables[t]!==after.tables[t]),
@@ -474,7 +445,7 @@ async function noWrite(web,h) {
   const effects=[]
   fs.renameSync(file,save)
   fs.mkdirSync(file,{mode:0o700})
-  const pre=accounting()
+  const pre=await accounting()
   const begin=now()
   let candidateClosedMs
   try {
@@ -487,7 +458,7 @@ async function noWrite(web,h) {
       {readback:'LEGACY_CHANNEL_CONFLICT_READ_ONLY',role:'C',watermark:h.watermark},
       {preStart:{stage:'pre-spawn-log-open',code:'EISDIR'}},
     ])
-    assert.deepEqual(accounting(),pre)
+    assert.deepEqual(await accounting(),pre)
     assert.equal(dbSnapshot(database),h.digest)
     assert.equal(portRows(4000).length,0)
     assert(!fs.existsSync(database+'.writer.lock'))
@@ -638,7 +609,7 @@ times.t1=now()
 console.log('window',scene,recovered,Math.ceil(times.t1-times.t0))
 if(backR) {
   // Prove return-to-C continuity separately, outside the time-to-restored-R.
-  const verified=accounting()
+  const verified=await accounting()
   const forward=await release(last,false,()=>record('forward',{}))
   switchStopped('C',forward)
   last=await open('C',await launch('frontend'),forward.digest,forward.watermark)
@@ -648,6 +619,12 @@ if(backR) {
   assert(!process.exitCode)
 }
 const done=await finish(last)
+if (addedRows) {
+  await accounting({full:true})
+  const totals=accounted()
+  assert(totals.full===2 && totals.verified>totals.full)
+  console.log('TASK_VERIFY',JSON.stringify(totals))
+}
 images.capacity('retirement')
 assert.equal(images.inspect(),images.pins.at(-1).after)
 assert.equal(identity(),syntheticLedger)

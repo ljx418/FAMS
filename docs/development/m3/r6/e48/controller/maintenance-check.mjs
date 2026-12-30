@@ -6,10 +6,10 @@ import { createRequire } from 'node:module'
 import os from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createHash } from 'node:crypto'
-import { bootIdentity, lockLifecycle, normalRuntime, portRows } from '../scripts/fams-lifecycle-coordination.mjs'
-import { dbSnapshot, prepareReadConnection, readFence, verifyGate, watermarks } from './maintenance-reader.mjs'
+import { bootIdentity, lockLifecycle, normalRuntime, portRows } from '../scripts/fams-maintenance-lifecycle.mjs'
+import { dbSnapshot, fileIdentity, prepareReadConnection, readFence, verifyGate, watermarks } from './maintenance-reader.mjs'
 import { ticks } from './maintenance-start.mjs'
-import { checkClosed, openAfterReadback } from './maintenance-session.mjs'
+import { checkClosed, fieldFiles, openAfterReadback } from './maintenance-session.mjs'
 import { backupReady } from './maintenance-probe.mjs'
 
 const database = '/work/C/test.db'
@@ -79,12 +79,48 @@ if (process.argv[2] === '--cache-drift') {
 }
 const pending = process.argv[2] === '--pending'
 const slow = process.argv[2] === '--startup-hold'
-assert.deepEqual(process.argv.slice(2), pending ? ['--pending'] : slow ? ['--startup-hold'] : [])
+const closedN = process.argv[2] === '--n-closed'
+assert.deepEqual(process.argv.slice(2), pending ? ['--pending'] : slow ? ['--startup-hold'] : closedN ? ['--n-closed'] : [])
+const backupDir = '/work/C/backups/automatic'
+function directories(create=false) {
+  const device=fs.lstatSync(database,{bigint:true}).dev
+  return ['/work/C','/work/C/backups',backupDir].map((dir,index)=>{
+    if (create && index && !fs.lstatSync(dir,{throwIfNoEntry:false})) fs.mkdirSync(dir,{mode:0o700})
+    const st=fs.lstatSync(dir,{bigint:true})
+    assert(st.isDirectory() && st.dev===device && fs.realpathSync(dir)===dir,'BACKUP_DIRECTORY')
+    return [st.dev,st.ino,st.birthtimeNs]
+  })
+}
+let binding,closedReceipt
 const { runVerifiedSqliteBackup } = await import('/work/C/backend/dist/services/runtime/sqliteBackupService.js')
-const { manifest:backup } = await runVerifiedSqliteBackup({
-  databasePath:database, backupDir:'/work/C/backups/automatic', reason:'r6-readback',
-})
-assert.equal(sha(fs.readFileSync(backup.backupPath)), backup.sha256)
+if (closedN) {
+  assert.equal(env.FAMS_TEST_ISOLATED_DB,'1')
+  assert.equal(env.FAMS_RESEARCH_SANDBOX,'platform-candidate-v1')
+  assert.equal(env.DATABASE_URL,'file:'+database)
+  assert.equal(process.cwd(),'/work/C/backend')
+  assert.equal(dbSnapshot(database),digest)
+  assert(!fs.lstatSync(database+'.writer.lock',{throwIfNoEntry:false}))
+  binding=directories(true)
+  assert.deepEqual(fs.readdirSync(backupDir),[],'BACKUP_NOT_EMPTY')
+  assert.deepEqual(directories(),binding)
+}
+const { manifest:backup, removed } = await runVerifiedSqliteBackup({databasePath:database, backupDir, reason:'r6-readback'})
+// A same-volume fixture can exceed the maximum size of a Node Buffer.
+const files = () => {
+  if (closedN) assert.deepEqual(directories(),binding)
+  return fieldFiles({ database, backupDir })
+}
+const saved = files()
+if (closedN) {
+  assert.deepEqual(removed,[])
+  assert.equal(saved.backupCount,1)
+  assert.equal(saved.backupBytes,saved.ledgerBytes)
+  assert.deepEqual(JSON.parse(fs.readFileSync(backup.backupPath+'.manifest.json')),backup)
+}
+const content = createHash('sha256')
+for await (const block of fs.createReadStream(backup.backupPath,{highWaterMark:1024*1024})) content.update(block)
+assert.equal(content.digest('hex'), backup.sha256)
+assert.deepEqual(files(),saved)
 env.FAMS_SQLITE_BACKUP_ENABLED = 'true'
 const clock = Date.parse(backup.createdAt)
 const scheduler = {
@@ -161,7 +197,7 @@ async function closedFailures(options) {
 // An elapsed launch budget must not terminate a backend still booting.
 // Observe that exact unregistered child, then retire it in this fixture only.
 async function startupHold(options, life) {
-  const { stopOwnedGroup } = await import('../scripts/mainline-publication-safety.mjs')
+  const { stopOwnedGroup } = await import('../scripts/fams-maintenance-safety.mjs')
   const effects = []
   await assert.rejects(openAfterReadback({ ...options, timeout:1, effect:row => effects.push(row) }),
     error => error.code === 'CONTROLLED_START_FAILED' &&
@@ -187,7 +223,7 @@ async function startupHold(options, life) {
   console.log('startup held, original generation ready and retired')
 }
 
-for (const role of pending ? ['C'] : slow ? ['N'] : ['N','R','C']) {
+for (const role of pending ? ['C'] : slow || closedN ? ['N'] : ['N','R','C']) {
   const root = '/work/' + role
   const runtime = root + '/.runtime', lease = root + '/.maintenance-lease'
   fs.mkdirSync(runtime, { mode:0o700 })
@@ -195,8 +231,9 @@ for (const role of pending ? ['C'] : slow ? ['N'] : ['N','R','C']) {
   const life = normalRuntime(root, { env, lease })
   const lock = lockLifecycle(runtime)
   const verify = () => { lock.verify(); return true }
+  let web,owned
   try {
-    const web = await life.launch('frontend', { fence:verify, timeout:8000 })
+    web = await life.launch('frontend', { fence:verify, timeout:8000 })
     const loaded = {
       bootId:boot.bootId, web:{ pid:web.info.pid, startTicks:web.info.startTime },
       slot:plan.slots[role].hash, ledger:plan.contract.rows.sha256, backend:plan[role].digest,
@@ -209,6 +246,7 @@ for (const role of pending ? ['C'] : slow ? ['N'] : ['N','R','C']) {
       }
       fs.mkdirSync(lease, { mode:0o700 })
       fs.writeFileSync(lease + '/owner.json', JSON.stringify(authority), { flag:'wx', mode:0o600 })
+      owned=fileIdentity(lease+'/owner.json')
       const input = { role, pins, loaded, mode, ledger }
       const options = { root, env, lease, fence:verify, input, database, digest, expectedWatermark,
         backup, timeout:60000 }
@@ -226,16 +264,44 @@ for (const role of pending ? ['C'] : slow ? ['N'] : ['N','R','C']) {
         assert.equal(portRows(4000).length, 0)
         assert(!fs.existsSync(database + '.writer.lock'))
       } else if (!pending) {
+        const start = performance.now()
         const result = await checkClosed(options)
+        const totalMs = performance.now()-start
         assert.equal(result.scanMs.length, 2)
+        if (closedN) {
+          assert(totalMs<=45000 && result.released && result.requests===14)
+          assert.deepEqual(files(),saved)
+          assert.equal(portRows(4000).length,0)
+          assert(!fs.existsSync(database+'.writer.lock'))
+          closedReceipt={ ...saved,totalMs,scanMs:result.scanMs,httpMs:result.httpMs }
+        }
         console.log(role, mode, result.verdict, result.requests, result.released, result.scanMs, result.httpMs)
         expectedWatermark = result.watermark
         assert.equal(dbSnapshot(database), digest)
       }
-      fs.unlinkSync(lease + '/owner.json')
+      if (!closedN) {
+        fs.unlinkSync(lease + '/owner.json')
+        fs.rmdirSync(lease)
+      }
+    }
+  } finally {
+    if (web) await life.stop('frontend', web, verify)
+    assert.equal(portRows(3000).length, 0)
+    if (closedN && owned) {
+      verify()
+      assert.equal(portRows(4000).length,0)
+      assert(!fs.lstatSync(database+'.writer.lock',{throwIfNoEntry:false}))
+      assert.equal(dbSnapshot(database),digest)
+      assert.deepEqual(files(),saved)
+      assert.deepEqual(fs.readdirSync(lease),['owner.json'])
+      assert.equal(fileIdentity(lease+'/owner.json'),owned)
+      fs.unlinkSync(lease+'/owner.json')
       fs.rmdirSync(lease)
     }
-    await life.stop('frontend', web, verify)
-    assert.equal(portRows(3000).length, 0)
-  } finally { lock.release() }
+    lock.release()
+  }
+}
+if (closedN) {
+  assert(closedReceipt)
+  console.log('N_CLOSED_ONLY',JSON.stringify(closedReceipt))
 }

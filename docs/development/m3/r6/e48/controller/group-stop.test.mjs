@@ -3,13 +3,71 @@ import { compileFunction } from 'node:vm'
 import fs from 'node:fs'
 import test from 'node:test'
 import { script, patchGroupStop } from './group-stop.mjs'
+import { maintenanceSafety } from './maintenance-kit.mjs'
 
 const base = fs.readFileSync(process.env.E48_SAFETY_INPUT ||
   new URL('../../../../../../scripts/' + script, import.meta.url))
 const patched = patchGroupStop(base)
+const operator = maintenanceSafety(patched.toString())
 const leader = { pid: 23, pgid: 23, uid: 400, startTime: '42', cwd: '/a', exe: '/b', command: ['n', 's'] }
 const child = { ...leader, pid: 24 }
 const initial = [leader]
+
+function snapshot(source, {gone=false, state='S', start='42', pgid=23, argv='n\0s\0', endArgv=argv}={}) {
+  const body=source.slice(source.indexOf('export function processIdentity'),source.indexOf('export function assertProcessIdentity'))
+  const identity=compileFunction(body.replace('export ', '')+'\nreturn processIdentity', ['fs','assert'])
+  let calls=0, commands=0, exiting=false
+  const stat=(flag,group,time)=>`23 (proc) ${flag} 1 ${group} ${'0 '.repeat(16)}${time}`
+  return identity({
+    readFileSync(file) {
+      if (file==='/proc/23/stat') return ++calls===1 ? stat('S',23,'42') : stat(state,pgid,start)
+      if (file==='/proc/23/status') return 'Uid: 400'
+      assert.equal(file,'/proc/23/cmdline')
+      exiting=gone
+      return ++commands===1 ? argv : endArgv
+    },
+    readlinkSync(file) {
+      if (exiting) throw Object.assign(Error('gone'),{code:'ENOENT'})
+      if (file==='/proc/23/cwd') return '/a'
+      assert.equal(file,'/proc/23/exe')
+      return '/b'
+    },
+  },assert)(23)
+}
+
+test('operator: torn argv observation during exit is not a live identity',()=>{
+  const torn={argv:'',gone:true}
+  assert.deepEqual(snapshot(patched.toString(),torn).command,[])
+  assert.equal(snapshot(operator,torn),null)
+  assert.equal(snapshot(operator,{argv:'',state:'Z'}),null)
+  assert.deepEqual(snapshot(operator).command,leader.command)
+  assert.throws(()=>snapshot(operator,{state:'Z',start:'43'}),/PROCESS_IDENTITY_CONFLICT:startTime/)
+  assert.throws(()=>snapshot(operator,{pgid:24}),/PROCESS_IDENTITY_CONFLICT:pgid/)
+  assert.throws(()=>maintenanceSafety(operator),/SAFETY_PREIMAGE/)
+})
+
+test('operator: same generation with a changed live command fails before signalling',()=>{
+  for (const endArgv of ['n\0other\0','']) {
+    assert.throws(()=>snapshot(operator,{endArgv}),/PROCESS_IDENTITY_CONFLICT:argv/)
+  }
+  assert.equal(snapshot(operator,{endArgv:'',state:'Z'}),null)
+})
+
+test('operator: a live empty command still fails, disappearance requires another scan',async()=>{
+  const live=snapshot(operator,{argv:''})
+  const pre=subject(operator,[[live]],[leader])
+  await assert.rejects(pre.run,/PROCESS_IDENTITY_CONFLICT:argv/)
+  assert.deepEqual(pre.signals,[])
+  for (const s of [subject(operator,[initial,[live]],[leader,leader]),
+    subject(operator,[initial,initial],[leader,leader,live])]) {
+    await assert.rejects(s.run,/PROCESS_IDENTITY_CONFLICT:argv/)
+    assert.deepEqual(s.signals,[[-23,'SIGTERM']])
+  }
+  const gone=snapshot(operator,{argv:'',state:'Z'})
+  const rescan=subject(operator,[initial,initial,[child]],[leader,leader,gone])
+  await assert.rejects(rescan.run,/UNKNOWN_GROUP_MEMBER/)
+  assert.deepEqual(rescan.signals,[[-23,'SIGTERM']])
+})
 
 // Take the exact verified functions, but use an in-memory process table,
 // monotonic test clock and signal sink. No /proc or actual kill is used.

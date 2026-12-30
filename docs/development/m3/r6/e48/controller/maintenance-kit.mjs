@@ -1,7 +1,33 @@
-// Build two operator-only modules in a private copy of the 242 maintenance
+// Build operator-only modules in a private copy of the 242 maintenance
 // package. Never regenerate or patch a running installation.
 import { createHash } from 'node:crypto'
 import { repairWriterGate } from './writer-admission-fix.mjs'
+
+// The command line can disappear between exe and cmdline during SIGTERM.
+// Bracket the snapshot with the kernel generation, not a sleep or retry.
+export function maintenanceSafety(source) {
+  if (typeof source !== 'string' || createHash('sha256').update(source).digest('hex') !==
+      '11a6b61da958f50fce83e82bccd081899246b5fd0026d1b65fe2c262628c5356')
+    throw Error('SAFETY_PREIMAGE')
+  const lines=source.split('\n')
+  const start=lines.indexOf('export function processIdentity(pid) {')
+  const ret=lines.indexOf('    return {',start)
+  const cmd=lines.findIndex((line,i)=>i>ret && line.startsWith('      command: fs.readFileSync('))
+  if (start<0 || ret!==start+5 || cmd!==ret+4 || lines[cmd+1]!=='    };')
+    throw Error('SAFETY_ANCHOR')
+  const command=lines[cmd].trim().slice('command: '.length,-1)
+  lines.splice(cmd,2,'      command,','    };',
+    '    const observed = '+command+';',
+    "    const end = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');",
+    "    const final = end.slice(end.lastIndexOf(') ') + 2).trim().split(/\\s+/);",
+    "    assert.equal(final[19], fields[19], 'PROCESS_IDENTITY_CONFLICT:startTime');",
+    "    assert.equal(final[2], fields[2], 'PROCESS_IDENTITY_CONFLICT:pgid');",
+    "    if (final[0] === 'Z') return null;",
+    "    assert.deepEqual(observed, command, 'PROCESS_IDENTITY_CONFLICT:argv');",
+    "    return current;")
+  lines.splice(ret,1,'    const command = '+command+';','    const current = {')
+  return lines.join('\n')
+}
 
 export function maintenanceLauncher(source) {
   if (typeof source !== 'string' || createHash('sha256').update(source).digest('hex') !==
@@ -34,6 +60,7 @@ export function maintenanceLifecycle(source) {
     if (source.split(from).length !== 2) throw Error('LIFECYCLE_ANCHOR')
     source = source.replace(from, to)
   }
+  once("from './mainline-publication-safety.mjs'", "from './fams-maintenance-safety.mjs'")
   once(original, `if (side === 'backend') {
           requireThat(listeners.length > 0, 'SERVICE_STOP_PENDING',
             'Backend startup not observable; retain custody without TERM');`)
@@ -79,6 +106,7 @@ export function maintenanceLifecycle(source) {
 
 export function supplement(read) {
   return new Map([
+    ['fams-maintenance-safety.mjs', maintenanceSafety(read('mainline-publication-safety.mjs'))],
     ['fams-maintenance-backend.mjs', maintenanceLauncher(read('fams-platform-backend.mjs'))],
     ['fams-maintenance-gate.mjs', repairWriterGate(read('fams-writer-admission-gate.mjs'))],
     ['fams-maintenance-lifecycle.mjs', maintenanceLifecycle(read('fams-lifecycle-coordination.mjs'))],
