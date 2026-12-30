@@ -16,8 +16,7 @@ const cap = 2048
 
 // Small, synchronous final comparison with the separately verified file set.
 // The full backup readback belongs to preflight, before admission is restricted.
-export function fieldFiles({ database, backupDir }) {
-  const ledger = fileIdentity(database)
+function backupInventory(database, backupDir) {
   const dir = fs.lstatSync(backupDir, { bigint:true })
   requireIt(dir.isDirectory() && fs.realpathSync(backupDir) === backupDir &&
     dir.dev === fs.lstatSync(database, { bigint:true }).dev, 'FIELD_VOLUME')
@@ -40,11 +39,26 @@ export function fieldFiles({ database, backupDir }) {
     backupBytes += bytes
     return [name, copy, receipt, sha(raw)]
   })
-  const ledgerBytes = fs.lstatSync(database).size
-  requireIt(fileIdentity(database) === ledger && Number.isSafeInteger(backupBytes) &&
+  const end = fs.lstatSync(backupDir, { bigint:true })
+  requireIt(dir.dev === end.dev && dir.ino === end.ino && dir.ctimeNs === end.ctimeNs &&
+    dir.mtimeNs === end.mtimeNs && Number.isSafeInteger(backupBytes) &&
     JSON.stringify(names) === JSON.stringify(fs.readdirSync(backupDir).sort()), 'FIELD_FILES_CHANGED')
-  return { ledgerBytes, backupCount:copies.length, backupBytes,
-    files:sha(JSON.stringify([database, ledger, backupDir, String(dir.ino), pairs])) }
+  return { backupBytes, pairs, inode:String(dir.ino),
+    identity:[dir.dev, dir.ino, dir.birthtimeNs, dir.ctimeNs, dir.mtimeNs].join(':') }
+}
+
+function inspectFiles({ database, backupDir }) {
+  const ledger = fileIdentity(database)
+  const inventory = backupInventory(database, backupDir)
+  const ledgerBytes = fs.lstatSync(database).size
+  requireIt(fileIdentity(database) === ledger, 'FIELD_FILES_CHANGED')
+  const { backupBytes, pairs, inode } = inventory
+  const files = sha(JSON.stringify([database, ledger, backupDir, inode, pairs]))
+  return { inventory, summary:{ ledgerBytes, backupCount:pairs.length, backupBytes, files } }
+}
+
+export function fieldFiles(paths) {
+  return inspectFiles(paths).summary
 }
 
 const sessions = new WeakMap()
@@ -70,7 +84,7 @@ export function stopForHandoff({ review, approved, lease, database, backupDir, r
     fs.realpathSync(journal) === journal && fs.lstatSync(journal).isDirectory(), 'FIELD_EXECUTOR')
   const claim = journal + '/field-stop.json'
   requireIt(!fs.lstatSync(claim, { throwIfNoEntry:false }), 'FIELD_ALREADY_DISPATCHED')
-  let claimed
+  let claimed, pinned
   const file = lease + '/owner.json'
   const custody = () => {
     requireIt(fence() === true && fileIdentity(file) === owner &&
@@ -79,11 +93,18 @@ export function stopForHandoff({ review, approved, lease, database, backupDir, r
     return true
   }
   const observe = () => {
-    const { files:current, ...load } = fieldFiles({ database, backupDir })
+    const { inventory, summary:{ files:current, ...load } } = inspectFiles({ database, backupDir })
     requireIt(current === files, 'FIELD_FILES_DRIFT')
+    pinned ??= inventory
+    requireIt(isDeepStrictEqual(inventory, pinned), 'FIELD_BACKUPS_DRIFT')
     const actual = liveBinding()
     requireIt(isDeepStrictEqual(actual, binding), 'FIELD_BINDING_DRIFT')
     return { binding:actual, sealed, ...load, held:custody() }
+  }
+  // C can commit to the ledger before a return to R. All backup pairs, not
+  // only the one reported by the scheduler, must survive that operation.
+  const stableBackups = () => {
+    requireIt(isDeepStrictEqual(backupInventory(database, backupDir), pinned), 'FIELD_BACKUPS_DRIFT')
   }
   return beginFieldHandoff(review, observe, async window => {
     claimed = claimStop(journal, { sealed, files, owner:sha(owner), pid:process.pid, ...window })
@@ -117,6 +138,8 @@ export function stopForHandoff({ review, approved, lease, database, backupDir, r
       },
       finish(role) {
         remaining(1)
+        stableBackups()
+        remaining(1)
         requireIt(role === (recovery?.role ?? 'C') && verified === role, 'FIELD_WRONG_TARGET')
         finished = true
         requireIt(!recovery || recovery.decisionAt <= window.decideBy, 'FIELD_MISSED_CUTOFF')
@@ -125,12 +148,14 @@ export function stopForHandoff({ review, approved, lease, database, backupDir, r
     sessions.set(clock, (options, opening) => {
       remaining(1)
       requireIt(options.database === database && options.lease === lease, 'FIELD_SCOPE')
-      if (!opening) return
+      stableBackups()
+      remaining(1)
+      if (!opening) return { stableBackups }
       const role = options.input.role
       requireIt(role === (recovery?.role ?? 'C'), 'FIELD_WRONG_TARGET')
       requireIt(!openings.has(role), 'FIELD_ALREADY_OPENED')
       openings.add(role)
-      return () => { verified = role }
+      return { stableBackups, confirm() { verified = role } }
     })
     return clock
   })
@@ -186,7 +211,7 @@ export function closedTimeout(out, reader, elapsed) {
 }
 
 async function whileClosed({root, env, lease, fence, input:source, database, digest, expectedWatermark, clock},
-  advance, start = performance.now()) {
+  advance, start, binding) {
   const deadline = Math.min(start + 45000, performance.now() + allowance(clock, 45000))
   const input = { role:source.role, mode:source.mode, pins:structuredClone(source.pins),
     loaded:structuredClone(source.loaded), ledger:Buffer.from(source.ledger) }
@@ -251,7 +276,9 @@ async function whileClosed({root, env, lease, fence, input:source, database, dig
   }
   const reader = { role, mode, pid:child.pid, expectedWatermark }
   if (late) throw closedTimeout(out, reader, end - start)
+  binding?.stableBackups()
   allowance(clock, 1)
+  requireIt(performance.now() <= deadline, 'MAINTENANCE_TIMEOUT')
   const result = JSON.parse(out)
   requireIt(boundedTimes(result, 45000), 'READBACK_TIMING')
   requireIt(matchesReader(result, reader), 'MAINTENANCE_RESULT')
@@ -261,14 +288,14 @@ async function whileClosed({root, env, lease, fence, input:source, database, dig
 // The receipt is consumed inside the same locked call, not a reusable launch
 // token. The owner keeps the lease through normal readiness and history checks.
 export function checkClosed(options) {
-  bindClock(options)
-  return whileClosed(options)
+  const start = performance.now()
+  return whileClosed(options, undefined, start, bindClock(options))
 }
 
 export async function openAfterReadback({ effect, timeout, backup, ...options }) {
   const start = performance.now()
   const { clock } = options
-  const verified = bindClock(options, true)
+  const opening = bindClock(options, true)
   requireIt(typeof effect === 'function' && Number.isSafeInteger(timeout) &&
     timeout > 0 && timeout <= 120000, 'LAUNCH_CONTRACT')
   const confirmed = structuredClone(backup)
@@ -349,12 +376,13 @@ export async function openAfterReadback({ effect, timeout, backup, ...options })
     guard()
     requireIt(scheduled !== undefined && normal.verdict === receipt.verdict && normal.service === 'normal' &&
       runtime.observe('backend')?.info.startTime === ready.info.startTime, 'NORMAL_READBACK')
+    opening?.stableBackups()
     allowance(clock, 1)
     const timing = { closedMs:closed-start, launchMs:listening-closed,
       schedulerMs:scheduled-listening, historyMs:performance.now()-scheduled,
       ...(normal.backupPolls ? { backupPolls:normal.backupPolls, initializingMs:scheduled-pending } : {}) }
     checkOpening(timing, timeout)
-    verified?.()
+    opening?.confirm()
     return { receipt, normal, ready, timing }
-  }, start)
+  }, start, opening)
 }

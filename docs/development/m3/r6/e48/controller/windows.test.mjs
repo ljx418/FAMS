@@ -145,6 +145,42 @@ test('backup identity, active partial and ledger size are independently binding'
   assert.deepEqual(calls, [])
 })
 
+test('during handoff an intact latest backup does not excuse earlier backup drift', async t => {
+  for (const change of ['overwrite','replace','manifest','remove','partial']) {
+    const { args } = controlled(t)
+    const clock = await stopForHandoff(args)
+    const old = args.backupDir + '/0.db', manifest = old + '.manifest.json'
+    if (change === 'overwrite') fs.writeFileSync(old, Buffer.alloc(10000, 43))
+    if (change === 'replace') {
+      fs.copyFileSync(old, old + '.partial')
+      fs.renameSync(old + '.partial', old)
+    }
+    if (change === 'manifest') fs.appendFileSync(manifest, ' ')
+    if (change === 'remove') {
+      fs.unlinkSync(manifest)
+      fs.unlinkSync(old)
+    }
+    if (change === 'partial') fs.writeFileSync(old + '.partial', 'incomplete')
+    const expected = change === 'partial' ? /FIELD_BACKUP_SET/ : /FIELD_BACKUPS_DRIFT/
+    assert.throws(() => checkClosed({ ...args, clock }), expected, change)
+    await assert.rejects(openAfterReadback({ ...args, clock, input:{role:'C'} }), expected)
+    assert.equal(clock.custody(),true)
+    assert.throws(() => clock.finish('C'), expected)
+  }
+})
+
+test('return to R permits a ledger write but still checks the full backup set', async t => {
+  const { args } = controlled(t)
+  const clock = await stopForHandoff(args)
+  fs.appendFileSync(args.database, 'local-commit')
+  clock.recover({ outcome:'committed', externalEffects:0, proof:h('committed') })
+  const open = () => openAfterReadback({ ...args, clock, input:{role:'R'} })
+  // The expected refusal is after the scope check; no launcher is invoked here.
+  await assert.rejects(open(), /LAUNCH_CONTRACT/)
+  fs.writeFileSync(args.backupDir + '/1.db', Buffer.alloc(10000, 19))
+  assert.throws(() => clock.finish('R'), /FIELD_BACKUPS_DRIFT/)
+})
+
 test('one dispatch per owner, one monotonic budget through recovery and no invented success', async t => {
   let ms = 400
   t.mock.method(performance, 'now', () => ms)
