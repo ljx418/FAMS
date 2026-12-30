@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createHash } from 'node:crypto'
-import { abortWindow, evaluate, evaluateProgress, sequence } from './windows.mjs'
+import { abortWindow, evaluate, evaluateField, evaluateProgress, sequence } from './windows.mjs'
 
 // Numeric test vectors, not run logs. No clocks, business data, or services.
 const h = s => createHash('sha256').update('control:' + s).digest('hex')
@@ -30,6 +30,63 @@ function series() {
     runs:sequence.map((name,i)=>sample(i,name,['C','N','C','R','C','N'][i])),
   }
 }
+const target = {
+  binding, proof:h('field'), ledgerBytes:10000, backupCount:3, backupBytes:30000,
+  closedPairMs:1000, openMs:10000,
+}
+function measured() {
+  const data = series()
+  for (const run of [...data.calibration,...data.runs]) run.workload = {
+    mode:'windows', ledgerBytes:10000, backupCount:3, backupBytes:30000, backupScheduled:true,
+    closedPairMs:1000, openMs:10000,
+    ...(run.recovered === 'R' ? { candidateOpenMs:10000, returnPairMs:1000 } : {}),
+  }
+  return data
+}
+
+test('field check keeps the original laboratory evaluation separate and rejects missing scale', () => {
+  const old = series()
+  assert.equal(evaluate(old,binding).scope,'timing-only')
+  assert.throws(() => evaluateField(old,binding), /FIELD_PROFILE_REQUIRED/)
+  assert.throws(() => evaluateField(old,binding,target), /FIELD_WORKLOAD/)
+  assert.throws(() => evaluateField(old,binding,{...target, closedPairMs:163813}), /FIELD_PREFIX_OVER_BUDGET/)
+  assert.throws(() => evaluateField(measured(),binding,{...target, binding:{...binding,controller:h('other')}}),
+    /FIELD_BINDING/)
+  const out = evaluateField(measured(),binding,target)
+  assert.equal(out.scope,'field-budget-only')
+  assert.equal(out.slowestMs,80000)
+  assert.equal(out.cutoffMs,120000)
+  assert.equal(out.prefixes.length,8)
+})
+
+test('field envelope applies to both calibrations and all six samples', () => {
+  for (const patch of [{mode:'memory'}, {backupScheduled:false}, {ledgerBytes:9999},
+    {backupCount:2}, {backupBytes:29999}, {closedPairMs:2001}, {openMs:80001}]) {
+    for (const at of [0,1,2,7]) {
+      const data = measured()
+      Object.assign([...data.calibration,...data.runs][at].workload,patch)
+      assert.throws(() => evaluateField(data,binding,target), /FIELD_/)
+    }
+  }
+  const data = measured()
+  delete data.runs[3].workload.returnPairMs
+  assert.throws(() => evaluateField(data,binding,target), /FIELD_COMMITTED/)
+})
+
+test('field accounting charges both openings and both drain pairs on committed recovery', () => {
+  const data = measured()
+  const stress = { ...target, closedPairMs:11000, openMs:30000 }
+  const out = evaluateField(data,binding,stress)
+  assert.equal(out.prefixes[2],110000)
+  assert.equal(out.prefixes[3],70000)
+  assert.equal(out.prefixes[5],90000)
+  assert.equal(out.slowestMs,110000)
+  assert.throws(() => evaluateField(data,binding,{...stress,openMs:40001}), /FIELD_MISSED_CUTOFF/)
+  // An extended last recovery shrinks the cutoff for the first normal sample.
+  retime(data.runs[3], data.runs[3].decisionAt + 140001)
+  assert.throws(() => evaluateField(data,binding,stress), /FIELD_MISSED_CUTOFF/)
+})
+
 // A contiguous prefix of the same receipts. Later runs are simply absent, never invented.
 function prefix(n, mutate) {
   const input = series()

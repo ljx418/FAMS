@@ -3,11 +3,13 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
+import { setTimeout as delay } from 'node:timers/promises'
 import { createHash } from 'node:crypto'
 import { bootIdentity, lockLifecycle, normalRuntime, portRows } from '../scripts/fams-lifecycle-coordination.mjs'
-import { dbSnapshot } from './maintenance-reader.mjs'
+import { dbSnapshot, verifyGate } from './maintenance-reader.mjs'
 import { ticks } from './maintenance-start.mjs'
 import { checkClosed, openAfterReadback } from './maintenance-session.mjs'
+import { backupReady } from './maintenance-probe.mjs'
 
 const database = '/work/C/test.db'
 const env = process.env
@@ -25,7 +27,27 @@ const boot = bootIdentity()
 const sha = v => createHash('sha256').update(v).digest('hex')
 const digest = dbSnapshot(database)
 const pending = process.argv[2] === '--pending'
-assert.deepEqual(process.argv.slice(2), pending ? ['--pending'] : [])
+const slow = process.argv[2] === '--startup-hold'
+assert.deepEqual(process.argv.slice(2), pending ? ['--pending'] : slow ? ['--startup-hold'] : [])
+const { runVerifiedSqliteBackup } = await import('/work/C/backend/dist/services/runtime/sqliteBackupService.js')
+const { manifest:backup } = await runVerifiedSqliteBackup({
+  databasePath:database, backupDir:'/work/C/backups/automatic', reason:'r6-readback',
+})
+assert.equal(sha(fs.readFileSync(backup.backupPath)), backup.sha256)
+env.FAMS_SQLITE_BACKUP_ENABLED = 'true'
+const clock = Date.parse(backup.createdAt)
+const scheduler = {
+  schemaVersion:'fams.sqlite-backup-scheduler.v1', enabled:true, databasePath:database,
+  status:'scheduled', lastBackupSha256:backup.sha256, lastBackupPath:backup.backupPath,
+  lastCompletedAt:backup.createdAt, nextRunAt:new Date(clock+1000).toISOString(),
+}
+assert(backupReady(scheduler,backup,clock))
+assert.equal(backupReady({ ...scheduler, status:'initializing' },backup,clock), false)
+for (const patch of [{enabled:false}, {status:'running'}, {status:'failed'}, {status:'disabled'},
+  {databasePath:'/work/Z/test.db'}, {lastBackupSha256:'0'.repeat(64)}, {lastBackupPath:'/work/Z/old.db'},
+  {lastCompletedAt:null}, {nextRunAt:backup.createdAt}]) {
+  assert.throws(() => backupReady({...scheduler,...patch},backup,clock), /BACKUP_/)
+}
 let expectedWatermark
 
 async function closedFailures(options) {
@@ -44,6 +66,10 @@ async function closedFailures(options) {
     console.log('pending refused')
     return
   }
+  await reject({ timeout:undefined }, /LAUNCH_CONTRACT/)
+  await reject({ backup:undefined }, /VERIFIED_BACKUP_REQUIRED/)
+  await reject({ backup:{ ...backup, databasePath:'/work/other.db' } }, /VERIFIED_BACKUP_REQUIRED/)
+  await reject({ env:{ ...env, FAMS_SQLITE_BACKUP_ENABLED:'false' } }, /VERIFIED_BACKUP_REQUIRED/)
   await reject({ fence:() => false }, /FENCE_DRIFT/)
   await reject({ input:{ ...input, role:'N' } }, /^Error: ROLE$/)
   await reject({ input:{ ...input, mode:'strict' } }, /STRICT_ONLY/)
@@ -64,10 +90,39 @@ async function closedFailures(options) {
     effect:row => { valid = false; effects.push(Object.keys(row)[0]) },
   }, /FENCE_DRIFT/)
   assert.deepEqual(effects, ['readback'])
-  console.log('refusals', 7)
+  console.log('refusals', 11)
 }
 
-for (const role of pending ? ['C'] : ['N','R','C']) {
+// An elapsed launch budget must not terminate a backend still booting.
+// Observe that exact unregistered child, then retire it in this fixture only.
+async function startupHold(options, life) {
+  const { stopOwnedGroup } = await import('../scripts/mainline-publication-safety.mjs')
+  const effects = []
+  await assert.rejects(openAfterReadback({ ...options, timeout:1, effect:row => effects.push(row) }),
+    error => error.code === 'CONTROLLED_START_FAILED' &&
+      error.secondary?.some(s => s.code === 'SERVICE_STOP_PENDING' && s.reason?.includes('without TERM')))
+  assert.deepEqual(effects.map(e => e.cleanup ?? Object.keys(e)[0]), ['readback','spawnPid','pending'])
+  const { spawnPid, identity } = effects[1]
+  const deadline = performance.now() + 10000
+  while (!portRows(4000).length && performance.now() < deadline) {
+    assert(options.fence())
+    assert.equal(ticks(spawnPid),identity.startTime)
+    await delay(100)
+  }
+  const ready = life.observe('backend',{allowUnregistered:true})
+  assert.equal(ready.info.pid,spawnPid)
+  assert.equal(ready.info.startTime,identity.startTime)
+  const status = await life.checkReady('backend',ready)
+  assert.equal(status.busy,false)
+  assert(options.fence())
+  verifyGate('/work/C/.fams-writer-admission.gate',spawnPid)
+  await stopOwnedGroup(ready.info,ready.members)
+  assert.equal(portRows(4000).length,0)
+  assert(!fs.existsSync(database + '.writer.lock'))
+  console.log('startup held, original generation ready and retired')
+}
+
+for (const role of pending ? ['C'] : slow ? ['N'] : ['N','R','C']) {
   const root = '/work/' + role
   const runtime = root + '/.runtime', lease = root + '/.maintenance-lease'
   fs.mkdirSync(runtime, { mode:0o700 })
@@ -90,20 +145,25 @@ for (const role of pending ? ['C'] : ['N','R','C']) {
       fs.mkdirSync(lease, { mode:0o700 })
       fs.writeFileSync(lease + '/owner.json', JSON.stringify(authority), { flag:'wx', mode:0o600 })
       const input = { role, pins, loaded, mode, ledger }
-      const options = { root, env, lease, fence:verify, input, database, digest, expectedWatermark }
+      const options = { root, env, lease, fence:verify, input, database, digest, expectedWatermark,
+        backup, timeout:60000 }
       if (role === 'C' && mode === 'archive') await closedFailures(options)
-      if (mode === 'strict') {
+      if (slow) {
+        await startupHold(options,life)
+      } else if (mode === 'strict') {
         const events = []
-        const { receipt, normal, ready } = await openAfterReadback({ ...options, timeout:12000,
+        const { receipt, normal, ready } = await openAfterReadback({ ...options,
           effect:row => events.push(Object.keys(row)[0]) })
         assert.deepEqual(events, ['readback','spawnPid','handoff'])
-        console.log('normal', receipt.verdict, normal.verdict, normal.requests, events)
+        assert.equal(normal.requests, 16 + normal.backupPolls)
+        console.log('normal', receipt.verdict, normal.verdict, normal.requests, normal.backupPolls, events)
         await life.stop('backend', ready, verify)
         assert.equal(portRows(4000).length, 0)
         assert(!fs.existsSync(database + '.writer.lock'))
       } else if (!pending) {
         const result = await checkClosed(options)
-        console.log(role, mode, result.verdict, result.requests, result.released, result.watermark.slice(0,8))
+        assert.equal(result.scanMs.length, 2)
+        console.log(role, mode, result.verdict, result.requests, result.released, result.scanMs, result.httpMs)
         expectedWatermark = result.watermark
         assert.equal(dbSnapshot(database), digest)
       }

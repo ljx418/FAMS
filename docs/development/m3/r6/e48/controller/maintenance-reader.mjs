@@ -179,9 +179,14 @@ export async function withReader({ backend, pins, databaseIdentity, fence, role 
     const secret = randomBytes(32).toString('hex')
     const fastify = createRequire(backend + '/package.json')('fastify')
     app = fastify({ logger:false, bodyLimit:1024, forceCloseConnections:true })
+    // The two complete queue scans bracket the entire read-only HTTP proof.
+    // A health request checks that same connection and fence, not a third scan.
+    const scanMs = []
     const quiet = async () => {
       verify()
+      const start = performance.now()
       const digest = await watermarks(db, readUnresolvedRecoveryWork)
+      scanMs.push(Math.ceil(performance.now() - start))
       check(await readFence(db) === baseVersion, 'SQLITE_CHANGED')
       verify()
       return digest
@@ -200,7 +205,8 @@ export async function withReader({ backend, pins, databaseIdentity, fence, role 
       const health = await runtimeHealthService.check({ prisma:db, lightweight:true, forceRefresh:true })
       check(health.status === 'healthy' && health.sqliteHealthy === true &&
         health.recoveryReadiness?.ready === true, 'RECOVERY_NOT_READY')
-      check(await quiet() === before, 'WATERMARK_DRIFT')
+      check(await readFence(db) === baseVersion, 'SQLITE_CHANGED')
+      verify()
       return { schemaVersion:'fams.maintenance.v1', status:'maintenance', pid:process.pid,
         generatedAt:new Date().toISOString(), watermark:before }
     })
@@ -213,8 +219,12 @@ export async function withReader({ backend, pins, databaseIdentity, fence, role 
     await app.register(dailyReviewRoutes,{prefix:'/api/v1/daily-reviews'})
     await app.register(operationRoutes,{prefix:'/api/v1/operations'})
     await app.listen({host:'127.0.0.1',port:4000})
+    const httpStart = performance.now()
     result = await inspect({ secret, paths, watermark:before })
+    const httpMs = Math.ceil(performance.now() - httpStart)
+    check(httpMs <= 30000, 'READBACK_HTTP_TIMEOUT')
     check(await quiet() === before, 'WATERMARK_DRIFT')
+    result = { ...result, scanMs, httpMs }
   } finally {
     // Do not drop admission under a failed close/disconnect; the supervisor
     // must check the child exit and the record before any subsequent launch.

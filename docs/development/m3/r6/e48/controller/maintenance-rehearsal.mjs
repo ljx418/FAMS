@@ -32,7 +32,7 @@ assert.equal(process.env.DATABASE_URL,'file:/work/C/test.db')
 assert.equal(process.env.FAMS_SQLITE_DATABASE_PATH,'/work/C/test.db')
 for (const suffix of ['-wal','-journal','.writer.lock']) assert(!fs.existsSync('/work/C/test.db'+suffix))
 const env = { ...process.env, DATABASE_URL:'file:' + database, FAMS_SQLITE_DATABASE_PATH:database,
-  FAMS_CONTROLLER_PORT:'4011', PORT:'4000' }
+  FAMS_CONTROLLER_PORT:'4011', PORT:'4000', FAMS_SQLITE_BACKUP_ENABLED:'true' }
 delete env.FAMS_TEST_ISOLATED_DB
 const images = prepareImages()
 fs.copyFileSync('/work/C/test.db', database, fs.constants.COPYFILE_EXCL)
@@ -92,13 +92,16 @@ function input(role,web) {
   return {role,mode:'archive',ledger,loaded,pins:{...legacy,backend:loaded.backend}}
 }
 const options = (role,web,digest,expectedWatermark) => ({
-  root,env,lease,fence,input:input(role,web),database,digest,expectedWatermark,
+  root,env,lease,fence,input:input(role,web),database,digest,expectedWatermark,backup:manifest,timeout:60000,
 })
 async function open(role,web,digest,watermark) {
   const settings=options(role,web,digest,watermark)
   const events=[]
+  const begin=now()
   const {receipt,normal,ready}=await openAfterReadback({...settings,effect:row=>events.push(Object.keys(row)[0])})
+  const openMs=now()-begin
   owned(ready)
+  assert(Number.isSafeInteger(normal.backupPolls) && normal.backupPolls >= 0)
   assert.deepEqual(events,['readback','spawnPid','handoff'])
   assert.equal(normal.verdict,receipt.verdict)
   let extra
@@ -110,7 +113,7 @@ async function open(role,web,digest,watermark) {
   }
   await controllerHeld()
   console.log('ready',role,receipt.verdict,normal.verdict,extra?.verdict)
-  return {role,ready,web,receipt,normal,extra}
+  return {role,ready,web,receipt,normal,extra,openMs}
 }
 
 async function stop(side,expected) {
@@ -265,8 +268,10 @@ async function release(live,traffic,begin) {
   assert(g.known && !g.busy)
   const releasedAt=now()
   const digest=dbSnapshot(database)
+  const beginReads=now()
   const closed=await checkClosed(options(role,web,digest))
   const second=await checkClosed(options(role,web,digest,closed.watermark))
+  const closedPairMs=now()-beginReads
   assert.notEqual(closed.pid,second.pid)
   assert.deepEqual(unchanged(stable,role),stable)
   const stoppedWeb=await stop('frontend',web)
@@ -275,7 +280,7 @@ async function release(live,traffic,begin) {
   assert.equal(dbSnapshot(database),digest)
   const handoffAt=now()
   record('drain',{role,stopped,stoppedWeb,response,closed,second,digest})
-  return {drainedAt,releasedAt,handoffAt,digest,watermark:closed.watermark}
+  return {drainedAt,releasedAt,handoffAt,digest,watermark:closed.watermark,closedPairMs}
 }
 
 function commits() {
@@ -408,6 +413,8 @@ const n=await open('N',await launch('frontend'),dbSnapshot(database))
 await rejectConcurrent()
 const baseline=await readVersion(n)
 const first=await release(n,scene==='inflight',()=>{times.t0=now()})
+const workload={mode:pin.mode,ledgerBytes:manifest.sourceSizeBytes,backupCount:1,
+  backupBytes:manifest.backupSizeBytes,closedPairMs:first.closedPairMs}
 for(const key of ['drainedAt','releasedAt','handoffAt']) times[key]=first[key]
 await rejectConcurrent()
 switchStopped('C',first)
@@ -427,7 +434,9 @@ if(backN) {
   if(backR) {
     post=await committed(last)
     times.decisionAt=now()
+    workload.candidateOpenMs=last.openMs
     const back=await release(last,true,()=>record('return',{}))
+    workload.returnPairMs=back.closedPairMs
     switchStopped('R',back,scene==='interrupted-revert')
     last=await open('R',await launch('frontend'),back.digest,back.watermark)
     await accept(last,post.current)
@@ -442,6 +451,8 @@ await controllerHeld()
 owned(last.ready)
 assert.equal(identity(),syntheticLedger)
 times.verifiedAt=now()
+workload.openMs=last.openMs
+workload.backupScheduled=Number.isSafeInteger(last.normal.backupPolls)
 const recovered=last.role
 const recoveryLedger=identity()
 times.t1=now()
@@ -461,7 +472,7 @@ const done=await finish(last)
 assert.equal(images.inspect(),images.pins.at(-1).after)
 assert.equal(identity(),syntheticLedger)
 assert.equal(sha(fs.readFileSync(manifest.backupPath)),manifest.sha256)
-const result={scene,mode:pin.mode,syntheticLedger,recoveryLedger,times,recovered,continuedOnce,
+const result={scene,mode:pin.mode,syntheticLedger,recoveryLedger,times,recovered,continuedOnce,workload,
   slots:images.pins,controller:controller.info.pid,backup:manifest.sha256,done,notes}
 assert.equal(notes.filter(n=>n.label==='concurrent-refused').length,2)
 console.log('HANDOVER',JSON.stringify(result))

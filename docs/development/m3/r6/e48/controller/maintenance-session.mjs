@@ -33,14 +33,17 @@ async function whileClosed({root, env, lease, fence, input:source, database, dig
         { throwIfNoEntry:false }), 'FENCE_DRIFT')
     verifyGate(root + '/.runtime/fams-launcher.lock')
   }
-  function verify() {
+  function verifyClosed() {
     custody()
-    requireIt(performance.now() <= deadline, 'MAINTENANCE_TIMEOUT')
     requireIt(portRows(4000).length === 0 && !fs.lstatSync(database + '.writer.lock', { throwIfNoEntry:false }),
       'WRITER_PRESENT')
     const gate = probeGate(database)
     requireIt(gate?.known === true && gate.busy === false, 'ADMISSION_NOT_CLEAR')
     requireIt(dbSnapshot(database) === digest, 'LEDGER_DRIFT')
+  }
+  function verify() {
+    verifyClosed()
+    requireIt(performance.now() <= deadline, 'MAINTENANCE_TIMEOUT')
   }
   verify()
   const bytes = JSON.stringify({ role, pins, loaded, mode, ...boot, parent, lease, leaseHash, leaseIdentity,
@@ -61,11 +64,19 @@ async function whileClosed({root, env, lease, fence, input:source, database, dig
   child.stdin.end(bytes)
   // A timeout is not writer release. Never kill a child and then assume vacancy.
   const exit = await done
-  verify()
+  verifyClosed()
   const failure = err.match(/^(?:FAMS_PLATFORM_LAUNCH|MAINTENANCE)_REFUSED ([A-Z0-9_]{1,68})\n$/)
-  requireIt(!ioError && exit.code === 0 && !exit.signal && err.length === 0 && out.length < cap,
-    failure ? failure[1] : 'NO_VERIFIED_RECEIPT')
+  // Do not let an overrun conceal the child's bounded refusal reason.
+  const late = performance.now() > deadline
+  if (ioError || exit.code !== 0 || exit.signal || err.length || out.length >= cap) {
+    const reason = failure ? failure[1] : 'NO_VERIFIED_RECEIPT'
+    throw Error(late ? reason + ':MAINTENANCE_TIMEOUT' : reason)
+  }
+  requireIt(!late, 'MAINTENANCE_TIMEOUT')
   const result = JSON.parse(out)
+  requireIt(Array.isArray(result.scanMs) && result.scanMs.length === 2 &&
+    [...result.scanMs, result.httpMs].every(ms => Number.isSafeInteger(ms) && ms >= 0 && ms <= 45000) &&
+    result.httpMs <= 30000, 'READBACK_TIMING')
   const expected = mode === 'strict' ? 'STRICT_HISTORY' : role === 'C' ?
     'LEGACY_CHANNEL_CONFLICT_READ_ONLY' : 'RETAINED_VIEWS_READ_ONLY'
   requireIt(result.role === role && result.mode === mode && result.verdict === expected &&
@@ -81,10 +92,17 @@ export function checkClosed(options) {
   return whileClosed(options)
 }
 
-export async function openAfterReadback({ effect, timeout = 30000, ...options }) {
+export async function openAfterReadback({ effect, timeout, backup, ...options }) {
   requireIt(typeof effect === 'function' && Number.isSafeInteger(timeout) &&
     timeout > 0 && timeout <= 120000, 'LAUNCH_CONTRACT')
-  const { normalRuntime, takeLogEvidence } = await import('../scripts/fams-lifecycle-coordination.mjs')
+  const confirmed = structuredClone(backup)
+  requireIt(confirmed?.schemaVersion === 'fams.sqlite-verified-backup.v1' &&
+    confirmed.databasePath === options.database && confirmed.integrityCheck === 'ok' &&
+    confirmed.foreignKeyViolationCount === 0 && Number.isFinite(Date.parse(confirmed.createdAt)) &&
+    typeof confirmed.backupPath === 'string' && confirmed.backupPath.startsWith('/') &&
+    /^[a-f0-9]{64}$/.test(confirmed.sha256) && options.env.FAMS_SQLITE_BACKUP_ENABLED !== 'false',
+    'VERIFIED_BACKUP_REQUIRED')
+  const { normalRuntime, takeLogEvidence, normalizeHealth } = await import('../scripts/fams-maintenance-lifecycle.mjs')
   requireIt(typeof takeLogEvidence === 'function', 'MAINTENANCE_IMAGE_REQUIRED')
   const { root, lease, database } = options
   const env = { ...options.env }
@@ -115,14 +133,21 @@ export async function openAfterReadback({ effect, timeout = 30000, ...options })
       }
       throw error
     })
-    custody()
-    requireIt(ready.info.pid === started && ticks(started) === ready.info.startTime, 'NORMAL_IDENTITY')
     const gate = database.slice(0, database.lastIndexOf('/')) + '/.fams-writer-admission.gate'
-    verifyGate(gate, started)
+    function guard() {
+      custody()
+      requireIt(ready.info.pid === started && ticks(started) === ready.info.startTime, 'NORMAL_IDENTITY')
+      verifyGate(gate, started)
+    }
+    guard()
     const loaded = { ...input.loaded, api:{ pid:started, startTicks:ready.info.startTime } }
-    const normal = await probe({ ...input, loaded })
-    custody()
-    verifyGate(gate, started)
+    const quiet = body => {
+      const status = normalizeHealth(body, database)
+      requireIt(!status.busy && !status.missingBackup &&
+        body.runtimeHealth.recoveryReadiness.backupPath === confirmed.backupPath, 'NORMAL_NOT_QUIET')
+    }
+    const normal = await probe({ ...input, loaded }, undefined, { guard, quiet, backup:confirmed })
+    guard()
     requireIt(normal.verdict === receipt.verdict && normal.service === 'normal' &&
       runtime.observe('backend')?.info.startTime === ready.info.startTime, 'NORMAL_READBACK')
     return { receipt, normal, ready }

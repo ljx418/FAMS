@@ -23,9 +23,22 @@ const args=[entry]`)
       throw Error('RETAINED_PROFILE_REQUIRED')`)
 }
 
+// This affects only the operator's launch-failure cleanup. An unregistered
+// backend may already own the writer; a missing listener is not proof of idle.
+export function maintenanceLifecycle(source) {
+  const original = "if (side === 'backend' && listeners.length) {"
+  if (typeof source !== 'string' || createHash('sha256').update(source).digest('hex') !==
+      '24f2fe7ca0916c3c72f97dbbf8d79a3d47ff1b5d4bf443fad377024e8398d32d' ||
+      source.split(original).length !== 2) throw Error('LIFECYCLE_PREIMAGE')
+  return source.replace(original, `if (side === 'backend') {
+          requireThat(listeners.length > 0, 'SERVICE_STOP_PENDING',
+            'Backend startup not observable; retain custody without TERM');`)
+}
+
 export function supplement(read) {
   return new Map([
     ['fams-maintenance-backend.mjs', maintenanceLauncher(read('fams-platform-backend.mjs'))],
     ['fams-maintenance-gate.mjs', repairWriterGate(read('fams-writer-admission-gate.mjs'))],
+    ['fams-maintenance-lifecycle.mjs', maintenanceLifecycle(read('fams-lifecycle-coordination.mjs'))],
   ])
 }

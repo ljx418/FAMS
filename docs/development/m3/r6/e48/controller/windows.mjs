@@ -141,6 +141,53 @@ export function evaluate(input, expectedBinding) {
   return { scope:'timing-only', initial, windows, timings }
 }
 
+// Pre-stop rejection only. The target is independently reviewed and held by
+// the operator, never inferred from the synthetic ledger or a healthy port.
+export function evaluateField(input, expectedBinding, target) {
+  const { windows, timings } = evaluate(input, expectedBinding)
+  const latest = windows.at(-1)
+  assert(isRun(target), 'FIELD_PROFILE_REQUIRED')
+  assert.deepEqual(target.binding, expectedBinding, 'FIELD_BINDING')
+  digest(target.proof)
+  const dimensions = ['ledgerBytes','backupCount','backupBytes']
+  for (const key of dimensions)
+    assert(Number.isSafeInteger(target[key]) && target[key] > 0, 'FIELD_SIZE:' + key)
+  // openMs includes the target's closed read, cold start and normal probe
+  // through a scheduled, matching backup. Both serial intervals count.
+  assert(positive(target.closedPairMs) && positive(target.openMs), 'FIELD_CLOCK')
+  const minimumMs = target.closedPairMs + target.openMs
+  assert(minimumMs <= latest.cutoffMs, 'FIELD_PREFIX_OVER_BUDGET')
+  const tails = { N:[], R:[] }
+  const prefixes = []
+  for (const run of [...input.calibration, ...input.runs]) {
+    const load = run.workload
+    assert(load?.mode === 'windows' && load.backupScheduled === true, 'FIELD_WORKLOAD')
+    for (const key of dimensions)
+      assert(Number.isSafeInteger(load[key]) && load[key] >= target[key], 'FIELD_UNDERSIZED:' + key)
+    const committed = run.recovered === 'R'
+    const recoveryPair = committed ? load.returnPairMs : 0
+    if (committed) assert(positive(recoveryPair) && positive(load.candidateOpenMs) &&
+      load.candidateOpenMs <= run.decisionAt - run.handoffAt, 'FIELD_COMMITTED')
+    assert(positive(load.closedPairMs) && load.closedPairMs <= run.handoffAt - run.releasedAt &&
+      positive(load.openMs) && load.openMs + recoveryPair <=
+        Math.min(run.positionReadyAt,run.volatilityReadyAt) - (run.decisionAt ?? run.handoffAt),
+      'FIELD_TIME_RANGE')
+    // A warm laboratory result must not buy time for a slower deployment.
+    const pairDelta = Math.max(0, target.closedPairMs - load.closedPairMs)
+    const openDelta = Math.max(0, target.openMs - load.openMs)
+    const firstOpen = committed ? Math.max(0, target.openMs - load.candidateOpenMs) :
+      run.recovered === 'C' ? openDelta : 0
+    prefixes.push((run.decisionAt ?? run.t1) - run.t0 + pairDelta + firstOpen)
+    if (run.recovered !== 'C') {
+      const repeat = committed ? Math.max(0, target.closedPairMs - recoveryPair) : 0
+      tails[run.recovered].push(run.t1 - run.decisionAt + repeat + openDelta)
+    }
+  }
+  const { cutoffMs, slowestMs } = abortWindow(tails.N, tails.R)
+  assert(prefixes.every(ms => ms <= cutoffMs), 'FIELD_MISSED_CUTOFF')
+  return { scope:'field-budget-only', minimumMs, cutoffMs, slowestMs, prefixes, timings }
+}
+
 // Explanatory progress over a contiguous prefix (0..6 runs) after two calibrated
 // paths. It revalidates from the first run, never fills a future run, and returns
 // no authorization, no go-live and no production pass.
@@ -159,9 +206,11 @@ export function evaluateProgress(input, expectedBinding) {
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const progress = process.argv[2] === '--progress'
-  assert.equal(process.argv.length, progress ? 5 : 4, 'node windows.mjs [--progress] reviewed-binding.json receipts.json')
+  const field = process.argv[2] === '--field'
+  assert.equal(process.argv.length, field ? 6 : progress ? 5 : 4,
+    'node windows.mjs [--progress | --field target.json] reviewed-binding.json receipts.json')
   const read = file => JSON.parse(readFileSync(file, 'utf8'))
-  const out = progress
+  const out = field ? evaluateField(read(process.argv[5]), read(process.argv[4]), read(process.argv[3])) : progress
     ? evaluateProgress(read(process.argv[4]), read(process.argv[3]))
     : evaluate(read(process.argv[3]), read(process.argv[2]))
   console.log(JSON.stringify(out, null, 2))

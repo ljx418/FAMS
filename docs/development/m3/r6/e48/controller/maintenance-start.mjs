@@ -63,7 +63,8 @@ async function main() {
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   main().catch(error => {
     // Never print input, account identities, HTTP bodies or raw Prisma errors.
-    const code = /^[A-Z][A-Z0-9_]{1,68}$/.test(error.message) ? error.message : 'CHECK_FAILED'
+    const code = error.code === 'ABORT_ERR' || error.name === 'TimeoutError' ? 'READBACK_HTTP_TIMEOUT' :
+      /^[A-Z][A-Z0-9_]{1,68}$/.test(error.message) ? error.message : 'CHECK_FAILED'
     process.stderr.write('MAINTENANCE_REFUSED ' + code + '\n')
     process.exitCode = 1
   })

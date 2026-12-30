@@ -2,6 +2,7 @@
 // deployment plan, never from a response or a retry after strict rejection.
 import fs from 'node:fs'
 import { createHash } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
 import { owner, health, localGet } from '../release/served-readback.mjs'
 import { inspectLegacyHistory, inspectRetainedHistory, originalArchive } from '../release/legacy-history.mjs'
 import { inspectOriginalHistory, originalTarget } from '../release/readback.mjs'
@@ -57,7 +58,19 @@ function frozen(response, auth, loaded) {
   return at
 }
 
-export async function probe(input, auth) {
+// A listener can be healthy before the scheduler has finished re-hashing
+// its backups. Only initialization is transient; never retry a bad identity.
+export function backupReady(status, expected, now = Date.now()) {
+  check(status?.schemaVersion === 'fams.sqlite-backup-scheduler.v1' &&
+    status.enabled === true && status.databasePath === expected.databasePath, 'BACKUP_SCHEDULER')
+  if (status.status === 'initializing') return false
+  check(status.status === 'scheduled' && status.lastBackupSha256 === expected.sha256 &&
+    status.lastBackupPath === expected.backupPath && status.lastCompletedAt === expected.createdAt &&
+    Date.parse(status.nextRunAt) > now, 'BACKUP_MISMATCH')
+  return true
+}
+
+export async function probe(input, auth, startup) {
   const { role, mode, pins, loaded } = input
   const { paths, files } = target(input)
   check(auth ? digest(auth.secret) && digest(auth.watermark) : auth === undefined, 'CREDENTIAL')
@@ -72,11 +85,30 @@ export async function probe(input, auth) {
     requests++
     return r
   }
-  const observe = async () => {
+  let backupPolls = 0
+  const observe = async (first = false) => {
+    startup?.guard()
     const res = await get(4000, '/health', mib)
-    return auth ? frozen(res, auth, loaded) : health(res)
+    if (auth) return frozen(res, auth, loaded)
+    const uptime = health(res)
+    if (startup) {
+      startup.guard()
+      const body = JSON.parse(decode(res.bytes))
+      if (!backupReady(body.schedulers?.sqliteBackup, startup.backup)) {
+        check(first, 'BACKUP_REGRESSED')
+        return null
+      }
+      startup.quiet(body)
+    }
+    return uptime
   }
-  const start = await observe()
+  let start = await observe(true)
+  while (start === null) {
+    // The 30 s request group budget includes all initialization observations.
+    await delay(1000, undefined, { signal:budget })
+    backupPolls++
+    start = await observe(true)
+  }
   for (const [i, file] of files.entries()) {
     const res = await get(3000, file.path, file.bytes)
     const type = res.contentType.split(';')[0].trim().toLowerCase()
@@ -113,8 +145,9 @@ export async function probe(input, auth) {
     verdict = inspectRetainedHistory(pins, record)
     check(verdict === 'RETAINED_VIEWS_READ_ONLY', verdict)
   }
-  check(await observe() >= start && requests === (role === 'C' ? 16 : 14), 'HEALTH_DRIFT')
+  check(await observe() >= start && requests === (role === 'C' ? 16 : 14) + backupPolls, 'HEALTH_DRIFT')
   check(owner(loaded, 4000) === api && owner(loaded, 3000) === web, 'OWNER_DRIFT')
   budget.throwIfAborted()
-  return { role, mode, verdict, service:auth ? 'maintenance' : 'normal', requests, capabilities }
+  return { role, mode, verdict, service:auth ? 'maintenance' : 'normal', requests, capabilities,
+    ...(startup ? { backupPolls } : {}) }
 }
