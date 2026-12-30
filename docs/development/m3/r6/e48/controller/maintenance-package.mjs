@@ -50,7 +50,7 @@ const pins = {
   'controller/maintenance-probe.mjs':'8b6e7c80b047d0cf6edeca1c72011373be6514eff22749baef72a79bf8322eac',
   'controller/maintenance-start.mjs':'5f05946ed2276623a1a47a797bd768dd58671b8002484f116b439014025006d6',
   'controller/maintenance-session.mjs':'5ad9b0a555d2edbf7a53c2168f1310807990824aebeab08eed1fedf686c89dec',
-  'controller/windows.mjs':'ad07b74e1d94347d09617a968aac015d942403a5b3c85537d8efa8866f2eb994',
+  'controller/windows.mjs':'a117c8b762668be578d60fc8fe268a315fe1f2e80ba78562dc6b64b88456b18f',
   'release/legacy-history.mjs':'5ce2777b462c8feae848bf6055f7c7f5702e42982ab476c74f9be9dcbd127d51',
   'release/readback.mjs':'85baa4d4085c701edb0c6a1bc64d60f4c212b57a6dca838af3c3a2ec53448baa',
   'release/served-readback.mjs':'5df1dc04192e9ee697dfc2f6cda2514da57bdf76bd1e4bcc42bc844005ab1b68',

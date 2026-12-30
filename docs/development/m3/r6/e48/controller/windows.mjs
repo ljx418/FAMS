@@ -149,6 +149,8 @@ function readPair(pair, total) {
   return pair
 }
 
+export const rehearsalLaunchMs = 60000
+
 // Apply the same stage limits before declaring readiness and at receipt review.
 export function checkOpening(timing, launchLimit = 120000) {
   assert(isRun(timing) && positive(launchLimit) && launchLimit <= 120000, 'FIELD_OPENING')
@@ -159,9 +161,9 @@ export function checkOpening(timing, launchLimit = 120000) {
   return parts
 }
 
-function opening(timing, total) {
+function opening(timing, total, launchLimit) {
   assert(positive(total), 'FIELD_OPENING')
-  const parts = checkOpening(timing)
+  const parts = checkOpening(timing, launchLimit)
   const other = total - parts.reduce((sum, ms) => sum + ms, 0)
   assert(other >= -0.001, 'FIELD_OPEN_SPAN')
   return [...parts, Math.max(0, other)]
@@ -169,14 +171,10 @@ function opening(timing, total) {
 
 // Do not offset a slow stage with savings on a different stage. Both serial
 // readers and every launch (including the failed attempt) spend real time.
-const extra = (floor, observed) => floor.reduce((ms, t, i) => ms + Math.max(0, t - observed[i]), 0)
-function openingDelta(floor, timing, total) {
-  const observed = opening(timing, total)
-  // Polls and history share one HTTP deadline, including when the slower
-  // poll and slower history were observed on different machines.
-  assert(Math.max(floor[2], observed[2]) + Math.max(floor[3], observed[3]) <= 30000,
-    'FIELD_HTTP_BUDGET')
-  return extra(floor, observed)
+const extra = (floor, observed) => observed.reduce((ms, t, i) => ms + Math.max(0, floor[i] - t), 0)
+function measure(floor, observed) {
+  observed.forEach((t, i) => { floor[i] = Math.max(floor[i], t) })
+  return observed
 }
 
 // Pre-stop rejection only. The target is independently reviewed and held by
@@ -198,9 +196,11 @@ export function evaluateField(input, expectedBinding, target) {
   const reads = readPair(target.readsMs, target.closedPairMs)
   const phases = opening(target.timing, target.openMs)
   assert(input.calibration.length === 2 && input.runs[5].recovered === 'R', 'FIELD_RECOVERY_PATHS')
-  const tails = { N:[], R:[] }
-  const prefixes = []
-  for (const run of [...input.calibration, ...input.runs]) {
+  // Keep separate envelopes for each image and each releasing side. A late
+  // sample can raise a stage cost for the very first calibration.
+  const starts = { N:[...phases], C:[...phases], R:[...phases] }
+  const drains = { N:[...reads], C:[...reads] }
+  const samples = [...input.calibration, ...input.runs].map(run => {
     const load = run.workload
     assert(load?.mode === 'windows' && load.backupScheduled === true, 'FIELD_WORKLOAD')
     for (const key of dimensions)
@@ -213,25 +213,37 @@ export function evaluateField(input, expectedBinding, target) {
       positive(load.openMs) && load.openMs + recoveryPair <=
         Math.min(run.positionReadyAt,run.volatilityReadyAt) - (run.decisionAt ?? run.handoffAt),
       'FIELD_TIME_RANGE')
-    // A warm laboratory result must not buy time for a slower deployment.
-    const pairDelta = extra(reads, readPair(load.readsMs, load.closedPairMs))
-    const openDelta = openingDelta(phases, load.timing, load.openMs)
-    let firstOpen = openDelta
-    if (committed) firstOpen = openingDelta(phases, load.candidateTiming, load.candidateOpenMs)
+    const pair = measure(drains.N, readPair(load.readsMs, load.closedPairMs))
+    const last = measure(starts[run.recovered], opening(load.timing, load.openMs, rehearsalLaunchMs))
+    let first = last, repeat
+    if (committed) {
+      first = measure(starts.C, opening(load.candidateTiming, load.candidateOpenMs, rehearsalLaunchMs))
+      repeat = measure(drains.C, readPair(load.returnReadsMs, recoveryPair))
+    }
     if (run.recovered === 'N') {
       assert(positive(load.candidateClosedMs) && load.candidateClosedMs <= 45000 &&
         load.candidateClosedMs <= run.decisionAt - run.handoffAt, 'FIELD_FAILED_READ')
-      firstOpen = Math.max(0, phases[0] - load.candidateClosedMs)
+      // C stopped before spawn; only its closed read was attempted.
+      first = measure(starts.C, [load.candidateClosedMs])
     }
-    prefixes.push((run.decisionAt ?? run.t1) - run.t0 + pairDelta + firstOpen)
+    return { run, pair, first, last, repeat }
+  })
+  for (const [, , scheduler, history] of Object.values(starts))
+    assert(scheduler + history <= 30000, 'FIELD_HTTP_BUDGET')
+  const tails = { N:[], R:[] }
+  const prefixes = []
+  for (const { run, pair, first, last, repeat } of samples) {
+    prefixes.push((run.decisionAt ?? run.t1) - run.t0 + extra(drains.N, pair) + extra(starts.C, first))
     if (run.recovered !== 'C') {
-      const repeat = committed ? extra(reads, readPair(load.returnReadsMs, recoveryPair)) : 0
-      tails[run.recovered].push(run.t1 - run.decisionAt + repeat + openDelta)
+      tails[run.recovered].push(run.t1 - run.decisionAt + (repeat ? extra(drains.C, repeat) : 0)
+        + extra(starts[run.recovered], last))
     }
   }
   const { cutoffMs, slowestMs } = abortWindow(tails.N, tails.R)
   assert(prefixes.every(ms => ms <= cutoffMs), 'FIELD_MISSED_CUTOFF')
-  return { scope:'field-budget-only', minimumMs, cutoffMs, slowestMs, prefixes, timings }
+  const recoveryMs = { N:Math.max(...tails.N), R:Math.max(...tails.R) }
+  return { scope:'field-budget-only', minimumMs, cutoffMs, slowestMs, recoveryMs,
+    headroomMs:cutoffMs - Math.max(...prefixes), prefixes, timings }
 }
 
 // The publisher holds its own reviewed receipt digest and live identity.

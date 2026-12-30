@@ -22,6 +22,8 @@
 
 **288 进度**：[原 N 单项诊断](r6/e48/controller/README.md#schedule288)已核退，调度 143.569 秒。不得将独立调度时间直接填入登记后的 `schedulerMs`，也不得假定启动重叠抵消该时间。先评审[写前与写后恢复路线](r6/e48/release/README.md#schedule288)，未启动八场，原时限不变。
 
+**292 口径落实**：[计时审核](r6/e48/controller/README.md#budget292)按同版同角色逐段取慢，初次 N 开场不计入停机，写前退 N 的再次启动计入。断网小样本只验证计时和续办，不能作为[同卷准入](r6/e48/release/README.md#budget292)。
+
 <a id="maintenance263"></a>
 ## 维护补件 · 12 月 30 日现场尝试前的要求
 

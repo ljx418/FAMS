@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import { createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { assertRehearsal, prepareImages } from './maintenance-images.mjs'
-import { beginFieldHandoff } from './windows.mjs'
+import { beginFieldHandoff, rehearsalLaunchMs } from './windows.mjs'
 import { bootIdentity, lockLifecycle, normalRuntime, portRows } from '../scripts/fams-maintenance-lifecycle.mjs'
 import { probeGate } from '../scripts/fams-maintenance-gate.mjs'
 import { checkClosed, fieldFiles, openAfterReadback, stopForHandoff } from './maintenance-session.mjs'
@@ -129,7 +129,7 @@ function input(role,web) {
   return {role,mode:'archive',ledger,loaded,pins:{...legacy,backend:loaded.backend}}
 }
 const options = (role,web,digest,expectedWatermark) => ({
-  root,env,lease,fence,input:input(role,web),database,digest,expectedWatermark,backup:manifest,timeout:60000,clock,
+  root,env,lease,fence,input:input(role,web),database,digest,expectedWatermark,backup:manifest,timeout:rehearsalLaunchMs,clock,
 })
 async function open(role,web,digest,watermark) {
   const settings=options(role,web,digest,watermark)
@@ -497,7 +497,9 @@ assert.deepEqual(life.records('backend'),prior)
 owned(n.ready)
 await controllerHeld()
 const {after:baseline}=await readVersion(n)
-record('rejected-before-stop',{pid:n.ready.info.pid,reason:'FIELD_RAW_INPUT'})
+// The initial N opening precedes t0. It is not the timed no-write recovery.
+record('rejected-before-stop',{pid:n.ready.info.pid,reason:'FIELD_RAW_INPUT',
+  preparation:{role:n.role,openMs:n.openMs,timing:n.timing,backupPolls:n.normal.backupPolls}})
 // A separate RAM-only contract test supplies numerical vectors, not field
 // receipts. Its output deliberately cannot be read by the HANDOVER collector.
 let dispatch

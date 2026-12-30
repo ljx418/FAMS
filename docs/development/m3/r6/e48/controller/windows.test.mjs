@@ -223,6 +223,72 @@ test('equal totals do not conceal a slower stage or a failed pre-launch read', (
   }),/FIELD_HTTP_BUDGET/)
 })
 
+test('offline rehearsal checks the same 60 s registration deadline for every slot', () => {
+  for (const i of [0,1,3]) {
+    const data = measured()
+    const w = data.runs[i].workload
+    w.timing.launchMs = 60000
+    w.openMs = 67000
+    if (i === 0) {
+      // The other C runs must have room for the extra 57 s of registration.
+      assert.throws(() => evaluateField(data,binding,target), /FIELD_MISSED_CUTOFF/)
+      for (const r of [data.runs[2],data.runs[4]]) retime(r,r.t0+60000)
+    }
+    assert.doesNotThrow(() => evaluateField(data,binding,target))
+    w.timing.launchMs++
+    w.openMs++
+    assert.throws(() => evaluateField(data,binding,target), /FIELD_PHASE_LIMIT/)
+  }
+  const data = measured(), run = data.runs[3]
+  run.decisionAt += 20000
+  retime(run,run.t1+20000)
+  run.workload.candidateTiming.launchMs = 60001
+  run.workload.candidateOpenMs = 67001
+  assert.throws(() => evaluateField(data,binding,target), /FIELD_PHASE_LIMIT/)
+})
+
+test('a slower history and a slower scheduler cannot offset across runs of the same image', () => {
+  for (const role of ['N','C','R']) {
+    const data = measured()
+    const slots = [...data.calibration,...data.runs].filter(r => r.recovered === role)
+    const a = slots[0].workload, b = slots.at(-1).workload
+    a.timing.schedulerMs = 26000
+    a.openMs = 34000
+    b.timing.historyMs = 4000
+    b.openMs = 11000
+    assert.doesNotThrow(() => evaluateField(data,binding,target))
+    b.timing.historyMs = 26000
+    b.openMs = 33000
+    assert.throws(() => evaluateField(data,binding,target), /FIELD_HTTP_BUDGET/)
+  }
+  const data = measured(), a = data.calibration[1].workload, b = data.runs[0].workload
+  a.candidateTiming.schedulerMs = 26000
+  a.candidateOpenMs = 34000
+  a.timing.historyMs = 26000
+  a.openMs = 33000
+  assert.doesNotThrow(() => evaluateField(data,binding,target)) // C and R are different images.
+  b.timing.historyMs = 26000
+  b.openMs = 33000
+  assert.throws(() => evaluateField(data,binding,target), /FIELD_HTTP_BUDGET/)
+})
+
+test('recompute earlier budgets when later samples raise the slowest serial costs', () => {
+  const data = measured()
+  data.runs[1].workload.candidateClosedMs = 6000
+  data.runs[2].workload.readsMs = [800,200]
+  data.runs[4].workload.readsMs = [200,800]
+  data.runs[3].workload.returnReadsMs = [700,300]
+  data.runs[5].workload.returnReadsMs = [300,700]
+  const budget = evaluateField(data,binding,target)
+  assert.deepEqual(budget.prefixes,[64600,64600,84600,60600,84600,64600,84600,64600])
+  assert.deepEqual(budget.recoveryMs,{N:80000,R:80400})
+  assert.equal(budget.headroomMs,35400)
+  retime(data.calibration[1],data.calibration[1].decisionAt+185000)
+  assert.equal(evaluateField(data,binding,target).headroomMs,0)
+  retime(data.calibration[1],data.calibration[1].t1+1)
+  assert.throws(() => evaluateField(data,binding,target), /FIELD_MISSED_CUTOFF/)
+})
+
 test('field accounting charges both openings and both drain pairs on committed recovery', () => {
   const data = measured()
   const stress = { ...target, closedPairMs:11000, readsMs:[5500,5500], openMs:30000 }
