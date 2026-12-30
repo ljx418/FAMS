@@ -696,7 +696,7 @@ function nativeLedger(updates, state) {
 // The pre-cutover server predates the /daily-reviews/run principal guard.
 // Send the same split, foreign POST to N's guarded execution-fact entry.
 // This is a synthetic rejection probe, never a successful business write.
-function preCutoverProbe(source) {
+export function preCutoverProbe(source) {
   assert.equal(sha(source), drain)
   let code = sub(source, "const denied = JSON.stringify({userId:'foreign',brokerWorkflow:false,idempotencyKey:receipt.key})",
     `assert.equal(receipt.key,'pre-cutover')

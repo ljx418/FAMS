@@ -11,6 +11,30 @@
 - [隔离回执](../controller/README.md#maintenance263)区分历史实物离线检查和合成服务检查。新补件尚须同卷复验。待复验和单独裁决后才可重核两路释放、部署前像、有效恢复件、队列、持锁人和水位；状态变化即停。不得仅凭旧服务健康下发重启。
 - 以下保留首次预检、原裁决、原失败与未验项。原服务未改，不承诺此刻实时在线，未进行生产安装、回退、账户首办或交易。
 
+<a id="operator267"></a>
+### 242 · 维护补件的取件方法
+
+**只在私有工作区组装，不从开发树启动应用。** 原 N/C/R 包和 627 项源码不变。操作侧另取 `FAMS-242-maintenance.tar.xz`（300,552 B，SHA-256 `efa37bdc295323f3beb8dd4d8d93f94229ab21ddc929432d34a2d7361823fc8a`）。无业务库、个人配置、密钥、演练或故障注入代码。不得将补件解至应用根或覆盖原控制器。
+
+1. 核[原交付包](#parcel242)，只在新私有目录解开并逐项核原清单。使用同次提交的 [maintenance-package.mjs](../controller/maintenance-package.mjs)。在本目录运行下列命令，`NCR` 指上步私有目录，`OUT` 为另一个空目录；保留旧件，不复用失败路径。
+2. 先核外部包，解包后必须是 23 个普通单链接文件：原维护脚本 10 件、独立生成的 2 个入口、4 个维护模块、3 个只读检查模块、2 份版本合同和 1 份路径账本，另加清单。路径账本来自 `changes.json` 的 `rows`，不是用户账本。
+3. 保持目录相对关系。只允许持锁的单一维护人在核完[现场前提](#field-hold242)和当次身份后导入 `controller/maintenance-session.mjs`。禁止通过单独启动内部脚本、传旧成功回执或伪造维护租约来恢复接单。
+
+```sh
+umask 077
+set -eC
+node ../controller/maintenance-package.mjs "$NCR" > "$OUT/FAMS-242-maintenance.tar.xz"
+cd "$OUT"
+printf '%s  %s\n' efa37bdc295323f3beb8dd4d8d93f94229ab21ddc929432d34a2d7361823fc8a FAMS-242-maintenance.tar.xz | sha256sum --strict --check
+mkdir -m 700 private
+tar -xJf FAMS-242-maintenance.tar.xz --no-same-owner --no-same-permissions -C private
+cd private
+printf '%s  %s\n' bd03fc9a4cd91ace1574ae6bcbb8e8fbfe231a306f2b8c6b469dd7f6508c44cb SHA256SUMS | sha256sum --strict --check
+sha256sum --strict --quiet --check SHA256SUMS
+```
+
+**为何重校准。** 264–266 从源码层取脚本，停在独立核包。源码中协调器与控制器分别为 `bd09f46d` / `78052917`，不是[已审终像](#maintenance185) `24f2fe7c` / `b53a4651`。保留两场校准和一次空闲切换作诊断，不计入最终成绩。现在从上面的单一封包读取脚本，拒绝缺少 `takeLogEvidence` 的协调器。协调器只对同一启动围栏、同一异常一次性出具 `pre-spawn-log-open`；控制器失败码或文件路径本身不能证明没有启动、没有写入。真实窗口仍须另证进程、写者、原账和外部效果。
+
 <a id="field-hold242"></a>
 ## 12 月 30 日 · 已批准 242，现场检查未通过，维持 N
 

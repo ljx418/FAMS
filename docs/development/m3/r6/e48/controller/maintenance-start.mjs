@@ -52,7 +52,7 @@ async function main() {
     ledger:fs.readFileSync(new URL('../ledger.json', import.meta.url)) }
   target(input)
   let watermark
-  const result = await withReader({ backend, pins:req.pins, databaseIdentity:req.databaseIdentity,
+  const result = await withReader({ backend, role:req.role, pins:req.pins, databaseIdentity:req.databaseIdentity,
     fence:() => held(req, root) }, async auth => {
     watermark = auth.watermark
     return probe(input, auth)

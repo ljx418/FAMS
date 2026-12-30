@@ -1,0 +1,237 @@
+// Rehearsal only. Every path comes from the sealed 242 manifest; the only
+// writes are in a fresh /work/C/app in the private mount and network namespaces.
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { verifyGate } from './maintenance-reader.mjs'
+import { portRows } from '../scripts/fams-lifecycle-coordination.mjs'
+import os from 'node:os'
+import { createHash } from 'node:crypto'
+import { reviewPreimage } from '../release/bplus/change-inventory.mjs'
+
+const root = '/work/C/app'
+const hash = bytes => createHash('sha256').update(bytes).digest('hex')
+const digest = value => hash(JSON.stringify(value))
+const read = f => fs.readFileSync('/work/' + f)
+const pinned = '06e387db7a45aacd0d3d0d6c5b645adfcf166aa3f4bc7e5b9e3fe6ec249b1fd0'
+const actions = [
+  '79efbcf8fb4937fe0b07d992710b9532713ab3e8e2dc8d77cf9c049c6957e707',
+  'cf008b67c6cbb7f964a23ac6ebaf373d4a57e1bdeebb6a90b12e884d15213bfb',
+  '91a725f1ed3d580ad9721e0db2591467b17c49080bea04eb1b651f839f4a4de1',
+]
+const missing = file => !fs.lstatSync(file, { throwIfNoEntry:false })
+const metadata = bytes => ({ sha256:hash(bytes), bytes:bytes.length })
+const ordinal = (a,b) => a < b ? -1 : a > b ? 1 : 0
+
+export function assertRehearsal() {
+  assert.equal(process.env.FAMS_ENVIRONMENT, 'development')
+  assert.equal(process.env.FAMS_TEST_ISOLATED_DB, '1')
+  assert.equal(process.env.FAMS_RESEARCH_SANDBOX, 'platform-candidate-v1')
+  assert.equal(process.cwd(), '/work/C/backend')
+  assert.deepEqual(Object.keys(os.networkInterfaces()), ['lo'])
+  assert(missing('/mnt') && missing('/home') && missing('/root'))
+  assert.equal(fs.statfsSync('/work').type, 0x01021994)
+  assert.equal(fs.realpathSync(root), root)
+  const pin = JSON.parse(read('test-volume.json'))
+  const native = pin.mode === 'windows'
+  assert(native || pin.mode === 'memory')
+  const state = root + '/backend/prisma'
+  for (const [file, expected] of [[root,pin.code],[state,pin.state]]) {
+    assert.equal(fs.realpathSync(file), file)
+    const stat = fs.lstatSync(file, { bigint:true })
+    assert(stat.isDirectory())
+    assert.deepEqual([String(stat.dev),String(stat.ino)], expected)
+    assert.equal(fs.statfsSync(file).type, native ? 0x01021997 : 0x01021994)
+  }
+  assert.equal(pin.code[0], pin.state[0])
+  assert.notEqual(pin.code[1], pin.state[1])
+  return pin
+}
+
+function imagePlan() {
+  const raw = read('changes.json')
+  assert.equal(hash(raw), pinned)
+  const inventory = JSON.parse(raw)
+  assert.equal(digest(inventory), pinned)
+  const { rows, legs } = inventory
+  const { protectedNames, outside } = JSON.parse(read('test-names.json'))
+  assert.equal(digest(protectedNames), 'c92bafe347d4e8a9f6f74022a1ecc5cb951f3b362dfca022072190ea3ae5c6b5')
+  assert.equal(digest(outside), '7275937187c30e80185b805bb7b4078183192223439f5c733f55e7939d13e0a9')
+  const before = rows.filter(r => r.N || protectedNames.includes(r.path)).map(r => [r.path,r.N ?? r.C ?? r.R])
+  const extras = outside.map(name => [name,metadata(Buffer.from('synthetic-only:' + name))])
+  const reviewed = reviewPreimage(inventory, pinned, [...before,...extras])
+  assert.deepEqual(reviewed.preserved, protectedNames)
+  assert.equal(reviewed.outsideCount, 582)
+  assert.deepEqual(reviewed.stages.map(s => s.digest), actions)
+  return { rows, outside, keep:new Set([...protectedNames,...outside]),
+    expected:new Map([...before,...extras]), stages:legs.map(leg => leg.changes.filter(c => !protectedNames.includes(c.path))) }
+}
+
+const pool = root + '/.isolated-reserve'
+const active = file => root + '/' + file
+const slot = (file, image) => pool + '/' + hash(file + ':' + image.sha256)
+let expectedDevice
+function identity(file) {
+  const st = fs.lstatSync(file, { bigint:true })
+  assert(st.isFile() && st.nlink===1n && expectedDevice===String(st.dev))
+  return [st.ino,st.size,st.mtimeNs].join(':')
+}
+function relocate(from,to,image,id) {
+  assert.equal(identity(from),id,'UNBOUND_PATH')
+  assert.deepEqual(metadata(fs.readFileSync(from)),image)
+  assert(missing(to), 'TARGET_OCCUPIED')
+  fs.renameSync(from,to)
+  assert.equal(identity(to),id,'RENAME_IDENTITY')
+}
+
+// Only the isolated C -> R worker exits at the completed prefix. Custody
+// stays with the parent. An incomplete or unrecognised journal never resumes.
+export function interruptedPrefix() {
+  expectedDevice=assertRehearsal().code[0]
+  assert.equal(process.argv[1],undefined)
+  const parent = process.ppid
+  const {stages,keep} = imagePlan()
+  const changes = stages[1]
+  const offset = Math.floor(changes.length/2)
+  const journal = pool + '/handoff-1'
+  const batch = JSON.parse(fs.readFileSync(journal))
+  assert(batch.from==='C' && batch.next==='R' && batch.delta===actions[1])
+  const rows = JSON.parse(fs.readFileSync(0))
+  assert.equal(rows.length,offset)
+  const check = () => {
+    assert(parent>1 && process.ppid===parent)
+    assert.equal(JSON.parse(fs.readFileSync(root+'/.maintenance-lease/owner.json')).pid,parent)
+    verifyGate(root+'/.runtime/fams-launcher.lock',parent)
+    assert(missing(root+'/backend/prisma/dev.db.writer.lock'))
+    for (const port of [3000,4000]) assert.equal(portRows(port).length,0)
+  }
+  check()
+  for(let i=0;i<offset;i++) {
+    const {path:file,before,after}=changes[i]
+    assert(!keep.has(file))
+    if(before) relocate(active(file),slot(file,before),before,rows[i][0])
+    if(after) relocate(slot(file,after),active(file),after,rows[i][1])
+  }
+  check()
+  fs.writeFileSync(journal+'.pause',JSON.stringify({ ...batch, offset }),{flag:'wx',mode:0o600,flush:true})
+  process.exitCode=75
+}
+
+export function prepareImages() {
+  const pin = assertRehearsal()
+  expectedDevice=pin.code[0]
+  const { rows, outside, keep, expected, stages } = imagePlan()
+  const identities = new Map(), protectedIds = new Map()
+  const state = () => digest([...expected].sort(([a],[b]) => ordinal(a,b)))
+  fs.mkdirSync(pool, { mode:0o700 })
+  const write = (file, bytes) => {
+    assert(file.startsWith(root + '/') && path.resolve(file) === file)
+    fs.mkdirSync(path.dirname(file), { recursive:true, mode:0o700 })
+    fs.writeFileSync(file, bytes, { flag:'wx', mode:0o600 })
+  }
+  for (const row of rows) {
+    const used = new Set()
+    for (const role of ['N','C','R']) {
+      const image = row[role]
+      if (!image || used.has(image.sha256)) continue
+      const bytes = read(role + '/' + row.path)
+      assert.deepEqual(metadata(bytes), image)
+      used.add(image.sha256)
+      const file = expected.get(row.path)?.sha256 === image.sha256 ? active(row.path) : slot(row.path,image)
+      write(file, bytes)
+      if (file.startsWith(pool + '/')) identities.set(file, identity(file))
+    }
+    fs.mkdirSync(path.dirname(active(row.path)), { recursive:true, mode:0o700 })
+  }
+  for (const file of outside) write(active(file), Buffer.from('synthetic-only:' + file))
+
+  const inspect = () => {
+    assert.deepEqual(assertRehearsal(), pin)
+    const names = ['scripts/fams-task-recovery-lifecycle.mjs']
+    for (const base of ['backend/dist','frontend/dist']) {
+      for (const e of fs.readdirSync(active(base), { withFileTypes:true, recursive:true })) {
+        assert(e.isFile() || e.isDirectory())
+        if (e.isFile()) names.push(path.relative(root, path.join(e.parentPath,e.name)))
+      }
+    }
+    assert.deepEqual(names.sort(), [...expected.keys()].sort())
+    for (const f of names) {
+      const file = active(f), id = identity(file)
+      assert.deepEqual(metadata(fs.readFileSync(file)), expected.get(f), 'IMAGE:' + f)
+      if (keep.has(f)) {
+        if (!protectedIds.has(f)) protectedIds.set(f, id)
+        assert.equal(protectedIds.get(f), id, 'PROTECTED:' + f)
+      }
+      identities.set(file,id)
+    }
+    assert.equal(protectedIds.size, 591)
+    return state()
+  }
+  const move = (from,to,image,done) => {
+    const id=identities.get(from)
+    if (done) {
+      if (from.startsWith(pool+'/')) assert(missing(from))
+      assert.equal(identity(to),id,'INTERRUPTED_IDENTITY')
+      assert.deepEqual(metadata(fs.readFileSync(to)),image)
+    } else relocate(from,to,image,id)
+    identities.delete(from)
+    identities.set(to,id)
+  }
+  const initial = inspect()
+  const pins = []
+  let role = 'N'
+  function switchTo(next, fence, interrupt = false) {
+    assert.deepEqual(assertRehearsal(), pin)
+    const from = role
+    const leg = { NC:0, CR:1, RC:2, CN:0 }[from + next]
+    assert(Number.isInteger(leg))
+    assert.equal(digest(stages[leg]), actions[leg])
+    const changes = next === 'N' ? stages[0].toReversed().map(({path,before,after}) =>
+      ({path,before:after,after:before})) : stages[leg]
+    const journal = pool + '/handoff-' + pins.length
+    const batch = { from, next, delta:digest(changes), before:state() }
+    const boundary = interrupt ? Math.floor(changes.length/2) : changes.length
+    assert(!interrupt || leg === 1)
+    function apply(start, end, done=false) {
+      fence()
+      for (let i=start;i<end;i++) {
+        const { path:file,before,after } = changes[i]
+        assert(!keep.has(file))
+        assert.deepEqual(expected.get(file) ?? null,before)
+        if (before) move(active(file),slot(file,before),before,done)
+        if (after) {
+          move(slot(file,after),active(file),after,done)
+          expected.set(file,after)
+        } else expected.delete(file)
+      }
+      fence()
+    }
+    write(journal,Buffer.from(JSON.stringify(batch)))
+    if (interrupt) {
+      fence()
+      const rows=changes.slice(0,boundary).map(({path:file,before,after})=>[
+        before && identities.get(active(file)),after && identities.get(slot(file,after)),
+      ])
+      const child=spawnSync(process.execPath,['--input-type=module','-e',
+        "import {interruptedPrefix} from '/work/controller/maintenance-images.mjs';interruptedPrefix()"],
+        {input:JSON.stringify(rows),timeout:90000,encoding:'utf8'})
+      assert.equal(child.status,75,child.stderr.slice(-400))
+      fence()
+      const recovered=JSON.parse(fs.readFileSync(journal+'.pause'))
+      assert.deepEqual(JSON.parse(fs.readFileSync(journal)),batch)
+      assert.deepEqual(recovered,{...batch,offset:boundary})
+      apply(0,boundary,true)
+      inspect()
+      apply(recovered.offset,changes.length)
+    } else apply(0,boundary)
+    role = next
+    const after = inspect()
+    if (next === 'N') assert.equal(after,initial)
+    if (leg === 2) assert.equal(after,pins[0].after)
+    const result = { ...batch, after, operations:changes.length, resumedAt:interrupt ? boundary : null }
+    pins.push(result)
+    return result
+  }
+  return { inspect, switchTo, initial, pins }
+}

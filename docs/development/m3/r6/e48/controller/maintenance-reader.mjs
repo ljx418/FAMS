@@ -109,7 +109,7 @@ export function dbSnapshot(file) {
   return hash(JSON.stringify(rows))
 }
 
-export async function withReader({ backend, pins, databaseIdentity, fence }, inspect) {
+export async function withReader({ backend, pins, databaseIdentity, fence, role }, inspect) {
   check(process.cwd() === backend && fs.realpathSync(backend) === backend, 'BACKEND_IDENTITY')
   check(fence() === true, 'MAINTENANCE_FENCE')
   const paths = historyPaths(pins)
@@ -172,6 +172,10 @@ export async function withReader({ backend, pins, databaseIdentity, fence }, ins
     const { readUnresolvedRecoveryWork } = await load('routes/taskRecovery')
     const { dailyReviewRoutes } = await load('routes/dailyReview')
     const { operationRoutes } = await load('routes/operation')
+    const capabilities = new Set()
+    if (role === 'C') for (const channel of ['alipay','tonghuashun']) {
+      capabilities.add('/health/capabilities/' + channel)
+    }
     const secret = randomBytes(32).toString('hex')
     const fastify = createRequire(backend + '/package.json')('fastify')
     app = fastify({ logger:false, bodyLimit:1024, forceCloseConnections:true })
@@ -187,7 +191,7 @@ export async function withReader({ backend, pins, databaseIdentity, fence }, ins
       reply.header('cache-control', 'no-store')
       if (request.method !== 'GET' || request.ip !== '127.0.0.1' ||
         request.headers['x-fams-maintenance'] !== secret ||
-        !(paths.has(request.raw.url) || request.raw.url === '/health')) {
+        !(paths.has(request.raw.url) || capabilities.has(request.raw.url) || request.raw.url === '/health')) {
         return reply.code(403).send({code:'MAINTENANCE_ONLY'})
       }
       verify()
@@ -200,6 +204,12 @@ export async function withReader({ backend, pins, databaseIdentity, fence }, ins
       return { schemaVersion:'fams.maintenance.v1', status:'maintenance', pid:process.pid,
         generatedAt:new Date().toISOString(), watermark:before }
     })
+    // Scope the installed admission hooks to the capability routes alone.
+    // The scanner has not run; admission is intentionally closed.
+    if (capabilities.size) {
+      const { installAdmission } = await load('services/runtime/serverAdmission')
+      await app.register(async instance => installAdmission(instance, () => lock, () => false))
+    }
     await app.register(dailyReviewRoutes,{prefix:'/api/v1/daily-reviews'})
     await app.register(operationRoutes,{prefix:'/api/v1/operations'})
     await app.listen({host:'127.0.0.1',port:4000})

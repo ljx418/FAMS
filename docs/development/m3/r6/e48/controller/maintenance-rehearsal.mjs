@@ -1,0 +1,467 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import { createHash } from 'node:crypto'
+import { DatabaseSync } from 'node:sqlite'
+import { assertRehearsal, prepareImages } from './maintenance-images.mjs'
+import { bootIdentity, lockLifecycle, normalRuntime, portRows } from '../scripts/fams-lifecycle-coordination.mjs'
+import { probeGate } from '../scripts/fams-maintenance-gate.mjs'
+import { checkClosed, openAfterReadback } from './maintenance-session.mjs'
+import { ticks } from './maintenance-start.mjs'
+import { dbSnapshot, verifyGate } from './maintenance-reader.mjs'
+import { probe } from './maintenance-probe.mjs'
+import { ledgerWalk } from './continuation-live.mjs'
+import { effects, duplicate, changedPayload } from '/work/tests/evidence.mjs'
+import { drain, lost } from '/work/tests/wire.mjs'
+import { drain as drainN } from '/work/tests/wire-n.mjs'
+// Disposable 242 rehearsal, never an installer. Synthetic fixture data only.
+
+const pin = assertRehearsal()
+const root = '/work/C/app', database = root + '/backend/prisma/dev.db'
+const runtime = root + '/.runtime', lease = root + '/.maintenance-lease'
+const api = 'http://127.0.0.1:4000', control = 'http://127.0.0.1:4011'
+const read = f => fs.readFileSync('/work/' + f)
+const json = f => JSON.parse(read(f))
+const sha = b => createHash('sha256').update(b).digest('hex')
+const hash = o => sha(JSON.stringify(o))
+const now = () => Number(process.hrtime.bigint() / 1000n) / 1000
+const boot = bootIdentity(), ledger = read('ledger.json')
+const { plan } = json('release/bplus/assembly-242.json')
+const legacy = json('legacy.json'), strict = json('pins.json')
+assert.equal(legacy.tonghuashun.reviewId,'synthetic-conflict-review')
+assert.equal(process.env.DATABASE_URL,'file:/work/C/test.db')
+assert.equal(process.env.FAMS_SQLITE_DATABASE_PATH,'/work/C/test.db')
+for (const suffix of ['-wal','-journal','.writer.lock']) assert(!fs.existsSync('/work/C/test.db'+suffix))
+const env = { ...process.env, DATABASE_URL:'file:' + database, FAMS_SQLITE_DATABASE_PATH:database,
+  FAMS_CONTROLLER_PORT:'4011', PORT:'4000' }
+delete env.FAMS_TEST_ISOLATED_DB
+const images = prepareImages()
+fs.copyFileSync('/work/C/test.db', database, fs.constants.COPYFILE_EXCL)
+const { runVerifiedSqliteBackup } = await import('/work/C/backend/dist/services/runtime/sqliteBackupService.js')
+const { manifest } = await runVerifiedSqliteBackup({ databasePath:database,
+  backupDir:root+'/backend/prisma/backups/automatic',reason:'r6-isolated' })
+assert.equal(manifest.integrityCheck,'ok')
+assert.equal(manifest.foreignKeyViolationCount,0)
+assert.equal(sha(fs.readFileSync(manifest.backupPath)),manifest.sha256)
+const identity = () => {
+  const f = fs.lstatSync(database,{bigint:true})
+  assert(f.isFile() && f.nlink===1n)
+  return hash([String(f.dev),String(f.ino),String(f.birthtimeNs)])
+}
+const syntheticLedger = identity()
+for (const dir of [runtime,root+'/logs',lease]) fs.mkdirSync(dir,{mode:0o700})
+const life = normalRuntime(root,{env,lease,admissionDatabase:database})
+const lock = lockLifecycle(runtime)
+const owner = JSON.stringify({ schemaVersion:'fams.readback-custody.v1',pid:process.pid,
+  startTicks:ticks(process.pid), ...boot,root,mode:'archive',
+  authorizedPins:hash({alipay:legacy.alipay,tonghuashun:legacy.tonghuashun}) })
+fs.writeFileSync(lease+'/owner.json',owner,{flag:'wx',mode:0o600})
+function fence() {
+  lock.verify()
+  life.checkBoot()
+  assert.equal(identity(),syntheticLedger)
+  assert.equal(fs.readFileSync(lease+'/owner.json','utf8'),owner)
+  assert.equal(life.block(),'maintenance_lease_present_or_pending_recovery')
+  verifyGate(runtime+'/fams-launcher.lock')
+  return true
+}
+function vacant() {
+  fence()
+  for(const port of [3000,4000]) assert.equal(portRows(port).length,0)
+  assert(!fs.existsSync(database+'.writer.lock'))
+  const gate=probeGate(database)
+  assert(gate.known && !gate.busy)
+  return true
+}
+function owned(ready) {
+  fence()
+  assert.deepEqual(life.observe('backend'),ready)
+  const w=JSON.parse(fs.readFileSync(database+'.writer.lock'))
+  assert.equal(w.pid,ready.info.pid)
+  assert.equal(w.databasePath,database)
+  verifyGate(root+'/backend/prisma/.fams-writer-admission.gate',w.pid)
+}
+const launch = side => life.launch(side,{fence,timeout:20000})
+const controller = await launch('controller')
+async function controllerHeld() {
+  fence()
+  assert.deepEqual(await life.controller(),controller)
+}
+function input(role,web) {
+  const loaded={bootId:boot.bootId,web:{pid:web.info.pid,startTicks:web.info.startTime},
+    slot:plan.slots[role].hash,ledger:plan.contract.rows.sha256,backend:plan[role].digest}
+  return {role,mode:'archive',ledger,loaded,pins:{...legacy,backend:loaded.backend}}
+}
+const options = (role,web,digest,expectedWatermark) => ({
+  root,env,lease,fence,input:input(role,web),database,digest,expectedWatermark,
+})
+async function open(role,web,digest,watermark) {
+  const settings=options(role,web,digest,watermark)
+  const events=[]
+  const {receipt,normal,ready}=await openAfterReadback({...settings,effect:row=>events.push(Object.keys(row)[0])})
+  owned(ready)
+  assert.deepEqual(events,['readback','spawnPid','handoff'])
+  assert.equal(normal.verdict,receipt.verdict)
+  let extra
+  if(role==='C') {
+    const loaded={...settings.input.loaded,api:{pid:ready.info.pid,startTicks:ready.info.startTime}}
+    extra=await probe({...settings.input,loaded,pins:strict,mode:'strict'})
+    assert.equal(extra.verdict,'STRICT_HISTORY')
+    owned(ready)
+  }
+  await controllerHeld()
+  console.log('ready',role,receipt.verdict,normal.verdict,extra?.verdict)
+  return {role,ready,web,receipt,normal,extra}
+}
+
+async function stop(side,expected) {
+  const budget={startedAt:Date.now(),timeoutMs:20000}, recordsBefore=life.records(side)
+  try {
+    await life.stop(side,expected,fence,budget.timeoutMs)
+    return {side,pid:expected.info.pid,mode:'first-attempt'}
+  } catch(error) {
+    if(error.code!=='SERVICE_STOP_PENDING') throw error
+    const {processIdentity,groupMembers}=await import('../scripts/mainline-publication-safety.mjs')
+    const {createStopConfirmation,confirmPendingStop}=await import('/work/tests/stopConfirmation.mjs')
+    const probe=createStopConfirmation({portRows,processIdentity,groupMembers,
+      records:life.records,observe:life.observe,fence,boot:()=>life.boot})
+    const result=await confirmPendingStop({error,side,port:{backend:4000,frontend:3000,controller:4011}[side],
+      expected,recordsBefore,budget,probe})
+    assert(result.confirmed)
+    return result
+  }
+}
+
+async function finish(live) {
+  await stop('backend',live.ready)
+  await stop('frontend',live.web)
+  vacant()
+  const last=await stop('controller',controller)
+  assert.equal(portRows(4011).length,0)
+  vacant()
+  fs.unlinkSync(lease+'/owner.json')
+  fs.rmdirSync(lease)
+  lock.release()
+  return last
+}
+
+const notes = []
+function record(label, fields) {
+  notes.push({at:now(),label,...fields})
+  console.log('step',label,Math.ceil(notes.at(-1).at-notes[0].at))
+}
+async function rejectConcurrent() {
+  const headers={origin:'http://localhost:3000',connection:'close'}
+  const get=await fetch(control+'/session',{headers,redirect:'error',signal:AbortSignal.timeout(3000)})
+  assert.equal(get.status,200)
+  assert.equal((await get.json()).status,'issued')
+  const cookie=get.headers.get('set-cookie').split(';')[0]
+  const requestId='closed-window-'+notes.length
+  const refused=await fetch(control+'/commands',{method:'POST',redirect:'error',signal:AbortSignal.timeout(4000),
+    headers:{...headers,cookie,'content-type':'application/json'},
+    body:JSON.stringify({requestId,action:'restart',target:'backend'})})
+  const row=await refused.json()
+  assert.equal(refused.status,409)
+  assert.equal(row.requestId,requestId)
+  assert.equal(row.status,'busy')
+  assert(['lifecycle_busy','writer_admission_busy'].includes(row.error))
+  record('concurrent-refused',{code:row.error})
+  await controllerHeld()
+}
+async function http(base,method,path,body) {
+  assert.equal(base,api)
+  assert(['GET','POST'].includes(method) && path.startsWith('/api/v1/'))
+  if(method==='POST') assert(['/api/v1/trade-ledger/reconciliations','/api/v1/daily-reviews/run'].includes(path))
+  const res=await fetch(api+path,{method,redirect:'error',signal:AbortSignal.timeout(15000),
+    headers:{connection:'close',...(body?{'content-type':'application/json'}:{})},body:body?JSON.stringify(body):undefined})
+  const json=await res.json()
+  return {status:res.status,json,code:json.code??json.error?.code}
+}
+function accounting() {
+  const db=new DatabaseSync(database,{readOnly:true})
+  try {
+    db.exec('BEGIN')
+    const keys=db.prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name").all()
+    let updated
+    const tables={}
+    for(const {name} of keys) {
+      assert(/^\w+$/.test(name))
+      const rows=db.prepare('SELECT * FROM "'+name+'" ORDER BY rowid').all()
+      if(name==='AnalysisWorkflowProfile') {
+        const active=rows.filter(r=>r.userId==='default' && r.workflowKey==='alipay_complete_research' &&
+          r.profileVersion==='1.6.0' && r.isActive===1)
+        assert.equal(active.length,1)
+        updated=active[0].updatedAt
+        assert(Number.isSafeInteger(updated))
+        delete active[0].updatedAt
+      }
+      tables[name]=hash(rows)
+    }
+    assert(updated)
+    return {tables,updated}
+  } finally {db.close()}
+}
+function unchanged(before,role) {
+  const after=accounting()
+  assert.deepEqual(Object.keys(after.tables),Object.keys(before.tables))
+  for (const key of Object.keys(after.tables)) assert.equal(after.tables[key],before.tables[key],'TABLE_DRIFT:'+key)
+  if(role!=='N') assert.equal(after.updated,before.updated,'PROFILE_DRIFT:'+role)
+  return after
+}
+function writer(ready) {
+  fence()
+  verifyGate(root+'/backend/prisma/.fams-writer-admission.gate',ready.info.pid)
+  const file=database+'.writer.lock'
+  const info=fs.lstatSync(file,{bigint:true})
+  const w=JSON.parse(fs.readFileSync(file))
+  assert(info.isFile() && info.nlink===1n && w.nonce && w.pid===ready.info.pid && w.databasePath===database)
+  return {pid:w.pid,inode:String(info.ino),nonce:w.nonce}
+}
+async function readVersion(live) {
+  const {role,ready,web}=live
+  const q=input(role,web)
+  q.loaded.api={pid:ready.info.pid,startTicks:ready.info.startTime}
+  const db=new DatabaseSync(database,{readOnly:true})
+  const version=()=>db.prepare('PRAGMA data_version').get().data_version
+  const start=Date.now()
+  try {
+    const stamp=accounting()
+    const v=version(), before=commits()
+    const h=await probe(q)
+    const delta=version()-v
+    const after=unchanged(stamp,role)
+    const writes=commits()-before
+    assert.equal(writes,role==='N'?2:0,'HEALTH_COMMITS:'+role+':'+writes)
+    if(role!=='N') assert.equal(delta,0)
+    else assert(after.updated>stamp.updated && after.updated>=start && after.updated<=Date.now())
+    record('ordinary-read',{role,delta,writes,profile:after.updated!==stamp.updated,verdict:h.verdict})
+    return after
+  } finally {db.close()}
+}
+async function release(live,traffic,begin) {
+  const {ready,role,web}=live
+  owned(ready)
+  await controllerHeld()
+  const stable=accounting()
+  let response,stopped,called=false
+  const close=async()=>{
+    assert(!called)
+    called=true
+    begin()
+    stopped=await stop('backend',ready)
+  }
+  if(traffic) {
+    const exercise=role==='N'?drainN:drain
+    await exercise({port:4000,ownership:()=>writer(ready),stop:close,log:row=>{
+      if (!row.phase) response=row
+      if(row.phase==='pre-cutover-refused') record('wrong-account',row)
+    }},{base:api},{id:'history-bplus-saved',key:role==='N'?'pre-cutover':'before-rollback'})
+    assert(response.pendingBytes>0 && response.drainedBytes>6291456 && response.denied===403)
+  } else await close()
+  assert(stopped)
+  const drainedAt=now()
+  assert.equal(portRows(4000).length,0)
+  assert(!fs.existsSync(database+'.writer.lock'))
+  const g=probeGate(database)
+  assert(g.known && !g.busy)
+  const releasedAt=now()
+  const digest=dbSnapshot(database)
+  const closed=await checkClosed(options(role,web,digest))
+  const second=await checkClosed(options(role,web,digest,closed.watermark))
+  assert.notEqual(closed.pid,second.pid)
+  assert.deepEqual(unchanged(stable,role),stable)
+  const stoppedWeb=await stop('frontend',web)
+  await controllerHeld()
+  vacant()
+  assert.equal(dbSnapshot(database),digest)
+  const handoffAt=now()
+  record('drain',{role,stopped,stoppedWeb,response,closed,second,digest})
+  return {drainedAt,releasedAt,handoffAt,digest,watermark:closed.watermark}
+}
+
+function commits() {
+  const header=Buffer.alloc(100)
+  const file=fs.openSync(database,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW)
+  try {assert.equal(fs.readSync(file,header,0,100,0),100)} finally {fs.closeSync(file)}
+  assert.equal(header.toString('ascii',0,15),'SQLite format 3')
+  assert.equal(header.readUInt16BE(18),0x0101)
+  return header.readUInt32BE(24)
+}
+
+async function warm(live) {
+  const before=accounting()
+  const cache=[]
+  for(const channel of ['alipay','tonghuashun']) {
+    let previous=0
+    for(let i=0;i<2;i++) {
+      const res=await fetch(api+'/health/capabilities/'+channel,{redirect:'error',signal:AbortSignal.timeout(4500),
+        headers:{connection:'close'}})
+      assert.equal(res.status,200)
+      const row=await res.json()
+      assert(row.technicalOnly && row.history.ready && row.account.ready && row.write.ready)
+      assert.equal(row.channel,channel)
+      assert.equal(row.research.ready,false)
+      assert.deepEqual(row.research.blockers,['research:UNAVAILABLE'])
+      assert.equal(row.research.lastSuccessAt,null)
+      assert(Number.isSafeInteger(row.checkedAt) && row.checkedAt>previous)
+      if(i) assert(row.basicCacheHit)
+      previous=row.checkedAt
+      cache.push([channel,row.basicCacheHit,previous])
+    }
+  }
+  owned(live.ready)
+  unchanged(before,'C')
+  record('warm',{cache})
+}
+
+const walk=ledgerWalk(database,api,http,effects)
+async function continued(live,row) {
+  const calls=[]
+  const endpoint={base:api,tree:live.role==='C'?'C':'N',api:async(path,status=200,body)=>{
+    if(body) {
+      assert.equal(path,'/api/v1/daily-reviews/run')
+      assert.equal(body.idempotencyKey,row.key)
+    }
+    const res=await http(api,body?'POST':'GET',path,body)
+    assert.equal(res.status,status)
+    calls.push([path,status])
+    return res.json
+  }}
+  const pre=accounting()
+  await duplicate(endpoint,row)
+  const mismatch=await changedPayload(endpoint,row)
+  assert.deepEqual(mismatch,{tree:endpoint.tree,status:409,code:'CONFLICT',reused:false,blocked:true})
+  assert.deepEqual(calls,[['/api/v1/daily-reviews/'+row.id+'?userId=default',200],['/api/v1/daily-reviews/run',200]])
+  assert.deepEqual(unchanged(pre,live.role),pre)
+  record('same-key',{role:live.role,id:hash(row),calls:hash(calls),mismatch})
+}
+async function committed(live) {
+  assert.equal(live.role,'C')
+  const before=accounting()
+  await walk.first()
+  const after=accounting()
+  const changed=Object.keys(after.tables).filter(t=>after.tables[t]!==before.tables[t])
+  assert.deepEqual(changed,['TradeIngestionBatch','TradeIngestionRow','TradeReconciliationRun'])
+  owned(live.ready)
+  const row=await lost(4000)
+  assert(row.id && row.operationId && row.key==='round-no-ack')
+  const current=accounting()
+  record('unread-commit',{id:hash(row),before:hash(before),after:hash(current),
+    changed:Object.keys(current.tables).filter(t=>current.tables[t]!==after.tables[t])})
+  assert.deepEqual(Object.keys(current.tables).filter(t=>current.tables[t]!==after.tables[t]),
+    ['Advice','AdviceInputSnapshot','Alert','DailyReviewRun','Operation'])
+  return {row,current}
+}
+
+async function noWrite(web,h) {
+  const file=root+'/logs/fams-backend.log',save=file+'.held'
+  assert(!fs.existsSync(save) && fs.lstatSync(file).isFile())
+  const previous=sha(fs.readFileSync(file))
+  const effects=[]
+  fs.renameSync(file,save)
+  fs.mkdirSync(file,{mode:0o700})
+  const pre=accounting()
+  try {
+    await assert.rejects(openAfterReadback({...options('C',web,h.digest,h.watermark),
+      effect:row=>effects.push(row)}),{code:'EISDIR',syscall:'open',path:file})
+    assert.deepEqual(effects,[
+      {readback:'LEGACY_CHANNEL_CONFLICT_READ_ONLY',role:'C',watermark:h.watermark},
+      {preStart:{stage:'pre-spawn-log-open',code:'EISDIR'}},
+    ])
+    assert.deepEqual(accounting(),pre)
+    assert.equal(dbSnapshot(database),h.digest)
+    assert.equal(portRows(4000).length,0)
+    assert(!fs.existsSync(database+'.writer.lock'))
+    assert.equal(life.observe('backend'),null)
+    record('no-spawn',{failure:'EISDIR',effects,snapshot:h.digest})
+  } finally {
+    fence()
+    assert.equal(sha(fs.readFileSync(save)),previous)
+    fs.rmdirSync(file)
+    fs.renameSync(save,file)
+  }
+}
+
+const scene=pin.scene
+const backN=['calibration-n','startup-failure'].includes(scene)
+const backR=['calibration-r','committed-lost-ack','interrupted-revert'].includes(scene)
+assert(backN || backR || ['idle','inflight','warm-research-down'].includes(scene))
+
+function switchStopped(role,h,interrupt=false) {
+  assert.equal(dbSnapshot(database),h.digest)
+  const leg=images.switchTo(role,vacant,interrupt)
+  if(interrupt) assert.equal(leg.resumedAt,973)
+  assert.equal(dbSnapshot(database),h.digest)
+  record('switched',leg)
+}
+async function accept(live,stamp) {
+  const initial=unchanged(stamp,live.role)
+  const result=await readVersion(live)
+  assert(live.ready.info.pid!==live.receipt.pid)
+  owned(live.ready)
+  await controllerHeld()
+  record('both-ready',{role:live.role,initial:hash(initial),after:hash(result),pid:live.ready.info.pid,
+    web:live.web.info.pid,receipt:live.receipt,normal:live.normal,extra:live.extra})
+  return result
+}
+const times={decisionAt:null}
+const n=await open('N',await launch('frontend'),dbSnapshot(database))
+await rejectConcurrent()
+const baseline=await readVersion(n)
+const first=await release(n,scene==='inflight',()=>{times.t0=now()})
+for(const key of ['drainedAt','releasedAt','handoffAt']) times[key]=first[key]
+await rejectConcurrent()
+switchStopped('C',first)
+const web=await launch('frontend')
+let last,post,continuedOnce=false
+if(backN) {
+  await noWrite(web,first)
+  times.decisionAt=now()
+  await stop('frontend',web)
+  switchStopped('N',first)
+  last=await open('N',await launch('frontend'),first.digest,first.watermark)
+  await accept(last,baseline)
+} else {
+  last=await open('C',web,first.digest,first.watermark)
+  await accept(last,baseline)
+  if(scene==='warm-research-down') await warm(last)
+  if(backR) {
+    post=await committed(last)
+    times.decisionAt=now()
+    const back=await release(last,true,()=>record('return',{}))
+    switchStopped('R',back,scene==='interrupted-revert')
+    last=await open('R',await launch('frontend'),back.digest,back.watermark)
+    await accept(last,post.current)
+    await continued(last,post.row)
+    await walk.rollback()
+    assert(!process.exitCode)
+    continuedOnce=true
+  }
+}
+times.positionReadyAt=times.volatilityReadyAt=now()
+await controllerHeld()
+owned(last.ready)
+assert.equal(identity(),syntheticLedger)
+times.verifiedAt=now()
+const recovered=last.role
+const recoveryLedger=identity()
+times.t1=now()
+console.log('window',scene,recovered,Math.ceil(times.t1-times.t0))
+if(backR) {
+  // Prove return-to-C continuity separately, outside the time-to-restored-R.
+  const verified=accounting()
+  const forward=await release(last,false,()=>record('forward',{}))
+  switchStopped('C',forward)
+  last=await open('C',await launch('frontend'),forward.digest,forward.watermark)
+  await accept(last,verified)
+  await continued(last,post.row)
+  await walk.forward()
+  assert(!process.exitCode)
+}
+const done=await finish(last)
+assert.equal(images.inspect(),images.pins.at(-1).after)
+assert.equal(identity(),syntheticLedger)
+assert.equal(sha(fs.readFileSync(manifest.backupPath)),manifest.sha256)
+const result={scene,mode:pin.mode,syntheticLedger,recoveryLedger,times,recovered,continuedOnce,
+  slots:images.pins,controller:controller.info.pid,backup:manifest.sha256,done,notes}
+assert.equal(notes.filter(n=>n.label==='concurrent-refused').length,2)
+console.log('HANDOVER',JSON.stringify(result))

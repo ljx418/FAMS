@@ -83,6 +83,20 @@ export async function probe(input, auth) {
     check((i === 0 ? type === 'text/html' : ['application/javascript','text/javascript'].includes(type)) &&
       res.bytes.length === file.bytes && sha(res.bytes) === file.sha256, 'STATIC_DRIFT')
   }
+  const capabilities = {}
+  if (role === 'C') for (const channel of ['alipay','tonghuashun']) {
+    const r = await get(4000, '/health/capabilities/' + channel, mib)
+    const row = JSON.parse(decode(r.bytes))
+    check(row.schemaVersion === 'fams.runtime_capabilities.v1' && row.channel === channel &&
+      row.technicalOnly === true && row.history?.ready === true && row.account?.ready === true &&
+      Math.abs(Date.now() - row.checkedAt) <= 10000, 'CHANNEL_CAPABILITY')
+    const blocked = row.write?.blockers
+    check(Array.isArray(blocked) && row.write.ready === !auth && (auth ?
+      blocked.includes('admission:BLOCKED') && blocked.every(key =>
+        key === 'admission:BLOCKED' || key === 'channel:BLOCKED') : blocked.length === 0), 'CHANNEL_ADMISSION')
+    capabilities[channel] = { history:true, account:true, technicalWrite:row.write.ready,
+      research:row.research.ready, checkedAt:row.checkedAt }
+  }
   const record = { ledger:loaded.ledger, backend:loaded.backend, alipay:{}, tonghuashun:{} }
   for (const [path, { account, key }] of paths) {
     const { bytes, contentType } = await get(4000, path)
@@ -99,8 +113,8 @@ export async function probe(input, auth) {
     verdict = inspectRetainedHistory(pins, record)
     check(verdict === 'RETAINED_VIEWS_READ_ONLY', verdict)
   }
-  check(await observe() >= start && requests === 14, 'HEALTH_DRIFT')
+  check(await observe() >= start && requests === (role === 'C' ? 16 : 14), 'HEALTH_DRIFT')
   check(owner(loaded, 4000) === api && owner(loaded, 3000) === web, 'OWNER_DRIFT')
   budget.throwIfAborted()
-  return { role, mode, verdict, service:auth ? 'maintenance' : 'normal', requests }
+  return { role, mode, verdict, service:auth ? 'maintenance' : 'normal', requests, capabilities }
 }

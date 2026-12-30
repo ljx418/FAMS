@@ -70,7 +70,7 @@ async function whileClosed({root, env, lease, fence, input:source, database, dig
     'LEGACY_CHANNEL_CONFLICT_READ_ONLY' : 'RETAINED_VIEWS_READ_ONLY'
   requireIt(result.role === role && result.mode === mode && result.verdict === expected &&
     result.pid === child.pid && result.released === true && result.service === 'maintenance' &&
-    result.requests === 14 && /^[a-f0-9]{64}$/.test(result.watermark) &&
+    result.requests === (role === 'C' ? 16 : 14) && /^[a-f0-9]{64}$/.test(result.watermark) &&
     (expectedWatermark === undefined || result.watermark === expectedWatermark), 'MAINTENANCE_RESULT')
   return advance ? advance(result, input, verify, custody) : result
 }
@@ -84,7 +84,8 @@ export function checkClosed(options) {
 export async function openAfterReadback({ effect, timeout = 30000, ...options }) {
   requireIt(typeof effect === 'function' && Number.isSafeInteger(timeout) &&
     timeout > 0 && timeout <= 120000, 'LAUNCH_CONTRACT')
-  const { normalRuntime } = await import('../scripts/fams-lifecycle-coordination.mjs')
+  const { normalRuntime, takeLogEvidence } = await import('../scripts/fams-lifecycle-coordination.mjs')
+  requireIt(typeof takeLogEvidence === 'function', 'MAINTENANCE_IMAGE_REQUIRED')
   const { root, lease, database } = options
   const env = { ...options.env }
   const runtime = normalRuntime(root, { env, lease, admissionDatabase:database })
@@ -94,15 +95,25 @@ export async function openAfterReadback({ effect, timeout = 30000, ...options })
   return whileClosed({ ...options, env }, async (receipt, input, verify, custody) => {
     effect({ readback:receipt.verdict, role:receipt.role, watermark:receipt.watermark })
     let started
+    const launchFence = () => started ? custody() : verify()
     const ready = await runtime.launch('backend', {
       expectation, timeout,
       // The publisher owns this exact lease. Once the launcher has spawned,
       // vacancy no longer applies; keep custody through registration.
-      fence:() => started ? custody() : verify(),
+      fence:launchFence,
       effect:value => {
         if (value.spawnPid) started = value.spawnPid
         effect(value)
       },
+    }).catch(error => {
+      // Only the final 242 coordinator can attest to this exact pre-spawn failure.
+      // Keep the error: the operator still has to prove no ledger effect.
+      const preStart = takeLogEvidence(error, launchFence)
+      if (preStart && !started && !error.secondary?.length) {
+        verify()
+        effect({ preStart })
+      }
+      throw error
     })
     custody()
     requireIt(ready.info.pid === started && ticks(started) === ready.info.startTime, 'NORMAL_IDENTITY')
