@@ -21,7 +21,7 @@
 
 - 先核[双路隔离读回、长期持仓与写前退 N](bplus/README.md#pair242)，再核[页面和重启](../navigation/README.md#received242)。这些不是实账首办。原策略和风险冻结不变，新签发单列。
 - 从 [627 件源码](#source242)独立校验、重算 `buildTransitionPlan` 与各层 JS，再以 [dependencies.mjs](dependencies.mjs) 核可达图及实际外部包。首次未启用父 URL 解析，错误定位到文档目录；Node 22 加 `--experimental-import-meta-resolve` 后，按各真实依赖根复核。三层的完整图结果与[旧记录](#freeze185)逐字段相同；仍有各一处离线研究开发引用、C 五处测试源码引用，不在上述正常可达入口。以 [source-kit.py](source-kit.py) 复验依赖，核 ABI、三份 Prisma 引擎、Rollup、Msgpackr 和 esbuild。无外部下载。
-- 冻结后只在相同三槽和原样本上全验。用 [250 回归工具](../regression/installed-matrix.mjs)核 A–G，[251、252 两种导航](../navigation/paired-prepare.mjs)按各自固定轮次，另做原生同卷两次校准及六场。250 初检误把绑定 246 路径前的驱动与绑定后摘要相比，现按原规则重建可比字节，重验 222 工具不漂移。三类均已装配检查，未用旧版成绩。沿用 [B3 原例外](../../../ROLLOUT.md#r6-bplus)，N 的健康时间戳写入不作豁免。仅当技术和人工条件均满足才提交切换决策。
+- 冻结后只在相同三槽和原样本上全验。用 [250 回归工具](../regression/installed-matrix.mjs)核 A–G，[251、252 两种导航](../navigation/paired-prepare.mjs)按各自固定轮次，另做原生同卷两次校准及六场。250 初检误把绑定 246 路径前的驱动与绑定后摘要相比，现按原规则重建可比字节，重验 222 工具不漂移。三类均已装配检查，未用旧版成绩。冻结时沿用 [B3 原例外](../../../ROLLOUT.md#r6-bplus)，原始零写和计时失败保留。按[08:57 本版裁决](../../../ROLLOUT.md#limits242)，只接受原 N 健康读取时活动 `AnalysisWorkflowProfile.updatedAt` 的变化及三项指定热 P95 实测偏差；C 仍须物理零提交，维护停写不豁免。仅当技术和人工条件均满足才提交切换决策。
 - 复用[216 MiB 项目范围](../regression/MATRIX.md#budget216)及[原生同卷区](../controller/README.md#series185)。定向完成时 S/E/G1 合计 195,596 KiB，另计固定 468；WSL 1,204,424 KiB 可用。Windows 原十根身份和索引未变，实占 641,088 KiB，单根 91,136 峰值，原安全余量 712 KiB，716 MiB 内余 248 KiB。每次新增一根、一次一个重任务。保留已核合成账本、回执和工具，核实无持有者与可还原后只退役本场临时副本；首错停该路径。
 
 <a id="source242"></a>
