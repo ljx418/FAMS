@@ -1,0 +1,84 @@
+diff --git a/tests/r6-scheduled-read.test.mjs b/tests/r6-scheduled-read.test.mjs
+new file mode 100644
+--- /dev/null
++++ b/tests/r6-scheduled-read.test.mjs
+@@ -0,0 +1,79 @@
++import assert from 'node:assert/strict'
++import fs from 'node:fs'
++import { syncBuiltinESMExports } from 'node:module'
++import { tmpdir } from 'node:os'
++import { join } from 'node:path'
++import { DatabaseSync } from 'node:sqlite'
++import test from 'node:test'
++import { runVerifiedSqliteBackup, sqliteBackupService } from '../backend/dist/services/runtime/sqliteBackupService.js'
++
++test('startup rechecks every pair, including changes while later files are read', async t => {
++  const root = fs.mkdtempSync(join(tmpdir(), 'r6-schedule-'))
++  const databasePath = join(root, 'test.db'), backupDir = join(root, 'backups')
++  const previous = process.env.FAMS_SQLITE_BACKUP_DIR
++  process.env.FAMS_SQLITE_BACKUP_DIR = backupDir
++  t.after(() => {
++    if (previous === undefined) delete process.env.FAMS_SQLITE_BACKUP_DIR
++    else process.env.FAMS_SQLITE_BACKUP_DIR = previous
++    fs.rmSync(root, { recursive:true, force:true })
++  })
++  const db = new DatabaseSync(databasePath)
++  try {
++    db.exec('CREATE TABLE probe (id INTEGER PRIMARY KEY)')
++    for (let i = 0; i < 4; i++) {
++      db.exec('INSERT INTO probe DEFAULT VALUES')
++      const result = await runVerifiedSqliteBackup({
++        databasePath, backupDir, retention:4, reason:'scheduled-read-test',
++        now:new Date(Date.UTC(2026, 8, 1, 0, i)),
++      })
++      assert.deepEqual(result.removed, [])
++    }
++  } finally { db.close() }
++
++  const pair = fs.readdirSync(backupDir).filter(n => n.endsWith('.manifest.json'))
++    .map(n => JSON.parse(fs.readFileSync(join(backupDir, n), 'utf8')))
++  assert.equal(pair.length, 4)
++  assert.equal(new Set(pair.map(m => m.sha256)).size, 4)
++  const selected = () => sqliteBackupService.latestVerifiedManifest(databasePath)
++  const latest = pair.slice().sort((a,b) => b.createdAt.localeCompare(a.createdAt))[0]
++  assert.deepEqual(await selected(), latest)
++  // A tie makes the first directory entry observable, irrespective of completion order.
++  for (const m of pair) {
++    m.createdAt = latest.createdAt
++    fs.writeFileSync(m.backupPath + '.manifest.json', JSON.stringify(m))
++  }
++  assert.deepEqual(await selected(), pair[0])
++  const original = fs.createReadStream
++  for (const suffix of ['', '.manifest.json']) {
++    let active = 0, peak = 0, count = 0, bytes = 0
++    fs.createReadStream = function (path, opts) {
++      if (++count === 4) {
++        const earlier = pair[0].backupPath + suffix
++        fs.copyFileSync(earlier, earlier + '.next')
++        fs.renameSync(earlier + '.next', earlier)
++      }
++      const stream = original(path, opts)
++      peak = Math.max(peak, ++active)
++      stream.on('data', b => { bytes += b.length })
++      stream.once('end', () => { active-- })
++      return stream
++    }
++    syncBuiltinESMExports()
++    try {
++      assert.deepEqual(await selected(), pair[1])
++      assert.equal(count, 4)
++      assert(peak <= 3)
++      assert.equal(bytes, pair.reduce((n, m) => n + m.backupSizeBytes, 0))
++    } finally {
++      fs.createReadStream = original
++      syncBuiltinESMExports()
++    }
++    assert.deepEqual(await selected(), pair[0])
++  }
++  for (const m of pair) {
++    const bytes = fs.readFileSync(m.backupPath)
++    bytes[bytes.length - 1] ^= 1
++    fs.writeFileSync(m.backupPath, bytes)
++  }
++  assert.equal(await selected(), null)
++})
