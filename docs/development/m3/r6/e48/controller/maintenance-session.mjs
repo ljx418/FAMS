@@ -47,14 +47,23 @@ function backupInventory(database, backupDir) {
     identity:[dir.dev, dir.ino, dir.birthtimeNs, dir.ctimeNs, dir.mtimeNs].join(':') }
 }
 
+// A commit can change size and timestamps, but not the backing file.
+function ledgerId(database) {
+  const st = fs.lstatSync(database, { bigint:true })
+  requireIt(st.isFile() && st.nlink === 1n && fs.realpathSync(database) === database,
+    'FIELD_LEDGER_REPLACED')
+  return [st.dev, st.ino, st.birthtimeNs].join(':')
+}
+
 function inspectFiles({ database, backupDir }) {
   const ledger = fileIdentity(database)
+  const identity = ledgerId(database)
   const inventory = backupInventory(database, backupDir)
   const ledgerBytes = fs.lstatSync(database).size
   requireIt(fileIdentity(database) === ledger, 'FIELD_FILES_CHANGED')
   const { backupBytes, pairs, inode } = inventory
   const files = sha(JSON.stringify([database, ledger, backupDir, inode, pairs]))
-  return { inventory, summary:{ ledgerBytes, backupCount:pairs.length, backupBytes, files } }
+  return { inventory, identity, summary:{ ledgerBytes, backupCount:pairs.length, backupBytes, files } }
 }
 
 export function fieldFiles(paths) {
@@ -84,7 +93,7 @@ export function stopForHandoff({ review, approved, lease, database, backupDir, r
     fs.realpathSync(journal) === journal && fs.lstatSync(journal).isDirectory(), 'FIELD_EXECUTOR')
   const claim = journal + '/field-stop.json'
   requireIt(!fs.lstatSync(claim, { throwIfNoEntry:false }), 'FIELD_ALREADY_DISPATCHED')
-  let claimed, pinned
+  let claimed, pinned, original
   const file = lease + '/owner.json'
   const custody = () => {
     requireIt(fence() === true && fileIdentity(file) === owner &&
@@ -93,8 +102,10 @@ export function stopForHandoff({ review, approved, lease, database, backupDir, r
     return true
   }
   const observe = () => {
-    const { inventory, summary:{ files:current, ...load } } = inspectFiles({ database, backupDir })
+    const { inventory, identity, summary:{ files:current, ...load } } = inspectFiles({ database, backupDir })
     requireIt(current === files, 'FIELD_FILES_DRIFT')
+    original ??= identity
+    requireIt(identity === original, 'FIELD_LEDGER_REPLACED')
     pinned ??= inventory
     requireIt(isDeepStrictEqual(inventory, pinned), 'FIELD_BACKUPS_DRIFT')
     const actual = liveBinding()
@@ -103,12 +114,16 @@ export function stopForHandoff({ review, approved, lease, database, backupDir, r
   }
   // C can commit to the ledger before a return to R. All backup pairs, not
   // only the one reported by the scheduler, must survive that operation.
-  const stableBackups = () => {
+  const stableFiles = () => {
+    requireIt(ledgerId(database) === original, 'FIELD_LEDGER_REPLACED')
     requireIt(isDeepStrictEqual(backupInventory(database, backupDir), pinned), 'FIELD_BACKUPS_DRIFT')
   }
   return beginFieldHandoff(review, observe, async window => {
     claimed = claimStop(journal, { sealed, files, owner:sha(owner), pid:process.pid, ...window })
     let recovery, finished = false, verified
+    let source = 'N', first, drained, busy = false
+    const idle = () => requireIt(!busy, 'FIELD_IN_PROGRESS')
+    const release = () => { busy = false }
     const openings = new Set()
     const remaining = limit => {
       requireIt(!finished, 'FIELD_FINISHED')
@@ -124,21 +139,29 @@ export function stopForHandoff({ review, approved, lease, database, backupDir, r
     const clock = Object.freeze({
       ...window, remaining, custody,
       recover(evidence) {
+        idle()
         requireIt(!finished && !recovery, 'FIELD_ALREADY_DECIDED')
         finished = true
         custody()
         const { outcome, externalEffects, proof } = evidence ?? {}
         requireIt(externalEffects === 0 && typeof proof === 'string' && /^[a-f0-9]{64}$/.test(proof) &&
           (outcome === 'no-write' || outcome === 'committed'), 'FIELD_UNKNOWN_EFFECT')
+        stableFiles()
         const decisionAt = performance.now()
         requireIt(decisionAt < window.recoverBy, 'FIELD_RECOVERY_TIMEOUT')
         recovery = Object.freeze({ role:outcome === 'no-write' ? 'N' : 'R', decisionAt, proof })
+        first = undefined
+        if (outcome === 'committed') {
+          source = 'C'
+          drained = undefined
+        }
         finished = false
         return recovery
       },
       finish(role) {
+        idle()
         remaining(1)
-        stableBackups()
+        stableFiles()
         remaining(1)
         requireIt(role === (recovery?.role ?? 'C') && verified === role, 'FIELD_WRONG_TARGET')
         finished = true
@@ -146,16 +169,40 @@ export function stopForHandoff({ review, approved, lease, database, backupDir, r
       },
     })
     sessions.set(clock, (options, opening) => {
+      idle()
       remaining(1)
       requireIt(options.database === database && options.lease === lease, 'FIELD_SCOPE')
-      stableBackups()
+      stableFiles()
       remaining(1)
-      if (!opening) return { stableBackups }
-      const role = options.input.role
+      const { digest, expectedWatermark, input } = options
+      const role = input?.role
+      if (!opening) {
+        requireIt(role === source && !drained, 'FIELD_DRAIN_SOURCE')
+        const prior = first
+        requireIt(expectedWatermark === prior?.watermark &&
+          (!prior || (digest === prior.digest && input.mode === prior.mode)), 'FIELD_DRAIN_DRIFT')
+        first = undefined
+        busy = true
+        return { role, stableFiles, release, record({ pid, watermark, mode }) {
+          if (!prior) first = { pid, watermark, mode, digest }
+          else {
+            requireIt(pid !== prior.pid && watermark === prior.watermark && mode === prior.mode,
+              'FIELD_DRAIN_DRIFT')
+            drained = { digest, watermark }
+          }
+        } }
+      }
       requireIt(role === (recovery?.role ?? 'C'), 'FIELD_WRONG_TARGET')
       requireIt(!openings.has(role), 'FIELD_ALREADY_OPENED')
+      requireIt(drained && digest === drained.digest && expectedWatermark === drained.watermark,
+        'FIELD_DRAIN_PAIR')
       openings.add(role)
-      return { stableBackups, confirm() { verified = role } }
+      busy = true
+      return { role, stableFiles, release, confirm() { verified = role }, spawned() {
+        // Only a failure before C spawns can leave the original N pair intact.
+        drained = undefined
+        source = role
+      } }
     })
     return clock
   })
@@ -220,6 +267,7 @@ async function whileClosed({root, env, lease, fence, input:source, database, dig
   const { launchEnvironment } = await import('../scripts/fams-environment-boundary.mjs')
   const serviceEnv = launchEnvironment(root, env)
   const { role, pins, loaded, mode } = input
+  requireIt(!binding || role === binding.role, 'FIELD_ROLE_DRIFT')
   target(input)
   const boot = bootIdentity()
   const file = lease + '/owner.json'
@@ -276,7 +324,7 @@ async function whileClosed({root, env, lease, fence, input:source, database, dig
   }
   const reader = { role, mode, pid:child.pid, expectedWatermark }
   if (late) throw closedTimeout(out, reader, end - start)
-  binding?.stableBackups()
+  binding?.stableFiles()
   allowance(clock, 1)
   requireIt(performance.now() <= deadline, 'MAINTENANCE_TIMEOUT')
   const result = JSON.parse(out)
@@ -289,13 +337,22 @@ async function whileClosed({root, env, lease, fence, input:source, database, dig
 // token. The owner keeps the lease through normal readiness and history checks.
 export function checkClosed(options) {
   const start = performance.now()
-  return whileClosed(options, undefined, start, bindClock(options))
+  const binding = bindClock(options)
+  return whileClosed(options, undefined, start, binding).then(result => {
+    binding?.record(result)
+    return result
+  }).finally(() => binding?.release())
 }
 
-export async function openAfterReadback({ effect, timeout, backup, ...options }) {
+export async function openAfterReadback(options) {
   const start = performance.now()
-  const { clock } = options
   const opening = bindClock(options, true)
+  try { return await openBound(options, start, opening) }
+  finally { opening?.release() }
+}
+
+async function openBound({ effect, timeout, backup, ...options }, start, opening) {
+  const { clock } = options
   requireIt(typeof effect === 'function' && Number.isSafeInteger(timeout) &&
     timeout > 0 && timeout <= 120000, 'LAUNCH_CONTRACT')
   const confirmed = structuredClone(backup)
@@ -326,7 +383,10 @@ export async function openAfterReadback({ effect, timeout, backup, ...options })
       // vacancy no longer applies; keep custody through registration.
       fence:launchFence,
       effect:value => {
-        if (value.spawnPid) started = value.spawnPid
+        if (value.spawnPid) {
+          started = value.spawnPid
+          opening?.spawned()
+        }
         effect(value)
       },
     }).catch(error => {
@@ -376,7 +436,7 @@ export async function openAfterReadback({ effect, timeout, backup, ...options })
     guard()
     requireIt(scheduled !== undefined && normal.verdict === receipt.verdict && normal.service === 'normal' &&
       runtime.observe('backend')?.info.startTime === ready.info.startTime, 'NORMAL_READBACK')
-    opening?.stableBackups()
+    opening?.stableFiles()
     allowance(clock, 1)
     const timing = { closedMs:closed-start, launchMs:listening-closed,
       schedulerMs:scheduled-listening, historyMs:performance.now()-scheduled,

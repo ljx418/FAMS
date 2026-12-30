@@ -169,14 +169,42 @@ test('during handoff an intact latest backup does not excuse earlier backup drif
   }
 })
 
+test('a handoff cannot open a slot on a caller-supplied drain watermark alone', async t => {
+  for (const role of ['C','N','R']) {
+    const { args } = controlled(t)
+    const clock = await stopForHandoff(args)
+    if (role !== 'C') clock.recover({
+      outcome:role === 'R' ? 'committed' : 'no-write', externalEffects:0, proof:h(role),
+    })
+    const options = { ...args, clock, digest:h('ledger'), expectedWatermark:h('caller'),
+      input:{role,mode:'archive'} }
+    await assert.rejects(openAfterReadback(options), /FIELD_DRAIN_PAIR/)
+    const wrongSource = role === 'R' ? 'N' : 'C'
+    assert.throws(() => checkClosed({ ...options, input:{role:wrongSource,mode:'archive'} }),
+      /FIELD_DRAIN_SOURCE/)
+    assert.equal(clock.custody(),true)
+  }
+})
+
+test('a same-size replacement is not a commit on the original ledger', async t => {
+  const { args } = controlled(t)
+  const clock = await stopForHandoff(args)
+  fs.copyFileSync(args.database,args.database + '.other')
+  fs.renameSync(args.database + '.other',args.database)
+  assert.throws(() => checkClosed({ ...args, clock, input:{role:'N'} }), /FIELD_LEDGER_REPLACED/)
+  assert.throws(() => clock.recover({ outcome:'committed', externalEffects:0, proof:h('committed') }),
+    /FIELD_LEDGER_REPLACED/)
+  assert.equal(clock.custody(),true)
+})
+
 test('return to R permits a ledger write but still checks the full backup set', async t => {
   const { args } = controlled(t)
   const clock = await stopForHandoff(args)
   fs.appendFileSync(args.database, 'local-commit')
   clock.recover({ outcome:'committed', externalEffects:0, proof:h('committed') })
   const open = () => openAfterReadback({ ...args, clock, input:{role:'R'} })
-  // The expected refusal is after the scope check; no launcher is invoked here.
-  await assert.rejects(open(), /LAUNCH_CONTRACT/)
+  // An expected commit is not proof of the new C drain.
+  await assert.rejects(open(), /FIELD_DRAIN_PAIR/)
   fs.writeFileSync(args.backupDir + '/1.db', Buffer.alloc(10000, 19))
   assert.throws(() => clock.finish('R'), /FIELD_BACKUPS_DRIFT/)
 })

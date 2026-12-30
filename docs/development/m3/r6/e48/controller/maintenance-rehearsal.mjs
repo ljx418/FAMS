@@ -355,12 +355,29 @@ async function release(live,traffic,begin,dispatch) {
   const releasedAt=now()
   const digest=dbSnapshot(database)
   const beginReads=now()
-  const closed=await checkClosed(options(role,web,digest))
+  const first=checkClosed(options(role,web,digest))
+  if (clock) {
+    assert.throws(()=>checkClosed(options(role,web,digest)),/FIELD_IN_PROGRESS/)
+    assert.throws(()=>clock.recover({outcome:'no-write',externalEffects:0,proof:digest}),/FIELD_IN_PROGRESS/)
+  }
+  const closed=await first
   const firstDone=now()
+  // RAM dispatch controls only: these refusals never enter a launcher.
+  const receiving=role==='N'?'C':'R'
+  if (clock) {
+    await assert.rejects(openAfterReadback(options(receiving,web,digest,closed.watermark)),/FIELD_DRAIN_PAIR/)
+    assert.throws(()=>checkClosed(options(role,web,digest,hash('wrong'))),/FIELD_DRAIN_DRIFT/)
+    assert.throws(()=>checkClosed(options(role,web,hash('wrong'),closed.watermark)),/FIELD_DRAIN_DRIFT/)
+  }
   const second=await checkClosed(options(role,web,digest,closed.watermark))
   const closedPairMs=now()-beginReads
   const readsMs=[firstDone-beginReads,closedPairMs-(firstDone-beginReads)]
   assert.notEqual(closed.pid,second.pid)
+  if (clock) {
+    assert.throws(()=>checkClosed(options(role,web,digest)),/FIELD_DRAIN_SOURCE/)
+    await assert.rejects(openAfterReadback(options(receiving,web,digest,hash('wrong'))),/FIELD_DRAIN_PAIR/)
+    await assert.rejects(openAfterReadback(options(receiving,web,hash('wrong'),closed.watermark)),/FIELD_DRAIN_PAIR/)
+  }
   assert.deepEqual(await unchanged(stable,role),stable)
   const stoppedWeb=await stop('frontend',web)
   await controllerHeld()
