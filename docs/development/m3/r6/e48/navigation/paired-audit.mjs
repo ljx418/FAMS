@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFileSync as read } from 'node:fs'
 import { decodeAssembly } from '../controller/verify.mjs'
+import { captureProfile } from '../controller/history-target.mjs'
 import { pages } from './guard.mjs'
 import { positionChecks } from './position-checks.mjs'
 import { browserMonitor } from './browser-audit.mjs'
@@ -42,8 +43,18 @@ async function audit(guard, pipes, expectedDigest, target, sameTab) {
   const H=o=>sha(JSON.stringify(o))
   const digest=s=>assert.match(s,/^[0-9a-f]{64}$/)
   const one=a=>{assert.equal(a.length,1);return a[0]}
-  // Fixed by preflight, independently of all timed visits.
-  const readiness = '5e40183b75de959a7abeab5bfae8d7d74bdb5dc4aeee97f6cc5f52d9badec6e7'
+  // Sorted paths relative to frontend/dist/ in the frozen C tree, not the mixed slot.
+  const candidatePaths = {
+    CAP185: '029e88fb50d4493b83d9c3ddee0e0e926c6f7fe7897049284f1c7c79ee704fbf',
+    CAP242: '517572aaf6c6b0ec2ee6cc5189687245d735fe4247fefddf3ee657dd161dd091'
+  }[target]
+  const { indexC } = captureProfile(target).web
+  digest(candidatePaths)
+  digest(indexC)
+  const readiness = H([
+    { role:'N', index:'95f53d55e753ef205ad6ecccdd39e43b9d92ea785394c33afdf59f1d78a21f1d', tables:99, healthWrites:1, calls:13 },
+    { role:'C', index:indexC, tables:99, healthWrites:0, calls:13 }
+  ])
   const installs = [
     "2c375a518e095f9cde11ad7675571763622aaa3856b92d86ed5d76c36d4ef50a",
     "b9383e3ebb20666bcd8a01a07c67aa19616821b24bf4e2cff6c3dc1a1dfe378b"
@@ -65,7 +76,7 @@ async function audit(guard, pipes, expectedDigest, target, sameTab) {
     assert.deepEqual(mount.map(m=>m.adapter),installs)
     assert.deepEqual(take('E48_NAV_ASSETS'),[
       { role:'N', count:54, paths:'274ad57f0e539ee2eeb1af71f5503e6cb982287a641dc40f516d81e79f50e29b' },
-      { role:'C', count:62, paths:'029e88fb50d4493b83d9c3ddee0e0e926c6f7fe7897049284f1c7c79ee704fbf' }
+      { role:'C', count:62, paths:candidatePaths }
     ])
     const reads=take('E48_NAV_READS')
     assert.deepEqual(reads.map(m=>[m.role,m.tables,m.healthWrites,m.calls]),[['N',99,1,13],['C',99,0,13]])
