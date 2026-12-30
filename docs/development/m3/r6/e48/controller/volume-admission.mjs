@@ -23,12 +23,61 @@ const total = xs => xs.reduce((s,x) => s+x,0)
 
 // 267-274: highest retained footprint with one 8,792 KiB ledger and
 // one matching backup. This is a planning floor, not a sampled peak.
-export function threeBackupFootprint(ledgerBytes) {
+const historicalImageKiB = 76704 - 2 * 8792
+const allocatedKiB = bytes => {
+  assert(Number.isSafeInteger(bytes) && bytes >= 0, 'FILE_SIZE')
+  return Math.ceil(bytes / 4096) * 4
+}
+
+// Match prepareImages: equal bytes at different paths occupy separate slots.
+export function imageAllocationKiB(rows, outside) {
+  assert(rows.length && Array.isArray(outside), 'IMAGE_LAYOUT')
+  let size = 0
+  for (const row of rows) {
+    const used = new Map()
+    for (const role of ['N','C','R']) {
+      const item = row[role]
+      if (!item) continue
+      assert(/^[a-f0-9]{64}$/.test(item.sha256), 'IMAGE_DIGEST')
+      if (used.has(item.sha256)) assert.equal(used.get(item.sha256), item.bytes, 'IMAGE_SIZE')
+      else size += allocatedKiB(item.bytes)
+      used.set(item.sha256, item.bytes)
+    }
+    assert(used.size, 'EMPTY_IMAGE')
+  }
+  for (const name of outside) size += allocatedKiB(Buffer.byteLength('synthetic-only:' + name))
+  assert(Number.isSafeInteger(size), 'IMAGE_ALLOCATION')
+  return size
+}
+
+// One Windows run. Extra KiB must include support files and directories,
+// transient journals, DB growth, logs and any restore files live in that phase.
+// A .partial renamed on this volume is the same allocation, not a fifth DB.
+export function threeBackupFootprint(ledgerBytes, layout) {
   assert(Number.isSafeInteger(ledgerBytes) && ledgerBytes > 0, 'LEDGER_SIZE')
-  const ledgerKiB = Math.ceil(ledgerBytes / 1024)
-  const imageKiB = 76704 - 2 * 8792
-  const minimumKiB = imageKiB + 4 * ledgerKiB
-  return { minimumKiB, peakKiB, shortageKiB:Math.max(0,minimumKiB - peakKiB) }
+  const ledgerKiB = allocatedKiB(ledgerBytes)
+  const base = historicalImageKiB + 4 * Math.ceil(ledgerBytes / 1024)
+  const report = minimumKiB => ({ minimumKiB, peakKiB, shortageKiB:Math.max(0,minimumKiB - peakKiB) })
+  if (layout === undefined) return report(base) // Preserve the historical KiB-only estimate.
+  const { imageKiB, source, extrasKiB } = layout
+  assert(Number.isSafeInteger(imageKiB) && imageKiB > 0, 'IMAGE_ALLOCATION')
+  assert(['memory','in-place','retained-copy'].includes(source), 'SOURCE_PLACEMENT')
+  const fixed = Math.max(historicalImageKiB,imageKiB) + ledgerKiB * (source === 'retained-copy' ? 2 : 1)
+  const minimum = fixed + 3 * ledgerKiB + 3 * 4
+  assert(Number.isSafeInteger(minimum), 'VOLUME_OVERFLOW')
+  if (extrasKiB === undefined) return { ...report(minimum), capacity:'LOWER_BOUND_ONLY' }
+  const phases = {}
+  for (const [phase,count] of Object.entries({ seed:0, backup1:1, backup2:2, backup3:3,
+    launch:3, rollback:3, retirement:3 })) {
+    const extra = extrasKiB?.[phase]
+    assert(Number.isSafeInteger(extra) && extra > 0, 'PHASE_ALLOCATION:' + phase)
+    const value = fixed + count * (ledgerKiB + 4) + extra
+    assert(Number.isSafeInteger(value), 'VOLUME_OVERFLOW')
+    phases[phase] = value
+  }
+  const projectedKiB = Math.max(...Object.values(phases))
+  return { ...report(minimum), phases, projectedKiB, shortageKiB:Math.max(0,projectedKiB - peakKiB),
+    capacity:projectedKiB > peakKiB ? 'INSUFFICIENT' : 'FITS_ONLY' }
 }
 
 export function evidence() {

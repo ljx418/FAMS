@@ -3,7 +3,6 @@ import fs from 'node:fs'
 import { createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { assertRehearsal, prepareImages } from './maintenance-images.mjs'
-import { threeBackupFootprint } from './volume-admission.mjs'
 import { beginFieldHandoff } from './windows.mjs'
 import { bootIdentity, lockLifecycle, normalRuntime, portRows } from '../scripts/fams-maintenance-lifecycle.mjs'
 import { probeGate } from '../scripts/fams-maintenance-gate.mjs'
@@ -40,10 +39,6 @@ for (const suffix of ['-wal','-journal','.writer.lock']) assert(!fs.existsSync('
 const env = { ...process.env, DATABASE_URL:'file:' + database, FAMS_SQLITE_DATABASE_PATH:database,
   FAMS_CONTROLLER_PORT:'4011', PORT:'4000', FAMS_SQLITE_BACKUP_ENABLED:'true' }
 delete env.FAMS_TEST_ISOLATED_DB
-if (pin.mode === 'windows') {
-  const budget = threeBackupFootprint(fs.statSync('/work/C/test.db').size)
-  assert.equal(budget.shortageKiB, 0, 'THREE_BACKUP_WORKSET')
-}
 const images = prepareImages()
 fs.copyFileSync('/work/C/test.db', database, fs.constants.COPYFILE_EXCL)
 const { runVerifiedSqliteBackup } = await import('/work/C/backend/dist/services/runtime/sqliteBackupService.js')
@@ -75,6 +70,8 @@ for(let i=0;i<3;i++) {
   })
   assert.deepEqual(removed,[])
   assert.equal(item.sourceSizeBytes,ledgerBytes)
+  assert.equal(item.backupSizeBytes,ledgerBytes,'BACKUP_ALLOCATION_DRIFT')
+  assert(fs.statSync(item.backupPath+'.manifest.json').size<=4096,'MANIFEST_ALLOCATION_DRIFT')
   assert.equal(item.integrityCheck,'ok')
   assert.equal(item.foreignKeyViolationCount,0)
   if(i) assert(item.createdAt>backups.at(-1).createdAt)

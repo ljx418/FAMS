@@ -9,6 +9,7 @@ import { portRows } from '../scripts/fams-lifecycle-coordination.mjs'
 import os from 'node:os'
 import { createHash } from 'node:crypto'
 import { reviewPreimage } from '../release/bplus/change-inventory.mjs'
+import { imageAllocationKiB, threeBackupFootprint } from './volume-admission.mjs'
 
 const root = '/work/C/app'
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -122,6 +123,16 @@ export function prepareImages() {
   const pin = assertRehearsal()
   expectedDevice=pin.code[0]
   const { rows, outside, keep, expected, stages } = imagePlan()
+  if (pin.mode === 'windows') {
+    const source = '/work/C/test.db'
+    assert.equal(fs.statfsSync(source).type, 0x01021994, 'FIXTURE_NOT_IN_MEMORY')
+    assert.equal(fs.statfsSync(root).bsize,4096,'WINDOWS_CLUSTER')
+    const budget = threeBackupFootprint(fs.statSync(source).size, {
+      imageKiB:imageAllocationKiB(rows,outside), source:'memory', extrasKiB:pin.extrasKiB,
+    })
+    assert.equal(budget.shortageKiB,0,'THREE_BACKUP_WORKSET')
+    assert.equal(budget.capacity,'FITS_ONLY','UNKNOWN_MAINTENANCE_PEAK')
+  }
   const identities = new Map(), protectedIds = new Map()
   const state = () => digest([...expected].sort(([a],[b]) => ordinal(a,b)))
   fs.mkdirSync(pool, { mode:0o700 })

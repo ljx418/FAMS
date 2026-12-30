@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
-import { assess, evidence, identity, parseVolume, threeBackupFootprint } from './volume-admission.mjs'
+import { assess, evidence, identity, imageAllocationKiB, parseVolume, threeBackupFootprint } from './volume-admission.mjs'
 
 const {name,id} = evidence()
 const root = [{name,id}]
@@ -47,6 +47,46 @@ test('a third backup cannot consume the old maintenance reserve',()=>{
   assert.equal(threeBackupFootprint(9003009).shortageKiB,3156)
   for (const value of [0, -1, 0.5, '9003008', Infinity])
     assert.throws(()=>threeBackupFootprint(value),/LEDGER_SIZE/)
+})
+
+test('242 slots deduplicate per path only and round every file by cluster',()=>{
+  const N = { bytes:4097, sha256:'a'.repeat(64) }
+  const C = { bytes:1, sha256:'b'.repeat(64) }
+  assert.equal(imageAllocationKiB([{N,C,R:{...N}},{N}],['other']),24)
+  assert.throws(()=>imageAllocationKiB([{N,C,R:{...N,bytes:100}}],[]), /IMAGE_SIZE/)
+  assert.throws(()=>imageAllocationKiB([{N:{...N,bytes:-1}}],[]), /FILE_SIZE/)
+  assert.throws(()=>imageAllocationKiB([{}],[]), /EMPTY_IMAGE/)
+})
+
+test('the real 242 layout cannot launch on missing peaks or an unaccounted copy',()=>{
+  const layout = { imageKiB:62384, source:'memory' }
+  const floor = threeBackupFootprint(9003008,layout)
+  assert.equal(floor.capacity,'LOWER_BOUND_ONLY')
+  assert.equal(floor.minimumKiB,97564)
+  assert.equal(floor.shortageKiB,6428)
+  const ledger = 4774 * 1024**2
+  const direct = threeBackupFootprint(ledger,{...layout,source:'in-place'})
+  const held = threeBackupFootprint(ledger,{...layout,source:'retained-copy'})
+  assert.equal(direct.minimumKiB,19616700)
+  assert.equal(held.minimumKiB - direct.minimumKiB,ledger / 1024)
+  assert.throws(()=>threeBackupFootprint(ledger,{...layout,source:null}),/SOURCE_PLACEMENT/)
+  assert.throws(()=>threeBackupFootprint(ledger,{...layout,extrasKiB:{}}),/PHASE_ALLOCATION/)
+})
+
+test('phase high water mark includes live files but never double counts a rename',()=>{
+  const extrasKiB = { seed:121, backup1:113, backup2:105, backup3:97, launch:32, rollback:67, retirement:4 }
+  const layout = { imageKiB:62384, source:'memory', extrasKiB }
+  const sample = threeBackupFootprint(1,layout)
+  assert.equal(sample.capacity,'FITS_ONLY')
+  assert.equal(sample.projectedKiB,62384 + 4 + 121)
+  assert.equal(sample.phases.seed,sample.phases.backup3)
+  const cost = rollback=>threeBackupFootprint(1,{ ...layout,extrasKiB:{...extrasKiB,rollback} })
+  const edge = sample.peakKiB - sample.minimumKiB
+  assert.equal(cost(edge).capacity,'FITS_ONLY')
+  assert.equal(cost(edge+1).shortageKiB,1)
+  assert.equal(cost(edge+1).capacity,'INSUFFICIENT')
+  for (const n of [0, -1, null, Infinity, 2**53]) assert.throws(()=>cost(n),/PHASE_ALLOCATION/)
+  assert.throws(()=>cost(Number.MAX_SAFE_INTEGER),/VOLUME_OVERFLOW/)
 })
 
 test('missing original roots cannot give an arbitrary batch maintenance capacity',()=>{
