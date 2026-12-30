@@ -66,6 +66,38 @@ test('cannot reuse the task witness after file replacement',async t=>{
   await assert.rejects(read(),/TASK_BINDING/)
 })
 
+test('a shared boundary is the most recent full observation and is single use',async t=>{
+  const {read,adjacent,summary}=fixture(t)
+  const first=await read()
+  assert.equal(adjacent(first),first)
+  assert.throws(()=>adjacent(first),/STALE_BOUNDARY/)
+  await read()
+  assert.throws(()=>adjacent(first),/STALE_BOUNDARY/)
+  const next=await read()
+  assert.throws(()=>adjacent(structuredClone(next)),/STALE_BOUNDARY/)
+  assert.equal(summary().verified,3)
+  assert.equal(summary().shared,1)
+})
+
+test('no shared boundary after a same-size commit, file swap or failed walk',async t=>{
+  for(const change of ['commit','swap','failed']) {
+    const {file,run,read,adjacent}=fixture(t)
+    const first=await read()
+    if(change==='swap') {
+      fs.copyFileSync(file,file+'.other',fs.constants.COPYFILE_EXCL)
+      fs.renameSync(file+'.other',file)
+    } else if(change==='commit') {
+      const size=fs.statSync(file).size
+      run(db=>db.exec("UPDATE Advice SET message='changed!'"))
+      assert.equal(fs.statSync(file).size,size)
+    } else {
+      run(db=>db.exec('UPDATE AnalysisWorkflowProfile SET isActive=0'))
+      await assert.rejects(read(),/updated/)
+    }
+    assert.throws(()=>adjacent(first),change==='failed'?/STALE_BOUNDARY/:/BOUNDARY_DRIFT/)
+  }
+})
+
 test('a missing active profile does not establish a baseline',async t=>{
   const {run,read,summary}=fixture(t)
   run(db=>db.exec('UPDATE AnalysisWorkflowProfile SET isActive=0'))

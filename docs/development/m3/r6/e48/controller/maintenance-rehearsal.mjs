@@ -270,7 +270,7 @@ async function http(base,method,path,body) {
   const json=await res.json()
   return {status:res.status,json,code:json.code??json.error?.code}
 }
-const {read:accounting, summary:accounted}=rehearsalAccounting(database,addedRows)
+const {read:accounting, adjacent, summary:accounted}=rehearsalAccounting(database,addedRows)
 async function unchanged(before,role) {
   const after=await accounting()
   assert.deepEqual(Object.keys(after.tables),Object.keys(before.tables))
@@ -304,6 +304,13 @@ async function readVersion(live,expected) {
     const h=await probe(q)
     const delta=version()-v
     const after=await unchanged(stamp,role)
+    // Keep the same SQLite observer through readiness. A commit while the
+    // controller is being checked invalidates the next starting point.
+    if(expected) {
+      assert(ready.info.pid!==live.receipt.pid)
+      owned(ready)
+      await controllerHeld()
+    }
     const writes=commits()-before
     assert.equal(version()-v,delta,'COMMIT_DURING_READBACK')
     assert.equal(writes,role==='N'?2:0,'HEALTH_COMMITS:'+role+':'+writes)
@@ -373,8 +380,8 @@ function commits() {
   return header.readUInt32BE(24)
 }
 
-async function warm(live) {
-  const before=await accounting()
+async function warm(live,accepted) {
+  const before=adjacent(accepted)
   const cache=[]
   for(const channel of ['alipay','tonghuashun']) {
     let previous=0
@@ -400,7 +407,7 @@ async function warm(live) {
 }
 
 const walk=ledgerWalk(database,api,http,effects)
-async function continued(live,row) {
+async function continued(live,row,accepted) {
   const calls=[]
   const endpoint={base:api,tree:live.role==='C'?'C':'N',api:async(path,status=200,body)=>{
     if(body) {
@@ -412,7 +419,7 @@ async function continued(live,row) {
     calls.push([path,status])
     return res.json
   }}
-  const pre=await accounting()
+  const pre=adjacent(accepted)
   await duplicate(endpoint,row)
   const mismatch=await changedPayload(endpoint,row)
   assert.deepEqual(mismatch,{tree:endpoint.tree,status:409,code:'CONFLICT',reused:false,blocked:true})
@@ -420,9 +427,9 @@ async function continued(live,row) {
   assert.deepEqual(await unchanged(pre,live.role),pre)
   record('same-key',{role:live.role,id:hash(row),calls:hash(calls),mismatch})
 }
-async function committed(live) {
+async function committed(live,accepted) {
   assert.equal(live.role,'C')
-  const before=await accounting()
+  const before=adjacent(accepted)
   await walk.first()
   const after=await accounting()
   const changed=Object.keys(after.tables).filter(t=>after.tables[t]!==before.tables[t])
@@ -488,9 +495,6 @@ function switchStopped(role,h,interrupt=false) {
 }
 async function accept(live,stamp) {
   const {initial,after:result}=await readVersion(live,stamp)
-  assert(live.ready.info.pid!==live.receipt.pid)
-  owned(live.ready)
-  await controllerHeld()
   record('both-ready',{role:live.role,initial:hash(initial),after:hash(result),pid:live.ready.info.pid,
     web:live.web.info.pid,receipt:live.receipt,normal:live.normal,extra:live.extra,timing:live.timing})
   return result
@@ -574,10 +578,10 @@ if(backN) {
   await accept(last,baseline)
 } else {
   last=await open('C',web,first.digest,first.watermark)
-  await accept(last,baseline)
-  if(scene==='warm-research-down') await warm(last)
+  const accepted=await accept(last,baseline)
+  if(scene==='warm-research-down') await warm(last,accepted)
   if(backR) {
-    post=await committed(last)
+    post=await committed(last,accepted)
     times.decisionAt=clock?.recover({outcome:'committed',externalEffects:0,proof:hash(post)}).decisionAt ?? now()
     workload.candidateOpenMs=last.openMs
     workload.candidateTiming=last.timing
@@ -586,8 +590,8 @@ if(backN) {
     workload.returnReadsMs=back.readsMs
     switchStopped('R',back,scene==='interrupted-revert')
     last=await open('R',await launch('frontend'),back.digest,back.watermark)
-    await accept(last,post.current)
-    await continued(last,post.row)
+    const returned=await accept(last,post.current)
+    await continued(last,post.row,returned)
     await walk.rollback()
     assert(!process.exitCode)
     continuedOnce=true
@@ -613,12 +617,13 @@ if(backR) {
   const forward=await release(last,false,()=>record('forward',{}))
   switchStopped('C',forward)
   last=await open('C',await launch('frontend'),forward.digest,forward.watermark)
-  await accept(last,verified)
-  await continued(last,post.row)
+  const forwardReady=await accept(last,verified)
+  await continued(last,post.row,forwardReady)
   await walk.forward()
   assert(!process.exitCode)
 }
 const done=await finish(last)
+assert.equal(accounted().shared,backR?3:scene==='warm-research-down'?1:0)
 if (addedRows) {
   await accounting({full:true})
   const totals=accounted()

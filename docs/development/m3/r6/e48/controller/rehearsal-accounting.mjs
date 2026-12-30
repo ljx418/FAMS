@@ -64,10 +64,22 @@ async function taskBytes(file, pageSize, layout) {
 
 export function rehearsalAccounting(database, addedRows) {
   assert(Number.isSafeInteger(addedRows) && addedRows>=0)
-  let witness
-  const totals={full:0,verified:0,bytesPerCheck:0}
+  let witness, latest
+  const totals={full:0,verified:0,bytesPerCheck:0,shared:0}
+
+  // Only the immediate successor of a checked, read-only operation can
+  // consume its final snapshot as the next operation's starting point.
+  function adjacent(receipt) {
+    const prior=latest
+    latest=undefined
+    assert(prior && prior.receipt===receipt,'STALE_BOUNDARY')
+    assert.equal(dbSnapshot(database),prior.snapshot,'BOUNDARY_DRIFT')
+    totals.shared++
+    return receipt
+  }
 
   async function read({full=false}={}) {
+    latest=undefined
     const snapshot=dbSnapshot(database)
     const db=new DatabaseSync(database,{readOnly:true})
     let file
@@ -131,11 +143,13 @@ export function rehearsalAccounting(database, addedRows) {
         totals.bytesPerCheck=task.layout.bytes
         witness ??= {...task,rows:tables.OperationTask}
       }
-      return {tables,updated}
+      const receipt=Object.freeze({tables:Object.freeze(tables),updated})
+      latest={receipt,snapshot}
+      return receipt
     } finally {
       // Closing a second descriptor can drop this process's POSIX locks.
       try { db.close() } finally { await file?.close() }
     }
   }
-  return {read,summary:()=>({...totals})}
+  return {read,adjacent,summary:()=>({...totals})}
 }
