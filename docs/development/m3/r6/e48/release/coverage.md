@@ -2,7 +2,9 @@
 
 **2026-12-30，28 条均已对照，未作最终整项签收。** 编号与原映射沿用 [实施计划索引](../../../ROLLOUT.md#fip-index)。G1 初稿 `msg_ca22dff78706`，C84 第 95 批属旧候选，B+ 使用 `source-` 编号单列。表内缺口是证据缺口，不是 28 项开发欠账。R6 按 [B+](../../../ROLLOUT.md#r6-bplus) 增列解释解耦和回退验证，按定向证据记录；涉及后续策略裁决或产品扩展的动作继续递延，禁止为填表启动 M4/M5 或交易。
 
-**当前唯一候选 242。** [独立复建和完整摘要](README.md#freeze242)及[模块交接差异](../../../EXTENSIONS.md#source-gap242)对应 FIP-027。FIP-003/004/009/023 见[原双路](bplus/README.md#pair242)：隔离首次办理、按键复用、同号读回及约束拒绝；FIP-020/025 见[旧页与重启](../navigation/README.md#received242)。[250 功能矩阵](../regression/MATRIX.md#matrix242)与 185 的 108 个用例逐项对齐，553 项通过；073 装后 v3 和 [111、113](../performance/README.md#http250) 有超限。[技术裁决](../../../ROLLOUT.md#limits242)只适用于本版。另核 FIP-025/027/028 的[同卷八场](../controller/README.md#series242)，正常最慢 45.552 秒，失败含回退最慢 76.032 秒；[同机交付包](README.md#parcel242)已核；[委托体验复核](../navigation/README.md#experience242)已完成，用户本人未操作。此结论不扩大任何产品项或研究项的签收范围。
+**当前唯一候选 242。** [独立复建和完整摘要](README.md#freeze242)及[模块交接差异](../../../EXTENSIONS.md#source-gap242)对应 FIP-027。FIP-003/004/009/023 见[原双路](bplus/README.md#pair242)：隔离首次办理、按键复用、同号读回及约束拒绝；FIP-020/025 见[旧页与重启](../navigation/README.md#received242)。[250 功能矩阵](../regression/MATRIX.md#matrix242)与 185 的 108 个用例逐项对齐，553 项通过；073 装后 v3 和 [111、113](../performance/README.md#http250) 有超限。[技术裁决](../../../ROLLOUT.md#limits242)只适用于本版。保留 FIP-025/027/028 的[原工具八场](../controller/README.md#series242)，正常最慢 45.552 秒，失败含回退最慢 76.032 秒；[同机交付包](README.md#parcel242)已核；[委托体验复核](../navigation/README.md#experience242)已完成，用户本人未操作。此结论不扩大任何产品项或研究项的签收范围。
+
+**操作侧变更，FIP-025/027/028。** [补件八场](../controller/README.md#series267)另计，正常最慢 34.989 秒，失败含回退最慢 108.717 秒。旧原件只读兼容、新审计和维护后普通启动已在隔离场景核实。未改 N/C/R；不沿用原批准，待[单独裁决](README.md#decision267)。现场前提、实账首办和完整周期仍未验。
 
 <a id="crosswalk242"></a>
 ### 242 的 108 次回归如何对应需求
