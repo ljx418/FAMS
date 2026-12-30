@@ -3,12 +3,32 @@ import { test } from 'node:test'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
-import { fieldFiles, stopForHandoff, checkClosed, openAfterReadback } from './maintenance-session.mjs'
+import { fieldFiles, stopForHandoff, checkClosed, closedTimeout, openAfterReadback } from './maintenance-session.mjs'
 import { fileIdentity } from './maintenance-reader.mjs'
 import { backupReady } from './maintenance-probe.mjs'
 import { abortWindow, beginFieldHandoff, checkOpening, evaluate, evaluateField, evaluateProgress, sequence } from './windows.mjs'
 
 import { h, binding, sample, series, target, measured } from './window-controls.mjs'
+
+test('a late reader remains a timeout; only bound, plausible timing survives', () => {
+  const reader = { role:'N', mode:'archive', pid:43, expectedWatermark:h('source') }
+  const good = { role:'N', mode:'archive', pid:43, service:'maintenance', released:true,
+    verdict:'RETAINED_VIEWS_READ_ONLY', requests:14, watermark:reader.expectedWatermark,
+    scanMs:[71000,62000], httpMs:300, extra:'not evidence' }
+  const err = closedTimeout(JSON.stringify(good), reader, 141067.5)
+  assert.equal(err.message, 'MAINTENANCE_TIMEOUT')
+  assert.deepEqual({ ...err }, { closedReadTiming:{ totalMs:141068, beforeMs:71000, httpMs:300, afterMs:62000 } })
+  for (const out of ['{', 'null', JSON.stringify(good).padEnd(2048), ...[
+    { pid:44 }, { released:false }, { service:'normal' }, { role:'C' }, { mode:'strict' },
+    { verdict:'STRICT_HISTORY' }, { requests:15 }, { watermark:h('other') }, { watermark:[good.watermark] },
+    { scanMs:[100] }, { scanMs:[0,-1] }, { scanMs:[2.3,1] }, { scanMs:[150000,0] },
+    { scanMs:[71000,70000] }, { httpMs:30001, scanMs:[1,1] },
+  ].map(change => JSON.stringify({ ...good, ...change }))]) {
+    const rejected = closedTimeout(out, reader, 141067.5)
+    assert.equal(rejected.message, 'MAINTENANCE_TIMEOUT')
+    assert.deepEqual({ ...rejected }, {})
+  }
+})
 
 test('field check keeps the original laboratory evaluation separate and rejects missing scale', () => {
   const old = series()

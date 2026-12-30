@@ -153,6 +153,38 @@ function phaseRemaining(clock, start, limit, code) {
   return Math.min(shared, local)
 }
 
+function matchesReader(result, { role, mode, pid, expectedWatermark }) {
+  const expected = mode === 'strict' ? 'STRICT_HISTORY' : role === 'C' ?
+    'LEGACY_CHANNEL_CONFLICT_READ_ONLY' : 'RETAINED_VIEWS_READ_ONLY'
+  return result?.role === role && result.mode === mode && result.verdict === expected &&
+    result.pid === pid && result.released === true && result.service === 'maintenance' &&
+    result.requests === (role === 'C' ? 16 : 14) && typeof result.watermark === 'string' &&
+    /^[a-f0-9]{64}$/.test(result.watermark) &&
+    (expectedWatermark === undefined || result.watermark === expectedWatermark)
+}
+
+function boundedTimes(result, limit) {
+  return Array.isArray(result?.scanMs) && result.scanMs.length === 2 &&
+    [...result.scanMs, result.httpMs].every(ms => Number.isSafeInteger(ms) && ms >= 0 && ms <= limit) &&
+    result.httpMs <= readbackMs
+}
+
+// A late, clean exit can explain the delay, never authorize a handoff.
+export function closedTimeout(out, reader, elapsed) {
+  const error = Error('MAINTENANCE_TIMEOUT')
+  const totalMs = Math.ceil(elapsed)
+  if (!Number.isSafeInteger(totalMs) || totalMs <= 0 || out.length >= cap) return error
+  let result
+  try { result = JSON.parse(out) } catch { return error }
+  if (!matchesReader(result, reader) || !boundedTimes(result, totalMs)) return error
+  const [beforeMs, afterMs] = result.scanMs
+  // Three independently rounded-up durations can exceed their total by 2 ms.
+  if (beforeMs + afterMs + result.httpMs <= totalMs + 2) {
+    error.closedReadTiming = { totalMs, beforeMs, httpMs:result.httpMs, afterMs }
+  }
+  return error
+}
+
 async function whileClosed({root, env, lease, fence, input:source, database, digest, expectedWatermark, clock},
   advance, start = performance.now()) {
   const deadline = Math.min(start + 45000, performance.now() + allowance(clock, 45000))
@@ -211,23 +243,18 @@ async function whileClosed({root, env, lease, fence, input:source, database, dig
   verifyClosed()
   const failure = err.match(/^(?:FAMS_PLATFORM_LAUNCH|MAINTENANCE)_REFUSED ([A-Z0-9_]{1,68})\n$/)
   // Do not let an overrun conceal the child's bounded refusal reason.
-  const late = performance.now() > deadline
+  const end = performance.now()
+  const late = end > deadline
   if (ioError || exit.code !== 0 || exit.signal || err.length || out.length >= cap) {
     const reason = failure ? failure[1] : 'NO_VERIFIED_RECEIPT'
     throw Error(late ? reason + ':MAINTENANCE_TIMEOUT' : reason)
   }
-  requireIt(!late, 'MAINTENANCE_TIMEOUT')
+  const reader = { role, mode, pid:child.pid, expectedWatermark }
+  if (late) throw closedTimeout(out, reader, end - start)
   allowance(clock, 1)
   const result = JSON.parse(out)
-  requireIt(Array.isArray(result.scanMs) && result.scanMs.length === 2 &&
-    [...result.scanMs, result.httpMs].every(ms => Number.isSafeInteger(ms) && ms >= 0 && ms <= 45000) &&
-    result.httpMs <= 30000, 'READBACK_TIMING')
-  const expected = mode === 'strict' ? 'STRICT_HISTORY' : role === 'C' ?
-    'LEGACY_CHANNEL_CONFLICT_READ_ONLY' : 'RETAINED_VIEWS_READ_ONLY'
-  requireIt(result.role === role && result.mode === mode && result.verdict === expected &&
-    result.pid === child.pid && result.released === true && result.service === 'maintenance' &&
-    result.requests === (role === 'C' ? 16 : 14) && /^[a-f0-9]{64}$/.test(result.watermark) &&
-    (expectedWatermark === undefined || result.watermark === expectedWatermark), 'MAINTENANCE_RESULT')
+  requireIt(boundedTimes(result, 45000), 'READBACK_TIMING')
+  requireIt(matchesReader(result, reader), 'MAINTENANCE_RESULT')
   return advance ? advance(result, input, verify, custody) : result
 }
 

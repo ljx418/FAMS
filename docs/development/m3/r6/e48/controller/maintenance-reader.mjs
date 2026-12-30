@@ -97,8 +97,22 @@ export async function watermarks(db, readUnresolvedRecoveryWork, now = new Date(
     ops.reanchorScanCapped === false, 'RECOVERY_WORK_PENDING')
   const result = { pending }
   for (const model of ['operation','operationTask','dailyReviewRun']) {
+    if (model === 'operationTask') {
+      // COUNT(status) uses the existing (operationId,status) index. COUNT(*)
+      // over the same predicate makes Prisma select the id and read wide rows.
+      const bad = await db.operationTask.aggregate({
+        where:{ status:{ notIn:terminal } }, _count:{ status:true },
+      })
+      check(bad._count.status === 0, 'UNSETTLED_operationTask')
+      const { _count, _max } = await db.operationTask.aggregate({
+        _count:{ _all:true, completedAt:true }, _max:{ updatedAt:true },
+      })
+      check(Number.isSafeInteger(_count._all) && _count._all >= 0 &&
+        _count.completedAt === _count._all, 'UNSETTLED_operationTask')
+      result.operationTask = { _count:_count._all, _max }
+      continue
+    }
     const where = { OR:[{ completedAt:null }] }
-    if (model === 'operationTask') where.OR.push({ status:{ notIn:terminal } })
     if (model === 'operation') {
       where.OR.push({ leaseExpiresAt:{ gt:now } }, { leaseOwner:{ not:null }, leaseExpiresAt:null },
         { leaseToken:{ not:null }, leaseExpiresAt:null })

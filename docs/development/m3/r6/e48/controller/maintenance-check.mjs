@@ -42,6 +42,17 @@ if (process.argv[2] === '--cache-drift') {
     await prepareReadConnection(prisma)
     const version = await readFence(prisma)
     const scan = () => watermarks(prisma, readUnresolvedRecoveryWork)
+    const previousDigest = async () => {
+      const result = { pending:await readUnresolvedRecoveryWork(prisma) }
+      for (const model of ['operation','operationTask','dailyReviewRun']) {
+        result[model] = await prisma[model].aggregate({ _count:true, _max:{ updatedAt:true } })
+      }
+      const leases = await prisma.schedulerLease.findMany({
+        select:{ name:true, leaseOwner:true, leaseExpiresAt:true, updatedAt:true }, orderBy:{ name:'asc' },
+      })
+      return sha(JSON.stringify({ ...result, leases }))
+    }
+    assert.equal(await scan(), await previousDigest())
     assert.equal(await scan(), await scan())
     assert.equal(await readFence(prisma), version)
     assert.equal(legacy.tonghuashun.operationId, 'synthetic-conflict-op')
@@ -50,6 +61,13 @@ if (process.argv[2] === '--cache-drift') {
     } })
     assert.notEqual(await readFence(prisma), version)
     await assert.rejects(scan(), /UNSETTLED_operationTask/)
+    const change = data => other.operationTask.update({ where:{ id:'late-synthetic-task' }, data })
+    await change({ status:'unknown', completedAt:new Date(2) })
+    await assert.rejects(scan(), /UNSETTLED_operationTask/)
+    await change({ status:'completed', completedAt:null })
+    await assert.rejects(scan(), /UNSETTLED_operationTask/)
+    await change({ status:'completed', completedAt:new Date(2) })
+    assert.equal(await scan(), await previousDigest())
     await prisma.$queryRawUnsafe('PRAGMA main.cache_size = -2000')
     await assert.rejects(readFence(prisma), /READ_FENCE/)
   } finally {
@@ -123,7 +141,21 @@ async function closedFailures(options) {
     effect:row => { valid = false; effects.push(Object.keys(row)[0]) },
   }, /FENCE_DRIFT/)
   assert.deepEqual(effects, ['readback'])
-  console.log('refusals', 11)
+  // Advance only this test parent at the post-exit fence. The child must
+  // perform the real read, release custody and still not trigger a launch.
+  const { mock } = await import('node:test')
+  const now = performance.now.bind(performance)
+  let checks = 0
+  let shifted
+  try {
+    await reject({ fence:() => {
+      const held = options.fence()
+      if (++checks === 2) shifted = mock.method(performance, 'now', () => now() + 46000)
+      return held
+    } }, error => error.message === 'MAINTENANCE_TIMEOUT' && error.closedReadTiming?.totalMs >= 46000)
+    assert.equal(checks, 2)
+  } finally { shifted?.mock.restore() }
+  console.log('refusals', 12)
 }
 
 // An elapsed launch budget must not terminate a backend still booting.
