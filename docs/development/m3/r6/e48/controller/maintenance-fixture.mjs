@@ -23,7 +23,17 @@ export function supportTests({ stop, evidence, wire }) {
   const db = "const db='/work/C/app/backend/prisma/dev.db'\n"
   // Keep the original idempotency, conflict, lost wire and overlap assertions.
   // Exclude the old server bootstrap, seeding, and round orchestrator.
-  const api = take(1,6)+db+take(9,9)+take(43,60)+take(82,96)+take(118,126)+take(151,172)
+  // The frozen helper serialized five GiB of SQLite rows into one string.
+  // Keep its exact table set and both request checks, using bounded witnesses.
+  const names=Array.from(take(56,58).matchAll(/'(\w+)'/g),m=>m[1])
+  assert.equal(new Set(names).size,13)
+  const guards=take(151,172)
+  assert.equal(guards.split('effects()').length,5)
+  const api = take(1,6)+db+take(9,9)+take(43,54)+take(82,96)+take(118,126)+
+    'export const protectedTables=Object.freeze('+JSON.stringify(names)+')\n'+
+    guards.replaceAll('const before = effects()', "const before = await live.effects('before')")
+      .replaceAll('assert.equal(effects(),before', "assert.equal(await live.effects('after'),before")
+  assert(!api.includes('effects()'))
   const traffic = text => wire.slice(0,wire.indexOf('import { db }')) + db +
     'const elapsed=at=>performance.now()-at\n' +
     wire.slice(wire.indexOf('const padding ='),wire.indexOf('export async function pad(')) +

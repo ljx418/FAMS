@@ -5,12 +5,12 @@ import { createHash } from 'node:crypto'
 import { mkdtemp, open, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { historyWitness } from './rehearsal-history.mjs'
+import { historyWitness, pageStreams } from './rehearsal-history.mjs'
 
 const append = {id:'report',operationId:'new'}
 const add = "INSERT INTO Operation VALUES ('new','ok'); INSERT INTO DailyReviewRun VALUES ('report','new','done')"
 
-async function fixture(t) {
+async function fixture(t,adjust) {
   const dir = await mkdtemp(join(tmpdir(),'r6-history-'))
   const path = join(dir,'ledger.db')
   const db = new DatabaseSync(path)
@@ -29,7 +29,13 @@ async function fixture(t) {
     INSERT INTO Operation VALUES('a',printf('%.*c',90000,'x'));
     INSERT INTO DailyReviewRun VALUES('b','a',printf('%.*c',90000,'q'));
   `)
-  const inspect = historyWitness()
+  const inspect = historyWitness(adjust && (async (layout,digest)=>{
+    assert(db.isTransaction)
+    assert.equal(createHash('sha256').update(layout.mask).digest('hex'),digest)
+    const lanes=await pageStreams(file,4096,layout,4*1024*1024)
+    adjust(lanes)
+    return lanes
+  }))
   const check = async (options={}) => {
     db.exec('BEGIN')
     try {
@@ -41,6 +47,28 @@ async function fixture(t) {
   }
   return {db,check,base:await check()}
 }
+
+test('volume witness requires a matching first and final read and all four lanes',async t=>{
+  const change = lanes => { lanes[0].hash='0'.repeat(64) }
+  await assert.rejects(fixture(t,change),/HISTORY_READER_DRIFT/)
+  let alter
+  const {check,base}=await fixture(t,lanes=>alter?.(lanes))
+  alter=lanes=>{ lanes.pop() }
+  await assert.rejects(check(),/HISTORY_LANES/)
+  alter=lanes=>{ lanes[0].bytes-=4096 }
+  await assert.rejects(check(),/HISTORY_LANE_BYTES/)
+  alter=change
+  await assert.rejects(check(),/HISTORY_PAGE_DRIFT/)
+  await assert.rejects(check({full:true}),/HISTORY_READER_DRIFT/)
+  alter=undefined
+  assert.deepEqual(await check({full:true}),base)
+})
+
+test('volume path cannot excuse a same-count update',async t=>{
+  const {db,check}=await fixture(t,()=>{})
+  db.exec("UPDATE DailyReviewRun SET reportJson=replace(reportJson,'q','z') WHERE id='b'")
+  await assert.rejects(check(),/HISTORY_PAGE_DRIFT/)
+})
 
 test('independent raw JSON, unrelated growth, lost reply and final full read agree',async t=>{
   const {db,check,base}=await fixture(t)

@@ -58,6 +58,25 @@ for (const pageSize of [4096,65536]) {
   })
 }
 
+test('ledger effects require fresh pairs, including profile time and same-count replacements',async t=>{
+  const names=['AnalysisWorkflowProfile','OperationTask','Advice']
+  const {effects,read,run}=fixture(t)
+  await assert.rejects(effects('before',names),/STALE_BOUNDARY/)
+  await read()
+  await assert.rejects(effects('after',names),/EFFECT_ORDER/)
+  const before=await effects('before',names)
+  await assert.rejects(effects('before',names),/EFFECT_ORDER/)
+  assert.equal(await effects('after',names),before)
+  assert.equal(await effects('before',names),before)
+  run(db=>db.exec('UPDATE AnalysisWorkflowProfile SET updatedAt=56'))
+  const profile=await effects('after',names)
+  assert.notEqual(profile,before)
+  assert.equal(await effects('before',names),profile)
+  run(db=>db.exec("UPDATE Advice SET message='corrupt!'"))
+  assert.notEqual(await effects('after',names),profile)
+  await assert.rejects(effects('before',[...names,'FakeTable']),/EFFECT_TABLE/)
+})
+
 test('cannot reuse the task witness after file replacement',async t=>{
   const {file,read}=fixture(t)
   await read()

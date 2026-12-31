@@ -99,7 +99,7 @@ function rowsOf(db, table, previous, append) {
   return {rows:length, last, hash:next, digest:next.copy().update(']').digest('hex')}
 }
 
-export function historyWitness() {
+export function historyWitness(readWide) {
   let prior
   return async function inspect(db, file, keys, {full, append}) {
     assert(db.isTransaction && db.prepare('PRAGMA journal_mode').get().journal_mode === 'delete')
@@ -107,7 +107,18 @@ export function historyWitness() {
     const binding = [stat.dev, stat.ino, stat.birthtimeNs, keys.filter(k => wide.includes(k.name))]
     if (prior) assert.deepEqual(binding, prior.binding, 'HISTORY_BINDING')
     const layout = historyLayout(db, keys, Number(stat.size))
-    const proof = [sha().update(layout.mask).digest('hex'), await pageStreams(file, pageSize, layout, 4*1024*1024)]
+    const maskHash = sha().update(layout.mask).digest('hex')
+    // The transaction, page membership and logical rows stay local. Cross-check
+    // the volume reader against all four original lanes at both endpoints.
+    const local = () => pageStreams(file, pageSize, layout, 4*1024*1024)
+    const lanes = readWide ? await readWide(layout, maskHash) : await local()
+    if (readWide && (!prior || full)) assert.deepEqual(lanes, await local(), 'HISTORY_READER_DRIFT')
+    assert(Array.isArray(lanes) && lanes.length === 4, 'HISTORY_LANES')
+    for (const row of lanes) assert(Number.isSafeInteger(row.bytes) && row.bytes >= 0 &&
+      row.bytes % pageSize === 0 && /^[0-9a-f]{64}$/.test(row.hash), 'HISTORY_LANE')
+    assert.equal(lanes.reduce((sum, row) => sum + row.bytes, 0), layout.bytes, 'HISTORY_LANE_BYTES')
+    assert(db.isTransaction)
+    const proof = [maskHash, lanes]
     if (append) {
       assert(prior && !prior.appended && !full && [append.id,append.operationId].every(
         id => typeof id === 'string' && id.length > 0), 'HISTORY_APPEND_SCOPE')

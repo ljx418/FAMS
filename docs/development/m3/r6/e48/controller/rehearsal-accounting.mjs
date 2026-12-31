@@ -25,9 +25,9 @@ function taskLayout(db, pageSize, root) {
   return {mask,cells,bytes:pages*pageSize}
 }
 
-export function rehearsalAccounting(database, addedRows, wide = false) {
+export function rehearsalAccounting(database, addedRows, wide = false, readWide) {
   assert(Number.isSafeInteger(addedRows) && addedRows>=0)
-  const history = wide ? historyWitness() : null
+  const history = wide ? historyWitness(readWide) : null
   assert(!wide || addedRows > 0)
   let witness, latest
   const totals={full:0,verified:0,bytesPerCheck:0,shared:0}
@@ -126,5 +126,19 @@ export function rehearsalAccounting(database, addedRows, wide = false) {
       try { db.close() } finally { await file?.close() }
     }
   }
-  return {read,adjacent,summary:()=>({...totals})}
+  // Pair each pre-request observation with a fresh receipt. The active
+  // profile timestamp is separate from its row hash, but is not exempt here.
+  let pending=false
+  async function effects(phase, names) {
+    assert.equal(phase,pending?'after':'before','EFFECT_ORDER')
+    const receipt=pending ? await read() : adjacent(latest?.receipt)
+    const entries=names.map(name=>{
+      assert(Object.hasOwn(receipt.tables,name),'EFFECT_TABLE:'+name)
+      return [name,receipt.tables[name]]
+    })
+    pending=!pending
+    return createHash('sha256').update(JSON.stringify([receipt.updated,entries])).digest('hex')
+  }
+
+  return {read,adjacent,effects,summary:()=>({...totals})}
 }

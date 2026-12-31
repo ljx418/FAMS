@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
+import { deflateRawSync } from 'node:zlib'
 import { assertRehearsal, prepareImages } from './maintenance-images.mjs'
 import { rehearsalAccounting } from './rehearsal-accounting.mjs'
 import { beginFieldHandoff, rehearsalLaunchMs, backupStartupMs, readbackMs } from './windows.mjs'
@@ -13,7 +14,7 @@ import { dbSnapshot, fileIdentity, verifyGate } from './maintenance-reader.mjs'
 import { probe } from './maintenance-probe.mjs'
 import { maintenancePlan } from '../release/readback.mjs'
 import { ledgerWalk } from './continuation-live.mjs'
-import { effects, duplicate, changedPayload } from '/work/tests/evidence.mjs'
+import { protectedTables, duplicate, changedPayload } from '/work/tests/evidence.mjs'
 import { drain, lost } from '/work/tests/wire.mjs'
 import { drain as drainN } from '/work/tests/wire-n.mjs'
 // Disposable sealed rehearsal, never an installer. Synthetic fixture data only.
@@ -98,11 +99,39 @@ function growFixture(bytes) {
 // witness: each run still inspects every row and starts the real scheduler.
 // The same-volume operator reads all three full files locally on NTFS. The
 // isolated verifier chooses no host paths and requires fresh, bound evidence.
+async function exchange(file,challenge) {
+  assert(!fs.existsSync(file+'.request') && !fs.existsSync(file+'.reply'))
+  assert(Buffer.byteLength(JSON.stringify(challenge))<=65536)
+  fs.writeFileSync(file+'.partial',JSON.stringify(challenge),{flag:'wx',mode:0o600})
+  fs.renameSync(file+'.partial',file+'.request')
+  const start=now()
+  while (!fs.existsSync(file+'.reply')) {
+    assert(now()-start<150000,'ISOLATED_HASH_TIMEOUT')
+    await new Promise(resolve=>setTimeout(resolve,150))
+  }
+  const st=fs.lstatSync(file+'.reply')
+  assert(st.isFile() && st.nlink===1 && st.size<=4096 && fs.realpathSync(file+'.reply')===file+'.reply')
+  const result=JSON.parse(fs.readFileSync(file+'.reply','utf8'))
+  return result
+}
+
+let sequence=0
+async function readHistory(layout,maskHash) {
+  assert(restored && pin.mode==='windows' && pin.temporary && /^[a-f0-9]{64}$/.test(pin.indexNonce))
+  assert(++sequence<=32)
+  const ledger=fileIdentity(database)
+  const challenge={phase:'history',sequence,nonce:pin.indexNonce,boot,pid:process.pid,ticks:ticks(process.pid),
+    ledger,bytes:layout.bytes,pages:layout.mask.length,maskHash,mask:deflateRawSync(layout.mask).toString('base64')}
+  const result=await exchange(runtime+'/history-'+sequence,challenge)
+  assert.equal(result.challenge,hash(challenge))
+  assert.equal(fileIdentity(database),ledger)
+  return result.lanes
+}
+
 async function nativeHashes(phase) {
   assert(restored && pin.mode==='windows' && pin.temporary && /^[a-f0-9]{64}$/.test(pin.indexNonce))
   assert(phase==='seed' || phase==='retire')
   const file=runtime+'/hash-'+phase
-  assert(!fs.existsSync(file+'.request') && !fs.existsSync(file+'.reply'))
   const list=fs.readdirSync(backupDir).sort()
   assert.equal(list.length,6)
   const state=root+'/backend/prisma'
@@ -115,16 +144,7 @@ async function nativeHashes(phase) {
   })
   const before=capture()
   const challenge={phase,nonce:pin.indexNonce,boot,pid:process.pid,ticks:ticks(process.pid),members:hash(before)}
-  fs.writeFileSync(file+'.partial',JSON.stringify(challenge),{flag:'wx',mode:0o600})
-  fs.renameSync(file+'.partial',file+'.request')
-  const start=now()
-  while (!fs.existsSync(file+'.reply')) {
-    assert(now()-start<150000,'ISOLATED_HASH_TIMEOUT')
-    await new Promise(resolve=>setTimeout(resolve,150))
-  }
-  const st=fs.lstatSync(file+'.reply')
-  assert(st.isFile() && st.nlink===1 && st.size<=4096 && fs.realpathSync(file+'.reply')===file+'.reply')
-  const result=JSON.parse(fs.readFileSync(file+'.reply','utf8'))
+  const result=await exchange(file,challenge)
   assert.deepEqual(result.challenge,challenge)
   assert.deepEqual(Object.keys(result.digests).sort(),[...keys].sort())
   assert.deepEqual(fs.readdirSync(backupDir).sort(),list)
@@ -436,7 +456,8 @@ async function http(base,method,path,body) {
   const json=await res.json()
   return {status:res.status,json,code:json.code??json.error?.code}
 }
-const {read:accounting, adjacent, summary:accounted}=rehearsalAccounting(database,addedRows,fixture.kind==='wide-4k')
+const {read:accounting, adjacent, effects:checkEffects, summary:accounted}=rehearsalAccounting(database,addedRows,fixture.kind==='wide-4k',
+  restored ? readHistory : undefined)
 async function unchanged(before,role) {
   const after=await accounting()
   assert.deepEqual(Object.keys(after.tables),Object.keys(before.tables))
@@ -659,10 +680,11 @@ async function warm(live,accepted) {
   record('warm',{cache})
 }
 
+const effects=phase=>checkEffects(phase,protectedTables)
 const walk=ledgerWalk(database,api,http,effects)
 async function continued(live,row,accepted) {
   const calls=[]
-  const endpoint={base:api,tree:live.role==='C'?'C':'N',api:async(path,status=200,body)=>{
+  const endpoint={base:api,effects,tree:live.role==='C'?'C':'N',api:async(path,status=200,body)=>{
     if(body) {
       assert.equal(path,'/api/v1/daily-reviews/run')
       assert.equal(body.idempotencyKey,row.key)
@@ -672,7 +694,7 @@ async function continued(live,row,accepted) {
     calls.push([path,status])
     return res.json
   }}
-  const pre=adjacent(accepted)
+  const pre=accepted
   await duplicate(endpoint,row)
   const mismatch=await changedPayload(endpoint,row)
   assert.deepEqual(mismatch,{tree:endpoint.tree,status:409,code:'CONFLICT',reused:false,blocked:true})
@@ -682,7 +704,7 @@ async function continued(live,row,accepted) {
 }
 async function committed(live,accepted) {
   assert.equal(live.role,'C')
-  const before=adjacent(accepted)
+  const before=accepted
   await walk.first()
   const after=await accounting()
   const changed=Object.keys(after.tables).filter(t=>after.tables[t]!==before.tables[t])
@@ -880,7 +902,8 @@ if(backR) {
   assert(!process.exitCode)
 }
 const done=await finish(last)
-assert.equal(accounted().shared,backR?3:scene==='warm-research-down'?1:0)
+// Six ledger checks plus two pairs of duplicate/conflict requests on R and C.
+assert.equal(accounted().shared,backR?10:scene==='warm-research-down'?1:0)
 if (addedRows) {
   await accounting({full:true})
   const totals=accounted()

@@ -76,7 +76,7 @@ export function ledgerWalk(db,base,http,effects) {
   }
 
   async function create(version) {
-    const before=snapshot(db), stable=effects()
+    const before=snapshot(db), stable=await effects('before')
     const at=new Date().toISOString()
     const body={
       sessionType:'manual',userId:'default',idempotencyKey:'isolated-reconciliation-'+version,
@@ -103,7 +103,7 @@ export function ledgerWalk(db,base,http,effects) {
     const item={body,id,batch,status}
     item.digest=await read(item)
     assert.deepEqual(snapshot(db),after)
-    assert.equal(effects(),stable)
+    assert.equal(await effects('after'),stable)
     saved.push(item)
     last=after
     console.log('E48_LEDGER '+JSON.stringify({point:'append',version,id,batch,status,digest:item.digest,
@@ -112,7 +112,7 @@ export function ledgerWalk(db,base,http,effects) {
   }
 
   async function verify(version,item) {
-    const before=snapshot(db),stable=effects()
+    const before=snapshot(db),stable=await effects('before')
     assert.deepEqual(before,last)
     assert.equal(await read(item),item.digest)
     const same=await call(api,item.body)
@@ -125,7 +125,7 @@ export function ledgerWalk(db,base,http,effects) {
     // A mismatched channel on the original key must be rejected, not ignored.
     const wrong=await http(base,'POST',api,{...body,accountSource:'alipay'})
     assert.deepEqual(snapshot(db),before)
-    assert.equal(effects(),stable)
+    assert.equal(await effects('after'),stable)
     const scopeRejected=wrong.status===403 && !wrong.json?.reconciliationRunId && !wrong.json?.ingestionBatchId
     if(!scopeRejected) process.exitCode=1
     console.log('E48_LEDGER '+JSON.stringify({point:'checked',version,id:item.id,batch:item.batch,digest:item.digest,
