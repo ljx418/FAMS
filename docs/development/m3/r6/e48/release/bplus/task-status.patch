@@ -1,0 +1,95 @@
+diff --git a/C/frontend/src/pages/Operations.tsx b/C/frontend/src/pages/Operations.tsx
+--- a/C/frontend/src/pages/Operations.tsx
++++ b/C/frontend/src/pages/Operations.tsx
+@@ -44,3 +44,4 @@
+
+-type OperationStatus = 'queued' | 'running' | 'completed' | 'succeeded' | 'failed' | 'cancelling' | 'cancelled' | 'partial'
++type OperationStatus = 'queued' | 'running' | 'completed' | 'succeeded' | 'failed' | 'cancelling' | 'cancelled' | 'partial'
++  | 'awaiting_reanchor_confirmation' | 'reanchor_resolved' | 'negative' | 'truncated'
+ type OperationType = string
+@@ -310,3 +311,7 @@
+
+-const STATUS_META: Record<OperationStatus, { color: string; label: string }> = {
++const STATUS_META: Record<OperationStatus, { color: string; label: string }> = {
++  awaiting_reanchor_confirmation: { color: 'warning', label: '待确认新锚' },
++  reanchor_resolved: { color: 'default', label: '原锚已处理' },
++  negative: { color: 'warning', label: '负结果' },
++  truncated: { color: 'warning', label: '结果已截断' },
+   queued: { color: 'processing', label: '排队中' },
+@@ -375,3 +380,7 @@
+
+-const STATUS_PRIORITY: Record<OperationStatus, number> = {
++const STATUS_PRIORITY: Record<OperationStatus, number> = {
++  awaiting_reanchor_confirmation: 1,
++  reanchor_resolved: 3,
++  negative: 3,
++  truncated: 3,
+   failed: 0,
+@@ -386,3 +395,9 @@
+
+-const isActiveStatus = (status: OperationStatus) => status === 'queued' || status === 'running' || status === 'cancelling'
++// Preserve an unfamiliar historical state without treating it as active or successful.
++const knownStatus = (status: OperationStatus) => Object.prototype.hasOwnProperty.call(STATUS_META, status)
++const statusMeta = (status: OperationStatus) => knownStatus(status)
++  ? STATUS_META[status] : { color: 'default', label: status || '状态未知' }
++const statusPriority = (status: OperationStatus) => knownStatus(status) ? STATUS_PRIORITY[status] : 5
++
++const isActiveStatus = (status: OperationStatus) => status === 'queued' || status === 'running' || status === 'cancelling'
+ const isSuccessfulStatus = (status: OperationStatus) => status === 'completed' || status === 'succeeded' || status === 'partial'
+@@ -390,3 +405,3 @@
+   ? 'exception'
+-  : isSuccessfulStatus(status) ? 'success' : 'active'
++  : isSuccessfulStatus(status) ? 'success' : isActiveStatus(status) ? 'active' : 'normal'
+
+@@ -2377,3 +2392,3 @@
+     return [...base].sort((left, right) => {
+-      const statusDelta = STATUS_PRIORITY[left.status] - STATUS_PRIORITY[right.status]
++      const statusDelta = statusPriority(left.status) - statusPriority(right.status)
+       if (statusDelta !== 0) return statusDelta
+@@ -2780,3 +2795,3 @@
+       key: 'status',
+-      render: (value: OperationStatus) => <Badge status={STATUS_META[value].color as any} text={STATUS_META[value].label} />,
++      render: (value: OperationStatus) => <Badge status={statusMeta(value).color as any} text={statusMeta(value).label} />,
+     },
+@@ -2865,3 +2880,3 @@
+       key: 'status',
+-      render: (value: OperationStatus) => <Tag color={STATUS_META[value]?.color as any}>{STATUS_META[value]?.label || value}</Tag>,
++      render: (value: OperationStatus) => <Tag color={statusMeta(value)?.color as any}>{statusMeta(value)?.label || value}</Tag>,
+     },
+@@ -3238,3 +3253,3 @@
+               <div className="flex flex-wrap gap-2">
+-                <Tag color={STATUS_META[latestHighlights.refresh.status].color as any}>{STATUS_META[latestHighlights.refresh.status].label}</Tag>
++                <Tag color={statusMeta(latestHighlights.refresh.status).color as any}>{statusMeta(latestHighlights.refresh.status).label}</Tag>
+                 <Tag color="#38bdf8">{formatDateTime(latestHighlights.refresh.requestedAt)}</Tag>
+@@ -3262,3 +3277,3 @@
+               <div className="flex flex-wrap gap-2">
+-                <Tag color={STATUS_META[latestHighlights.alerts.status].color as any}>{STATUS_META[latestHighlights.alerts.status].label}</Tag>
++                <Tag color={statusMeta(latestHighlights.alerts.status).color as any}>{statusMeta(latestHighlights.alerts.status).label}</Tag>
+                 <Tag color="#fbbf24">触发 {latestHighlights.alerts.result?.alertCount || 0}</Tag>
+@@ -3284,3 +3299,3 @@
+               <div className="flex flex-wrap gap-2">
+-                <Tag color={STATUS_META[latestHighlights.advice.status].color as any}>{STATUS_META[latestHighlights.advice.status].label}</Tag>
++                <Tag color={statusMeta(latestHighlights.advice.status).color as any}>{statusMeta(latestHighlights.advice.status).label}</Tag>
+                 <Tag color="#818cf8">建议 {Array.isArray(latestHighlights.advice.result?.suggestions) ? latestHighlights.advice.result.suggestions.length : 0}</Tag>
+@@ -3308,3 +3323,3 @@
+               <div className="flex flex-wrap gap-2">
+-                <Tag color={STATUS_META[latestHighlights.backtest.status].color as any}>{STATUS_META[latestHighlights.backtest.status].label}</Tag>
++                <Tag color={statusMeta(latestHighlights.backtest.status).color as any}>{statusMeta(latestHighlights.backtest.status).label}</Tag>
+                 {latestHighlights.backtest.result?.backtestId && <Tag color="#34d399">Backtest {String(latestHighlights.backtest.result.backtestId).slice(0, 8)}</Tag>}
+@@ -3415,3 +3430,3 @@
+                 <Tag color={TYPE_META[selectedOperation.type]?.color}>{TYPE_META[selectedOperation.type]?.label || selectedOperation.type}</Tag>
+-                <Tag color={STATUS_META[selectedOperation.status].color as any}>{STATUS_META[selectedOperation.status].label}</Tag>
++                <Tag color={statusMeta(selectedOperation.status).color as any}>{statusMeta(selectedOperation.status).label}</Tag>
+                 {deepLinkedOperationId && <Tag color="#38bdf8">深链已打开</Tag>}
+@@ -3438,3 +3453,3 @@
+                   label: '状态',
+-                  children: <Badge status={STATUS_META[selectedOperation.status].color as any} text={STATUS_META[selectedOperation.status].label} />,
++                  children: <Badge status={statusMeta(selectedOperation.status).color as any} text={statusMeta(selectedOperation.status).label} />,
+                 },
+@@ -3747,4 +3762,4 @@
+                     <Tag color={TYPE_META.run_backtest.color}>{TYPE_META.run_backtest.label}</Tag>
+-                    <Tag color={STATUS_META[relatedBacktestOperation.status].color as any}>
++                    <Tag color={statusMeta(relatedBacktestOperation.status).color as any}>
+-                      {STATUS_META[relatedBacktestOperation.status].label}
++                      {statusMeta(relatedBacktestOperation.status).label}
+                     </Tag>

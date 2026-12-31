@@ -81,7 +81,7 @@ try {
     assert.equal(audit.reserved, 0);
     assert.equal(audit.reservedFees, 0);
     assert.equal(audit.frozen, 0);
-    const history = lab.prepare('SELECT id,type,price,quantity,fee FROM "Transaction" WHERE userId=? AND status=?').all(userId, 'confirmed');
+    const history = lab.prepare('SELECT id,type,price,quantity,fee FROM "Transaction" WHERE broker=? AND userId=? AND status=?').all('tonghuashun',userId, 'confirmed');
     assert.equal(history.length, 3);
     assert.equal(lab.prepare('SELECT count(*) AS n FROM PlanExecutionLink').get().n, 3);
     assert.equal(lab.prepare('SELECT count(*) AS n FROM ExternalOrderObservation').get().n, 0);

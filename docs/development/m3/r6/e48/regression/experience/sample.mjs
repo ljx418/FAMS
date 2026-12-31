@@ -331,6 +331,11 @@ const admission = await (async () => {
     sampleRow = holdingRowId;
     return { ledgerId, ledgerSha256: ledgerSha, receipts: [{ index: 0, day: shanghaiDay(executedAt) }] };
 })();
+const { portfolioDecisionSnapshotService } = await import('../dist/services/allocation/portfolioDecisionSnapshotService.js');
+await portfolioDecisionSnapshotService.ensureStorage();
+assert.equal((await db.$queryRawUnsafe('SELECT count(*) AS n FROM PortfolioDecisionSnapshot'))[0].n,0n);
+const { accounts } = await import('./accounts.mjs');
+const books=await accounts({db,userId,settings,now,channel,symbol,sampleFund,sampleRow,samplePortfolio,say});
 say('seed', { trx: await db.transaction.count(), links: await db.planExecutionLink.count(), reviews: await db.dailyReviewRun.count(), config: await db.managedStrategyConfigVersion.count(), day: sampleDay });
 const { positionAdviceService } = await import('../dist/services/position/positionAdviceService.js');
 const { loadVerifiedCalendar, holdingsHistoryPreheatService, expectedPublishedStockDate } = await import('../dist/services/market-data/holdingsHistoryPreheatService.js');
@@ -339,6 +344,27 @@ assert(calendarData, 'MISSING_VERIFIED_CN_CALENDAR');
 const through = expectedPublishedStockDate(now, calendarData.closedDates);
 const market = sampleTape(through, calendarData.closedDates);
 try {
+    const { HoldingsHistoryPreheatService } = await import('../dist/services/market-data/holdingsHistoryPreheatService.js');
+    const funds = new Map(books.alipay.shares.map(h=>[h.symbol,h.price]));
+    // Exercise the original paging, valuation and history checks with local quote inputs.
+    const adapter = {
+        async identity(symbol) { assert(funds.has(symbol)); return 'var fS_code="'+symbol+'";'; },
+        async page(symbol, pageIndex, from, to) {
+            assert(funds.has(symbol));
+            const rows=[];
+            for(let i=0;i<260;i++){
+                const d = new Date(Date.parse(through+'T00:00:00Z')-i*86400000), t=d.toISOString().slice(0,10);
+                if(t>=from && t<=to && ![0,6].includes(d.getUTCDay()) && !new Set(calendarData.closedDates).has(t))
+                    rows.push({FSRQ:t,LJJZ:funds.get(symbol)});
+            }
+            return { TotalCount: rows.length, PageIndex:pageIndex,
+                Data:{ FundCode:symbol,LSJZList:rows.slice((pageIndex-1)*50,pageIndex*50) } };
+        },
+    };
+    const nav = await new HoldingsHistoryPreheatService(db,adapter).run({userId,scope:'alipay'});
+    say('syntheticNav',{through,items:nav.items.map(r=>[r.symbol,r.afterLastDate,r.status,r.insertedRows,r.errorCode])});
+    assert.equal(nav.items.length,3);
+    assert(nav.items.every(r=>r.afterLastDate===through&&r.insertedRows>90));
     const hot = await holdingsHistoryPreheatService.run({ userId, scope: 'broker', assetIds: ['asset'] });
     const a = await positionAdviceService.getPositionAdvice('holding', { useCache: true, externalAnalysisMode: 'none', skipBackgroundRefresh: true });
     const b = await positionAdviceService.getPositionAdvice('holding', { cacheOnly: true, skipBackgroundRefresh: true });
@@ -348,6 +374,10 @@ try {
 }
 finally {
     market.restore();
+}
+if (fs.existsSync('/work/C/docs/demo/classic.gz')) {
+    const { installArchive } = await import('./archives.mjs');
+    await installArchive(db, userId, say);
 }
 await db.$disconnect();
 const { mkdtempSync, mkdirSync, writeFileSync } = fs;
@@ -371,25 +401,29 @@ function pins() {
     const observedAsOf = earlier(4), recordedAt = earlier(3);
     const observations = {};
     function packet(accountId) {
-        const alipay = accountId === 'alipay';
-        const assetId = alipay ? sampleFund : 'asset';
-        const captureId = alipay ? samplePortfolio : 'hold';
-        const values = alipay ? { accountId, symbol: '002611', marketValue: '7000' } : { accountId, symbol, marketValue: '10000', quantity: '500', availableQuantity: '500', frozenQuantity: '0', avgCost: '20', currentPrice: '20' };
-        const rowId = alipay ? sampleRow : 'row-0', positionId = alipay ? 'fund-holding' : 'holding', snapshotId = accountId + '-snapshot';
-        const columns = { quantity: 'quantity', sellableQuantity: 'availableQuantity', frozenQuantity: 'frozenQuantity', marketValue: 'marketValue', averageCost: 'avgCost', price: 'currentPrice', symbol: 'symbol' };
-        const fields = Object.fromEntries(Object.entries(columns).map(([k, c]) => [k, { sourceRowId: rowId, sourceColumn: 'ScreenshotCaptureRow.fieldsJson.' + c, value: values[c] ?? null }]));
-        observations[accountId] = { strictSnapshotIssued: false, fieldMappedHoldingsFromBaseSnapshot: [{ rowId, assetId, observedAsOf, recordedAt, sourcePositionIds: [positionId], sourceSnapshotIds: [snapshotId], fields }] };
-        return { current: { accountGroup: accountId, principalId, sourceAccountId: accountId,
-                latestConfirmedCapture: { id: captureId, userId, createdAt: Date.parse(recordedAt), status: 'confirmed' },
-                captureFieldRows: [{ rowId: accountId + '-summary', assetId: null, rowType: 'account_summary', observedAsOf, recordedAt,
-                        values: { accountId, availableCash: alipay ? '3000' : '490000' } }, { rowId, assetId, rowType: 'holding', observedAsOf, recordedAt, values }],
-                currentFeeRate: null,
-                // Fixed legacy packet discriminator only; never a confirmation of a policy, order or qualification.
-                userCurrentConfirmation: { authority: 'user_conversation_instruction', reference: 'synthetic-test-only',
-                    confirmedLocalDate: '2026-11-27', inTransitObservation: 'none', pendingOrdersObservation: 'none', brokerVerified: false } },
-            linkedPositionRows: [{ id: positionId, userId, assetId }],
-            linkedPositionSnapshots: [{ id: snapshotId, userId, assetId, positionId, sourceCaptureId: captureId }],
-            linkedAssets: [{ id: assetId, exchange: alipay ? 'CN' : 'SH', symbol: values.symbol, currency: 'CNY' }], captureLinkedOrderObservations: [], captureLinkedTransactions: [] };
+        const {captureId,cash,shares}=books[accountId]
+        const columns={quantity:'quantity',sellableQuantity:'availableQuantity',frozenQuantity:'frozenQuantity',
+            marketValue:'marketValue',averageCost:'avgCost',price:'currentPrice',symbol:'symbol'}
+        const mapped=[], rows=[{rowId:accountId+'-summary',assetId:null,rowType:'account_summary',observedAsOf,recordedAt,
+            values:{accountId,availableCash:String(cash)}}]
+        for(const {rowId,assetId,price,quantity,symbol,holdingId,snapshotId} of shares){
+            const values=accountId==='alipay'?{accountId,symbol,marketValue:String(price*quantity)}:{accountId,symbol,marketValue:String(price*quantity),quantity:String(quantity),availableQuantity:String(quantity),
+                frozenQuantity:'0',avgCost:String(price),currentPrice:String(price)}
+            const fields=Object.fromEntries(Object.entries(columns).map(([k,c])=>[k,{sourceRowId:rowId,sourceColumn:'ScreenshotCaptureRow.fieldsJson.'+c,value:values[c]??null}]))
+            mapped.push({rowId,assetId,observedAsOf,recordedAt,sourcePositionIds:[holdingId],sourceSnapshotIds:[snapshotId],fields})
+            rows.push({rowId,assetId,rowType:'holding',observedAsOf,recordedAt,values})
+        }
+        observations[accountId]={strictSnapshotIssued:false,fieldMappedHoldingsFromBaseSnapshot:mapped}
+        return {current:{accountGroup:accountId,principalId,sourceAccountId:accountId,
+            latestConfirmedCapture:{id:captureId,userId,createdAt:Date.parse(recordedAt),status:'confirmed'},captureFieldRows:rows,
+            currentFeeRate:null,
+            // Original legacy packet discriminator; no permission to trade or qualify a strategy.
+            userCurrentConfirmation:{authority:'user_conversation_instruction',reference:'synthetic-test-only',
+                confirmedLocalDate:'2026-11-27',inTransitObservation:'none',pendingOrdersObservation:'none',brokerVerified:false}},
+            linkedPositionRows:shares.map(h=>({id:h.holdingId,userId,assetId:h.assetId})),
+            linkedPositionSnapshots:shares.map(h=>({id:h.snapshotId,userId,assetId:h.assetId,positionId:h.holdingId,sourceCaptureId:captureId})),
+            linkedAssets:shares.map(h=>({id:h.assetId,exchange:h.market,symbol:h.symbol,currency:'CNY'})),
+            captureLinkedOrderObservations:[],captureLinkedTransactions:[]}
     }
     const files = {
         'alipay.json': member('alipay.json', 'observation', packet('alipay')),
