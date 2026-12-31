@@ -1,0 +1,13 @@
+diff --git a/C/scripts/fams-task-recovery-lifecycle.mjs b/C/scripts/fams-task-recovery-lifecycle.mjs
+--- a/C/scripts/fams-task-recovery-lifecycle.mjs
++++ b/C/scripts/fams-task-recovery-lifecycle.mjs
+@@ -195,3 +195,3 @@
+   path: 'backend/dist/phase-read-manifest.json',
+-  sha256: '6aed268bbbcf82acd718ccb0849493c4b6363a69814617cb4ab7d9f2fc5a3403',
++  sha256: '23ca49f387bb97e032a3f1921273d00e0a408e061c2662514d6f2202ee75e68f',
+   bytes: 1873,
+@@ -220,3 +220,3 @@
+   installed: [
+-    { path: 'backend/dist/routes/taskRecovery.js', sha256: '7dc87dde26b422096d112472c3a9d197643911b7c46639c0127bc16ab9b85772', bytes: 45408 },
++    { path: 'backend/dist/routes/taskRecovery.js', sha256: '2c95975e47ac5eab7d24bb28bb8925175e782e64e920517427165f2897f3c9db', bytes: 45974 },
+     { path: 'backend/dist/routes/taskRecoveryFrozenRows.js', sha256: 'db6b27730abeb1733cd567b968d23753c19be643c4c0b4bdd4ae0386119e082d', bytes: 2215 },
