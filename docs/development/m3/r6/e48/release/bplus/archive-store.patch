@@ -1,0 +1,14 @@
+diff --git a/C/backend/src/db/detailReads.ts b/C/backend/src/db/detailReads.ts
+--- a/C/backend/src/db/detailReads.ts
++++ b/C/backend/src/db/detailReads.ts
+@@ -215,5 +215,7 @@
+       // SQLite's synchronous reader must not wait on the event loop.
+-      // Let the original Prisma path apply its own busy timeout.
+-      const { code, errcode } = error as { code?: string; errcode?: number }
+-      if (code !== 'ERR_SQLITE_ERROR' || (errcode !== 5 && errcode !== 6)) throw error
++      // The original store owns availability errors, including during schema
++      // bootstrap. Result validation and identity changes still fail closed.
++      const { code, errcode, message } = error as { code?: string; errcode?: number; message?: string }
++      const missing = errcode === 1 && /^no such (table|column): /.test(message ?? '')
++      if (code !== 'ERR_SQLITE_ERROR' || (!missing && errcode !== 5 && errcode !== 6)) throw error
+       return undefined

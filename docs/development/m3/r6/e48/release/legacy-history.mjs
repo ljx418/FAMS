@@ -141,7 +141,8 @@ export function inspectRetainedHistory(pins, record) {
      pins?.ledger === '62b5dacbedd7765d1f6302a0ac0c657003afb1961d4758ca372869429337da92' ||
      pins?.ledger === '8b00bce5698d50455100a3ac7b2c08aacd7280b9c021b835a3f10ac7ce0a4a52' ||
      pins?.ledger === 'd1d60eccaf998aee940392e1fbf0dd2214097584c2c603558060db5d3d0e448c' ||
-     pins?.ledger === '5600f4e91ad5ed1665fdb42f175bac3c09f45b8abd476f58d2c722a86243d159')
+     pins?.ledger === '5600f4e91ad5ed1665fdb42f175bac3c09f45b8abd476f58d2c722a86243d159' ||
+     pins?.ledger === '6ce190918a4f9b929fdb68d13086a589a6df525b27448b4c6f5b20ed018aa352')
   if (!compatible && !['396f09e3cba5ff534854df47f5fa1bb8a1a49255b33e5d55bbccda864ed9413c',
     'fbf9081f25d8a15a482e25a6c634e591225b345c1da4762be6a2fdb3402f39b5'].includes(pins?.backend))
     return 'RETAINED_BUILD'

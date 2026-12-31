@@ -594,6 +594,7 @@ export function inspectSleeveHistory(pins, record) {
 }
 
 function originalBuild(batch) {
+  if (batch === 340) return ['./bplus/assembly-340.json', 'f5453d919deea08fff8be38721d1addb4bd43308dd4eb1a6989ac6a9bfbb845a']
   if (batch === 339) return ['./bplus/assembly-339.json', '68aaf0d476260c948db12795269013bb26741c9d1f727910d6117097e43f1c7a']
   if (batch === 338) return ['./bplus/assembly-338.json', '46f65213eaf841603e37cec2a4ebb6b7d0b17c4bd337ecde083a3a512674c3e8']
   if (batch === 337) return ['./bplus/assembly-337.json', '30ea8a86201cc8acb1fd4bf6e1f72d7d85d8bddd2ef370bdf338e297adbe9b8b']
@@ -612,7 +613,8 @@ function originalBuild(batch) {
 // The parcel must supply its own assembly, not an arbitrary path or fallback.
 export function maintenancePlan(ledger) {
   const rows = Buffer.isBuffer(ledger) && sha256(ledger)
-  const batch = rows === '5600f4e91ad5ed1665fdb42f175bac3c09f45b8abd476f58d2c722a86243d159' ? 339 :
+  const batch = rows === '6ce190918a4f9b929fdb68d13086a589a6df525b27448b4c6f5b20ed018aa352' ? 340 :
+    rows === '5600f4e91ad5ed1665fdb42f175bac3c09f45b8abd476f58d2c722a86243d159' ? 339 :
     rows === 'd1d60eccaf998aee940392e1fbf0dd2214097584c2c603558060db5d3d0e448c' ? 338 :
     rows === '8b00bce5698d50455100a3ac7b2c08aacd7280b9c021b835a3f10ac7ce0a4a52' ? 337 :
     rows === '62b5dacbedd7765d1f6302a0ac0c657003afb1961d4758ca372869429337da92' ? 336 :

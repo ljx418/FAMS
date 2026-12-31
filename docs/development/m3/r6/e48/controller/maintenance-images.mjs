@@ -62,8 +62,13 @@ function imagePlan() {
   const list = pinned === '53ca136d01d48bc641a2a530e33d3dd1c8a61c84b9d5ea6d3a797ab5656f59d1'
   const detail = pinned === 'eb79a1f5b81b919afb28296fa5532f3677b0a85888dd8fa5458cc34b0643cb05'
   const initialize = pinned === '4c89602560465e23a71fc80d554ff25bd1d356546c91f8c2e8421cfc8e1f491b'
-  assert(initialize || detail || list || entry || boundLaunch || phaseBound || taskStatus || action || optimized || pinned === oldInventory, 'UNBOUND_INVENTORY')
-  const actions = initialize ? [
+  const available = pinned === '8d6083ed363d2b868b179c30cf67ab4e3ac44cb0f53a93b5db593f20dbd6be29'
+  assert(available || initialize || detail || list || entry || boundLaunch || phaseBound || taskStatus || action || optimized || pinned === oldInventory, 'UNBOUND_INVENTORY')
+  const actions = available ? [
+    '19fecf7621b43b831714cdf9323d590a0eaad05cbab5d5fff05fee037fd89ad4',
+    'fefb4c2d323812c04963b8b1c09b8e42931b3d74026a6f258e510211cdc15d91',
+    'e831eaf3910bf5ebfde1b0ba94085c87f0544bd0220efdf1ae4f27bb2f94d88b',
+  ] : initialize ? [
     'c7ced9158b136ec396e84834d278d4565ce151e5acc968de06b4eb90dc14f72a',
     'e2c9769c66acf023b441c7502c0a8990a659f02987a8619666c0e6f0e1f554d8',
     '54f27fd96e993c46f76dfa1baa863e4639cf9bcbed8eb8bd1b70ff5ed82eb0d0',
