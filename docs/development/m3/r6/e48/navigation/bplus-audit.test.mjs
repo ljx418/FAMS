@@ -6,8 +6,68 @@ import { checkIntentDetails } from './intent-audit.mjs'
 import { checkPositions } from './bplus-position-audit.mjs'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { bindInstalledRun } from '../controller/verify.mjs'
+import { bindInstalledRun, controlManifest } from '../controller/verify.mjs'
+import { auditNavigation, auditSameTab } from './paired-audit.mjs'
 import { verifyContinuation } from '../controller/continuation-audit.mjs'
+
+const sha = bytes => createHash('sha256').update(bytes).digest('hex')
+
+function unpack(journal, name) {
+  let encoded = ''
+  const lines = journal.toString().split('\n')
+  for (const row of lines.filter(s => s.startsWith('WIRE319 ' + name + ' '))) {
+    const [, , offset, part] = row.split(' ')
+    assert.equal(+offset, encoded.length)
+    encoded += part
+  }
+  const capture = lines.filter(s => s.startsWith('CAPTURE319 ' + name + ' '))
+  assert.equal(capture.length, 1)
+  assert.equal(encoded.length, +capture[0].split(' ')[2])
+  return execFileSync('/usr/bin/xz', ['-dc'], { input: Buffer.from(encoded, 'base64'), maxBuffer: 2500000 })
+}
+
+function guard331() {
+  const ledger = controlManifest('CAP331').contract.rows.sha256
+  const base = readFileSync(new URL('guard.mjs', import.meta.url), 'utf8')
+  const text = base.slice(0, base.indexOf('import { k11Identity')) +
+    `export function navigationBuild(target) {
+  assert.equal(target, 'CAP331')
+  return { folder: null, ledger: '${ledger}' }
+}
+` + base.slice(base.indexOf('export const origin'))
+  return Buffer.from(text)
+}
+
+const root331 = process.env.E48_PACKAGED_RUNS_331
+for (const [n, tag, pipesHash, timeOnly] of [
+  [251, '151eafe342c83ea075f174484f5ba7dc163086c084a633df7d4699cd6a3ffd8d',
+    'e089c90c100fbf62ee0ddbfcd05012bcca6360fa087d6878a53ee1a72c1968e3', false],
+]) test('CAP331 ordered navigation evidence ' + n, { skip: !root331 }, async () => {
+  const journal = ['check', ...Array.from({ length: n === 251 ? 11 : 10 }, (_, i) => i + n - 251)]
+    .map(id => readFileSync(root331 + '/333-p' + n + '-' + id + '.log'))
+  assert.equal(sha(JSON.stringify(journal.map(sha))), tag)
+  const pipes = journal.map(row => {
+    const stdout = unpack(row, 'stdout'), stderr = unpack(row, 'stderr')
+    const bytes = bindInstalledRun(row, n, stdout, stderr, 'CAP331')
+    assert.throws(() => bindInstalledRun(row, n, stdout, stderr, 'CAP328'))
+    assert.throws(() => bindInstalledRun(row, 503 - n, stdout, stderr, 'CAP331'))
+    assert.throws(() => bindInstalledRun(row.toString().replace('SEED333 ', 'SEED0 '), n, stdout, stderr, 'CAP331'))
+    return bytes
+  })
+  const audit = n === 251 ? auditNavigation : auditSameTab
+  const guard = guard331()
+  const result = await audit(guard, pipes, pipesHash, 'CAP331')
+  assert.equal(result.timeOnly, timeOnly)
+  assert.equal(result.candidateWrites, 0)
+  assert.deepEqual(result.overflow, [])
+  if (n === 251) {
+    assert.equal(result.physical, 165)
+    assert.equal(result.strictFailures, result.physical)
+    assert.deepEqual(result.otherFailures, [])
+  }
+  await assert.rejects(audit(guard, [...pipes].reverse(), pipesHash, 'CAP331'))
+  await assert.rejects(audit(guard.subarray(1), pipes, pipesHash, 'CAP331'))
+})
 
 const journalRoot = process.env.E48_PACKAGED_RUNS
 const journals = [
@@ -38,16 +98,7 @@ for (const [target,root,logs] of [
     const prefix = { CAP323: '', CAP328: '329-', CAP331: '332-nav-' }[target]
     const journal = readFileSync(root + '/' + prefix + n + '.log')
     assert.equal(createHash('sha256').update(journal).digest('hex'), digest)
-    const unpack = name => {
-      let encoded = ''
-      for (const row of journal.toString().split('\n').filter(s => s.startsWith('WIRE319 ' + name + ' '))) {
-        const [, , offset, part] = row.split(' ')
-        assert.equal(+offset, encoded.length)
-        encoded += part
-      }
-      return execFileSync('/usr/bin/xz', ['-dc'], { input: Buffer.from(encoded, 'base64'), maxBuffer: 2500000 })
-    }
-    const stdout = unpack('stdout'), stderr = unpack('stderr')
+    const stdout = unpack(journal, 'stdout'), stderr = unpack(journal, 'stderr')
     const audit = (bytes, t = target) => {
       if (n === 246) return verifyContinuation(bytes, t)
       if (n === 249) return checkPositions(bytes, t)

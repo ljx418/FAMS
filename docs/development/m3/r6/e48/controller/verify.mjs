@@ -46,6 +46,8 @@ const hooks331 = Object.freeze({
   247: 'f823829852918c75079713f707a707271ca930b0aab8572e6396e2fcba0d0ea5',
   248: 'eee46ecc8abb92231446b8928e66d36ceccbcf71d800f8ee0e3f2e73bed5ef64',
   249: 'c54ace10516ac9625d559d8dfdfcf1a4f4e6b88b6f20f159234733e4116e1897',
+  251: '2ade47bcc873fd3534303fdc98d2fce7f3672544d06f58e6afdf98665f449437',
+  252: '018d69bc7ea8a8dc6775f36719196fc50fd1367f9e657827590ab2b440da371e',
 })
 const builds = Object.freeze({
   CAP323: { batch: 323,
@@ -76,11 +78,14 @@ function installedManifest(target) {
 export function bindInstalledRun(journal, number, stdout, stderr, target = 'CAP323') {
   assert(Object.hasOwn(builds, target))
   const { batch, pkg, hooks } = builds[target]
-  assert(Number.isSafeInteger(number) && Object.hasOwn(launches, number))
+  const paired = target === 'CAP331' && (number === 251 || number === 252)
+  assert(Number.isSafeInteger(number) && (paired || Object.hasOwn(launches, number)))
   assert(Buffer.isBuffer(stdout) && Buffer.isBuffer(stderr))
   const lines = journal.toString().split(/\r?\n/)
   const start = line(lines, 'PROFILE_START ')
-  const launch = hooks ? launches[number].slice(0,-64) + hooks[number] : launches[number]
+  if (paired) assert.equal(line(lines, 'SEED333 '), '573dddc525d4a70b758f76f65104f4462aaffd77d9bcf73098e43f248bacb671')
+  const base = launches[paired ? 249 : number]
+  const launch = hooks ? base.slice(0,-64) + hooks[number] : base
   assert.equal(start, number + ' ' + launch)
   const { contract, source } = installedManifest(target)
   assert.deepEqual(JSON.parse(line(lines, 'VERIFIED' + batch + ' ')), {
@@ -125,7 +130,7 @@ function installedAssembly(bytes, marker, lines, entry, target) {
   assert.equal(units.get(bytes)?.target, target, 'installation version mismatch')
   const { raw, peak, number } = units.get(bytes) ?? {}
   assert.equal(raw, sha(bytes), 'missing or changed packaged run')
-  assert.equal(entry, number === 249 ? 'positions' : 'boot')
+  assert.equal(entry, number === 249 ? 'positions' : [251, 252].includes(number) ? 'navigation' : 'boot')
   const spec = installedManifest(target)
   assert.equal(line(lines, 'E48_G6_LEDGER_INSTALLED '), spec.contract.rows.sha256)
   assert.equal(line(lines, 'E48_G6_LEDGER_PRIOR '), spec.ledgerBefore)
@@ -219,6 +224,7 @@ export const buildPhases = target => !Object.hasOwn(builds, target) && sealedCan
 // Common assembly and unit receipts. This alone is not a controller verdict.
 export function decodeAssembly(bytes, target, entry = 'boot') {
   assert(entry === 'boot' || (['CAP185','CAP242'].includes(target) && ['matrix','navigation'].includes(entry)) ||
+    (target === 'CAP331' && entry === 'navigation') ||
     ((Object.hasOwn(builds, target) || target === 'B107' || target === HISTORY_CONTROL_TARGET || isCaptureTarget(target)) && entry === 'positions'))
   const { layers, prefix: marker } = controlProfile(target,true)
   const lines = bytes.toString().split(/\r?\n/)

@@ -1,9 +1,9 @@
-// Offline only. Re-score the original CAP185 or CAP242 logs; never launches a service
+// Offline only. Re-score CAP185, CAP242 or installed CAP331; never launches a service
 // or a browser. A timing result is not release or business acceptance.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFileSync as read } from 'node:fs'
-import { decodeAssembly } from '../controller/verify.mjs'
+import { controlManifest, decodeAssembly } from '../controller/verify.mjs'
 import { captureProfile } from '../controller/history-target.mjs'
 import { pages } from './guard.mjs'
 import { positionChecks } from './position-checks.mjs'
@@ -17,7 +17,10 @@ const asModule = bytes => 'data:text/javascript;base64,' + Buffer.from(bytes).to
 // Use exactly the guard loaded by the paired journey, not a K11 ledger.
 // Import the checked bytes, not an unchecked file or its relative imports.
 async function loadPlan(guard, target) {
-  assert.equal(sha(guard),pairedBuild(target).guard)
+  const approved = target === 'CAP331'
+    ? 'e417df67aa8badadc269376a3d7a57fce6a4cf2a4d56479427ee586877ff04c1'
+    : pairedBuild(target).guard
+  assert.equal(sha(guard),approved)
   const code = src('plan.mjs')
   assert.equal(sha(code),'219038a14ad806082b25ccccd6d87973cb60307b0fd5b857b52564577174ec71')
   assert.equal(sha(src('position-checks.mjs')),'b38c2e45450331ec58105279065c575a4c87281cb2e9f98ed8c464b8718f4f4e')
@@ -46,9 +49,10 @@ async function audit(guard, pipes, expectedDigest, target, sameTab) {
   // Sorted paths relative to frontend/dist/ in the frozen C tree, not the mixed slot.
   const candidatePaths = {
     CAP185: '029e88fb50d4493b83d9c3ddee0e0e926c6f7fe7897049284f1c7c79ee704fbf',
-    CAP242: '517572aaf6c6b0ec2ee6cc5189687245d735fe4247fefddf3ee657dd161dd091'
+    CAP242: '517572aaf6c6b0ec2ee6cc5189687245d735fe4247fefddf3ee657dd161dd091',
+    CAP331: '89e10571037433082e45f6b4cca0d4769877be7167ef50ba9da37f653e432dd3'
   }[target]
-  const { indexC } = captureProfile(target).web
+  const { indexC } = (target === 'CAP331' ? controlManifest(target) : captureProfile(target)).web
   digest(candidatePaths)
   digest(indexC)
   const readiness = H([

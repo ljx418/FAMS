@@ -351,6 +351,7 @@ test('持仓审计与解码闸门：目标参数化，原 B107 缺省与原闸�
     if (verifySource) {
       assert.equal(times(verifySource,
         "assert(entry === 'boot' || (['CAP185','CAP242'].includes(target) && ['matrix','navigation'].includes(entry)) ||\n" +
+        "    (target === 'CAP331' && entry === 'navigation') ||\n" +
         "    ((Object.hasOwn(builds, target) || target === 'B107' || target === HISTORY_CONTROL_TARGET || isCaptureTarget(target)) && entry === 'positions'))"), 1)
       assert.equal(times(verifySource,
         "assert(entry === 'boot' || (target === 'B107' && entry === 'positions'))"), 0)
