@@ -5,10 +5,34 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import { fieldFiles, stopForHandoff, checkClosed, closedTimeout, openAfterReadback } from './maintenance-session.mjs'
 import { fileIdentity, watermarks } from './maintenance-reader.mjs'
-import { backupReady } from './maintenance-probe.mjs'
+import { backupReady, probeFiles } from './maintenance-probe.mjs'
 import { abortWindow, beginFieldHandoff, checkOpening, evaluate, evaluateField, evaluateProgress, sequence } from './windows.mjs'
 
 import { h, binding, sample, series, target, measured } from './window-controls.mjs'
+
+test('operator probes use one active index and both page chunks per sealed role', () => {
+  const item = name => ({ bytes:1234, sha256:h(name) })
+  const page = { path:'frontend/dist/index.html', N:item('old'), C:item('new'), R:item('old') }
+  const chunk = (name, suffix) => {
+    const path = 'frontend/dist/assets/' + name + '-' + suffix + '.js'
+    const old = suffix === '-XKmppcv' ? item(path) : null
+    return { path, N:old, R:old, C:old ? null : item(path) }
+  }
+  const names = ['index','DailyReviews','SbAccountWorkspace']
+  const rows = [page, ...names.flatMap(name => [chunk(name, '-XKmppcv'), chunk(name, 'current_')])]
+  for (const role of ['N','R','C']) {
+    const files = probeFiles(rows, role)
+    const suffix = role === 'C' ? 'current_' : '-XKmppcv'
+    assert.deepEqual(files.map(f => f.path), ['/', ...names.map(name => '/assets/' + name + '-' + suffix + '.js')])
+    assert.deepEqual(files.map(f => f.sha256), rows.filter(row => row[role]).map(row => row[role].sha256))
+  }
+  assert.throws(() => probeFiles(rows,'other'), /WEB_ROLE/)
+  for (const invalid of [rows.slice(1), rows.slice(0,-1), [...rows, chunk('index','other')],
+    [...rows.slice(0,-1), { ...rows.at(-1), C:{ bytes:0, sha256:h('bad') } }],
+    [...rows.slice(0,-1), { ...rows.at(-1), C:{ bytes:1234, sha256:'bad' } }]]) {
+    assert.throws(() => probeFiles(invalid, 'C'), /WEB_FILES/)
+  }
+})
 
 test('a late reader remains a timeout; only bound, plausible timing survives', () => {
   const reader = { role:'N', mode:'archive', pid:43, expectedWatermark:h('source') }

@@ -34,16 +34,27 @@ export function target({ role, mode, pins, loaded, ledger }) {
     check(mode === 'strict' && role === 'C' && !('legacyScope' in pins.tonghuashun) &&
       originalTarget(pins, loaded, batch), 'STRICT_ONLY')
   }
-  const rows = JSON.parse(decode(ledger))
-  const bundle = role === 'C'
-    ? ['index-eEcMSO0H.js','DailyReviews-B_ayxxy5.js','SbAccountWorkspace-CcRda2mu.js']
-    : ['index-CavDOFAX.js','DailyReviews--XKmppcv.js','SbAccountWorkspace-DYUL1GfS.js']
-  const files = ['index.html', ...bundle.map(file => 'assets/' + file)].map(file => {
-    const item = rows.find(row => row.path === 'frontend/dist/' + file)?.[role]
-    check(item?.bytes > 0 && item.bytes < mib && digest(item.sha256), 'WEB_FILES')
-    return { ...item, path:file === 'index.html' ? '/' : '/' + file }
+  return { files:probeFiles(JSON.parse(decode(ledger)), role), paths, batch }
+}
+
+// Deployment retains old chunks for open tabs. Select the active role in the
+// sealed ledger, not a directory listing or an asset named by a live response.
+export function probeFiles(rows, role) {
+  check(['N','C','R'].includes(role), 'WEB_ROLE')
+  const selectors = [
+    /^frontend\/dist\/index\.html$/,
+    /^frontend\/dist\/assets\/index-[\w-]+\.js$/,
+    /^frontend\/dist\/assets\/DailyReviews-[\w-]+\.js$/,
+    /^frontend\/dist\/assets\/SbAccountWorkspace-[\w-]+\.js$/,
+  ]
+  return selectors.map(pattern => {
+    const matches = rows.filter(row => row[role] && pattern.test(row.path))
+    check(matches.length === 1, 'WEB_FILES')
+    const [row] = matches, { bytes, sha256 } = row[role]
+    check(Number.isSafeInteger(bytes) && bytes > 0 && bytes < mib && digest(sha256), 'WEB_FILES')
+    const path = row.path.slice('frontend/dist'.length)
+    return { bytes, sha256, path:path === '/index.html' ? '/' : path }
   })
-  return { files, paths, batch }
 }
 
 function frozen(response, auth, loaded) {

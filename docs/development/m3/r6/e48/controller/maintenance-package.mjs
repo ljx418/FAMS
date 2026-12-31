@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { supplement } from './maintenance-kit.mjs'
+import { probeFiles } from './maintenance-probe.mjs'
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 const source = fileURLToPath(new URL('../', import.meta.url))
@@ -73,10 +74,12 @@ export function sidecar(parcel) {
   const name = 'assembly-' + release.batch + '.json'
   const plan = exact(base + name, release.assembly)
   const changes = exact(base + 'changes.json', release.changes)
-  const ledger = Buffer.from(JSON.stringify(JSON.parse(changes).rows))
+  const { rows } = JSON.parse(changes)
+  const ledger = Buffer.from(JSON.stringify(rows))
   const contract = JSON.parse(plan).plan.contract.rows
   assert.equal(ledger.length, contract.bytes)
   assert.equal(hash(ledger), contract.sha256)
+  for (const role of ['N','C','R']) probeFiles(rows, role)
   files.set('ledger.json', ledger)
   files.set('release/bplus/' + name, plan)
   for (const key of Object.keys(pins)) files.set(key, exact(source + key, pins[key]))
@@ -88,7 +91,7 @@ export function sidecar(parcel) {
 // These are the operator modules exercised together, not a glob of the worktree.
 const pins = {
   'controller/maintenance-reader.mjs':'b8e29ea5bd921d811aa3a53a4a5965717e5e48216dd361faa641494089d28b6e',
-  'controller/maintenance-probe.mjs':'3dfa50870634b85fa5a0d9c426cfcf391aeab11bcfaf9ed26ca1acbb0ff3913d',
+  'controller/maintenance-probe.mjs':'2199cf19396bb5676efbd194f975e90fd0d59c4ae44e5a09931a7c7c0da97ef9',
   'controller/maintenance-start.mjs':'5f05946ed2276623a1a47a797bd768dd58671b8002484f116b439014025006d6',
   'controller/maintenance-session.mjs':'0468ccafca15ceb315117e2fe71241866c4b4ec1a5c46a641980afcdeb683af0',
   'controller/windows.mjs':'c64b53e8b27925d712b9c56a973d701567640b99c64211482c71a24faf6176e8',
