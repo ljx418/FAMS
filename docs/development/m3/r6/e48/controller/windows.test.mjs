@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import { fieldFiles, stopForHandoff, checkClosed, closedTimeout, openAfterReadback } from './maintenance-session.mjs'
-import { fileIdentity } from './maintenance-reader.mjs'
+import { fileIdentity, watermarks } from './maintenance-reader.mjs'
 import { backupReady } from './maintenance-probe.mjs'
 import { abortWindow, beginFieldHandoff, checkOpening, evaluate, evaluateField, evaluateProgress, sequence } from './windows.mjs'
 
@@ -18,6 +18,16 @@ test('a late reader remains a timeout; only bound, plausible timing survives', (
   const err = closedTimeout(JSON.stringify(good), reader, 141067.5)
   assert.equal(err.message, 'MAINTENANCE_TIMEOUT')
   assert.deepEqual({ ...err }, { closedReadTiming:{ totalMs:141068, beforeMs:71000, httpMs:300, afterMs:62000 } })
+  const parts = { pending:500, operation:800, taskStatus:400, taskCompletion:61000000,
+    dailyReviewRun:500, leases:900 }
+  const detailed = scanPartsUs => closedTimeout(JSON.stringify({ ...good, scanPartsUs }), reader, 141067.5)
+  assert.deepEqual(detailed([parts,parts]).closedReadTiming.scanPartsUs,[parts,parts])
+  for (const bad of [[], [parts], [parts,null], ...[
+    { account:'not telemetry' }, { leases:undefined }, { pending:-1 }, { operation:0.2 },
+    { taskCompletion:62000000 }, { dailyReviewRun:'1' },
+  ].map(change=>[parts,{...parts,...change}])]) {
+    assert.equal(detailed(bad).closedReadTiming,undefined)
+  }
   for (const out of ['{', 'null', JSON.stringify(good).padEnd(2048), ...[
     { pid:44 }, { released:false }, { service:'normal' }, { role:'C' }, { mode:'strict' },
     { verdict:'STRICT_HISTORY' }, { requests:15 }, { watermark:h('other') }, { watermark:[good.watermark] },
@@ -27,6 +37,63 @@ test('a late reader remains a timeout; only bound, plausible timing survives', (
     const rejected = closedTimeout(out, reader, 141067.5)
     assert.equal(rejected.message, 'MAINTENANCE_TIMEOUT')
     assert.deepEqual({ ...rejected }, {})
+  }
+})
+
+test('quiet scans keep the original digest without recounting finished work', async () => {
+  const pending = { operations:0, dailyReviews:0, classification:{ operations:{
+    cleanQueuedCheckAlertsExcluded:0, checkAlertScanCapped:false, reanchorScanCapped:false,
+  } } }
+  const now = new Date(300)
+  const calls = []
+  let missing, lease, active = 0
+  function model(name) {
+    return {
+      async aggregate(query) {
+        if (query.where) {
+          assert.equal(name,'operationTask')
+          calls.push('status')
+          return { _count:{ status:0 } }
+        }
+        calls.push(name)
+        const _count = { _all:2, completedAt:missing === name ? 1 : 2 }
+        if (name === 'operation') {
+          for (const key of ['leaseOwner','leaseToken','leaseExpiresAt']) {
+            assert.equal(query._count[key],true)
+            _count[key] = lease === key ? 1 : 0
+          }
+        }
+        return { _count, _max:{ updatedAt:now } }
+      },
+      async count({where}) {
+        assert.equal(name,'operation')
+        assert.deepEqual(where.OR,[{leaseExpiresAt:{gt:now}},
+          {leaseOwner:{not:null},leaseExpiresAt:null},{leaseToken:{not:null},leaseExpiresAt:null}])
+        return active
+      },
+    }
+  }
+  const db = { operation:model('operation'), operationTask:model('operationTask'),
+    dailyReviewRun:model('dailyReviewRun'), schedulerLease:{ findMany:async()=>[] } }
+  const parts = {}
+  const scan = () => watermarks(db,async()=>pending,now,parts)
+  const stats = { _count:2, _max:{ updatedAt:now } }
+  const original = createHash('sha256').update(JSON.stringify({
+    pending, operation:stats, operationTask:stats, dailyReviewRun:stats, leases:[],
+  })).digest('hex')
+  assert.equal(await scan(),original)
+  assert.deepEqual(calls,['operation','status','operationTask','dailyReviewRun'])
+  assert.deepEqual(Object.keys(parts),['pending','operation','taskStatus','taskCompletion','dailyReviewRun','leases'])
+  for (const us of Object.values(parts)) assert(Number.isSafeInteger(us) && us >= 0)
+  for (missing of ['operation','operationTask','dailyReviewRun']) {
+    await assert.rejects(scan(),new RegExp('UNSETTLED_'+missing))
+  }
+  missing = undefined
+  for (lease of ['leaseOwner','leaseToken','leaseExpiresAt']) {
+    active = 1
+    await assert.rejects(scan(),/UNSETTLED_operation/)
+    active = 0
+    assert.equal(await scan(),original)
   }
 })
 

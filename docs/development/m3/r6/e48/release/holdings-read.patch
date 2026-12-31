@@ -1,0 +1,40 @@
+diff --git a/backend/src/services/market-data/marketDataFreshnessService.ts b/backend/src/services/market-data/marketDataFreshnessService.ts
+--- a/backend/src/services/market-data/marketDataFreshnessService.ts
++++ b/backend/src/services/market-data/marketDataFreshnessService.ts
+@@ -179,5 +179,8 @@
+       .map(normalizeSymbol)
+       .filter(isSixDigitSymbol)))
+-    if (explicitSymbols.length > 0) return explicitSymbols.slice(0, limit)
++    // A strategy can have zero confirmed holdings. An empty shortlist is not
++    // a request for quotes from the rest of the account.
++    const scopedList = scope === 'holdings' && options.symbols !== undefined
++    if (scopedList || explicitSymbols.length > 0) return explicitSymbols.slice(0, limit)
+-
++
+     const symbols: string[] = []
+@@ -190,3 +193,3 @@
+         },
+-        include: { asset: true },
++        select: { asset: { select: { symbol: true } } },
+         orderBy: [{ marketValue: 'desc' }, { updatedAt: 'desc' }],
+@@ -213,3 +216,3 @@
+-    if (scope === 'all_cached' || symbols.length === 0) {
++    if (scope === 'all_cached' || (scope !== 'holdings' && symbols.length === 0)) {
+       const cachedSymbols = await prisma.marketBarCanonical.findMany({
+         where: { market: 'CN', dataVersion: 'canonical.v1' },
+@@ -287,2 +290,3 @@
++    const emptyHoldings = scope === 'holdings' && items.length === 0
+     const blockers = status === 'fresh' || status === 'delayed' ? [] : [`market_bar_freshness_${status}`]
+     const warnings = [
+@@ -290,3 +294,5 @@
+       ...(status === 'stale' ? [`最新行情 ${latestTradeDate || '未知'} 未达到预期交易日 ${expected}，需要先刷新 K 线。`] : []),
+-      ...(status === 'unknown' ? ['当前范围没有可验证的本地 K 线行情，需要先预热行情缓存。'] : []),
++      ...(status === 'unknown' ? [emptyHoldings
++        ? '当前持仓范围没有适用的证券代码，未查询行情。'
++        : '当前范围没有可验证的本地 K 线行情，需要先预热行情缓存。'] : []),
+       '当前为免费数据源研究阶段，Tushare token 接口保留为后续升级项。',
+@@ -313,3 +319,3 @@
+       warnings,
+-      recommendedAction: status === 'fresh' ? 'none' : status === 'delayed' ? 'refresh_market_bar_cache' : 'run_market_bar_preheat_then_rescan',
++      recommendedAction: emptyHoldings || status === 'fresh' ? 'none' : status === 'delayed' ? 'refresh_market_bar_cache' : 'run_market_bar_preheat_then_rescan',
+       sampleItems: items.slice(0, 100),

@@ -7,7 +7,7 @@ import os from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createHash } from 'node:crypto'
 import { bootIdentity, lockLifecycle, normalRuntime, portRows } from '../scripts/fams-maintenance-lifecycle.mjs'
-import { dbSnapshot, fileIdentity, prepareReadConnection, readFence, verifyGate, watermarks } from './maintenance-reader.mjs'
+import { dbSnapshot, fileIdentity, prepareReadConnection, readFence, scanSteps, verifyGate, watermarks } from './maintenance-reader.mjs'
 import { ticks } from './maintenance-start.mjs'
 import { checkClosed, fieldFiles, openAfterReadback } from './maintenance-session.mjs'
 import { backupReady } from './maintenance-probe.mjs'
@@ -55,6 +55,35 @@ if (process.argv[2] === '--cache-drift') {
     assert.equal(await scan(), await previousDigest())
     assert.equal(await scan(), await scan())
     assert.equal(await readFence(prisma), version)
+    // An invalid resolution must become visible to both the fast count and
+    // the detailed inspection. Roll each mutation back in the synthetic DB.
+    const parent = await other.operation.findFirstOrThrow({
+      where:{ type:'daily_portfolio_review', status:'reanchor_resolved' }, include:{ dailyReviewRun:true },
+    })
+    const review = parent.dailyReviewRun
+    const versionId = JSON.parse(parent.resultJson).reanchorGate.decisions[0].versionId
+    const wrongLink = JSON.parse(review.reportJson)
+    wrongLink.reanchorGate.continuationOperationId = 'synthetic-invalid-link'
+    const alter = data => tx => tx.operation.update({ where:{ id:parent.id }, data })
+    const report = reportJson => tx => tx.dailyReviewRun.update({ where:{ id:review.id }, data:{ reportJson } })
+    const rollback = new Error('ROLLBACK_SYNTHETIC_CHANGE')
+    for (const mutate of [
+      tx => tx.operationTask.create({ data:{ operationId:parent.id, name:'synthetic', status:'completed', completedAt:new Date(2) } }),
+      tx => tx.operation.create({ data:{ parentOperationId:parent.id, userId:parent.userId,
+        type:'synthetic', status:'completed', completedAt:new Date(2) } }),
+      alter({ resultJson:'{}' }), report('{}'), report(JSON.stringify(wrongLink)),
+      tx => tx.strategyVersion.update({ where:{ id:versionId }, data:{ validationJson:'{}' } }),
+      alter({ leaseOwner:'synthetic' }), alter({ leaseToken:'synthetic' }),
+      alter({ cancelRequested:true }), alter({ completedAt:null }),
+    ]) {
+      await assert.rejects(other.$transaction(async tx => {
+        await mutate(tx)
+        for (const inspect of [false,true]) assert.equal((await readUnresolvedRecoveryWork(tx,inspect)).operations,1)
+        throw rollback
+      }), err => err === rollback)
+    }
+    assert.equal(await scan(), await previousDigest())
+    assert.equal(await readFence(prisma), version)
     assert.equal(legacy.tonghuashun.operationId, 'synthetic-conflict-op')
     await other.operationTask.create({ data:{
       id:'late-synthetic-task', operationId:legacy.tonghuashun.operationId, name:'late', status:'queued',
@@ -67,6 +96,21 @@ if (process.argv[2] === '--cache-drift') {
     await change({ status:'completed', completedAt:null })
     await assert.rejects(scan(), /UNSETTLED_operationTask/)
     await change({ status:'completed', completedAt:new Date(2) })
+    assert.equal(await scan(), await previousDigest())
+    const updateParent = data => other.operation.update({where:{ id:legacy.tonghuashun.operationId }, data})
+    for (const data of [{ completedAt:null }, { leaseOwner:'local' }, { leaseToken:'local' },
+      { leaseExpiresAt:new Date(Date.now()+60000) }]) {
+      await updateParent({ completedAt:new Date(2), leaseOwner:null, leaseToken:null, leaseExpiresAt:null, ...data })
+      await assert.rejects(scan(), /UNSETTLED_operation$/)
+    }
+    await updateParent({ leaseOwner:'local', leaseToken:'local', leaseExpiresAt:new Date(1) })
+    assert.equal(await scan(), await previousDigest())
+    const changeReview = completedAt => other.dailyReviewRun.update({
+      where:{ id:'history-bplus-saved' }, data:{ completedAt },
+    })
+    await changeReview(null)
+    await assert.rejects(scan(), /UNSETTLED_dailyReviewRun/)
+    await changeReview(new Date(2))
     assert.equal(await scan(), await previousDigest())
     await prisma.$queryRawUnsafe('PRAGMA main.cache_size = -2000')
     await assert.rejects(readFence(prisma), /READ_FENCE/)
@@ -268,12 +312,14 @@ for (const role of pending ? ['C'] : slow || closedN ? ['N'] : ['N','R','C']) {
         const result = await checkClosed(options)
         const totalMs = performance.now()-start
         assert.equal(result.scanMs.length, 2)
+        assert.equal(result.scanPartsUs.length,2)
+        for (const parts of result.scanPartsUs) assert.deepEqual(Object.keys(parts),scanSteps)
         if (closedN) {
           assert(totalMs<=45000 && result.released && result.requests===14)
           assert.deepEqual(files(),saved)
           assert.equal(portRows(4000).length,0)
           assert(!fs.existsSync(database+'.writer.lock'))
-          closedReceipt={ ...saved,totalMs,scanMs:result.scanMs,httpMs:result.httpMs }
+          closedReceipt={ ...saved,totalMs,scanMs:result.scanMs,scanPartsUs:result.scanPartsUs,httpMs:result.httpMs }
         }
         console.log(role, mode, result.verdict, result.requests, result.released, result.scanMs, result.httpMs)
         expectedWatermark = result.watermark

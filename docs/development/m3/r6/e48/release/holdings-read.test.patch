@@ -1,0 +1,59 @@
+diff --git a/tests/r6-holdings-read.test.mjs b/tests/r6-holdings-read.test.mjs
+new file mode 100644
+--- /dev/null
++++ b/tests/r6-holdings-read.test.mjs
+@@ -0,0 +1,54 @@
++import assert from 'node:assert/strict'
++import { realpathSync } from 'node:fs'
++import { test } from 'node:test'
++
++// Only run in the disposable R6 C slot, never against a supplied ledger.
++const file = '/work/C/test.db'
++assert.equal(process.env.FAMS_TEST_ISOLATED_DB, '1')
++assert.equal(process.env.FAMS_PLATFORM_CANDIDATE, '1')
++assert.equal(process.env.FAMS_SQLITE_DATABASE_PATH, file)
++assert.equal(process.env.DATABASE_URL, 'file:' + file)
++assert.equal(realpathSync(file), file)
++const { prisma, databaseConfig } = await import('../backend/dist/db/prisma.js')
++assert.equal(databaseConfig.sqlitePath, file)
++const { marketDataFreshnessService: service } =
++  await import('../backend/dist/services/market-data/marketDataFreshnessService.js')
++
++test('holdings freshness never borrows unrelated symbols or warms an empty market', async t => {
++  t.after(() => prisma.$disconnect())
++  const userId = 'test-scoped-holdings'
++  const holdings = { userId, scope: 'holdings', now: new Date('2025-01-07T12:00:00Z') }
++  const report = symbols => service.buildReport({ ...holdings, symbols })
++  const empty = async symbols => {
++    const r = await report(symbols)
++    assert.equal(r.totalSymbols, 0)
++    assert.equal(r.status, 'unknown')
++    assert.deepEqual(r.blockers, ['market_bar_freshness_unknown'])
++    assert.deepEqual(r.providerSummary, [])
++    assert.equal(r.latestTradeDate, null)
++    assert.equal(r.recommendedAction, 'none')
++    assert.ok(!r.warnings.some(w => w.includes('预热')))
++  }
++  await prisma.user.create({ data: { id: userId, name: 'test', email: 'scoped@example.invalid', passwordHash: 'disabled' } })
++  const symbol = '099998'
++  await prisma.marketBarCanonical.create({ data: { symbol, tradeDate: holdings.now, closePrice: 1 } })
++  assert.ok((await service.collectRelevantSymbols({ userId, scope: 'all_cached' })).includes(symbol))
++  await empty()
++  const holding = (symbol, status = 'open') => prisma.position.create({ data: {
++    user: { connect: { id: userId } }, status, quantity: 1, avgCost: 1, asset: { create: { symbol, name: symbol, type: 'stock' } },
++  } })
++  await holding(symbol, 'closed')
++  await empty()
++  await holding('099997.SZ')
++  await empty([])
++  await empty(['bad'])
++  for (const symbols of [undefined, ['099997.SZ', '099997']]) {
++    const r = await report(symbols)
++    assert.deepEqual(r.sampleItems.map(item => item.symbol), ['099997'])
++    assert.equal(r.status, 'unknown')
++    assert.equal(r.recommendedAction, 'run_market_bar_preheat_then_rescan')
++  }
++  assert.deepEqual(await service.collectRelevantSymbols({ ...holdings, symbols: ['099996.SH'] }), ['099996'])
++  const active = await service.collectRelevantSymbols({ userId, scope: 'active_strategy' })
++  assert.ok(active.includes('099997') && active.includes('510300'))
++})

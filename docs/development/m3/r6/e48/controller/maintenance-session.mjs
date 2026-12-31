@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 import { ticks } from './maintenance-start.mjs'
-import { dbSnapshot, fileIdentity, verifyGate } from './maintenance-reader.mjs'
+import { dbSnapshot, fileIdentity, scanSteps, verifyGate } from './maintenance-reader.mjs'
 import { probe, target } from './maintenance-probe.mjs'
 import { backupStartupMs, beginFieldHandoff, checkOpening, readbackMs } from './windows.mjs'
 
@@ -236,9 +236,15 @@ function matchesReader(result, { role, mode, pid, expectedWatermark }) {
 }
 
 function boundedTimes(result, limit) {
-  return Array.isArray(result?.scanMs) && result.scanMs.length === 2 &&
-    [...result.scanMs, result.httpMs].every(ms => Number.isSafeInteger(ms) && ms >= 0 && ms <= limit) &&
-    result.httpMs <= readbackMs
+  if (!Array.isArray(result?.scanMs) || result.scanMs.length !== 2 ||
+    ![...result.scanMs, result.httpMs].every(ms => Number.isSafeInteger(ms) && ms >= 0 && ms <= limit) ||
+    result.httpMs > readbackMs) return false
+  // Older receipts only have totals. Never forward arbitrary child fields.
+  const parts = result.scanPartsUs
+  return parts === undefined || (Array.isArray(parts) && parts.length === 2 &&
+    parts.every((row,i) => row && Object.keys(row).length === scanSteps.length &&
+      scanSteps.every(k => Number.isSafeInteger(row[k]) && row[k] >= 0) &&
+      scanSteps.reduce((total,k) => total + row[k],0) <= result.scanMs[i] * 1000))
 }
 
 // A late, clean exit can explain the delay, never authorize a handoff.
@@ -253,6 +259,7 @@ export function closedTimeout(out, reader, elapsed) {
   // Three independently rounded-up durations can exceed their total by 2 ms.
   if (beforeMs + afterMs + result.httpMs <= totalMs + 2) {
     error.closedReadTiming = { totalMs, beforeMs, httpMs:result.httpMs, afterMs }
+    if (result.scanPartsUs) error.closedReadTiming.scanPartsUs = result.scanPartsUs
   }
   return error
 }

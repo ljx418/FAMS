@@ -87,7 +87,16 @@ export async function readFence(db) {
   return v
 }
 
-export async function watermarks(db, readUnresolvedRecoveryWork, now = new Date()) {
+const leaseFields = { leaseOwner:true, leaseToken:true, leaseExpiresAt:true }
+export const scanSteps = Object.freeze(['pending','operation','taskStatus','taskCompletion','dailyReviewRun','leases'])
+
+export async function watermarks(db, readUnresolvedRecoveryWork, now = new Date(), partsUs = {}) {
+  let start = performance.now()
+  function mark(step) {
+    const end = performance.now()
+    partsUs[step] = Math.floor((end - start) * 1000)
+    start = end
+  }
   // Let the installed service validate reanchor decisions, strategy versions and
   // the exact continuation. Even its clean queued alert exemption is not idle.
   const pending = await readUnresolvedRecoveryWork(db)
@@ -95,6 +104,7 @@ export async function watermarks(db, readUnresolvedRecoveryWork, now = new Date(
   check(pending.operations === 0 && pending.dailyReviews === 0 &&
     ops.cleanQueuedCheckAlertsExcluded === 0 && ops.checkAlertScanCapped === false &&
     ops.reanchorScanCapped === false, 'RECOVERY_WORK_PENDING')
+  mark('pending')
   const result = { pending }
   for (const model of ['operation','operationTask','dailyReviewRun']) {
     if (model === 'operationTask') {
@@ -104,26 +114,33 @@ export async function watermarks(db, readUnresolvedRecoveryWork, now = new Date(
         where:{ status:{ notIn:terminal } }, _count:{ status:true },
       })
       check(bad._count.status === 0, 'UNSETTLED_operationTask')
-      const { _count, _max } = await db.operationTask.aggregate({
-        _count:{ _all:true, completedAt:true }, _max:{ updatedAt:true },
-      })
-      check(Number.isSafeInteger(_count._all) && _count._all >= 0 &&
-        _count.completedAt === _count._all, 'UNSETTLED_operationTask')
-      result.operationTask = { _count:_count._all, _max }
-      continue
+      mark('taskStatus')
     }
-    const where = { OR:[{ completedAt:null }] }
+    // COUNT(completedAt) excludes NULLs. Check completion in the same pass
+    // as the watermark; the extra counters never enter the original digest.
+    const { _count, _max } = await db[model].aggregate({
+      _count:{ _all:true, completedAt:true, ...(model === 'operation' ? leaseFields : {}) },
+      _max:{ updatedAt:true },
+    })
+    check(Number.isSafeInteger(_count._all) && _count._all >= 0 &&
+      _count.completedAt === _count._all, 'UNSETTLED_' + model)
     if (model === 'operation') {
-      where.OR.push({ leaseExpiresAt:{ gt:now } }, { leaseOwner:{ not:null }, leaseExpiresAt:null },
-        { leaseToken:{ not:null }, leaseExpiresAt:null })
+      // Aggregate totals cannot prove which lease belongs to which row.
+      // Skip the row-level check only when all three columns are empty.
+      if (Object.keys(leaseFields).some(key => _count[key] !== 0)) {
+        const where = { OR:[{ leaseExpiresAt:{ gt:now } }, { leaseOwner:{ not:null }, leaseExpiresAt:null },
+          { leaseToken:{ not:null }, leaseExpiresAt:null }] }
+        check(await db.operation.count({ where }) === 0, 'UNSETTLED_operation')
+      }
     }
-    check(await db[model].count({ where }) === 0, 'UNSETTLED_' + model)
-    result[model] = await db[model].aggregate({ _count:true, _max:{ updatedAt:true } })
+    result[model] = { _count:_count._all, _max }
+    mark(model === 'operationTask' ? 'taskCompletion' : model)
   }
   const leases = await db.schedulerLease.findMany({
     select:{ name:true, leaseOwner:true, leaseExpiresAt:true, updatedAt:true }, orderBy:{ name:'asc' },
   })
   check(leases.every(l => l.leaseExpiresAt ? l.leaseExpiresAt <= now : l.leaseOwner == null), 'SCHEDULER_ACTIVE')
+  mark('leases')
   return hash(JSON.stringify({ ...result, leases }))
 }
 
@@ -206,12 +223,14 @@ export async function withReader({ backend, pins, databaseIdentity, fence, role 
     app = fastify({ logger:false, bodyLimit:1024, forceCloseConnections:true })
     // The two complete queue scans bracket the entire read-only HTTP proof.
     // A health request checks that same connection and fence, not a third scan.
-    const scanMs = []
+    const scanMs = [], scanPartsUs = []
     const quiet = async () => {
       verify()
+      const parts = {}
       const start = performance.now()
-      const digest = await watermarks(db, readUnresolvedRecoveryWork)
+      const digest = await watermarks(db, readUnresolvedRecoveryWork, new Date(), parts)
       scanMs.push(Math.ceil(performance.now() - start))
+      scanPartsUs.push(parts)
       check(await readFence(db) === baseVersion, 'SQLITE_CHANGED')
       verify()
       return digest
@@ -249,7 +268,7 @@ export async function withReader({ backend, pins, databaseIdentity, fence, role 
     const httpMs = Math.ceil(performance.now() - httpStart)
     check(httpMs <= 30000, 'READBACK_HTTP_TIMEOUT')
     check(await quiet() === before, 'WATERMARK_DRIFT')
-    result = { ...result, scanMs, httpMs }
+    result = { ...result, scanMs, scanPartsUs, httpMs }
   } finally {
     // Do not drop admission under a failed close/disconnect; the supervisor
     // must check the child exit and the record before any subsequent launch.

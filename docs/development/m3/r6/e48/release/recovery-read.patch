@@ -1,0 +1,25 @@
+diff --git a/backend/src/routes/taskRecovery.ts b/backend/src/routes/taskRecovery.ts
+--- a/backend/src/routes/taskRecovery.ts
++++ b/backend/src/routes/taskRecovery.ts
+@@ -80,3 +80,13 @@
+-async function hasResolvedReanchorEvidence(tx: Prisma.TransactionClient, row: OperationRow) {
++// Recovery needs proof of the resolution, not the full inspection footprint.
++// Keep the latter intact for revisions, cancellation and operator inspection.
++const resolutionSelect = {
++  id: true, userId: true, startedAt: true, completedAt: true, progressPct: true, cancelRequested: true,
++  leaseOwner: true, leaseToken: true, leaseExpiresAt: true, resultJson: true,
++  dailyReviewRun: { select: { id: true, userId: true, status: true, completedAt: true, reportJson: true } },
++  _count: { select: { tasks: true, childOperations: true } },
++} as const
++type ResolutionRow = Prisma.OperationGetPayload<{ select: typeof resolutionSelect }>
++
++async function hasResolvedReanchorEvidence(tx: Prisma.TransactionClient, row: ResolutionRow) {
+   const review = row.dailyReviewRun
+   if (!review || review.userId !== row.userId || review.status !== 'reanchor_resolved'
+@@ -578,5 +588,5 @@
+     const reanchors = await tx.operation.findMany({
+       where: { type: 'daily_portfolio_review', status: 'reanchor_resolved' },
+-      orderBy: { id: 'asc' }, take: reanchorScanLimit + 1, select,
++      orderBy: { id: 'asc' }, take: reanchorScanLimit + 1, select: resolutionSelect,
+     })
+     const reanchorScanCapped = reanchors.length > reanchorScanLimit
