@@ -1013,6 +1013,30 @@ test('serving guard checks the build and both historical bindings before any GET
   assert.equal((await verifyServed({ pins, loaded })).requests, 0)
 })
 
+test('317 keeps the 242 history but cannot borrow its installation or rollback identity', async () => {
+  const { originalTarget } = await import('./readback.mjs')
+  const { inspectRetainedHistory } = await import('./legacy-history.mjs')
+  const old = pairedReceipts(true, 242)
+  const { pins, record } = pairedReceipts(true, 317)
+  const loaded = { backend:pins.backend, ledger:pins.ledger }
+  const plan = originalTarget(pins, loaded, 317)
+  assert(plan.transition)
+  assert.notEqual(pins.backend, old.pins.backend)
+  assert.notEqual(pins.ledger, old.pins.ledger)
+  assert.equal(originalTarget(pins, loaded, 242), null)
+  assert.equal(originalTarget(old.pins, loaded, 317), null)
+  assert.equal(originalTarget(pins, loaded, '317'), null)
+  assert(inspectOriginalReceipts(pins, record, 317).matched)
+  assert(!inspectOriginalHistory(pins, old.record, 317).matched)
+  const missing = structuredClone(record)
+  change(missing.tonghuashun.detail, d => { delete d.report.volatilityAudit })
+  assert(!inspectOriginalHistory(pins, missing, 317).matched)
+  assert.equal(inspectRetainedHistory(pins, record), 'RETAINED_BUILD')
+  const rollback = { ...pins, backend:plan.R.digest }
+  assert.equal(inspectRetainedHistory({ ...rollback, ledger:old.pins.ledger }, record), 'RETAINED_BUILD')
+  assert.equal(inspectRetainedHistory(rollback, record), 'EXPECTATION')
+})
+
 test('242 shares the backend but not the ledger or the web target with 185', async () => {
   const { originalTarget } = await import('./readback.mjs')
   const { verifyServed } = await import('./served-readback.mjs')

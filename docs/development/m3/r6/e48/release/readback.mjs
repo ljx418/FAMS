@@ -594,9 +594,25 @@ export function inspectSleeveHistory(pins, record) {
 }
 
 function originalBuild(batch) {
+  if (batch === 317) return ['./bplus/assembly-317.json', 'e1276d5a09530f6eb790090def6cea97319a422654d8072d8aa3a5d9eaac347f']
   if (batch === 242) return ['./bplus/assembly-242.json', 'ef08cbe9ac3d0081a0ea7354ea2442ce782d2240da99c8a11305a3e70083c1dc']
   if (batch === 185) return ['./bplus/assembly-185.json', '5648bdafe25b312c68b23546a04ee3b3e0b5afc3f4dedb09dd01a5d5fdf266f8']
   return []
+}
+
+// Select the only permitted release for this ledger before opening a socket.
+// The parcel must supply its own assembly, not an arbitrary path or fallback.
+export function maintenancePlan(ledger) {
+  const rows = Buffer.isBuffer(ledger) && sha256(ledger)
+  const batch = rows === '18463079d8277602ba6db4197e1271552177048b4a3406624370adfc127799e9' ? 317 :
+    rows === 'c16e5f6ee3e2e6a493f5d49f6cd3c3a156df239eb9bcbeff976ae11fa15e3fbf' ? 242 : null
+  if (!batch) throw Error('ASSEMBLY_LEDGER')
+  const [file, expected] = originalBuild(batch)
+  const bytes = fs.readFileSync(new URL(file, import.meta.url))
+  if (sha256(bytes) !== expected) throw Error('ASSEMBLY')
+  const { plan } = JSON.parse(bytes)
+  if (plan.contract.rows.sha256 !== rows || plan.contract.rows.bytes !== ledger.length) throw Error('ASSEMBLY_LEDGER')
+  return { batch, plan }
 }
 
 // Check the independent expectations before sending any account IDs to a local listener.

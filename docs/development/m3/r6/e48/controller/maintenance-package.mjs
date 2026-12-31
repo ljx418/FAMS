@@ -20,7 +20,12 @@ function exact(file, expected) {
 
 export function sidecar(parcel) {
   const base = fs.realpathSync(parcel) + '/'
-  const sums = exact(base + 'SHA256SUMS', '334481f337cfdf3780223c5baa728ad00bb3dcc7a71a7639b3ee5efde01fea36')
+  const sumsFile = base + 'SHA256SUMS'
+  const index = fs.lstatSync(sumsFile)
+  assert(index.isFile() && index.nlink === 1 && index.size < 4 * 1024 * 1024)
+  const optimized = hash(fs.readFileSync(sumsFile)) === 'b8f6d6bf01998471c9d67aca98c5d63722ba391ffc73b24e74ebe94eb02b2ee9'
+  const sums = exact(sumsFile, optimized ? 'b8f6d6bf01998471c9d67aca98c5d63722ba391ffc73b24e74ebe94eb02b2ee9' :
+    '334481f337cfdf3780223c5baa728ad00bb3dcc7a71a7639b3ee5efde01fea36')
   const files = new Map()
   for (const row of sums.toString().split('\n')) {
     const match = /^([0-9a-f]{64})  maintenance\/(scripts\/[a-z0-9-]+\.(?:mjs|ps1))$/.exec(row)
@@ -30,14 +35,17 @@ export function sidecar(parcel) {
   for (const [key, text] of supplement(name => files.get('scripts/' + name).toString())) {
     files.set('scripts/' + key, Buffer.from(text))
   }
-  const plan = exact(base + 'assembly-242.json', 'ef08cbe9ac3d0081a0ea7354ea2442ce782d2240da99c8a11305a3e70083c1dc')
-  const changes = exact(base + 'changes.json', '06e387db7a45aacd0d3d0d6c5b645adfcf166aa3f4bc7e5b9e3fe6ec249b1fd0')
+  const name = optimized ? 'assembly-317.json' : 'assembly-242.json'
+  const plan = exact(base + name, optimized ? 'e1276d5a09530f6eb790090def6cea97319a422654d8072d8aa3a5d9eaac347f' :
+    'ef08cbe9ac3d0081a0ea7354ea2442ce782d2240da99c8a11305a3e70083c1dc')
+  const changes = exact(base + 'changes.json', optimized ? 'fa330d0b0e1768ddaa0c697590676bf273f85c5090c3fb9560450ca2fe016b50' :
+    '06e387db7a45aacd0d3d0d6c5b645adfcf166aa3f4bc7e5b9e3fe6ec249b1fd0')
   const ledger = Buffer.from(JSON.stringify(JSON.parse(changes).rows))
   const contract = JSON.parse(plan).plan.contract.rows
   assert.equal(ledger.length, contract.bytes)
   assert.equal(hash(ledger), contract.sha256)
   files.set('ledger.json', ledger)
-  files.set('release/bplus/assembly-242.json', plan)
+  files.set('release/bplus/' + name, plan)
   for (const key of Object.keys(pins)) files.set(key, exact(source + key, pins[key]))
   const list = [...files.keys()].sort().map(k => hash(files.get(k)) + '  ' + k + '\n').join('')
   files.set('SHA256SUMS', Buffer.from(list))
@@ -47,12 +55,12 @@ export function sidecar(parcel) {
 // These are the operator modules exercised together, not a glob of the worktree.
 const pins = {
   'controller/maintenance-reader.mjs':'b8e29ea5bd921d811aa3a53a4a5965717e5e48216dd361faa641494089d28b6e',
-  'controller/maintenance-probe.mjs':'894fd76608e343b761ce912e039a98dfefbf26cfe0089e456928a5fd5fcfd679',
+  'controller/maintenance-probe.mjs':'3dfa50870634b85fa5a0d9c426cfcf391aeab11bcfaf9ed26ca1acbb0ff3913d',
   'controller/maintenance-start.mjs':'5f05946ed2276623a1a47a797bd768dd58671b8002484f116b439014025006d6',
   'controller/maintenance-session.mjs':'0468ccafca15ceb315117e2fe71241866c4b4ec1a5c46a641980afcdeb683af0',
   'controller/windows.mjs':'c64b53e8b27925d712b9c56a973d701567640b99c64211482c71a24faf6176e8',
-  'release/legacy-history.mjs':'5ce2777b462c8feae848bf6055f7c7f5702e42982ab476c74f9be9dcbd127d51',
-  'release/readback.mjs':'85baa4d4085c701edb0c6a1bc64d60f4c212b57a6dca838af3c3a2ec53448baa',
+  'release/legacy-history.mjs':'fc3b1701477943f9d6c1e8092fdf75cec27bda4fb65d7c485a88742ead0e052c',
+  'release/readback.mjs':'920e57a4ff7659b0a8192029d9683dea24f6b9b93e71314b5d239b58bae1a2c2',
   'release/served-readback.mjs':'5df1dc04192e9ee697dfc2f6cda2514da57bdf76bd1e4bcc42bc844005ab1b68',
   'release/bplus/transition-review.json':'8182020cb3886f171bf3984a3670b52e9ca3ebc42ff01092edb8fcbd8965a2f5',
 }

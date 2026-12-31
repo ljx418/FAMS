@@ -4,18 +4,19 @@ import { createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { assertRehearsal, prepareImages } from './maintenance-images.mjs'
 import { rehearsalAccounting } from './rehearsal-accounting.mjs'
-import { beginFieldHandoff, rehearsalLaunchMs } from './windows.mjs'
-import { bootIdentity, lockLifecycle, normalRuntime, portRows } from '../scripts/fams-maintenance-lifecycle.mjs'
+import { beginFieldHandoff, rehearsalLaunchMs, backupStartupMs, readbackMs } from './windows.mjs'
+import { bootIdentity, lockLifecycle, normalRuntime, normalizeHealth, portRows } from '../scripts/fams-maintenance-lifecycle.mjs'
 import { probeGate } from '../scripts/fams-maintenance-gate.mjs'
 import { checkClosed, fieldFiles, openAfterReadback, stopForHandoff } from './maintenance-session.mjs'
 import { ticks } from './maintenance-start.mjs'
 import { dbSnapshot, fileIdentity, verifyGate } from './maintenance-reader.mjs'
 import { probe } from './maintenance-probe.mjs'
+import { maintenancePlan } from '../release/readback.mjs'
 import { ledgerWalk } from './continuation-live.mjs'
 import { effects, duplicate, changedPayload } from '/work/tests/evidence.mjs'
 import { drain, lost } from '/work/tests/wire.mjs'
 import { drain as drainN } from '/work/tests/wire-n.mjs'
-// Disposable 242 rehearsal, never an installer. Synthetic fixture data only.
+// Disposable sealed rehearsal, never an installer. Synthetic fixture data only.
 
 const pin = assertRehearsal()
 if (pin.dispatchControl === true) assert.equal(pin.mode,'memory')
@@ -31,7 +32,7 @@ const now = pin.dispatchControl === true ? () => performance.now() :
 let clock
 const limit = ms => clock ? clock.remaining(ms) : ms
 const boot = bootIdentity(), ledger = read('ledger.json')
-const { plan } = json('release/bplus/assembly-242.json')
+const { plan } = maintenancePlan(ledger)
 const legacy = json('legacy.json'), strict = json('pins.json')
 assert.equal(legacy.tonghuashun.reviewId,'synthetic-conflict-review')
 assert.equal(process.env.DATABASE_URL,'file:/work/C/test.db')
@@ -42,9 +43,12 @@ const env = { ...process.env, DATABASE_URL:'file:' + database, FAMS_SQLITE_DATAB
 delete env.FAMS_TEST_ISOLATED_DB
 const images = prepareImages()
 const meter = pin.temporary ? setInterval(images.capacity,700).unref() : null
-images.capacity('seed')
+const restored=pin.restoreWide===true
+const backupDir=root+'/backend/prisma/backups/automatic'
+const timedIndexes=pin.wideIndexes==='both'
+images.capacity(restored ? 'backup3' : 'seed')
 for (const suffix of ['-wal','-journal','-shm','.writer.lock']) assert(!fs.existsSync(database+suffix))
-fs.copyFileSync('/work/C/test.db', database, fs.constants.COPYFILE_EXCL)
+if (!restored) fs.copyFileSync('/work/C/test.db', database, fs.constants.COPYFILE_EXCL)
 // Only the newly copied synthetic ledger is writable. A completed fixture
 // operation exercises the recovery scans without queuing any business work.
 function growFixture(bytes) {
@@ -89,16 +93,67 @@ function growFixture(bytes) {
     return rows+1
   } finally { db.close() }
 }
-const seedBytes = fs.statSync(database).size
+// A restored set must be three complete, previously published SQLite backups
+// and one unindexed ledger copied to fresh files. It is never an accounting
+// witness: each run still inspects every row and starts the real scheduler.
+async function restoredFixture() {
+  assert(pin.mode==='windows' && pin.temporary && timedIndexes)
+  assert.equal(images.ledgerBytes,5006020608)
+  const state=root+'/backend/prisma'
+  assert.deepEqual(fs.readdirSync(state).sort(),['backups','dev.db'])
+  assert.deepEqual(fs.readdirSync(state+'/backups'),['automatic'])
+  const list=fs.readdirSync(backupDir).sort()
+  assert.equal(list.length,6)
+  const set=[]
+  const seen=new Set()
+  for(const name of ['dev.db',...list.map(n=>'backups/automatic/'+n)]) {
+    const file=state+'/'+name, st=fs.lstatSync(file,{bigint:true})
+    assert(st.isFile() && st.nlink===1n && fs.realpathSync(file)===file && String(st.dev)===pin.state[0])
+    assert(!seen.has(st.ino))
+    seen.add(st.ino)
+    if(name.endsWith('.db.manifest.json')) {
+      assert(st.size>0n && st.size<=4096n)
+      const bytes=fs.readFileSync(file), manifest=JSON.parse(bytes.toString())
+      assert.equal(manifest.databasePath,database)
+      assert.equal(manifest.backupPath+'.manifest.json',file)
+      assert.equal(manifest.method,'sqlite_online_backup_cli')
+      set.push({manifest,sha256:sha(bytes)})
+    } else assert.equal(Number(st.size),images.ledgerBytes)
+  }
+  assert.equal(set.length,3)
+  const id=fileIdentity(database)
+  const h=createHash('sha256')
+  for await (const chunk of fs.createReadStream(database,{highWaterMark:4*1024**2})) h.update(chunk)
+  assert.deepEqual(fileIdentity(database),id)
+  assert.equal(hash({ledger:h.digest('hex'),backups:set}), 'ac6a56f519a561379527b9e840ec5f81273de7e49b542fc8e8d19f9517f7ff0b', 'RESTORE_IDENTITY')
+  const db=new DatabaseSync(database,{readOnly:true})
+  try {
+    assert.equal(db.prepare('PRAGMA main.schema_version').get().schema_version,345)
+    assert.equal(db.prepare('PRAGMA main.page_size').get().page_size,4096)
+    assert.equal(db.prepare("SELECT email FROM User WHERE id='default'").get()?.email,'default@example.invalid')
+    const count=(table,pattern)=>db.prepare('SELECT count(*) AS n FROM '+table+' WHERE id GLOB ?').get(pattern).n
+    assert.equal(count('Operation','wide-operation-*'),1536)
+    assert.equal(count('Operation','wide-tail'),1)
+    assert.equal(count('DailyReviewRun','wide-review-*'),192)
+    assert.equal(count('OperationTask','task-wide-operation-*'),1536)
+  } finally {db.close()}
+  return set.map(item=>item.manifest)
+}
+
+const published=restored ? await restoredFixture() : null
+const seedBytes=fs.statSync('/work/C/test.db').size
 let addedRows = 0
 let fixture = { kind:'seed' }
-if (pin.wideIndexes !== undefined) {
+if (restored) {
+  addedRows=1536
+  fixture={kind:'wide-4k', indexes:'both', operations:1537, reviews:192, tasks:addedRows}
+} else if (pin.wideIndexes !== undefined) {
   const { growWideFixture, operationIndex, reviewIndex } = await import('./wide-fixture.mjs')
   assert(['none','operation','both'].includes(pin.wideIndexes), 'FIXTURE_INDEX_SCOPE')
   const indexes = { none:[], operation:[operationIndex], both:[operationIndex,reviewIndex] }[pin.wideIndexes]
   const db = new DatabaseSync(database)
   try {
-    const rows = growWideFixture(db, images.ledgerBytes, () => images.capacity(), indexes)
+    const rows = growWideFixture(db, images.ledgerBytes, () => images.capacity(), timedIndexes ? [] : indexes)
     addedRows = rows.tasks
     fixture = { kind:'wide-4k', indexes:pin.wideIndexes, ...rows }
   } finally { db.close() }
@@ -108,7 +163,6 @@ if (pin.wideIndexes !== undefined) {
   fixture = { kind:'task-stress', tasks:addedRows }
 }
 const { runVerifiedSqliteBackup } = await import('/work/C/backend/dist/services/runtime/sqliteBackupService.js')
-const backupDir=root+'/backend/prisma/backups/automatic'
 const backups=[]
 const ledgerBytes=fs.statSync(database).size
 assert.equal(ledgerBytes,images.ledgerBytes,'FIXTURE_SIZE_DRIFT')
@@ -132,11 +186,14 @@ async function checkBackups() {
 }
 // Three actual published backup/manifest pairs, not three references to one file.
 for(let i=0;i<3;i++) {
-  images.capacity('backup'+(i+1))
-  const {manifest:item,removed}=await runVerifiedSqliteBackup({
-    databasePath:database,backupDir,reason:'r6-isolated',
-  })
-  assert.deepEqual(removed,[])
+  let item
+  if (restored) item=published[i]
+  else {
+    images.capacity('backup'+(i+1))
+    const result=await runVerifiedSqliteBackup({databasePath:database,backupDir,reason:'r6-isolated'})
+    assert.deepEqual(result.removed,[])
+    item=result.manifest
+  }
   assert.equal(item.sourceSizeBytes,ledgerBytes)
   assert.equal(item.backupSizeBytes,ledgerBytes,'BACKUP_ALLOCATION_DRIFT')
   assert(fs.statSync(item.backupPath+'.manifest.json').size<=4096,'MANIFEST_ALLOCATION_DRIFT')
@@ -221,6 +278,56 @@ async function open(role,web,digest,watermark) {
   await controllerHeld()
   console.log('ready',role,receipt.verdict,normal.verdict,extra?.verdict)
   return {role,ready,web,receipt,normal,extra,openMs,timing}
+}
+
+// This is the ordinary start of the synthetic source system, before t0.
+// There is no maintenance receipt here. Every post-stop opening, including
+// a no-write return to N, still goes through openAfterReadback.
+async function startUnindexedN(web) {
+  assert(!clock && fixture.kind==='wide-4k' && fixture.indexes==='both')
+  assert(!fs.existsSync(database+'.writer.lock') && portRows(4000).length===0)
+  const expectation = await life.bindDatabase()
+  assert.equal(expectation.database,database)
+  life.verifyNormalStartup(expectation)
+  const start=now()
+  const remaining = (since,limit) => {
+    const ms=Math.floor(limit-(now()-since))
+    assert(ms>0,'SOURCE_TIMEOUT')
+    return ms
+  }
+  const ready=await life.launch('backend',{expectation,timeout:rehearsalLaunchMs,
+    fence,checkWindow:()=>remaining(start,rehearsalLaunchMs)})
+  const listening=now()
+  assert(listening-start<=rehearsalLaunchMs)
+  const q=input('N',web)
+  q.loaded.api={pid:ready.info.pid,startTicks:ready.info.startTime}
+  let pending,scheduled
+  const normal=await probe(q,undefined,{
+    guard:()=>owned(ready),backup:manifest,timeout:remaining(listening,readbackMs),
+    initializing() {
+      remaining(listening,readbackMs)
+      pending=now()
+      return remaining(listening,backupStartupMs)
+    },
+    resumeReadback() {
+      remaining(listening,backupStartupMs)
+      return remaining(listening+(scheduled-pending),readbackMs)
+    },
+    quiet(body) {
+      const status=normalizeHealth(body,database)
+      assert(!status.busy && !status.missingBackup)
+      assert.equal(body.runtimeHealth.recoveryReadiness.backupPath,manifest.backupPath)
+      scheduled??=now()
+    },
+  })
+  owned(ready)
+  assert(Number.isSafeInteger(normal.backupPolls) && normal.backupPolls>=0 && normal.service==='normal' && normal.verdict==='RETAINED_VIEWS_READ_ONLY')
+  const end=now(), initializingMs=normal.backupPolls ? scheduled-pending : 0
+  assert(scheduled>listening && scheduled-listening<=backupStartupMs)
+  assert(initializingMs>=990*normal.backupPolls && end-listening-initializingMs<=readbackMs)
+  await controllerHeld()
+  return {role:'N',web,ready,normal,openMs:end-start,timing:{sourceOnly:true,
+    launchMs:listening-start,schedulerMs:scheduled-listening,historyMs:end-scheduled,initializingMs}}
 }
 
 async function stop(side,expected) {
@@ -336,6 +443,75 @@ async function readVersion(live,expected) {
     return {initial:stamp,after}
   } finally {db.close()}
 }
+async function installIndexes() {
+  assert.equal(identity(),syntheticLedger)
+  const inspect = (expected) => {
+    const db=new DatabaseSync(database,{readOnly:true})
+    try {
+      const rows=db.prepare('SELECT type,name,tbl_name,rootpage,sql FROM main.sqlite_schema ORDER BY type,name').all()
+      const stamp={hash:hash(rows),version:db.prepare('PRAGMA main.schema_version').get().schema_version}
+      assert.equal(db.prepare('PRAGMA main.page_size').get().page_size,4096)
+      const observed=rows.filter(r=>['Operation_updatedAt_idx','DailyReviewRun_updatedAt_idx'].includes(r.name))
+      assert.deepEqual(observed.map(r=>r.sql).sort(),expected)
+      return stamp
+    } finally {db.close()}
+  }
+  const { changeWideIndexes, operationIndex, reviewIndex }=await import('./wide-fixture.mjs')
+  const start=now(), before=inspect([])
+  const free=probeGate(database)
+  assert(free.known && !free.busy)
+  const guard=()=>{
+    fence()
+    assert.equal(portRows(4000).length,0)
+    assert.equal(identity(),syntheticLedger)
+    assert(!fs.existsSync(database+'.writer.lock'))
+    images.capacity()
+    assert(now()-start<120000,'INDEX_INSTALL_TIMEOUT')
+  }
+  guard()
+  let receipt
+  if (pin.mode==='memory') {
+    const db=new DatabaseSync(database,{timeout:0})
+    try {
+      receipt=changeWideIndexes(db,'create',before.version,guard)
+      const checking=now()
+      const integrity=db.prepare('PRAGMA integrity_check').all()
+      assert.deepEqual(integrity.map(r=>r.integrity_check),['ok'])
+      assert.equal(db.prepare('PRAGMA foreign_key_check').all().length,0)
+      Object.assign(receipt,{integrity:'ok',foreignKeyViolationCount:0,integrityMs:now()-checking})
+    } finally {db.close()}
+  } else {
+    // The isolated host operator owns a fixed, synthetic NTFS file. Never
+    // supply a database path or executable through the rendezvous.
+    assert(pin.mode==='windows' && pin.temporary && /^[a-f0-9]{64}$/.test(pin.indexNonce))
+    const request=runtime+'/index-request.json', reply=runtime+'/index-receipt.json'
+    assert(!fs.existsSync(reply) && !fs.existsSync(request))
+    const challenge={nonce:pin.indexNonce,boot,ledger:syntheticLedger,before,backups:backups.map(m=>m.sha256)}
+    fs.writeFileSync(request+'.partial',JSON.stringify(challenge),{flag:'wx',mode:0o600})
+    fs.renameSync(request+'.partial',request)
+    while (!fs.existsSync(reply)) {
+      guard()
+      await new Promise(resolve=>setTimeout(resolve,100))
+    }
+    const info=fs.lstatSync(reply)
+    assert(info.isFile() && info.nlink===1 && info.size<=4096 && fs.realpathSync(reply)===reply)
+    const result=JSON.parse(fs.readFileSync(reply,'utf8'))
+    assert.deepEqual(result.challenge,challenge)
+    receipt=result.receipt
+  }
+  guard()
+  const gate=probeGate(database)
+  assert(gate.known && !gate.busy)
+  assert.equal(receipt.action,'create')
+  assert.deepEqual(receipt.before,before)
+  assert.deepEqual(receipt.after,inspect([operationIndex,reviewIndex].sort()))
+  assert.equal(receipt.after.version,before.version+2)
+  assert.equal(receipt.integrity,'ok')
+  assert.equal(receipt.foreignKeyViolationCount,0)
+  await controllerHeld()
+  return {...receipt,ms:now()-start}
+}
+
 async function release(live,traffic,begin,dispatch) {
   const {ready,role,web}=live
   owned(ready)
@@ -369,6 +545,7 @@ async function release(live,traffic,begin,dispatch) {
   const g=probeGate(database)
   assert(g.known && !g.busy)
   const releasedAt=now()
+  const indexBuild=timedIndexes && role==='N' ? await installIndexes() : undefined
   const digest=dbSnapshot(database)
   const beginReads=now()
   const first=checkClosed(options(role,web,digest))
@@ -401,7 +578,7 @@ async function release(live,traffic,begin,dispatch) {
   assert.equal(dbSnapshot(database),digest)
   const handoffAt=now()
   record('drain',{role,stopped,stoppedWeb,response,closed,second,digest})
-  return {drainedAt,releasedAt,handoffAt,digest,watermark:closed.watermark,closedPairMs,readsMs}
+  return {drainedAt,releasedAt,handoffAt,digest,indexBuild,watermark:closed.watermark,closedPairMs,readsMs}
 }
 
 function commits() {
@@ -522,7 +699,10 @@ function switchStopped(role,h,interrupt=false) {
   limit(1)
   assert.equal(dbSnapshot(database),h.digest)
   const leg=images.switchTo(role,vacant,interrupt)
-  if(interrupt) assert.equal(leg.resumedAt,973)
+  if(interrupt) {
+    assert(leg.operations > 1)
+    assert.equal(leg.resumedAt, Math.floor(leg.operations / 2))
+  }
   assert.equal(dbSnapshot(database),h.digest)
   record('switched',leg)
 }
@@ -548,7 +728,8 @@ if (pin.dispatchControl === true && scene === 'idle') {
   assert.deepEqual(life.records('frontend'),saved)
   assert.equal(portRows(3000).length,0)
 }
-const n=await open('N',await launch('frontend'),dbSnapshot(database))
+const sourceWeb=await launch('frontend')
+const n=timedIndexes ? await startUnindexedN(sourceWeb) : await open('N',sourceWeb,dbSnapshot(database))
 await rejectConcurrent()
 // A missing field review must not enter even the lifecycle's stopping state.
 // This rehearsal then follows its synthetic path, never a deployment permit.
@@ -595,7 +776,7 @@ const first=await release(n,scene==='inflight',start=>{times.t0=start},dispatch)
 if(dispatch) assert.throws(()=>stopForHandoff(dispatch),/FIELD_ALREADY_DISPATCHED/)
 const workload={mode:pin.mode,fixture,seedBytes,addedRows,ledgerBytes,backupCount:backups.length,
   backupBytes:backups.reduce((sum,b)=>sum+b.backupSizeBytes,0),closedPairMs:first.closedPairMs,
-  readsMs:first.readsMs}
+  ...(first.indexBuild ? {indexBuild:first.indexBuild} : {}), readsMs:first.readsMs}
 for(const key of ['drainedAt','releasedAt','handoffAt']) times[key]=first[key]
 await rejectConcurrent()
 switchStopped('C',first)

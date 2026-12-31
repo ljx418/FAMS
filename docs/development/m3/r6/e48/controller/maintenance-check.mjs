@@ -11,6 +11,7 @@ import { dbSnapshot, fileIdentity, prepareReadConnection, readFence, scanSteps, 
 import { ticks } from './maintenance-start.mjs'
 import { checkClosed, fieldFiles, openAfterReadback } from './maintenance-session.mjs'
 import { backupReady } from './maintenance-probe.mjs'
+import { maintenancePlan } from '../release/readback.mjs'
 
 const database = '/work/C/test.db'
 const env = process.env
@@ -21,7 +22,7 @@ assert.deepEqual(Object.keys(os.networkInterfaces()), ['lo'])
 assert(!fs.existsSync('/mnt/c'))
 const read = name => fs.readFileSync('/work/' + name)
 const ledger = read('ledger.json')
-const { plan } = JSON.parse(read('release/bplus/assembly-242.json'))
+const { plan } = maintenancePlan(ledger)
 const legacy = JSON.parse(read('legacy.json'))
 assert.equal(legacy.tonghuashun.reviewId, 'synthetic-conflict-review')
 const boot = bootIdentity()

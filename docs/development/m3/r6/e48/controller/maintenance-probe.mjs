@@ -1,11 +1,10 @@
 // Operator-only readback. The input role and archive come from the sealed
 // deployment plan, never from a response or a retry after strict rejection.
-import fs from 'node:fs'
 import { createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { owner, health, localGet } from '../release/served-readback.mjs'
 import { inspectLegacyHistory, inspectRetainedHistory, originalArchive } from '../release/legacy-history.mjs'
-import { inspectOriginalHistory, originalTarget } from '../release/readback.mjs'
+import { inspectOriginalHistory, maintenancePlan, originalTarget } from '../release/readback.mjs'
 import { historyPaths } from './maintenance-reader.mjs'
 
 const sha = b => createHash('sha256').update(b).digest('hex')
@@ -15,9 +14,7 @@ const decode = bytes => new TextDecoder('utf-8', { fatal:true }).decode(bytes)
 const mib = 1024 * 1024
 
 export function target({ role, mode, pins, loaded, ledger }) {
-  const bytes = fs.readFileSync(new URL('../release/bplus/assembly-242.json', import.meta.url))
-  check(sha(bytes) === 'ef08cbe9ac3d0081a0ea7354ea2442ce782d2240da99c8a11305a3e70083c1dc', 'ASSEMBLY')
-  const { plan } = JSON.parse(decode(bytes))
+  const { batch, plan } = maintenancePlan(ledger)
   check(['N','R','C'].includes(role) && loaded.slot === plan.slots[role].hash &&
     loaded.backend === plan[role].digest && pins.backend === loaded.backend &&
     loaded.ledger === plan.contract.rows.sha256 && pins.ledger === loaded.ledger &&
@@ -35,7 +32,7 @@ export function target({ role, mode, pins, loaded, ledger }) {
       digest(b.reportSha256) && !('continuity' in b), 'ARCHIVE_ONLY')
   } else {
     check(mode === 'strict' && role === 'C' && !('legacyScope' in pins.tonghuashun) &&
-      originalTarget(pins, loaded, 242), 'STRICT_ONLY')
+      originalTarget(pins, loaded, batch), 'STRICT_ONLY')
   }
   const rows = JSON.parse(decode(ledger))
   const bundle = role === 'C'
@@ -46,7 +43,7 @@ export function target({ role, mode, pins, loaded, ledger }) {
     check(item?.bytes > 0 && item.bytes < mib && digest(item.sha256), 'WEB_FILES')
     return { ...item, path:file === 'index.html' ? '/' : '/' + file }
   })
-  return { files, paths }
+  return { files, paths, batch }
 }
 
 function frozen(response, auth, loaded) {
@@ -72,7 +69,7 @@ export function backupReady(status, expected, now = Date.now()) {
 
 export async function probe(input, auth, startup) {
   const { role, mode, pins, loaded } = input
-  const { paths, files } = target(input)
+  const { paths, files, batch } = target(input)
   check(auth ? digest(auth.secret) && digest(auth.watermark) : auth === undefined, 'CREDENTIAL')
   const api = owner(loaded, 4000), web = owner(loaded, 3000)
   const timeout = startup?.timeout ?? 30000
@@ -147,7 +144,7 @@ export async function probe(input, auth, startup) {
   }
   let verdict
   if (mode === 'strict') {
-    check(inspectOriginalHistory(pins, record, 242).matched, 'STRICT_AUDIT')
+    check(inspectOriginalHistory(pins, record, batch).matched, 'STRICT_AUDIT')
     verdict = 'STRICT_HISTORY'
   } else if (role === 'C') {
     verdict = inspectLegacyHistory(pins, record)

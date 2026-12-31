@@ -1,4 +1,4 @@
-// Rehearsal only. Every path comes from the sealed 242 manifest; the only
+// Rehearsal only. Every path comes from the selected sealed manifest; the only
 // writes are in a fresh /work/C/app in the private mount and network namespaces.
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -15,8 +15,8 @@ const root = '/work/C/app'
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 const digest = value => hash(JSON.stringify(value))
 const read = f => fs.readFileSync('/work/' + f)
-const pinned = '06e387db7a45aacd0d3d0d6c5b645adfcf166aa3f4bc7e5b9e3fe6ec249b1fd0'
-const actions = [
+const oldInventory = '06e387db7a45aacd0d3d0d6c5b645adfcf166aa3f4bc7e5b9e3fe6ec249b1fd0'
+const oldActions = [
   '79efbcf8fb4937fe0b07d992710b9532713ab3e8e2dc8d77cf9c049c6957e707',
   'cf008b67c6cbb7f964a23ac6ebaf373d4a57e1bdeebb6a90b12e884d15213bfb',
   '91a725f1ed3d580ad9721e0db2591467b17c49080bea04eb1b651f839f4a4de1',
@@ -53,7 +53,14 @@ export function assertRehearsal() {
 
 function imagePlan() {
   const raw = read('changes.json')
-  assert.equal(hash(raw), pinned)
+  const pinned = hash(raw)
+  const optimized = pinned === 'fa330d0b0e1768ddaa0c697590676bf273f85c5090c3fb9560450ca2fe016b50'
+  assert(optimized || pinned === oldInventory, 'UNBOUND_INVENTORY')
+  const actions = optimized ? [
+    '1b9215fb9ab3422b4bf7dad31789e007e31e1c14aa4a75c00b7be4975a0029c4',
+    '3bab1e284cd41cfb79bfa9a74d74c25cb296cce02e0f8f296ca5309ea7852102',
+    '86dc1eb9d61f86da3bd1793fc37f3b4df049a5a15daa6401955ba41bac1de4dd',
+  ] : oldActions
   const inventory = JSON.parse(raw)
   assert.equal(digest(inventory), pinned)
   const { rows, legs } = inventory
@@ -66,7 +73,7 @@ function imagePlan() {
   assert.deepEqual(reviewed.preserved, protectedNames)
   assert.equal(reviewed.outsideCount, 582)
   assert.deepEqual(reviewed.stages.map(s => s.digest), actions)
-  return { rows, outside, keep:new Set([...protectedNames,...outside]),
+  return { rows, actions, outside, keep:new Set([...protectedNames,...outside]),
     expected:new Map([...before,...extras]), stages:legs.map(leg => leg.changes.filter(c => !protectedNames.includes(c.path))) }
 }
 
@@ -93,7 +100,7 @@ export function interruptedPrefix() {
   expectedDevice=assertRehearsal().code[0]
   assert.equal(process.argv[1],undefined)
   const parent = process.ppid
-  const {stages,keep} = imagePlan()
+  const {stages,keep,actions} = imagePlan()
   const changes = stages[1]
   const offset = Math.floor(changes.length/2)
   const journal = pool + '/handoff-1'
@@ -154,14 +161,14 @@ function temporaryMeter(pin, ledgerBytes, layout) {
     if (next) console.log('VOLUME',JSON.stringify(result))
     last = performance.now()
   }
-  sample('seed')
+  sample(pin.restoreWide===true ? 'backup3' : 'seed')
   return sample
 }
 
 export function prepareImages() {
   const pin = assertRehearsal()
   expectedDevice=pin.code[0]
-  const { rows, outside, keep, expected, stages } = imagePlan()
+  const { rows, outside, keep, expected, stages, actions } = imagePlan()
   const source = '/work/C/test.db'
   const seed = fs.lstatSync(source)
   assert(seed.isFile() && seed.nlink === 1 && fs.realpathSync(source) === source &&
