@@ -1,0 +1,86 @@
+diff --git a/C/backend/src/db/detailReads.ts b/C/backend/src/db/detailReads.ts
+--- a/C/backend/src/db/detailReads.ts
++++ b/C/backend/src/db/detailReads.ts
+@@ -146,3 +146,13 @@
+ }
+
++function reviewQuery(id: string, owner: string, shape: Shape) {
++  return Prisma.sql`WITH picked AS (
++    SELECT * FROM DailyReviewRun WHERE id=${id} AND userId=${owner}
++  ), plans AS (
++    SELECT g.* FROM picked r JOIN GridPlan g ON g.dailyReviewRunId=r.id
++  ), actions AS (
++    SELECT b.* FROM picked r JOIN Advice a ON a.id=r.adviceId JOIN AdviceAction b ON b.adviceId=a.id
++  ) ${shape.reviewSql}`
++}
++
+ type Bind = string | number | null
+@@ -171,3 +181,3 @@
+   let closed = false
+-  let page: Statement | undefined
++  let page: Statement | undefined, reviews: Statement | undefined
+   let history: Statement | undefined, tasks: Statement | undefined
+@@ -175,3 +185,3 @@
+     closed = true
+-    history = tasks = page = undefined
++    history = tasks = page = reviews = undefined
+     reader.close()
+@@ -240,2 +250,8 @@
+     },
++    review(id: string, owner: string) {
++      if (!valid(id) || !valid(owner) || !allowDetailRead('projection')) return
++      check()
++      const shape = schema ??= describe()
++      return query(() => reviews ??= reader.prepare(reviewQuery(id, owner, shape).sql), id, owner) as Row[] | undefined
++    },
+     task(id: string, owner: string) {
+@@ -252,3 +268,3 @@
+ export async function readReviewPage(input: ReviewPage, reader?: OperationReader) {
+-  return reader?.list(input) ?? prisma.$queryRaw<ListRow[]>(pageQuery(input))
++  return reader?.list(input) ?? prisma.$queryRaw<ListRow[]>`${pageQuery(input)}`
+ }
+@@ -273,12 +289,6 @@
+ }
+
+-export function readReviewDetail(id: string, userId: string, original: Original<ReviewDetail>) {
+-  return read(id, userId, original, async (shape, owner) => {
+-    const rows = await prisma.$queryRaw<Row[]>`WITH picked AS (
+-      SELECT * FROM DailyReviewRun WHERE id=${id} AND userId=${owner}
+-    ), plans AS (
+-      SELECT g.* FROM picked r JOIN GridPlan g ON g.dailyReviewRunId=r.id
+-    ), actions AS (
+-      SELECT b.* FROM picked r JOIN Advice a ON a.id=r.adviceId JOIN AdviceAction b ON b.adviceId=a.id
+-    ) ${shape.reviewSql}`
++export function readReviewDetail(id: string, userId: string, original: Original<ReviewDetail>, reader?: OperationReader) {
++  return read(id, userId, original, async (shape, owner) => {
++    const rows = reader?.review(id, owner) ?? await prisma.$queryRaw<Row[]>`${reviewQuery(id, owner, shape)}`
+     if (!rows.length) return null
+diff --git a/C/backend/src/services/review/dailyReviewService.ts b/C/backend/src/services/review/dailyReviewService.ts
+--- a/C/backend/src/services/review/dailyReviewService.ts
++++ b/C/backend/src/services/review/dailyReviewService.ts
+@@ -681,3 +681,3 @@
+ // 同一次只读查询 + 同一套归属校验：公共读与解释专用读共用，保证调用前后读法一致，不得拼接两次查询。
+-async function readReviewRowOnce(reviewId: string, expectedUserId: string) {
++async function readReviewRowOnce(reviewId: string, expectedUserId: string, reader?: OperationReader) {
+   const original = () => prisma.dailyReviewRun.findUnique({
+@@ -695,3 +695,3 @@
+   })
+-  const review: Awaited<ReturnType<typeof original>> = await readReviewDetail(reviewId, expectedUserId, original)
++  const review: Awaited<ReturnType<typeof original>> = await readReviewDetail(reviewId, expectedUserId, original, reader)
+   if (!review || review.userId !== expectedUserId
+@@ -2140,5 +2140,5 @@
+   }
+
+-  async getReview(reviewId: string, expectedUserId = 'default') {
+-    const review = await readReviewRowOnce(reviewId, expectedUserId)
++  async getReview(reviewId: string, expectedUserId = 'default', reader?: OperationReader) {
++    const review = await readReviewRowOnce(reviewId, expectedUserId, reader)
+     return projectReviewRowForPublic(review, parseJson<Record<string, any>>(review.reportJson, {}))
+diff --git a/C/backend/src/routes/dailyReview.ts b/C/backend/src/routes/dailyReview.ts
+--- a/C/backend/src/routes/dailyReview.ts
++++ b/C/backend/src/routes/dailyReview.ts
+@@ -295,3 +295,3 @@
+     const query = request.query as any
+-    return dailyReviewService.getReview(request.params.id, query.userId || 'default')
++    return dailyReviewService.getReview(request.params.id, query.userId || 'default', reader)
+   })
