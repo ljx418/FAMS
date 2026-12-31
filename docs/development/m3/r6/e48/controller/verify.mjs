@@ -41,15 +41,26 @@ const hooks328 = Object.freeze({
   248: '589200915c49b41f058aab4ce21c7d8c11ee60e902e06764154d7768ae03ad0c',
   249: 'dd4e9abcd67f02a9110ad9ed07d801a3decf36aefb4f2b03a12088f1c833e520',
 })
+const hooks331 = Object.freeze({
+  246: '7c60324675f67e844a03717ef8dc00c303e4b98046ead964dbcf625640c78a74',
+  247: 'f823829852918c75079713f707a707271ca930b0aab8572e6396e2fcba0d0ea5',
+  248: 'eee46ecc8abb92231446b8928e66d36ceccbcf71d800f8ee0e3f2e73bed5ef64',
+  249: 'c54ace10516ac9625d559d8dfdfcf1a4f4e6b88b6f20f159234733e4116e1897',
+})
 const builds = Object.freeze({
   CAP323: { batch: 323,
     assembly: '1d343dff76c45fc86f22282514a83b07901d4655806d0d3c21c852097a1ad14e',
     pkg: '78a4da74ad332a0bd31d8fdf583235e5f125a4cc36b53bd7b4b5125426af7eb7',
     retainHash: '6a4463dfdf0973647098b12f8d44981ac6bf0fd0abd1f9f7835c8b0560df8767',
     web: { indexC: 'ffa660ac4ab8394291f2ac1798bb13a6f79ecd3806ec524e450f359ab850e99b', C: 9414984, R: 8455203 } },
-  CAP328: { batch: 328,
+  CAP328: { batch: 328, hooks: hooks328,
     assembly: '1b71169d9c286b1d775fc0b9b6419a74173c6930ca280896e38433a2845bff9b',
     pkg: 'bae2c4cf0f649ca413420bb7fc2f5a20eead4f43e0cc412c5d3403bc6c8c1940',
+    retainHash: '5c6b132a3196a0fd3a7f38f19fad0685c6542f49eb018c1d6f5b4e2aae4c50af',
+    web: { indexC: '722aa616c02affe63bad8f34684a276a7f28555e8e3142abe796d1e6eeaecde0', C: 9417059, R: 8457278 } },
+  CAP331: { batch: 331, hooks: hooks331,
+    assembly: '57517d3a4a94a784b2c81e7760ec17f9a94fdd0f5722a05fa975db81398e7392',
+    pkg: '45a0bdacee57e176f95eaf738159763291d5fdc7108895bc485ee624ae6c0253',
     retainHash: '5c6b132a3196a0fd3a7f38f19fad0685c6542f49eb018c1d6f5b4e2aae4c50af',
     web: { indexC: '722aa616c02affe63bad8f34684a276a7f28555e8e3142abe796d1e6eeaecde0', C: 9417059, R: 8457278 } },
 })
@@ -64,12 +75,12 @@ function installedManifest(target) {
 
 export function bindInstalledRun(journal, number, stdout, stderr, target = 'CAP323') {
   assert(Object.hasOwn(builds, target))
-  const { batch, pkg } = builds[target]
+  const { batch, pkg, hooks } = builds[target]
   assert(Number.isSafeInteger(number) && Object.hasOwn(launches, number))
   assert(Buffer.isBuffer(stdout) && Buffer.isBuffer(stderr))
   const lines = journal.toString().split(/\r?\n/)
   const start = line(lines, 'PROFILE_START ')
-  const launch = batch === 328 ? launches[number].slice(0,-64) + hooks328[number] : launches[number]
+  const launch = hooks ? launches[number].slice(0,-64) + hooks[number] : launches[number]
   assert.equal(start, number + ' ' + launch)
   const { contract, source } = installedManifest(target)
   assert.deepEqual(JSON.parse(line(lines, 'VERIFIED' + batch + ' ')), {
@@ -369,6 +380,9 @@ function verifyMaintenance(digests, target, boot) {
     assert(['CAP185','CAP242'].includes(target))
     assert.equal(boot.prestart, true)
     verifySet(prestartBase(digests), amended)
+  } else if (target === 'CAP331') {
+    assert.equal(digests['fams-task-recovery-lifecycle.mjs'], '64eece8ef6e812fcf97aa93245d428a0f3ba1e7f845d435a7b5e34596d530cb7')
+    assert.equal(sha(JSON.stringify(Object.entries(digests).sort())), '987b4b053f062156772e47c7fc857b40a979b7488b6952ed11315b77e4dd228b')
   } else {
     verifySet(digests, updatedStop(target) ? amended : original)
   }

@@ -340,7 +340,7 @@ test('持仓审计与解码闸门：目标参数化，原 B107 缺省与原闸�
       assert.equal(times(positionAuditSource, "import { controlManifest, decodeAssembly, verifyStop } from '../controller/verify.mjs'"), 1)
       assert.equal(times(positionAuditSource, "import { checkStopEvidenceLines } from './history-position-stop.mjs'"), 1)
       assert.equal(times(positionAuditSource, "!l.startsWith('E48_POSITION_STOP ')"), 1)
-      assert.equal(times(positionAuditSource, "const capture = ['CAP323','CAP328'].includes(target) || isCaptureTarget(target)"), 1)
+      assert.equal(times(positionAuditSource, "const capture = ['CAP323','CAP328','CAP331'].includes(target) || isCaptureTarget(target)"), 1)
       assert.equal(times(positionAuditSource, "checkStopEvidenceLines(lines, target === 'HIST' || capture, verifyStop)"), 1)
       assert.equal(times(positionAuditSource, "assert.deepEqual(one('E48_PAGE_CONTROLLER'), { pid: stop.pid })"), 1)
       assert.equal(times(positionAuditSource, "decodeAssembly(bytes, target, 'positions')"), 1)

@@ -783,7 +783,7 @@ test('代理读回：B107、S126、HIST 各按本版已核 web 严格比对，�
   for (const [needle, times] of [
     ["export function sealedWebTargets() {", 1],
     ["export function sealedWebFields(target, manifest) {", 1],
-    ["['CAP323','CAP328'].includes(target) || sealedWebTargets().has(target) ? sealedWebFields(target, controlManifest(target)) : undefined", 1],
+    ["['CAP323','CAP328','CAP331'].includes(target) || sealedWebTargets().has(target) ? sealedWebFields(target, controlManifest(target)) : undefined", 1],
     ["import { S1_CONTROL_TARGET } from '../controller/s1-target.mjs'", 1],
     ["import { CAPTURE_ORDER, HISTORY_CONTROL_TARGET } from '../controller/history-target.mjs'", 1],
   ]) {

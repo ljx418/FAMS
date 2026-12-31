@@ -25,7 +25,7 @@ export function sealedWebTargets() {
 // 严格取本版 web 字段：必须是非数组对象，indexC 为 sha256 摘要，C 与 R 为正安全整数。
 // 缺字段、坏字段与非对象一律拒绝，不得回落到 expected() 的 K11 缺省值（降级即误签）。
 export function sealedWebFields(target, manifest) {
-  assert(['CAP323','CAP328'].includes(target) || sealedWebTargets().has(target), 'not a sealed web target: ' + target)
+  assert(['CAP323','CAP328','CAP331'].includes(target) || sealedWebTargets().has(target), 'not a sealed web target: ' + target)
   assert(manifest !== null && typeof manifest === 'object' && !Array.isArray(manifest),
     'sealed web target must carry a manifest object: ' + target)
   const web = manifest.web
@@ -76,7 +76,7 @@ export function audit(bytes, layout = 'copy', target = 'K11L', native = false) {
   assert(Number.isSafeInteger(pid) && pid > 1 && pid !== receipt.controller.pid)
   assert(!receipt.lifecycle.some(l => l.pid === pid))
   // 只有本版已核 web 目标按各自目标表严格比对；缺字段或坏字段一律拒绝，不得降级到 K11 缺省。
-  const web = ['CAP323','CAP328'].includes(target) || sealedWebTargets().has(target) ? sealedWebFields(target, controlManifest(target)) : undefined
+  const web = ['CAP323','CAP328','CAP331'].includes(target) || sealedWebTargets().has(target) ? sealedWebFields(target, controlManifest(target)) : undefined
   const spans = expected(web).map(([role, files, size, index, retained, reused, requests], seq) => {
     const [served, online, offline] = events.slice(3 * seq, 3 * seq + 3)
     assert.deepEqual(served, { version: role, pid, proxy: true, files, bytes: size, index })
