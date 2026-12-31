@@ -26,6 +26,51 @@ function unpack(journal, name) {
   return execFileSync('/usr/bin/xz', ['-dc'], { input: Buffer.from(encoded, 'base64'), maxBuffer: 2500000 })
 }
 
+function guard340() {
+  const ledger = controlManifest('CAP340').contract.rows.sha256
+  const base = readFileSync(new URL('guard.mjs', import.meta.url), 'utf8')
+  const text = base.slice(0, base.indexOf('import { k11Identity')) +
+    `export function navigationBuild(target) {
+  assert.equal(target, 'CAP340')
+  return { folder: null, ledger: '${ledger}' }
+}
+` + base.slice(base.indexOf('export const origin'))
+  return Buffer.from(text)
+}
+
+const root340 = process.env.E48_PACKAGED_RUNS_340
+for (const [n, tag, pipesHash, timeOnly] of [
+  [251, 'eb03803fbd57a81709141212a90d76db108b8318226fa0a70051def17136f27c',
+    '549aa649c1fc9f347a651db90d9bb91a2e253cc537f7299ff4acd3a8a7207e99', true],
+  [252, '1124b51b06fe44cdfc6e2bc3f2508fa445ff43bf0aeb375bc9e1229416abe79b',
+    'ee6561c08c6a3fa630d8447993684b7b19086a2d9113b0f747b08f654eee4a8a', true],
+]) test('CAP340 ordered navigation evidence ' + n, { skip: !root340 }, async () => {
+  const journal = ['check', ...Array.from({ length: n === 251 ? 11 : 10 }, (_, i) => i + n - 251)]
+    .map(id => readFileSync(root340 + '/340-p' + n + '-' + id + '.log'))
+  assert.equal(sha(JSON.stringify(journal.map(sha))), tag)
+  const pipes = journal.map(row => {
+    const stdout = unpack(row, 'stdout'), stderr = unpack(row, 'stderr')
+    const bytes = bindInstalledRun(row, n, stdout, stderr, 'CAP340')
+    assert.throws(() => bindInstalledRun(row, n, stdout, stderr, 'CAP331'))
+    assert.throws(() => bindInstalledRun(row, 503 - n, stdout, stderr, 'CAP340'))
+    assert.throws(() => bindInstalledRun(row.toString().replace('SEED333 ', 'SEED0 '), n, stdout, stderr, 'CAP340'))
+    return bytes
+  })
+  const audit = n === 251 ? auditNavigation : auditSameTab
+  const guard = guard340()
+  const result = await audit(guard, pipes, pipesHash, 'CAP340')
+  assert.equal(result.timeOnly, timeOnly)
+  assert.equal(result.candidateWrites, 0)
+  assert.deepEqual(result.overflow, [])
+  if (n === 251) {
+    assert.equal(result.physical, 165)
+    assert.equal(result.strictFailures, result.physical)
+    assert.deepEqual(result.otherFailures, [])
+  }
+  await assert.rejects(audit(guard, [...pipes].reverse(), pipesHash, 'CAP340'))
+  await assert.rejects(audit(guard.subarray(1), pipes, pipesHash, 'CAP340'))
+})
+
 function guard331() {
   const ledger = controlManifest('CAP331').contract.rows.sha256
   const base = readFileSync(new URL('guard.mjs', import.meta.url), 'utf8')
