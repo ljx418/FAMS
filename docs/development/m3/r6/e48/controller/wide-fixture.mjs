@@ -6,6 +6,65 @@ const page = 4096
 export const operationIndex = 'CREATE INDEX Operation_updatedAt_idx ON Operation(updatedAt)'
 export const reviewIndex = 'CREATE INDEX DailyReviewRun_updatedAt_idx ON DailyReviewRun(updatedAt)'
 
+// The caller owns the offline file and recovery point. This rehearsal
+// deliberately refuses other ledgers, partial installs and unbound drops.
+export function changeWideIndexes(db, action, expected, checkpoint) {
+  assert(['create','drop'].includes(action) && typeof checkpoint === 'function')
+  assert(!db.isTransaction && db.prepare('PRAGMA busy_timeout').get().timeout === 0)
+  const get = sql => db.prepare(sql).get()
+  const schema = () => {
+    const rows = db.prepare('SELECT type,name,tbl_name,rootpage,sql FROM main.sqlite_schema ORDER BY type,name').all()
+    return {
+      version:get('PRAGMA main.schema_version').schema_version,
+      hash:createHash('sha256').update(JSON.stringify(rows)).digest('hex'),
+    }
+  }
+  const create = action === 'create'
+  const pair = [['Operation_updatedAt_idx',operationIndex],['DailyReviewRun_updatedAt_idx',reviewIndex]]
+  const definitions = db.prepare('SELECT sql FROM main.sqlite_schema WHERE name=? COLLATE NOCASE')
+  const check = installed => {
+    for (const [name,sql] of pair) {
+      const rows = definitions.all(name).map(r => r.sql)
+      assert.deepEqual(rows, installed ? [sql] : [], 'INDEX_OWNERSHIP:' + name)
+    }
+  }
+  const started = performance.now()
+  db.exec('BEGIN EXCLUSIVE')
+  const locked = performance.now()
+  try {
+    assert.equal(get('PRAGMA main.page_size').page_size, page)
+    assert.equal(get('PRAGMA main.journal_mode').journal_mode, 'delete')
+    assert.equal(get('PRAGMA main.auto_vacuum').auto_vacuum, 0)
+    assert(get('PRAGMA main.synchronous').synchronous >= 2)
+    assert.equal(get("SELECT email FROM main.User WHERE id='default'")?.email, 'default@example.invalid')
+    assert(get("SELECT id FROM main.DailyReviewRun WHERE id='history-bplus-saved'"))
+    assert(get("SELECT id FROM main.Operation WHERE id='wide-tail' AND type='synthetic'"))
+    check(!create)
+    const before = schema()
+    if (create) assert.equal(before.version, expected, 'INDEX_VERSION')
+    else assert.deepEqual(before, expected?.after, 'INDEX_OWNER')
+    checkpoint('locked')
+    const statements = []
+    for (const [name,sql] of create ? pair : pair.reverse()) {
+      const start = performance.now()
+      db.exec(create ? sql : 'DROP INDEX main.' + name)
+      statements.push({name,ms:performance.now()-start})
+      checkpoint(name)
+    }
+    check(create)
+    const after = schema()
+    assert.equal(after.version, before.version+2, 'INDEX_SCHEMA')
+    if (!create) assert.equal(after.hash, expected.before.hash, 'INDEX_RESTORE')
+    checkpoint('commit')
+    const ready = performance.now()
+    db.exec('COMMIT')
+    const end = performance.now()
+    return {action,before,after,statements,waitMs:locked-started,lockMs:end-locked,commitMs:end-ready}
+  } finally {
+    if (db.isTransaction) db.exec('ROLLBACK')
+  }
+}
+
 function payload(id, overflow) {
   const pattern = createHash('sha256').update(id).digest('hex')
   const length = 1024 + overflow * (page - 4)
