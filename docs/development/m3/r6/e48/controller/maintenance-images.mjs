@@ -54,8 +54,13 @@ function imagePlan() {
   const raw = read('changes.json')
   const pinned = hash(raw)
   const optimized = pinned === 'fa330d0b0e1768ddaa0c697590676bf273f85c5090c3fb9560450ca2fe016b50'
-  assert(optimized || pinned === oldInventory, 'UNBOUND_INVENTORY')
-  const actions = optimized ? [
+  const action = pinned === 'dc26b4e7eda1961f6a1ad2665ac9bd1cbe9886e78cc70cadb1e30ac58996dd4e'
+  assert(action || optimized || pinned === oldInventory, 'UNBOUND_INVENTORY')
+  const actions = action ? [
+    'ae648f11ed104f743eb242669d1fdfca577f76cf7c8e328559bee91bc4a8169c',
+    'b980815ac3d1f04a28ab512cd301b758411bfd5e32638948b3e516da69fd3f6d',
+    '4202861d4d0649d09b6ce4c10977121e5071ec70840eeec69a5630087d1bb687',
+  ] : optimized ? [
     '1b9215fb9ab3422b4bf7dad31789e007e31e1c14aa4a75c00b7be4975a0029c4',
     '3bab1e284cd41cfb79bfa9a74d74c25cb296cce02e0f8f296ca5309ea7852102',
     '86dc1eb9d61f86da3bd1793fc37f3b4df049a5a15daa6401955ba41bac1de4dd',
