@@ -1,0 +1,84 @@
+diff --git a/C/frontend/src/App.tsx b/C/frontend/src/App.tsx
+--- a/C/frontend/src/App.tsx
++++ b/C/frontend/src/App.tsx
+@@ -12,3 +12,8 @@
+ const Dashboard = lazy(() => import('./pages/Dashboard'))
+-const Positions = lazy(() => import('./pages/Positions'))
++const loadPositions = () => import('./pages/Positions')
++// Fetch code in parallel with the layout. Never prefetch session or account data.
++if (typeof window !== 'undefined' && /^\/positions\/?$/.test(window.location.pathname)) {
++  void loadPositions().catch(() => undefined)
++}
++const Positions = lazy(loadPositions)
+ const Transactions = lazy(() => import('./pages/Transactions'))
+diff --git a/C/frontend/src/components/layout/AppLayout.tsx b/C/frontend/src/components/layout/AppLayout.tsx
+--- a/C/frontend/src/components/layout/AppLayout.tsx
++++ b/C/frontend/src/components/layout/AppLayout.tsx
+@@ -64,4 +64,3 @@
+   )
+-  const [openKeys, setOpenKeys] = useState<string[]>(readStoredOpenKeys)
+
+   const requiredOpenKeys = useMemo(
+@@ -71,4 +70,7 @@
+   const requiredSignature = requiredOpenKeys.join('|')
+-  const appliedSignatureRef = useRef<string>('')
++  const [openKeys, setOpenKeys] = useState(() =>
++    Array.from(new Set([...readStoredOpenKeys(), ...requiredOpenKeys])),
++  )
++  const appliedSignatureRef = useRef(requiredSignature)
+
+   // The parent of the current route is opened once when the route needs it. The user
+@@ -196,3 +198,3 @@
+       {notificationContext}
+-      <Sider
++      {!compactHeader && <Sider
+         width={248}
+@@ -213,3 +215,3 @@
+         </div>
+-      </Sider>
++      </Sider>}
+       <AntLayout className="min-w-0 bg-[#f4f7fb]">
+diff --git a/C/frontend/src/components/investment-workflow/SbAccountWorkspace.tsx b/C/frontend/src/components/investment-workflow/SbAccountWorkspace.tsx
+--- a/C/frontend/src/components/investment-workflow/SbAccountWorkspace.tsx
++++ b/C/frontend/src/components/investment-workflow/SbAccountWorkspace.tsx
+@@ -131,2 +131,3 @@
+   const [auditScopeEpoch,setAuditScopeEpoch]=useState(0)
++  const [showLogin, setShowLogin] = useState(false)
+   const [loginEmail,setLoginEmail]=useState(''),[loginPassword,setLoginPassword]=useState(''),[signingIn,setSigningIn]=useState(false)
+@@ -448,6 +449,8 @@
+         clearStrategyWorkspaceDrafts();accountViews.clear();selectionPreferences.clear()
+-        setCapabilities(null);setUnavailable(false);setAuthRequired(false);setAuthEpoch(value=>value+1)
+-      }).catch(failure=>{if(!c.signal.aborted)setError(messageOf(failure))}).finally(()=>{if(!c.signal.aborted)setSigningIn(false)})
+-    }}>连接本机已授权账户</Button>{legacyButton}</Space>
+-    <Collapse size="small" items={[{key:'existing-user-login',label:'使用已有账号登录',children:<form style={{maxWidth:420}} onSubmit={event=>{
++        setCapabilities(null);setUnavailable(false);setAuthRequired(false);setShowLogin(false);setAuthEpoch(value=>value+1)
++      }).catch(failure=>{if(!c.signal.aborted)setError(messageOf(failure))}).finally(()=>{if(!c.signal.aborted)setSigningIn(false)})
++    }}>连接本机已授权账户</Button>{legacyButton}</Space>
++    <details className="sb-login" open={showLogin} onToggle={event=>setShowLogin(event.currentTarget.open)}>
++      <summary>使用已有账号登录</summary>
++      {showLogin && <form style={{maxWidth:420}} onSubmit={event=>{
+       event.preventDefault()
+@@ -459,3 +462,3 @@
+         clearStrategyWorkspaceDrafts();accountViews.clear();selectionPreferences.clear()
+-        setCapabilities(null);setUnavailable(false);setAuthRequired(false);setAuthEpoch(value=>value+1)
++        setCapabilities(null);setUnavailable(false);setAuthRequired(false);setShowLogin(false);setAuthEpoch(value=>value+1)
+       }).catch(failure=>{if(!c.signal.aborted)setError(messageOf(failure))})
+@@ -466,3 +469,4 @@
+       <Button type="primary" htmlType="submit" icon={<LoginOutlined/>} loading={signingIn}>登录</Button>
+-    </form>}]} />
++      </form>}
++    </details>
+   </section>
+@@ -553,2 +557,3 @@
+       <Select aria-label="账户" value={account||undefined} placeholder="选择已授权账户" allowClear
++        virtual={capabilities.allowedAccounts.length > 20}
+         transitionName={mode === 'assignment' ? '' : undefined} onChange={value=>{
+diff --git a/C/frontend/src/components/investment-workflow/SbAccountWorkspace.css b/C/frontend/src/components/investment-workflow/SbAccountWorkspace.css
+--- a/C/frontend/src/components/investment-workflow/SbAccountWorkspace.css
++++ b/C/frontend/src/components/investment-workflow/SbAccountWorkspace.css
+@@ -4,2 +4,5 @@
+ .sb-workspace p{overflow-wrap:anywhere}
++.sb-login{margin-top:12px;border:1px solid #dbe2ea;border-radius:6px}
++.sb-login summary{padding:8px 12px;cursor:pointer;background:#f8fafc}
++.sb-login form{display:grid;gap:12px;padding:12px}
+ .sb-workspace header .ant-select{min-width:170px;max-width:100%}.sb-workspace .ant-table-cell{vertical-align:top}
