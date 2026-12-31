@@ -8,7 +8,7 @@ diff --git a/backend/src/services/runtime/sqliteBackupService.ts b/backend/src/s
 +import { createReadStream, type BigIntStats } from 'node:fs'
  import { mkdir, open, readFile, readdir, rename, stat, unlink, writeFile } from 'node:fs/promises'
  import { basename, dirname, join, resolve } from 'node:path'
-@@ -40,7 +40,7 @@
+@@ -40,9 +40,14 @@
  const compactTimestamp = (date: Date) => date.toISOString().replace(/[-:.]/g, '').replace('Z', 'Z')
 -
 +
@@ -18,8 +18,17 @@ diff --git a/backend/src/services/runtime/sqliteBackupService.ts b/backend/src/s
 -  const stream = createReadStream(path)
 +  const stream = createReadStream(path, options)
    stream.on('data', (chunk) => digest.update(chunk))
-   stream.on('error', reject)
-@@ -166,12 +166,16 @@
+-  stream.on('error', reject)
+-  stream.on('end', () => resolveHash(digest.digest('hex')))
++  let failure: Error | undefined
++  stream.once('error', error => { failure = error })
++  stream.once('close', () => {
++    if (failure) reject(failure)
++    else if (!stream.readableEnded) reject(new Error('sqlite_backup_read_interrupted'))
++    else resolveHash(digest.digest('hex'))
++  })
+ })
+@@ -166,12 +171,16 @@
  class SqliteBackupService {
    private timer: NodeJS.Timeout | null = null
 -  private running: Promise<Awaited<ReturnType<typeof runVerifiedSqliteBackup>>> | null = null
@@ -40,7 +49,7 @@ diff --git a/backend/src/services/runtime/sqliteBackupService.ts b/backend/src/s
 -    this.stopped = false
      const database = resolveDatabaseUrl()
      const enabled = database.kind === 'sqlite' && Boolean(database.sqlitePath)
-@@ -187,12 +191,14 @@
+@@ -187,12 +196,14 @@
        backupDir: this.backupDir(database.sqlitePath),
      }
 -    void this.initializeSchedule(database.sqlitePath)
@@ -59,7 +68,7 @@ diff --git a/backend/src/services/runtime/sqliteBackupService.ts b/backend/src/s
 +    if (cycle !== this.cycle) return
      this.state = { ...this.state, status: 'stopped', nextRunAt: null }
    }
-@@ -204,9 +210,14 @@
+@@ -204,9 +215,14 @@
    async runNow(reason = 'manual') {
 -    if (this.stopped) throw new Error('sqlite_backup_service_stopped')
 -    if (this.running) return this.running
@@ -76,14 +85,14 @@ diff --git a/backend/src/services/runtime/sqliteBackupService.ts b/backend/src/s
 +    const logger = this.logger
      const run = (async () => {
        this.state = { ...this.state, status: 'running', startedAt: new Date().toISOString(), reason }
-@@ -218,5 +229,5 @@
+@@ -218,5 +234,5 @@
            retention: positiveInteger(process.env.FAMS_SQLITE_BACKUP_RETENTION, 3),
          })
 -        this.state = {
 +        if (signal === this.cycle.signal) this.state = {
            ...this.state,
            status: 'healthy',
-@@ -226,10 +237,12 @@
+@@ -226,10 +242,12 @@
            lastError: null,
          }
 -        this.logger?.info({ backupPath: result.manifest.backupPath, removed: result.removed }, 'Verified SQLite backup completed')
@@ -99,14 +108,14 @@ diff --git a/backend/src/services/runtime/sqliteBackupService.ts b/backend/src/s
 +        logger?.error({ error: message }, 'Verified SQLite backup failed')
          throw error
        } finally {
-@@ -237,5 +250,5 @@
+@@ -237,5 +255,5 @@
        }
      })()
 -    this.running = run
 +    this.running = { signal, result: run }
      return run
    }
-@@ -245,56 +258,90 @@
+@@ -245,56 +263,90 @@
    }
 -
 +

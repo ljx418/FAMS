@@ -286,7 +286,7 @@ async function http(base,method,path,body) {
   const json=await res.json()
   return {status:res.status,json,code:json.code??json.error?.code}
 }
-const {read:accounting, adjacent, summary:accounted}=rehearsalAccounting(database,addedRows)
+const {read:accounting, adjacent, summary:accounted}=rehearsalAccounting(database,addedRows,fixture.kind==='wide-4k')
 async function unchanged(before,role) {
   const after=await accounting()
   assert.deepEqual(Object.keys(after.tables),Object.keys(before.tables))
@@ -470,7 +470,7 @@ async function committed(live,accepted) {
   owned(live.ready)
   const row=await lost(4000)
   assert(row.id && row.operationId && row.key==='round-no-ack')
-  const current=await accounting()
+  const current=await accounting({append:row})
   record('unread-commit',{id:hash(row),before:hash(before),after:hash(current),
     changed:Object.keys(current.tables).filter(t=>current.tables[t]!==after.tables[t])})
   assert.deepEqual(Object.keys(current.tables).filter(t=>current.tables[t]!==after.tables[t]),
@@ -661,6 +661,10 @@ if (addedRows) {
   await accounting({full:true})
   const totals=accounted()
   assert(totals.full===2 && totals.verified>totals.full)
+  if(fixture.kind==='wide-4k') {
+    assert.equal(totals.historyReads,totals.verified)
+    assert(totals.historyBytes>0)
+  }
   console.log('TASK_VERIFY',JSON.stringify(totals))
 }
 images.capacity('retirement')

@@ -2,7 +2,7 @@ diff --git a/tests/r6-scheduled-read.test.mjs b/tests/r6-scheduled-read.test.mjs
 new file mode 100644
 --- /dev/null
 +++ b/tests/r6-scheduled-read.test.mjs
-@@ -0,0 +1,229 @@
+@@ -0,0 +1,248 @@
 +import assert from 'node:assert/strict'
 +import fs from 'node:fs'
 +import { syncBuiltinESMExports } from 'node:module'
@@ -60,7 +60,7 @@ new file mode 100644
 +      const stream = original(path, opts)
 +      peak = Math.max(peak, ++active)
 +      stream.on('data', b => { bytes += b.length })
-+      stream.once('end', () => { active-- })
++      stream.once('close', () => { active-- })
 +      return stream
 +    }
 +    syncBuiltinESMExports()
@@ -93,7 +93,7 @@ new file mode 100644
 +  }
 +}
 +
-+async function holdStartup(t, log = logger, settings = {}) {
++async function holdStartup(t, log = logger, settings = {}, close) {
 +  const root = fs.mkdtempSync(join(tmpdir(), 'r6-start-'))
 +  const databasePath = join(root, 'test.db'), backupDir = join(root, 'backups')
 +  const svc = new sqliteBackupService.constructor()
@@ -130,7 +130,7 @@ new file mode 100644
 +
 +  // Pause only the real old read. Both backups, hashes and SQLite checks are real.
 +  fs.createReadStream = (name, options) => {
-+    const stream = original(name, options)
++    const stream = original(name, close ? {...options,fs:{open:fs.open,read:fs.read,close}} : options)
 +    if (!reader && name === first.manifest.backupPath) {
 +      reader = stream
 +      stream.once('data', () => { stream.pause(); entered() })
@@ -143,6 +143,25 @@ new file mode 100644
 +  assert.equal(svc.getStatus().status, 'initializing')
 +  return { svc, reader, first: first.manifest, databasePath, backupDir }
 +}
++
++test('a stop cannot release ownership while the old backup descriptor is closing', {timeout:5000}, async t => {
++  const gate = Promise.withResolvers()
++  const {svc,reader} = await holdStartup(t,logger,{},(fd,cb) => {
++    gate.resolve(() => fs.close(fd,cb))
++  })
++  reader.resume()
++  const release = await gate.promise
++  let returned = false
++  const stopping = svc.stop().then(() => { returned = true })
++  try {
++    await new Promise(setImmediate)
++    assert.equal(returned,false)
++  } finally {
++    release()
++    await stopping
++  }
++  assert.equal(reader.closed,true)
++})
 +
 +test('a manual backup and its duplicate win over the old scan', { timeout: 5000 }, async t => {
 +  const { svc, reader, first, backupDir } = await holdStartup(t)

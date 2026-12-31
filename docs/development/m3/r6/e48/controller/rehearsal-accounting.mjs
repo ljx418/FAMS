@@ -5,9 +5,7 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { dbSnapshot, fileIdentity } from './maintenance-reader.mjs'
-
-const blockSize = 1024 * 1024
-const lanes = 4
+import { historyWitness, pageStreams } from './rehearsal-history.mjs'
 
 function taskLayout(db, pageSize, root) {
   const count = db.prepare('PRAGMA page_count').get().page_count
@@ -27,43 +25,10 @@ function taskLayout(db, pageSize, root) {
   return {mask,cells,bytes:pages*pageSize}
 }
 
-async function taskBytes(file, pageSize, layout) {
-  // Read adjacent pages in bounded blocks, even on DrvFS. The same four
-  // ordered streams are compared separately, independent of completion order.
-  const width = blockSize / pageSize
-  const {mask} = layout
-  async function scan(lane) {
-    const buf=Buffer.allocUnsafe(blockSize)
-    const digest=createHash('sha256')
-    let bytes=0
-    for (let at=lane*width; at<mask.length; at+=width*lanes) {
-      const block=mask.subarray(at,at+width)
-      if (!block.includes(1)) continue
-      const size=block.length*pageSize
-      const {bytesRead}=await file.read(buf,0,size,at*pageSize)
-      assert.equal(bytesRead,size,'SHORT_TASK_READ')
-      for (let first=block.indexOf(1); first!==-1;) {
-        const zero=block.indexOf(0,first)
-        const end=zero<0 ? block.length : zero
-        digest.update(buf.subarray(first*pageSize,end*pageSize))
-        bytes+=(end-first)*pageSize
-        first=block.indexOf(1,end)
-      }
-    }
-    return {bytes,hash:digest.digest('hex')}
-  }
-  // Drain every outstanding read before releasing the SQLite read lock.
-  const all=await Promise.allSettled(Array.from({length:lanes},(_,i)=>scan(i)))
-  const rows=all.map(row=>{
-    if (row.status==='rejected') throw row.reason
-    return row.value
-  })
-  assert.equal(rows.reduce((sum,row)=>sum+row.bytes,0),layout.bytes)
-  return rows
-}
-
-export function rehearsalAccounting(database, addedRows) {
+export function rehearsalAccounting(database, addedRows, wide = false) {
   assert(Number.isSafeInteger(addedRows) && addedRows>=0)
+  const history = wide ? historyWitness() : null
+  assert(!wide || addedRows > 0)
   let witness, latest
   const totals={full:0,verified:0,bytesPerCheck:0,shared:0}
 
@@ -78,7 +43,7 @@ export function rehearsalAccounting(database, addedRows) {
     return receipt
   }
 
-  async function read({full=false}={}) {
+  async function read({full=false,append}={}) {
     latest=undefined
     const snapshot=dbSnapshot(database)
     const db=new DatabaseSync(database,{readOnly:true})
@@ -102,14 +67,19 @@ export function rehearsalAccounting(database, addedRows) {
         const binding={identity,schema,pageSize,encoding:db.prepare('PRAGMA encoding').get().encoding}
         if (witness) assert.deepEqual(binding,witness.binding,'TASK_BINDING')
         const layout=witness?.layout ?? taskLayout(db,pageSize,schema.rootpage)
-        const streams=await taskBytes(file,pageSize,layout)
+        const streams=await pageStreams(file,pageSize,layout)
         if (witness) assert.deepEqual(streams,witness.streams,'TABLE_DRIFT:OperationTask')
         task={binding,layout,streams}
       }
+      const pair = history && await history(db, file, keys, {full,append})
       let updated
       const tables={}
       for (const {name} of keys) {
         assert(/^\w+$/.test(name))
+        if (pair && Object.hasOwn(pair.tables,name)) {
+          tables[name]=pair.tables[name]
+          continue
+        }
         if (name==='OperationTask' && witness && !full) {
           // All bytes reachable from the same root were just rehashed inside
           // this snapshot. Only the JSON re-encoding is redundant.
@@ -142,6 +112,11 @@ export function rehearsalAccounting(database, addedRows) {
         totals.verified++
         totals.bytesPerCheck=task.layout.bytes
         witness ??= {...task,rows:tables.OperationTask}
+      }
+      if (pair) {
+        pair.commit()
+        totals.historyReads=(totals.historyReads ?? 0)+1
+        totals.historyBytes=(totals.historyBytes ?? 0)+pair.bytes
       }
       const receipt=Object.freeze({tables:Object.freeze(tables),updated})
       latest={receipt,snapshot}
