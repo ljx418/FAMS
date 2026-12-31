@@ -32,7 +32,7 @@ export function checkPages(bytes, kind, target = 'B107', expect = OLD_EXPECT) {
   // 期望数固定为原始 54 项与 3 份历史：不得由调用方调低或改写。
   assert.deepEqual(expect, OLD_EXPECT, '页面期望数必须保持原始 54 项与 3 份历史')
   const evidence = browserMonitor(bytes,kind)
-  if (target === 'CAP323' || isCaptureTarget(target)) checkInitialPageGate(bytes, 'N')
+  if (['CAP323','CAP328'].includes(target) || isCaptureTarget(target)) checkInitialPageGate(bytes, 'N')
   const { rows,report } = evidence
   const { receipt } = decode(bytes, target)
   const result = verifyContinuation(bytes, target)

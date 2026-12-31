@@ -539,9 +539,9 @@ test('HIST 与 CAP137 逐版核对，B107 / S126 保留相同的封存约束', {
     ["  || target === S1_CONTROL_TARGET || target === HISTORY_CONTROL_TARGET\n", 1],
     ["  if (target === HISTORY_CONTROL_TARGET) {\n", 1],
     ["    assertHistoryTableFile()\n    return historyControlTarget()\n", 1],
-    ["const sealedCandidate = target => target === 'CAP323' || target === 'B107' || isCaptureTarget(target)\n", 1],
+    ["const sealedCandidate = target => Object.hasOwn(builds, target) || target === 'B107' || isCaptureTarget(target)\n", 1],
     ["    if (sealedCandidate(target)) assert.notEqual(base.layers.R, R.digest)\n", 1],
-    ["export const buildPhases = target => target !== 'CAP323' && sealedCandidate(target)\n", 1],
+    ["export const buildPhases = target => !Object.hasOwn(builds, target) && sealedCandidate(target)\n", 1],
     ["    } else if (target === HISTORY_CONTROL_TARGET || isCaptureTarget(target)) {\n", 1],
     ["        assertCaptureAssemblyEvidence(observed, target)\n", 1],
     ["        assertHistoryAssemblyEvidence(assertHistoryReceipt(JSON.parse(build)), observed)\n", 1],
@@ -783,7 +783,7 @@ test('代理读回：B107、S126、HIST 各按本版已核 web 严格比对，�
   for (const [needle, times] of [
     ["export function sealedWebTargets() {", 1],
     ["export function sealedWebFields(target, manifest) {", 1],
-    ["target === 'CAP323' || sealedWebTargets().has(target) ? sealedWebFields(target, controlManifest(target)) : undefined", 1],
+    ["['CAP323','CAP328'].includes(target) || sealedWebTargets().has(target) ? sealedWebFields(target, controlManifest(target)) : undefined", 1],
     ["import { S1_CONTROL_TARGET } from '../controller/s1-target.mjs'", 1],
     ["import { CAPTURE_ORDER, HISTORY_CONTROL_TARGET } from '../controller/history-target.mjs'", 1],
   ]) {

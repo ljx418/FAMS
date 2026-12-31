@@ -16,10 +16,19 @@ const journals = [
   'a4a39cfd4af402fdb9962e0eb53b0bce7c34500477a6e1a91560d2772e23e844',
   '0bb96162201279dd3bd93dd672f2de2cd62102a3e560344a12e6aaef41c7dd68',
 ]
-for (const [i, digest] of journals.entries()) {
+const journals328 = [
+  'ce83063323dee05d4dcd265d8fbb654e0b11feb208268cdc395b91ec47ceecb8',
+  '589e2fdc6c0e0427abfe70d77afcdcc689691bbb1aff9064db3232878119b7fe',
+  '070b3a4cd5c36ecd2fac23df8a23d42e19883297fec1e5b6613c8aaa71f0c91b',
+  '0ac976be579cc48930645e9596ee1c5c9c644a83274ce5fe2fe841ed679019f2',
+]
+for (const [target,root,logs] of [
+  ['CAP323',journalRoot,journals],
+  ['CAP328',process.env.E48_PACKAGED_RUNS_328,journals328],
+]) for (const [i,digest] of logs.entries()) {
   const n = 246 + i
-  test('CAP323 installed receipt ' + n, { skip: !journalRoot }, () => {
-    const journal = readFileSync(journalRoot + '/' + n + '.log')
+  test(target + ' installed receipt ' + n, { skip: !root }, () => {
+    const journal = readFileSync(root + '/' + (target === 'CAP328' ? '329-' : '') + n + '.log')
     assert.equal(createHash('sha256').update(journal).digest('hex'), digest)
     const unpack = name => {
       let encoded = ''
@@ -31,21 +40,24 @@ for (const [i, digest] of journals.entries()) {
       return execFileSync('/usr/bin/xz', ['-dc'], { input: Buffer.from(encoded, 'base64'), maxBuffer: 2500000 })
     }
     const stdout = unpack('stdout'), stderr = unpack('stderr')
-    const audit = (bytes, t = 'CAP323') => {
+    const audit = (bytes, t = target) => {
       if (n === 246) return verifyContinuation(bytes, t)
       if (n === 249) return checkPositions(bytes, t)
       return checkIntentDetails(bytes, n === 247 ? 'pre' : 'live', t)
     }
-    const result = audit(bindInstalledRun(journal, n, stdout, stderr))
+    const result = audit(bindInstalledRun(journal, n, stdout, stderr, target))
     if (n === 246) assert.equal(result.positiveWorkflowAcceptance, false)
     if (n === 247) assert.deepEqual([result.groups, result.reads], [16, 52])
     if (n === 248) assert.deepEqual([result.visits, result.resolved, result.crossChannelLocked], [19, 3, 2])
     if (n === 249) assert.equal(result.observations, 26)
+    const other = target === 'CAP328' ? 'CAP323' : 'CAP328'
+    assert.throws(() => audit(stdout, other))
+    assert.throws(() => bindInstalledRun(journal, n, stdout, stderr, other))
     assert.throws(() => audit(stdout, 'CAP242'))
     assert.throws(() => audit(Buffer.from(stdout)))
-    assert.throws(() => bindInstalledRun(journal.toString().replace('78a4da74ad3','78a4da74ad8'), n, stdout, stderr))
-    assert.throws(() => bindInstalledRun(journal, n === 246 ? 247 : 246, stdout, stderr))
-    assert.throws(() => bindInstalledRun(journal.toString().replace('oom_kill 0','oom_kill 1'), n, stdout, stderr))
+    assert.throws(() => bindInstalledRun(journal.toString().replace(/"pkg":"\w{64}"/,'"pkg":"bad"'), n, stdout, stderr, target))
+    assert.throws(() => bindInstalledRun(journal, n === 246 ? 247 : 246, stdout, stderr, target))
+    assert.throws(() => bindInstalledRun(journal.toString().replace('oom_kill 0','oom_kill 1'), n, stdout, stderr, target))
     stdout[stdout.length - 4] ^= 1
     assert.throws(() => audit(stdout))
   })
