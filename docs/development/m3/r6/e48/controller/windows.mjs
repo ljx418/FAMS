@@ -189,6 +189,32 @@ function measure(floor, observed) {
   return observed
 }
 
+// The first DDL is serial: do not hide it inside either closed reader or
+// allow a cheap index build to compensate for a slow integrity check.
+function buildTimes(receipt, indexes) {
+  if (indexes !== 'both') {
+    assert(receipt === undefined, 'FIELD_INDEX_SCOPE')
+    return []
+  }
+  assert(isRun(receipt) && receipt.action === 'create', 'FIELD_INDEX_BUILD')
+  const { before, after, statements, ms, lockMs, commitMs, integrityMs, waitMs } = receipt
+  digest(before?.hash)
+  digest(after?.hash)
+  assert(Number.isSafeInteger(before.version) && before.version >= 0 &&
+    after.version === before.version + 2 && after.hash !== before.hash, 'FIELD_INDEX_SCHEMA')
+  assert(Array.isArray(statements) && statements.length === 2 &&
+    statements[0]?.name === 'Operation_updatedAt_idx' &&
+    statements[1]?.name === 'DailyReviewRun_updatedAt_idx', 'FIELD_INDEX_DEFINITIONS')
+  const costs = statements.map(s => s.ms)
+  assert([...costs, ms, lockMs, commitMs, integrityMs].every(positive) &&
+    Number.isFinite(waitMs) && waitMs >= 0 && receipt.integrity === 'ok' &&
+    receipt.foreignKeyViolationCount === 0, 'FIELD_INDEX_CHECK')
+  const overhead = lockMs - costs[0] - costs[1] - commitMs
+  const other = ms - lockMs - integrityMs - waitMs
+  assert(overhead >= -0.001 && other >= -0.001, 'FIELD_INDEX_SPAN')
+  return [...costs, commitMs, Math.max(0,overhead), integrityMs, waitMs, Math.max(0,other)]
+}
+
 // Pre-stop rejection only. The target is independently reviewed and held by
 // the operator, never inferred from the synthetic ledger or a healthy port.
 export function evaluateField(input, expectedBinding, target) {
@@ -212,7 +238,8 @@ export function evaluateField(input, expectedBinding, target) {
   // openMs includes the target's closed read, cold start and normal probe
   // through a scheduled, matching backup. Both serial intervals count.
   assert(positive(target.closedPairMs) && positive(target.openMs), 'FIELD_CLOCK')
-  const minimumMs = target.closedPairMs + target.openMs
+  const build = buildTimes(target.indexBuild, target.fixture?.indexes)
+  const minimumMs = target.closedPairMs + target.openMs + (target.indexBuild?.ms ?? 0)
   assert(minimumMs <= latest.cutoffMs, 'FIELD_PREFIX_OVER_BUDGET')
   const reads = readPair(target.readsMs, target.closedPairMs)
   const phases = opening(target.timing, target.openMs)
@@ -241,6 +268,12 @@ export function evaluateField(input, expectedBinding, target) {
       assert(load.backupCount === 3 && load.backupBytes === 3 * load.ledgerBytes, 'FIELD_BACKUPS')
       assert(load.ledgerBytes === input.calibration[0].workload.ledgerBytes, 'FIELD_LOAD_DRIFT')
     }
+    const indexTimes = measure(build, buildTimes(load.indexBuild, target.fixture?.indexes))
+    if (indexTimes.length) {
+      assert.deepEqual(load.indexBuild.before, input.calibration[0].workload.indexBuild.before, 'FIELD_INDEX_BASE')
+      assert.deepEqual(load.indexBuild.after, input.calibration[0].workload.indexBuild.after, 'FIELD_INDEX_RESULT')
+      assert(load.indexBuild.ms + load.closedPairMs <= run.handoffAt - run.releasedAt, 'FIELD_INDEX_WINDOW')
+    }
     const committed = run.recovered === 'R'
     const recoveryPair = committed ? load.returnPairMs : 0
     if (committed) assert(positive(recoveryPair) && positive(load.candidateOpenMs) &&
@@ -262,7 +295,7 @@ export function evaluateField(input, expectedBinding, target) {
       // C stopped before spawn; only its closed read was attempted.
       first = measure(starts.C, [load.candidateClosedMs])
     }
-    return { run, pair, first, last, repeat }
+    return { run, pair, first, last, repeat, indexTimes }
   })
   for (const [, , scheduler, history, , wait] of Object.values(starts)) {
     assert(scheduler + history <= readbackMs, 'FIELD_HTTP_BUDGET')
@@ -270,8 +303,9 @@ export function evaluateField(input, expectedBinding, target) {
   }
   const tails = { N:[], R:[] }
   const prefixes = []
-  for (const { run, pair, first, last, repeat } of samples) {
-    prefixes.push((run.decisionAt ?? run.t1) - run.t0 + extra(drains.N, pair) + extra(starts.C, first))
+  for (const { run, pair, first, last, repeat, indexTimes } of samples) {
+    prefixes.push((run.decisionAt ?? run.t1) - run.t0 + extra(build, indexTimes)
+      + extra(drains.N, pair) + extra(starts.C, first))
     if (run.recovered !== 'C') {
       tails[run.recovered].push(run.t1 - run.decisionAt + (repeat ? extra(drains.C, repeat) : 0)
         + extra(starts[run.recovered], last))

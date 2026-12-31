@@ -155,6 +155,40 @@ test('field series must keep the measured 4 KiB profile, exact indexes and backu
   }
 })
 
+test('dual indexes require timed installation after vacancy, including both calibrations', () => {
+  const ledgerBytes = 5006020608
+  const fixture = { kind:'wide-4k', indexes:'both', operations:1537, reviews:192, tasks:1536 }
+  const build = {
+    action:'create', before:{ version:345, hash:h('before') }, after:{ version:347, hash:h('after') },
+    statements:[{name:'Operation_updatedAt_idx',ms:200},{name:'DailyReviewRun_updatedAt_idx',ms:100}],
+    ms:800, lockMs:400, commitMs:50, waitMs:10, integrityMs:350, integrity:'ok', foreignKeyViolationCount:0,
+  }
+  const load = { ledgerBytes, backupBytes:ledgerBytes*3, backupCount:3, fixture, indexBuild:build }
+  const actual = { ...target, ...load }
+  const data = measured()
+  const all = [...data.calibration,...data.runs]
+  for (const row of all) Object.assign(row.workload,structuredClone(load))
+  const result = evaluateField(data,binding,actual)
+  assert.equal(result.minimumMs, target.closedPairMs + target.openMs + build.ms)
+  assert.throws(()=>evaluateField(data,binding,{...actual,indexBuild:undefined}),/FIELD_INDEX_BUILD/)
+  for (const row of all) {
+    for (const bad of [undefined, {action:'drop'}, {ms:1001}, {ms:750}, {commitMs:101},
+      {integrity:'corrupt'}, {foreignKeyViolationCount:1}, {waitMs:-1},
+      {statements:build.statements.toReversed()}, {after:build.before},
+      {before:{...build.before,hash:h('other')}}, {after:{...build.after,hash:h('other')}}]) {
+      row.workload.indexBuild = bad && {...build,...bad}
+      assert.throws(()=>evaluateField(data,binding,actual),/FIELD_INDEX_/)
+    }
+    row.workload.indexBuild = structuredClone(build)
+  }
+  // Two steps grew; the matching savings in overhead cannot subsidize them.
+  all[0].workload.indexBuild.statements[0].ms += 30
+  all.at(-1).workload.indexBuild.integrityMs += 30
+  const slower = evaluateField(data,binding,actual)
+  assert.deepEqual(slower.prefixes, result.prefixes.map(v => v + 60))
+  assert.deepEqual(slower.recoveryMs, result.recoveryMs)
+})
+
 test('field envelope applies to both calibrations and all six samples', () => {
   for (const patch of [{mode:'memory'}, {backupScheduled:false}, {ledgerBytes:9999},
     {backupCount:2}, {backupBytes:29999}, {closedPairMs:2001}, {openMs:80001}]) {
