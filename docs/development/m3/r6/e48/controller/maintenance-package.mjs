@@ -34,6 +34,9 @@ export function sidecar(parcel) {
     { batch:323, sums:'582b177eb8c6c5183681c1f63bca7a1bdd342cb49ea1df02830bffeaedddc3b1',
       assembly:'1d343dff76c45fc86f22282514a83b07901d4655806d0d3c21c852097a1ad14e',
       changes:'dc26b4e7eda1961f6a1ad2665ac9bd1cbe9886e78cc70cadb1e30ac58996dd4e' },
+    { batch:328, sums:'c353b8303eada90e5de8afbbd134358d44c2b554370d19a10d59a262e39588a9',
+      assembly:'1b71169d9c286b1d775fc0b9b6419a74173c6930ca280896e38433a2845bff9b',
+      changes:'4f60551efd2d8293cd75da878a6f3d59dfa38ad8496b104cc8b7e7237ff1e731' },
   ].find(item => item.sums === digest)
   assert(release, 'UNBOUND_PACKAGE')
   const sums = exact(sumsFile, release.sums)
@@ -68,8 +71,8 @@ const pins = {
   'controller/maintenance-start.mjs':'5f05946ed2276623a1a47a797bd768dd58671b8002484f116b439014025006d6',
   'controller/maintenance-session.mjs':'0468ccafca15ceb315117e2fe71241866c4b4ec1a5c46a641980afcdeb683af0',
   'controller/windows.mjs':'c64b53e8b27925d712b9c56a973d701567640b99c64211482c71a24faf6176e8',
-  'release/legacy-history.mjs':'5bad890ba9804f4b0644173649f89deeab8b1970c762296c8438457b1f532b23',
-  'release/readback.mjs':'5d72485f670f9bd8b361bf8bb87a92ea0622923ff856fb558945a8b4ad768930',
+  'release/legacy-history.mjs':'f421dea15dd8ed642e590f6d31fe45c5ddf2656bc9bd9969ca2c1146b05baa2b',
+  'release/readback.mjs':'aad71da3139d13c895a46ffa5cb46a2b2933335734bf6c55194a4d35b9f84e96',
   'release/served-readback.mjs':'5df1dc04192e9ee697dfc2f6cda2514da57bdf76bd1e4bcc42bc844005ab1b68',
   'release/bplus/transition-review.json':'8182020cb3886f171bf3984a3670b52e9ca3ebc42ff01092edb8fcbd8965a2f5',
 }

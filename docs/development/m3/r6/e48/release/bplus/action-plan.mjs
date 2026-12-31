@@ -5,14 +5,14 @@ import { rebuild } from '../candidate48.mjs'
 import { changeInventory } from './change-inventory.mjs'
 import { optimizedDigest } from './optimized-plan.mjs'
 
-const source = '6f018653ae532207c1308b66110133873a1d6cf687939c4f0c69d38c43166b21'
+const source = 'e359449cbf5ba5867146f3bc73621fa3f0860cc3823ce7c7974d87dc23dc278e'
 const publication = '39d9fc4b1fa6acf4db16c3d711d1f423a707db3d166b1e11d01e19bb5bd3e8a1'
-const filesDigest = '24c4734217fafaf061f57f39c9791e70776a5cfe9999e3e361db3bb25b98cd58'
+const filesDigest = '11c306127778c29f2a2b668d81011c028f9e1e294ff5c0d8c809137b1e08fdb0'
 const backend = ['routes/position', 'services/review/alipayTransitionAnalysis']
   .flatMap(f => ['.js','.js.map','.d.ts','.d.ts.map'].map(ext => 'backend/dist/' + f + ext))
 const web = 'frontend/dist/'
 const priorSums = 'b8f6d6bf01998471c9d67aca98c5d63722ba391ffc73b24e74ebe94eb02b2ee9'
-export const actionDigest = 'dc26b4e7eda1961f6a1ad2665ac9bd1cbe9886e78cc70cadb1e30ac58996dd4e'
+export const actionDigest = '4f60551efd2d8293cd75da878a6f3d59dfa38ad8496b104cc8b7e7237ff1e731'
 
 // Bind the whole web build. A changed entry can add, retire or rename lazy chunks.
 function capture(emitted) {
@@ -60,7 +60,7 @@ async function plan(deps, base, inputs, patch, artifacts) {
   const manifest = {
     ...prior, prior:prior.contract.rows, source, ...checked.layers,
     contract:checked.summary, slots:checked.slots, budget:checked.budget,
-    transitionAction:{ base:optimizedDigest, source:prior.source, patch:publication, emitted:filesDigest },
+    transitionAction:{ base:optimizedDigest, source:prior.source, patch:publication, reviewProgress:'3899734d8824898cfa14cd32f1054e43a77b796f101310d090e91b3339a058b4', taskStatus:'0aedd9e2c48b185e3ec31cd17221ca8a65dee0d39e09c94f1d65f0edf8ce2b21', emitted:filesDigest },
   }
   const inventory = changeInventory({deps, rows:result.rows, legs:checked.legs, manifest},{pin,sha})
   assert.equal(sha(JSON.stringify(inventory)),actionDigest,'ACTION_INVENTORY')
@@ -86,8 +86,8 @@ export async function assembleAction({ deps, sourceManifest, patch, emitted, rea
     publish(name,data)
   }
   const { manifest, rows } = inventory
-  const assembly = Buffer.from(JSON.stringify({scope:'OFFLINE_ASSEMBLY_ONLY',base:317,batch:323,plan:manifest}) + '\n')
-  push('assembly-323.json',assembly)
+  const assembly = Buffer.from(JSON.stringify({scope:'OFFLINE_ASSEMBLY_ONLY',base:317,batch:328,plan:manifest}) + '\n')
+  push('assembly-328.json',assembly)
   push('changes.json',Buffer.from(JSON.stringify(inventory)))
   for (const name of original.keys()) {
     if (name.startsWith('maintenance/')) push(name,base(name))
@@ -111,8 +111,8 @@ export async function assembleAction({ deps, sourceManifest, patch, emitted, rea
   }
   assert.equal(result.length,7735)
   const index = Buffer.from(result.sort().join('\n') + '\n')
-  assert.equal(sha(assembly),'1d343dff76c45fc86f22282514a83b07901d4655806d0d3c21c852097a1ad14e','ACTION_ASSEMBLY')
-  assert.equal(sha(index),'582b177eb8c6c5183681c1f63bca7a1bdd342cb49ea1df02830bffeaedddc3b1','ACTION_SUMS')
+  assert.equal(sha(assembly),'1b71169d9c286b1d775fc0b9b6419a74173c6930ca280896e38433a2845bff9b','ACTION_ASSEMBLY')
+  assert.equal(sha(index),'c353b8303eada90e5de8afbbd134358d44c2b554370d19a10d59a262e39588a9','ACTION_SUMS')
   publish('SHA256SUMS',index)
   return { sums:sha(index), assembly:sha(assembly), changes:actionDigest }
 }

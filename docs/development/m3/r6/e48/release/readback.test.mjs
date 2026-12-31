@@ -1013,29 +1013,38 @@ test('serving guard checks the build and both historical bindings before any GET
   assert.equal((await verifyServed({ pins, loaded })).requests, 0)
 })
 
-test('323 selects its own ledger and retains R only with the corresponding build', async () => {
+for (const release of [323,328]) test(`${release} selects its own ledger and retains R only with the corresponding build`, async () => {
   const { originalTarget } = await import('./readback.mjs')
   const { inspectRetainedHistory } = await import('./legacy-history.mjs')
-  const { pins, record } = pairedReceipts(true, 323)
+  const { pins, record } = pairedReceipts(true, release)
   const loaded = { backend:pins.backend, ledger:pins.ledger }
-  const plan = originalTarget(pins, loaded, 323)
+  const plan = originalTarget(pins, loaded, release)
   assert(plan.transitionAction)
-  assert(inspectOriginalReceipts(pins, record, 323).matched)
+  assert(inspectOriginalReceipts(pins, record, release).matched)
   assert.equal(inspectRetainedHistory(pins, record), 'RETAINED_BUILD')
   const rollback = { ...pins, backend:plan.R.digest }
   assert.equal(inspectRetainedHistory(rollback, record), 'EXPECTATION')
+  if (release === 328) {
+    const other = pairedReceipts(true, 323)
+    assert.equal(other.pins.backend,pins.backend)
+    assert.notEqual(other.pins.ledger,pins.ledger)
+    assert.equal(originalTarget(pins, loaded, 323), null)
+    assert.equal(originalTarget(other.pins, loaded, 328), null)
+    assert.equal(originalTarget(other.pins, { ...loaded, ledger:other.pins.ledger }, 328), null)
+    assert(plan.transitionAction.taskStatus && plan.transitionAction.reviewProgress)
+  }
   for (const previous of [242,317]) {
     const old = pairedReceipts(true, previous)
     assert.notEqual(old.pins.backend, pins.backend)
     assert.notEqual(old.pins.ledger, pins.ledger)
     assert.equal(originalTarget(pins, loaded, previous), null)
-    assert.equal(originalTarget(old.pins, loaded, 323), null)
-    assert(!inspectOriginalHistory(pins, old.record, 323).matched)
+    assert.equal(originalTarget(old.pins, loaded, release), null)
+    assert(!inspectOriginalHistory(pins, old.record, release).matched)
   }
-  assert.equal(originalTarget(pins, loaded, '323'), null)
+  assert.equal(originalTarget(pins, loaded, String(release)), null)
   const broken = structuredClone(record)
   change(broken.tonghuashun.detail, d => { delete d.report.volatilityAudit })
-  assert(!inspectOriginalHistory(pins, broken, 323).matched)
+  assert(!inspectOriginalHistory(pins, broken, release).matched)
 })
 
 test('317 keeps the 242 history but cannot borrow its installation or rollback identity', async () => {

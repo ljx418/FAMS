@@ -55,8 +55,13 @@ function imagePlan() {
   const pinned = hash(raw)
   const optimized = pinned === 'fa330d0b0e1768ddaa0c697590676bf273f85c5090c3fb9560450ca2fe016b50'
   const action = pinned === 'dc26b4e7eda1961f6a1ad2665ac9bd1cbe9886e78cc70cadb1e30ac58996dd4e'
-  assert(action || optimized || pinned === oldInventory, 'UNBOUND_INVENTORY')
-  const actions = action ? [
+  const taskStatus = pinned === '4f60551efd2d8293cd75da878a6f3d59dfa38ad8496b104cc8b7e7237ff1e731'
+  assert(taskStatus || action || optimized || pinned === oldInventory, 'UNBOUND_INVENTORY')
+  const actions = taskStatus ? [
+    '337e974397c592169f565956acde4f35cd99f0c172857f8278a74c5eafb97ca9',
+    '70c61acc1cfb4ae5551958f0c10a68f3c22b0bf26435d0e96d9e5d756d27eaf8',
+    '848569f9cc630dc89161b7c4137a630b82eb05c10abe419906c62d0729ca3e4e',
+  ] : action ? [
     'ae648f11ed104f743eb242669d1fdfca577f76cf7c8e328559bee91bc4a8169c',
     'b980815ac3d1f04a28ab512cd301b758411bfd5e32638948b3e516da69fd3f6d',
     '4202861d4d0649d09b6ce4c10977121e5071ec70840eeec69a5630087d1bb687',
