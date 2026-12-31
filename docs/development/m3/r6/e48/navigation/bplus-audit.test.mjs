@@ -4,6 +4,52 @@ import { test } from 'node:test'
 import { checkInitialPageGate, checkPages } from './bplus-audit.mjs'
 import { checkIntentDetails } from './intent-audit.mjs'
 import { checkPositions } from './bplus-position-audit.mjs'
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { bindInstalledRun } from '../controller/verify.mjs'
+import { verifyContinuation } from '../controller/continuation-audit.mjs'
+
+const journalRoot = process.env.E48_PACKAGED_RUNS
+const journals = [
+  'c06f63f8c5f59794d97768c790fd3e9852fde7f4c7b3688228b1ba3e5ee6fd10',
+  '1d1d9e63b407ec169fab537784ade0825fad8476a80a8489c48c8e34aad99a39',
+  'a4a39cfd4af402fdb9962e0eb53b0bce7c34500477a6e1a91560d2772e23e844',
+  '0bb96162201279dd3bd93dd672f2de2cd62102a3e560344a12e6aaef41c7dd68',
+]
+for (const [i, digest] of journals.entries()) {
+  const n = 246 + i
+  test('CAP323 installed receipt ' + n, { skip: !journalRoot }, () => {
+    const journal = readFileSync(journalRoot + '/' + n + '.log')
+    assert.equal(createHash('sha256').update(journal).digest('hex'), digest)
+    const unpack = name => {
+      let encoded = ''
+      for (const row of journal.toString().split('\n').filter(s => s.startsWith('WIRE319 ' + name + ' '))) {
+        const [, , offset, part] = row.split(' ')
+        assert.equal(+offset, encoded.length)
+        encoded += part
+      }
+      return execFileSync('/usr/bin/xz', ['-dc'], { input: Buffer.from(encoded, 'base64'), maxBuffer: 2500000 })
+    }
+    const stdout = unpack('stdout'), stderr = unpack('stderr')
+    const audit = (bytes, t = 'CAP323') => {
+      if (n === 246) return verifyContinuation(bytes, t)
+      if (n === 249) return checkPositions(bytes, t)
+      return checkIntentDetails(bytes, n === 247 ? 'pre' : 'live', t)
+    }
+    const result = audit(bindInstalledRun(journal, n, stdout, stderr))
+    if (n === 246) assert.equal(result.positiveWorkflowAcceptance, false)
+    if (n === 247) assert.deepEqual([result.groups, result.reads], [16, 52])
+    if (n === 248) assert.deepEqual([result.visits, result.resolved, result.crossChannelLocked], [19, 3, 2])
+    if (n === 249) assert.equal(result.observations, 26)
+    assert.throws(() => audit(stdout, 'CAP242'))
+    assert.throws(() => audit(Buffer.from(stdout)))
+    assert.throws(() => bindInstalledRun(journal.toString().replace('78a4da74ad3','78a4da74ad8'), n, stdout, stderr))
+    assert.throws(() => bindInstalledRun(journal, n === 246 ? 247 : 246, stdout, stderr))
+    assert.throws(() => bindInstalledRun(journal.toString().replace('oom_kill 0','oom_kill 1'), n, stdout, stderr))
+    stdout[stdout.length - 4] ^= 1
+    assert.throws(() => audit(stdout))
+  })
+}
 
 test('CAP137 starts only after admission release, with the identical gate on the initial mount', () => {
   const stat = { ino: '42', size: '133', nlink: '1' }

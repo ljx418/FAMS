@@ -26,13 +26,99 @@ const sha = b => createHash('sha256').update(b).digest('hex')
 const single = rows => { assert.equal(rows.length, 1); return rows[0] }
 const line = (lines, prefix) => single(lines.filter(x => x.startsWith(prefix))).slice(prefix.length)
 
-const sealedCandidate = target => target === 'B107' || isCaptureTarget(target)
+// Packaged runs have a separate systemd receipt, not a second compiler in the browser.
+const units = new WeakMap()
+const launches = Object.freeze({
+  246: '["node","--import","tsx","/work/e48-tools/e48-control-k11.mjs","diagnose"] 252a004ef321aaac5ac42036231f95e7f03d21221c6a7846c64262ca04757032',
+  247: '["node","/work/e48-tools/browser-watch.mjs","preflight","/work/e48-tools/e48-control-k11.mjs"] 9fbdcd19a101b1af3c371ea2da0612aa9b2f26ee5de4bfa7af237b5533829a60',
+  248: '["node","/work/e48-tools/browser-watch.mjs","chromium","/work/e48-tools/e48-control-k11.mjs"] e8150c4c5fdea2d0e5f9477074ea53f04b684c626f6b06c9c72e196e4e5e2572',
+  249: '["node","/work/e48-tools/position-watch.mjs","chromium","/work/e48-tools/position-driver.mjs"] fdd143bd55ae9823acd938589f17dbd480e1ce0c4836a812f985b749976f18cf'
+})
+
+function installedManifest() {
+  const bytes = fs.readFileSync(new URL('../release/bplus/assembly-323.json', import.meta.url))
+  assert.equal(sha(bytes), '1d343dff76c45fc86f22282514a83b07901d4655806d0d3c21c852097a1ad14e')
+  const { batch, plan } = JSON.parse(bytes)
+  assert.equal(batch, 323)
+  return { ...plan, ledgerBefore: historyControlTarget().ledgerBefore,
+    retainHash: '6a4463dfdf0973647098b12f8d44981ac6bf0fd0abd1f9f7835c8b0560df8767',
+    web: { indexC: 'ffa660ac4ab8394291f2ac1798bb13a6f79ecd3806ec524e450f359ab850e99b', C: 9414984, R: 8455203 } }
+}
+
+export function bindInstalledRun(journal, number, stdout, stderr) {
+  assert(Number.isSafeInteger(number) && Object.hasOwn(launches, number))
+  assert(Buffer.isBuffer(stdout) && Buffer.isBuffer(stderr))
+  const lines = journal.toString().split(/\r?\n/)
+  const start = line(lines, 'PROFILE_START ')
+  assert.equal(start, number + ' ' + launches[number])
+  const { contract, source } = installedManifest()
+  assert.deepEqual(JSON.parse(line(lines, 'VERIFIED323 ')), {
+    pkg: '78a4da74ad332a0bd31d8fdf583235e5f125a4cc36b53bd7b4b5125426af7eb7',
+    source, manifest: contract.rows.sha256, plan: contract.count, hook: start.split(' ').at(-1),
+  })
+  const raw = sha(stdout)
+  assert.equal(line(lines, 'PROFILE_END '), [number, raw, sha(stderr)].join(' '))
+  for (const [key, bytes] of [['stdout', stdout], ['stderr', stderr]]) {
+    const [size, hash] = line(lines, 'CAPTURE319 ' + key + ' ').split(' ')
+    assert.equal(hash, sha(bytes))
+    assert(Number(size) > 0 && Number(size) <= 100000)
+  }
+  assert.deepEqual(JSON.parse(line(lines, 'EXIT-RECEIPT ')), { exit: 0, signal: null })
+  const res = JSON.parse(line(lines, 'RESOURCES '))
+  const peak = Number(res['memory.peak'])
+  assert.equal(res['memory.max'], '4294967296')
+  assert.equal(res['cpu.max'], '200000 100000')
+  assert.equal(res['memory.swap.max'], '0')
+  assert.equal(res['memory.swap.peak'], '0')
+  assert(Number.isSafeInteger(peak) && peak > 0 && peak <= 4294967296)
+  assert(['192', '384'].includes(res['pids.max']))
+  assert(Number(res['pids.peak']) > 0 && Number(res['pids.peak']) <= Number(res['pids.max']))
+  for (const which of ['memory.events', 'pids.events', 'memory.swap.events']) {
+    const events = res[which].trim().split('\n')
+    assert(events.every(row => /^\w+ 0$/.test(row)) && events.includes('max 0'))
+    if (which === 'memory.events')
+      for (const key of ['high', 'oom', 'oom_kill', 'oom_group_kill']) assert(events.includes(key + ' 0'))
+  }
+  const probe = JSON.parse(single(stdout.toString().split(/\r?\n/).filter(s => s.startsWith('{"phase":"e48-cgroup-probe",'))))
+  assert.equal(probe.available, true)
+  assert(probe.memoryPeakBytes > 0 && probe.memoryPeakBytes <= peak)
+  assert.equal(probe.memoryMaxBytes, Number(res['memory.max']))
+  assert.deepEqual([probe.swapPeakBytes, probe.swapMaxBytes], [0, 0])
+  for (const k of ['high', 'max', 'oom', 'oom_kill', 'oom_group_kill']) assert.equal(probe.memoryEvents[k], 0)
+  assert.equal(line(lines, 'Started ').split(' - ')[0], probe.cgroup.split('/').at(-1))
+  units.set(stdout, { raw, peak, number })
+  return stdout
+}
+
+function installedAssembly(bytes, marker, lines, entry) {
+  const { raw, peak, number } = units.get(bytes) ?? {}
+  assert.equal(raw, sha(bytes), 'missing or changed packaged run')
+  assert.equal(entry, number === 249 ? 'positions' : 'boot')
+  const spec = installedManifest()
+  assert.equal(line(lines, 'E48_G6_LEDGER_INSTALLED '), spec.contract.rows.sha256)
+  assert.equal(line(lines, 'E48_G6_LEDGER_PRIOR '), spec.ledgerBefore)
+  const layers = lines.filter(l => l.startsWith('{"label":"cap')).map(l => JSON.parse(l))
+  assert.deepEqual(layers, ['C', 'R'].flatMap(role => ['runtime', 'input'].map(side => ({
+    label: 'cap323-' + (role === 'C' ? '' : 'rollback-') + side, ...spec[role], links: 0, ok: true, problems: [],
+  }))))
+  for (const tree of ['N', 'C', 'R']) {
+    const prefix = '{"dir":"/tmp/root/work/' + tree + '/frontend/dist",'
+    const digest = tree === 'C' ? '6091b67925781843f0b3d010dbe8353340fac26f60a1f3f0136d39fd62170c28'
+      : '0186cb0d2cf38d422b253e7d0b484df653480e837dce6458c4bbb717ff9a0acc'
+    const ui = JSON.parse(prefix + line(lines, prefix))
+    assert.deepEqual([ui.digest, ui.expected, ui.links, ui.ok], [digest, digest, 0, true])
+  }
+  return { lines, marker, peak, raw }
+}
+
+const sealedCandidate = target => target === 'CAP323' || target === 'B107' || isCaptureTarget(target)
   || target === S1_CONTROL_TARGET || target === HISTORY_CONTROL_TARGET
 export const isCandidate = target => ['C48','C60','C65','C84'].includes(target) || sealedCandidate(target)
 // HTTP comparisons cannot be used as switch or navigation profiles.
 const historyOnly = target => ['C69','C73'].includes(target)
 const hasOverlay = target => historyOnly(target) || isCandidate(target)
 export function controlManifest(target) {
+  if (target === 'CAP323') return installedManifest()
   if (isCaptureTarget(target)) return captureControlTarget(target)
   if (target === 'B107') {
     const bytes = fs.readFileSync(new URL('./bplus-profile.json', import.meta.url))
@@ -95,15 +181,16 @@ function controlProfile(target, assemblyOnly = false) {
 }
 
 // All joined sealed candidates must supply the three real dependency checks.
-export const buildPhases = target => sealedCandidate(target)
+export const buildPhases = target => target !== 'CAP323' && sealedCandidate(target)
   ? ['stream-check','audit','audit'] : []
 
 // Common assembly and unit receipts. This alone is not a controller verdict.
 export function decodeAssembly(bytes, target, entry = 'boot') {
   assert(entry === 'boot' || (['CAP185','CAP242'].includes(target) && ['matrix','navigation'].includes(entry)) ||
-    ((target === 'B107' || target === HISTORY_CONTROL_TARGET || isCaptureTarget(target)) && entry === 'positions'))
+    ((target === 'CAP323' || target === 'B107' || target === HISTORY_CONTROL_TARGET || isCaptureTarget(target)) && entry === 'positions'))
   const { layers, prefix: marker } = controlProfile(target,true)
   const lines = bytes.toString().split(/\r?\n/)
+  if (target === 'CAP323') return installedAssembly(bytes, marker, lines, entry)
   const probe = JSON.parse('{"phase":"e48-cgroup-probe",' + line(lines, '{"phase":"e48-cgroup-probe",'))
   const peak = Number(line(lines, 'C_UNIT_MEMORY_PEAK_BYTES='))
   assert(probe.available && probe.memoryPeakBytes > 0 && probe.memoryPeakBytes <= peak && peak <= 4294967296)
