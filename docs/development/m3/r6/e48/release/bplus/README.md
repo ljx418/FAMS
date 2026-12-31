@@ -2,6 +2,22 @@
 
 **2026-12-29，定向验证，不能安装生产。** [任务与边界](../../../../R6.md#r6-fast) · [验收定义](../../../../ROLLOUT.md#r6-bplus) · [基线](../README.md#inputs84)
 
+<a id="frozen339"></a>
+## 339 · 初始化顺序修复；历史库不可用的分类仍需修正
+
+[同版计划](assembly-339.json) · 628 源文件，3,140 路径。隔离封存，不授权安装。
+
+| 产物 | 字节 | SHA-256 |
+|---|---:|---|
+| handover-339-5c05f439/C-source-339.tar.xz | 2342044 | `f7a1c561cf9a75b88ac95eb7c113a71cdaab931d52fe4afbc26d08a5f5678b8b` |
+| handover-339-release-5c05f439/FAMS-339-NCR.tar.xz | 19416220 | `78464b8178293c13e42a2c5421177eca4fd799f85c7486e747e2f7e98369d6b8` |
+| handover-339-maintenance-5c05f439/FAMS-339-maintenance.tar.xz | 315372 | `9af9036c6f6560a998fd789a4bc62dc72f4e62f4a9ea48c6d9a1fffc5ab06a38` |
+
+- [单文件差分](reader-init.patch)及[建库顺序对照](../../performance/reads/reader-init.mjs)：注册时有文件就固定身份，否则首次读取再固定；不代建，校验前后身份。338-proof 内 339-order-a 证实建库前注册会错过优化，d 覆盖两种顺序、原 ID 更新、跨用户拒绝、坏报告与换库拒绝。b 未先固定第二读者、c 预期错误，两次均保留。
+- 封包测试 74/74，独立复建源码和 N/C/R 字节一致。073、074 三路均在原线，v3 热 P95 分别 1.491→0.398、1.342→0.357 ms；111–114 各五项比值最大 1.1511。B/C/D/E 完成 1/1/138/50 项。
+- A 首次 012 拒绝新依赖，第一次装载差分没有挂入文件，随后 014 拦截。对 [012/014/015/027 测试](../../performance/reads/route-hooks.patch)仅增加真实 reader 导入和 012 的同账映射，定向 32 项全过。完整 A 组 57/58 文件通过，**040 第一个断言期望 503 却得 409**，继发未建表。SQLite 缺表异常不属于 Prisma，落入坏档分支。保留原断言，修复后重验。246 在切换前后校验 40≠39：代理仍预期旧静态资源数量。
+- `handover-339-proof-5c05f439`：339-run-set-a `f88e3c81bd1c9cdf2e9203775f96d1f6d87cd16cca2d75a3f006b67f3229463d`、339-nav-246 `c23c4b14e144d5505ad27b202dea8a99a0629b558cc0d56ed58b6f21c1798b2d`、339-rebuild-a `0a7d0be0537b045b238c1d8380faa229aa0ed5843c1c1036643929dedb10683f`。本版不得进入八场、体验或上线。
+
 <a id="frozen338"></a>
 ## 338 · 详情和列表已过，历史 v3 仍拒绝
 

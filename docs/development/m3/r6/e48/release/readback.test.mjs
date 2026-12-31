@@ -1013,7 +1013,7 @@ test('serving guard checks the build and both historical bindings before any GET
   assert.equal((await verifyServed({ pins, loaded })).requests, 0)
 })
 
-for (const release of [323,328,330,331,336,337,338]) test(`${release} selects its own ledger and retains R only with the corresponding build`, async () => {
+for (const release of [323,328,330,331,336,337,338,339]) test(`${release} selects its own ledger and retains R only with the corresponding build`, async () => {
   const { originalTarget } = await import('./readback.mjs')
   const { inspectRetainedHistory } = await import('./legacy-history.mjs')
   const { pins, record } = pairedReceipts(true, release)
@@ -1048,7 +1048,9 @@ for (const release of [323,328,330,331,336,337,338]) test(`${release} selects it
   }
   if (release === 337) assert(plan.transitionAction.reviewPage)
   if (release === 338) assert(plan.transitionAction.reviewDetail)
-  const prior = release === 338 ? [242,317,323,328,330,331,336,337] :
+  if (release === 339) assert(plan.transitionAction.readerInit)
+  const prior = release === 339 ? [242,317,323,328,330,331,336,337,338] :
+    release === 338 ? [242,317,323,328,330,331,336,337] :
     release === 337 ? [242,317,323,328,330,331,336] :
     release === 336 ? [242,317,323,328,330,331] : release >= 330 ? [242,317,323,328] : [242,317]
   for (const previous of prior) {

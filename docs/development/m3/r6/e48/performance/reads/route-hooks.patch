@@ -1,0 +1,34 @@
+diff --git a/r2route.test.ts b/r2route.test.ts
+--- a/r2route.test.ts
++++ b/r2route.test.ts
+@@ -35,2 +35,3 @@
+   export const prisma = globalThis.routeTestDb
++  export const databaseConfig = { kind: 'sqlite', sqlitePath: '/tmp/r2route.db' }
+   export const operationService = {}, factsetRefreshScheduler = {}, marketDataFreshnessService = {}
+@@ -41,2 +42,4 @@
+   resolve(id: string, ctx: { parentURL?: string }, next: (specifier: string) => unknown) {
++    if (ctx.parentURL === "file:///work/C/backend/src/db/detailReads.ts" && id === "./prisma.js") return { shortCircuit: true, url: stub }
++    if (ctx.parentURL === "file:///work/C/backend/src/routes/operation.ts" && id === "../db/detailReads.js") return next(id)
+     if (["file:///work/C/backend/src/services/operation/operationService.ts"].includes(ctx.parentURL ?? "") && ["../../db/detailReads.js"].includes(id)) return next(id)
+diff --git a/r3auth.test.ts b/r3auth.test.ts
+--- a/r3auth.test.ts
++++ b/r3auth.test.ts
+@@ -48,2 +48,4 @@
+   resolve(id: string, ctx: { parentURL?: string }, next: (id:string)=>unknown) {
++    if (ctx.parentURL === "file:///work/C/backend/src/routes/operation.ts" && id === "../db/detailReads.js") return next(id)
++    if (ctx.parentURL === "file:///work/C/backend/src/routes/dailyReview.ts" && id === "../db/detailReads.js") return next(id)
+     if (["file:///work/C/backend/src/services/operation/operationService.ts","file:///work/C/backend/src/services/review/dailyReviewService.ts"].includes(ctx.parentURL ?? "") && ["../../db/detailReads.js"].includes(id)) return next(id)
+diff --git a/r4binding.test.ts b/r4binding.test.ts
+--- a/r4binding.test.ts
++++ b/r4binding.test.ts
+@@ -164,2 +164,3 @@
+     resolve(id, context, next) {
++    if (context.parentURL === "file:///work/C/backend/src/routes/dailyReview.ts" && id === "../db/detailReads.js") return next(id, context)
+     if (["file:///work/C/backend/src/services/review/dailyReviewService.ts"].includes(context.parentURL ?? "") && ["../../db/detailReads.js"].includes(id)) return next(id, context)
+diff --git a/r3auth-mcp.test.ts b/r3auth-mcp.test.ts
+--- a/r3auth-mcp.test.ts
++++ b/r3auth-mcp.test.ts
+@@ -49,2 +49,3 @@
+   resolve(id:string,ctx:{parentURL?:string},next:(id:string)=>unknown){
++    if (ctx.parentURL === "file:///work/C/backend/src/routes/operation.ts" && id === "../db/detailReads.js") return next(id)
+     if (!/\/(mcp\/(registry|server)|workflow\/router|routes\/operation)\.ts$/.test(ctx.parentURL ?? '')

@@ -5,14 +5,14 @@ import { rebuild } from '../candidate48.mjs'
 import { changeInventory } from './change-inventory.mjs'
 import { optimizedDigest } from './optimized-plan.mjs'
 
-const source = '43793774aa0a8aa85eab5f2a1d37a1827a2770ae7e12dde9e9e4e0b2000560be'
+const source = '5c05f4392ca6fd4a61a7c1cfaedc5c94a991e16a0eaf7170bee533a40d90b2a3'
 const publication = '39d9fc4b1fa6acf4db16c3d711d1f423a707db3d166b1e11d01e19bb5bd3e8a1'
-const filesDigest = '8c3c19a8ae1906f29480f6ef8d90212b9fbd1082d850074777ebc731aad506f8'
+const filesDigest = '67027342a71a96f751b13553eecfda4931926ce58393127b21d89762d14ec5e0'
 const backend = ['routes/position', 'services/review/alipayTransitionAnalysis', 'db/detailReads', 'services/review/alipayResearchWorkflowService', 'routes/portfolioBacktest', 'services/operation/operationService', 'routes/operation', 'routes/dailyReview', 'services/review/dailyReviewService', 'startupRecovery']
   .flatMap(f => ['.js','.js.map','.d.ts','.d.ts.map'].map(ext => 'backend/dist/' + f + ext))
 const web = 'frontend/dist/'
 const priorSums = 'b8f6d6bf01998471c9d67aca98c5d63722ba391ffc73b24e74ebe94eb02b2ee9'
-export const actionDigest = 'eb79a1f5b81b919afb28296fa5532f3677b0a85888dd8fa5458cc34b0643cb05'
+export const actionDigest = '4c89602560465e23a71fc80d554ff25bd1d356546c91f8c2e8421cfc8e1f491b'
 
 // Bind the whole web build. A changed entry can add, retire or rename lazy chunks.
 function capture(emitted) {
@@ -88,7 +88,7 @@ async function plan(deps, base, inputs, patch, artifacts) {
   const manifest = {
     ...prior, prior:prior.contract.rows, source, ...checked.layers,
     contract:checked.summary, slots:checked.slots, budget:checked.budget,
-    transitionAction:{ base:optimizedDigest, source:prior.source, patch:publication, reviewProgress:'3899734d8824898cfa14cd32f1054e43a77b796f101310d090e91b3339a058b4', taskStatus:'0aedd9e2c48b185e3ec31cd17221ca8a65dee0d39e09c94f1d65f0edf8ce2b21', lifecycle:'e207815ef77a33c9342600f6ac1b7d0b00a0eacc0a43a09a1620bfae134f3f3d', detailSql:'c11ccdf35413b298fc5ec23c94395e150a04872d75d2990060141b55cf39ec36', positionsEntry:'a42ccfebcba15fa6655c46b33e4874367d0181a6d326c1471bd8c3afaf911739', reviewPage:'a51c60984ae4e14bda8e1fdefafff86a160a495f3d74a5004d5fdebd24b1298f', reviewDetail:'64dece1729229d0eda6f676cf35fe048c8524b96e26d771ee60df93eca2e69ad', emitted:filesDigest },
+    transitionAction:{ base:optimizedDigest, source:prior.source, patch:publication, reviewProgress:'3899734d8824898cfa14cd32f1054e43a77b796f101310d090e91b3339a058b4', taskStatus:'0aedd9e2c48b185e3ec31cd17221ca8a65dee0d39e09c94f1d65f0edf8ce2b21', lifecycle:'e207815ef77a33c9342600f6ac1b7d0b00a0eacc0a43a09a1620bfae134f3f3d', detailSql:'c11ccdf35413b298fc5ec23c94395e150a04872d75d2990060141b55cf39ec36', positionsEntry:'a42ccfebcba15fa6655c46b33e4874367d0181a6d326c1471bd8c3afaf911739', reviewPage:'a51c60984ae4e14bda8e1fdefafff86a160a495f3d74a5004d5fdebd24b1298f', reviewDetail:'64dece1729229d0eda6f676cf35fe048c8524b96e26d771ee60df93eca2e69ad', readerInit:'f9b00abcd388b3f6ffa9235f19b674eaf7f27b491031648fc35a3de42640b8db', emitted:filesDigest },
   }
   const inventory = changeInventory({deps, rows:result.rows, legs:checked.legs, manifest},{pin,sha})
   assert.equal(sha(JSON.stringify(inventory)),actionDigest,'ACTION_INVENTORY')
@@ -126,8 +126,8 @@ export async function assembleAction({ deps, sourceManifest, patch, emitted, lau
     publish(name,data)
   }
   const { manifest, rows } = inventory
-  const assembly = Buffer.from(JSON.stringify({scope:'OFFLINE_ASSEMBLY_ONLY',base:317,batch:338,plan:manifest}) + '\n')
-  push('assembly-338.json',assembly)
+  const assembly = Buffer.from(JSON.stringify({scope:'OFFLINE_ASSEMBLY_ONLY',base:317,batch:339,plan:manifest}) + '\n')
+  push('assembly-339.json',assembly)
   push('changes.json',Buffer.from(JSON.stringify(inventory)))
   for (const name of original.keys()) {
     if (name.startsWith('maintenance/')) push(name,name === 'maintenance/' + script ? artifacts.get(script) : base(name))
@@ -161,8 +161,8 @@ export async function assembleAction({ deps, sourceManifest, patch, emitted, lau
   assert.equal(slots.R[css].sha256, slots.C[css].sha256)
   assert.equal(result.length,7737)
   const index = Buffer.from(result.sort().join('\n') + '\n')
-  assert.equal(sha(assembly),'46f65213eaf841603e37cec2a4ebb6b7d0b17c4bd337ecde083a3a512674c3e8','ACTION_ASSEMBLY')
-  assert.equal(sha(index),'4630e9f4a13f2f6be3d32705c91868061d4261cdd391477d30de0d6dd89b6b28','ACTION_SUMS')
+  assert.equal(sha(assembly),'68aaf0d476260c948db12795269013bb26741c9d1f727910d6117097e43f1c7a','ACTION_ASSEMBLY')
+  assert.equal(sha(index),'219e6028ac8445846f34c313d7554bedc17e3149f928d1b99ab9b6bf9e974454','ACTION_SUMS')
   publish('SHA256SUMS',index)
   return { sums:sha(index), assembly:sha(assembly), changes:actionDigest }
 }

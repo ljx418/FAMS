@@ -1,0 +1,94 @@
+diff --git a/C/backend/src/db/detailReads.ts b/C/backend/src/db/detailReads.ts
+--- a/C/backend/src/db/detailReads.ts
++++ b/C/backend/src/db/detailReads.ts
+@@ -171,11 +171,13 @@
+   }
+-  let original: string
+-  let reader: Reader
+-  try {
+-    original = identity()
+-    const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as {
+-      DatabaseSync: new (name: string, options: { readOnly: true }) => Reader
+-    }
+-    reader = new DatabaseSync(file, { readOnly: true })
+-  } catch { return }
++  // Registration may precede SQLite bootstrap. Pin an existing file now, or
++  // the first real file later; never create it or follow a replacement.
++  const current = () => {
++    try { return identity() }
++    catch (error) {
++      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
++      throw error
++    }
++  }
++  let original = current()
++  let reader: Reader | undefined
+   let closed = false
+@@ -186,10 +188,27 @@
+     history = tasks = page = reviews = undefined
+-    reader.close()
+-  })
+-  const check = () => {
+-    if (closed || identity() !== original) throw Error('DATABASE_CHANGED')
+-  }
+-  const query = (statement: () => Statement, ...args: Bind[]) => {
+-    try {
+-      return statement().all(...args)
++    reader?.close()
++  })
++  const check = () => {
++    if (closed || current() !== original) throw Error('DATABASE_CHANGED')
++  }
++  const query = (statement: (db: Reader) => Statement, ...args: Bind[]) => {
++    if (closed) throw Error('DATABASE_CHANGED')
++    if (!original) {
++      original = current()
++      if (!original) return
++    } else check()
++    if (!reader) {
++      try {
++        const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as {
++          DatabaseSync: new (name: string, options: { readOnly: true }) => Reader
++        }
++        reader = new DatabaseSync(file, { readOnly: true })
++      } catch {
++        check()
++        return
++      }
++      check()
++    }
++    try {
++      return statement(reader).all(...args)
+     } catch (error) {
+@@ -209,4 +228,3 @@
+       if (![id, userId, type].every(valid) || !allowDetailRead('record')) return
+-      check()
+-      const rows = query(() => history ??= reader.prepare(`
++      const rows = query(reader => history ??= reader.prepare(`
+         SELECT id, userId, type, status, resultJson, artifactRefsJson, requestedAt, completedAt
+@@ -227,6 +245,5 @@
+           !Number.isInteger(limit) || limit < 1 || limit > 50 || !allowDetailRead('projection')) return
+-      check()
+-      const sql = pageQuery(input)
+-      if (!sql.values.every((x): x is Bind => typeof x === 'string' || typeof x === 'number' || x === null)) return
+-      const rows = query(() => page ??= reader.prepare(sql.sql), ...sql.values)
++      const sql = pageQuery(input)
++      if (!sql.values.every((x): x is Bind => typeof x === 'string' || typeof x === 'number' || x === null)) return
++      const rows = query(reader => page ??= reader.prepare(sql.sql), ...sql.values)
+       if (!rows) return
+@@ -252,5 +269,4 @@
+       if (!valid(id) || !valid(owner) || !allowDetailRead('projection')) return
+-      check()
+-      const shape = schema ??= describe()
+-      return query(() => reviews ??= reader.prepare(reviewQuery(id, owner, shape).sql), id, owner) as Row[] | undefined
++      const shape = schema ??= describe()
++      return query(reader => reviews ??= reader.prepare(reviewQuery(id, owner, shape).sql), id, owner) as Row[] | undefined
+     },
+@@ -258,5 +274,4 @@
+       if (!valid(id) || !valid(owner) || !allowDetailRead('projection')) return
+-      check()
+-      const { taskSql } = schema ??= describe()
+-      return query(() => tasks ??= reader.prepare('WITH picked AS (SELECT * FROM Operation WHERE id=? AND userId=?) ' + taskSql.sql), id, owner) as Row[] | undefined
++      const { taskSql } = schema ??= describe()
++      return query(reader => tasks ??= reader.prepare('WITH picked AS (SELECT * FROM Operation WHERE id=? AND userId=?) ' + taskSql.sql), id, owner) as Row[] | undefined
+     },
