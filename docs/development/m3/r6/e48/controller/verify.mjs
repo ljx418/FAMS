@@ -49,6 +49,14 @@ const hooks331 = Object.freeze({
   251: '2ade47bcc873fd3534303fdc98d2fce7f3672544d06f58e6afdf98665f449437',
   252: '018d69bc7ea8a8dc6775f36719196fc50fd1367f9e657827590ab2b440da371e',
 })
+const hooks340 = Object.freeze({
+  246: '0252a30d0d2f8fb56e447c5cb1272a07736adc7c255cfe44a5d4582b2ffb793c',
+  247: '0f1f88c2e5329a6824ea3a25dc9318a6c9f4420dc67aa50089a2c712f935f401',
+  248: '935eeb6fdffde6290d3d3c387a4d8a268a0f2f50826e87646b466115e8392b07',
+  249: '0c3c69c0add56b0f54eb1b27f068b97f5e220c8171f337628b138b36430a4c96',
+  251: 'b9c65e9356d2d4b8d8757f75f017ec104f1a1b9a75470493f0dfbcb627f1c130',
+  252: '62fb35e5eb34398fa417d68df754f36c047873d7bf71054f4b1e409ac992232d',
+})
 const builds = Object.freeze({
   CAP323: { batch: 323,
     assembly: '1d343dff76c45fc86f22282514a83b07901d4655806d0d3c21c852097a1ad14e',
@@ -65,6 +73,11 @@ const builds = Object.freeze({
     pkg: '45a0bdacee57e176f95eaf738159763291d5fdc7108895bc485ee624ae6c0253',
     retainHash: '5c6b132a3196a0fd3a7f38f19fad0685c6542f49eb018c1d6f5b4e2aae4c50af',
     web: { indexC: '722aa616c02affe63bad8f34684a276a7f28555e8e3142abe796d1e6eeaecde0', C: 9417059, R: 8457278 } },
+  CAP340: { batch: 340, hooks: hooks340,
+    assembly: 'f5453d919deea08fff8be38721d1addb4bd43308dd4eb1a6989ac6a9bfbb845a',
+    pkg: '7fba0338196f65cb1d9643192ee1ba06e8e5566c99fa6fe7a0282f077483b39d',
+    retainHash: '560f0838fc2738bde3df745686299c11486de83b12eeb64a9d9a91769e9e04f3',
+    web: { indexC: 'a920ae3bab6051a7f2d884945bee73e8a590dd564e66ace0651634ae4b7f64a7', C: 9421816, R: 8462035 } },
 })
 function installedManifest(target) {
   const { batch, assembly, web, retainHash } = builds[target]
@@ -78,7 +91,7 @@ function installedManifest(target) {
 export function bindInstalledRun(journal, number, stdout, stderr, target = 'CAP323') {
   assert(Object.hasOwn(builds, target))
   const { batch, pkg, hooks } = builds[target]
-  const paired = target === 'CAP331' && (number === 251 || number === 252)
+  const paired = ['CAP331','CAP340'].includes(target) && (number === 251 || number === 252)
   assert(Number.isSafeInteger(number) && (paired || Object.hasOwn(launches, number)))
   assert(Buffer.isBuffer(stdout) && Buffer.isBuffer(stderr))
   const lines = journal.toString().split(/\r?\n/)
@@ -224,7 +237,7 @@ export const buildPhases = target => !Object.hasOwn(builds, target) && sealedCan
 // Common assembly and unit receipts. This alone is not a controller verdict.
 export function decodeAssembly(bytes, target, entry = 'boot') {
   assert(entry === 'boot' || (['CAP185','CAP242'].includes(target) && ['matrix','navigation'].includes(entry)) ||
-    (target === 'CAP331' && entry === 'navigation') ||
+    (['CAP331','CAP340'].includes(target) && entry === 'navigation') ||
     ((Object.hasOwn(builds, target) || target === 'B107' || target === HISTORY_CONTROL_TARGET || isCaptureTarget(target)) && entry === 'positions'))
   const { layers, prefix: marker } = controlProfile(target,true)
   const lines = bytes.toString().split(/\r?\n/)
@@ -386,7 +399,7 @@ function verifyMaintenance(digests, target, boot) {
     assert(['CAP185','CAP242'].includes(target))
     assert.equal(boot.prestart, true)
     verifySet(prestartBase(digests), amended)
-  } else if (target === 'CAP331') {
+  } else if (['CAP331','CAP340'].includes(target)) {
     assert.equal(digests['fams-task-recovery-lifecycle.mjs'], '64eece8ef6e812fcf97aa93245d428a0f3ba1e7f845d435a7b5e34596d530cb7')
     assert.equal(sha(JSON.stringify(Object.entries(digests).sort())), '987b4b053f062156772e47c7fc857b40a979b7488b6952ed11315b77e4dd228b')
   } else {

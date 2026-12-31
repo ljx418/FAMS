@@ -90,7 +90,7 @@ export function checkPositions(bytes, target = 'B107') {
   const observations=checkRestarts(lines,pids,C.digest)
   // 新 HIST 成功复判内建强制：target === 'HIST' 必须有成功证据，实际调用 verifyStop，
   // 要求唯一、无失败、无诊断并存、顺序与正整数 pid；旧 B107 不要求。
-  const capture = ['CAP323','CAP328','CAP331'].includes(target) || isCaptureTarget(target)
+  const capture = ['CAP323','CAP328','CAP331','CAP340'].includes(target) || isCaptureTarget(target)
   const stop = checkStopEvidenceLines(lines, target === 'HIST' || capture, verifyStop)
   if (capture) {
     checkInitialPageGate(bytes, 'C')

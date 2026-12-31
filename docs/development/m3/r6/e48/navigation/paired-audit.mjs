@@ -1,4 +1,4 @@
-// Offline only. Re-score CAP185, CAP242 or installed CAP331; never launches a service
+// Offline only. Re-score CAP185, CAP242 or installed CAP331/CAP340; never launches a service
 // or a browser. A timing result is not release or business acceptance.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -17,7 +17,7 @@ const asModule = bytes => 'data:text/javascript;base64,' + Buffer.from(bytes).to
 // Use exactly the guard loaded by the paired journey, not a K11 ledger.
 // Import the checked bytes, not an unchecked file or its relative imports.
 async function loadPlan(guard, target) {
-  const approved = target === 'CAP331'
+  const approved = target === 'CAP340' ? '356c339d647bb591c13fa42db46309071b4b2161b4c1d44e6759b59cd519a786' : target === 'CAP331'
     ? 'e417df67aa8badadc269376a3d7a57fce6a4cf2a4d56479427ee586877ff04c1'
     : pairedBuild(target).guard
   assert.equal(sha(guard),approved)
@@ -50,9 +50,10 @@ async function audit(guard, pipes, expectedDigest, target, sameTab) {
   const candidatePaths = {
     CAP185: '029e88fb50d4493b83d9c3ddee0e0e926c6f7fe7897049284f1c7c79ee704fbf',
     CAP242: '517572aaf6c6b0ec2ee6cc5189687245d735fe4247fefddf3ee657dd161dd091',
-    CAP331: '89e10571037433082e45f6b4cca0d4769877be7167ef50ba9da37f653e432dd3'
+    CAP331: '89e10571037433082e45f6b4cca0d4769877be7167ef50ba9da37f653e432dd3',
+    CAP340: '764786dcbdb72da7065e30f95e27496703a33886acb9675444928ccad1c0201f'
   }[target]
-  const { indexC } = (target === 'CAP331' ? controlManifest(target) : captureProfile(target)).web
+  const { indexC } = (['CAP331','CAP340'].includes(target) ? controlManifest(target) : captureProfile(target)).web
   digest(candidatePaths)
   digest(indexC)
   const readiness = H([

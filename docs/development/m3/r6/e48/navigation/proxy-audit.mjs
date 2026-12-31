@@ -10,11 +10,11 @@ import { CAPTURE_ORDER, HISTORY_CONTROL_TARGET } from '../controller/history-tar
 const indexN = '95f53d55e753ef205ad6ecccdd39e43b9d92ea785394c33afdf59f1d78a21f1d'
 const indexC = 'e68f56e615510a9874cb37e8b526104f19d710a97387a7235a58fa668c5b12b5'
 const checkedC = [200, 200, 200, 200, 403, 404, 403, 200]
-const expected = ({ indexC: entry = indexC, C = 9372225, R = 8412382 } = {}) => [
+const expected = ({ indexC: entry = indexC, C = 9372225, R = 8412382 } = {}, split = false) => [
   ['N', 54, 5061126, indexN, 0, 0, [200, 200]],
-  ['C', 101, C, entry, 39, 53, checkedC],
-  ['R', 97, R, indexN, 43, 96, [200, 200, 200]],
-  ['C', 101, C, entry, 39, 96, checkedC],
+  ['C', split ? 102 : 101, C, entry, split ? 40 : 39, 53, checkedC],
+  ['R', split ? 98 : 97, R, indexN, split ? 44 : 43, split ? 97 : 96, [200, 200, 200]],
+  ['C', split ? 102 : 101, C, entry, split ? 40 : 39, split ? 97 : 96, checkedC],
 ]
 
 // Match the web payload from each sealed manifest, never the K11 fallback.
@@ -25,7 +25,7 @@ export function sealedWebTargets() {
 // 严格取本版 web 字段：必须是非数组对象，indexC 为 sha256 摘要，C 与 R 为正安全整数。
 // 缺字段、坏字段与非对象一律拒绝，不得回落到 expected() 的 K11 缺省值（降级即误签）。
 export function sealedWebFields(target, manifest) {
-  assert(['CAP323','CAP328','CAP331'].includes(target) || sealedWebTargets().has(target), 'not a sealed web target: ' + target)
+  assert(['CAP323','CAP328','CAP331','CAP340'].includes(target) || sealedWebTargets().has(target), 'not a sealed web target: ' + target)
   assert(manifest !== null && typeof manifest === 'object' && !Array.isArray(manifest),
     'sealed web target must carry a manifest object: ' + target)
   const web = manifest.web
@@ -76,8 +76,8 @@ export function audit(bytes, layout = 'copy', target = 'K11L', native = false) {
   assert(Number.isSafeInteger(pid) && pid > 1 && pid !== receipt.controller.pid)
   assert(!receipt.lifecycle.some(l => l.pid === pid))
   // 只有本版已核 web 目标按各自目标表严格比对；缺字段或坏字段一律拒绝，不得降级到 K11 缺省。
-  const web = ['CAP323','CAP328','CAP331'].includes(target) || sealedWebTargets().has(target) ? sealedWebFields(target, controlManifest(target)) : undefined
-  const spans = expected(web).map(([role, files, size, index, retained, reused, requests], seq) => {
+  const web = ['CAP323','CAP328','CAP331','CAP340'].includes(target) || sealedWebTargets().has(target) ? sealedWebFields(target, controlManifest(target)) : undefined
+  const spans = expected(web, target === 'CAP340').map(([role, files, size, index, retained, reused, requests], seq) => {
     const [served, online, offline] = events.slice(3 * seq, 3 * seq + 3)
     assert.deepEqual(served, { version: role, pid, proxy: true, files, bytes: size, index })
     const overlap = layout === 'copy' ? {reused} : {matchingBytes:reused}

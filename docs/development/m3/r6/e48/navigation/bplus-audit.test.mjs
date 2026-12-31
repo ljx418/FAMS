@@ -88,14 +88,21 @@ const journals331 = [
   'a718d5bbc865d3f0c12fc85e075b108b6b55a9bc11a328c8b3c2cc69c2a5d224',
   '7f564a2503c5e5c5847a3b981e39dce8dcbf968768733c80938cb94b157a4f4f',
 ]
+const journals340 = [
+  'cfc06c76388253995bdc4026b309f69f03f171c180c600cd0a5a71420b07fc78',
+  '99b82f418434a2147501f4d1603880ccb194fd278a16c836bc69b2d2413f2139',
+  'd7c7ba056f4debbd73baee37003a522ad6adec41206dc0e3ff9005863d115f2c',
+  '8873e6b1d230ce13b9f43e046f63d4303c44d47738cd18dca1a87ba637c3a931',
+]
 for (const [target,root,logs] of [
   ['CAP323',journalRoot,journals],
   ['CAP328',process.env.E48_PACKAGED_RUNS_328,journals328],
   ['CAP331',process.env.E48_PACKAGED_RUNS_331,journals331],
+  ['CAP340',process.env.E48_PACKAGED_RUNS_340,journals340],
 ]) for (const [i,digest] of logs.entries()) {
   const n = 246 + i
   test(target + ' installed receipt ' + n, { skip: !root }, () => {
-    const prefix = { CAP323: '', CAP328: '329-', CAP331: '332-nav-' }[target]
+    const prefix = { CAP323: '', CAP328: '329-', CAP331: '332-nav-', CAP340: '340-nav-' }[target]
     const journal = readFileSync(root + '/' + prefix + n + '.log')
     assert.equal(createHash('sha256').update(journal).digest('hex'), digest)
     const stdout = unpack(journal, 'stdout'), stderr = unpack(journal, 'stderr')
@@ -109,7 +116,7 @@ for (const [target,root,logs] of [
     if (n === 247) assert.deepEqual([result.groups, result.reads], [16, 52])
     if (n === 248) assert.deepEqual([result.visits, result.resolved, result.crossChannelLocked], [19, 3, 2])
     if (n === 249) assert.equal(result.observations, 26)
-    const other = target === 'CAP328' ? 'CAP323' : 'CAP328'
+    const other = target === 'CAP340' ? 'CAP331' : target === 'CAP328' ? 'CAP323' : 'CAP328'
     assert.throws(() => audit(stdout, other))
     assert.throws(() => bindInstalledRun(journal, n, stdout, stderr, other))
     assert.throws(() => audit(stdout, 'CAP242'))
