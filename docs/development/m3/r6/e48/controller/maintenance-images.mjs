@@ -5,7 +5,6 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { verifyGate } from './maintenance-reader.mjs'
-import { portRows } from '../scripts/fams-lifecycle-coordination.mjs'
 import os from 'node:os'
 import { createHash } from 'node:crypto'
 import { reviewPreimage } from '../release/bplus/change-inventory.mjs'
@@ -81,22 +80,58 @@ const pool = root + '/.isolated-reserve'
 const active = file => root + '/' + file
 const slot = (file, image) => pool + '/' + hash(file + ':' + image.sha256)
 let expectedDevice
-function identity(file) {
-  const st = fs.lstatSync(file, { bigint:true })
+async function boundedReads(start,stop,apply) {
+  let failed=false
+  async function worker() {
+    while(!failed && start<stop) {
+      const index=start++
+      try { await apply(index) }
+      catch(error) { failed=true; throw error }
+    }
+  }
+  const completed=await Promise.allSettled(Array.from({length:Math.min(6,stop-start)},worker))
+  for(const result of completed) if(result.status==='rejected') throw result.reason
+}
+
+// The manifest binds paths, not a bag of interchangeable files. Within each
+// half, work only on distinct names; the entry page is a serial barrier.
+export async function imageRange(changes, start, end, apply) {
+  assert(Number.isSafeInteger(start) && Number.isSafeInteger(end) &&
+    start >= 0 && start <= end && end <= changes.length)
+  const names = new Set()
+  let entry = -1
+  for (let i=start;i<end;i++) {
+    const name=changes[i].path
+    assert(typeof name==='string' && name && !names.has(name.toLowerCase()), 'IMAGE_ALIAS')
+    names.add(name.toLowerCase())
+    if(name==='frontend/dist/index.html') entry=i
+  }
+  assert(entry===-1 || entry===end-1 || entry===start, 'IMAGE_ENTRY_ORDER')
+  if(entry===start) await apply(start++)
+  const stop=entry>=start && entry===end-1 ? entry : end
+  await boundedReads(start,stop,apply)
+  if(entry===stop) await apply(entry)
+}
+
+const fio=fs.promises
+async function identity(file) {
+  const st = await fio.lstat(file, { bigint:true })
   assert(st.isFile() && st.nlink===1n && expectedDevice===String(st.dev))
   return [st.ino,st.size,st.mtimeNs].join(':')
 }
-function relocate(from,to,image,id) {
-  assert.equal(identity(from),id,'UNBOUND_PATH')
-  assert.deepEqual(metadata(fs.readFileSync(from)),image)
-  assert(missing(to), 'TARGET_OCCUPIED')
-  fs.renameSync(from,to)
-  assert.equal(identity(to),id,'RENAME_IDENTITY')
+async function relocate(from,to,image,id) {
+  assert.equal(await identity(from),id,'UNBOUND_PATH')
+  assert.deepEqual(metadata(await fio.readFile(from,{flag:fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW})),image)
+  assert.equal(await identity(from),id,'SOURCE_DRIFT')
+  await fio.lstat(to).then(()=>assert.fail('TARGET_OCCUPIED'), error=>{ if(error.code!=='ENOENT') throw error })
+  await fio.rename(from,to)
+  assert.equal(await identity(to),id,'RENAME_IDENTITY')
 }
 
 // Only the isolated C -> R worker exits at the completed prefix. Custody
 // stays with the parent. An incomplete or unrecognised journal never resumes.
-export function interruptedPrefix() {
+export async function interruptedPrefix() {
+  const {portRows}=await import("../scripts/fams-lifecycle-coordination.mjs")
   expectedDevice=assertRehearsal().code[0]
   assert.equal(process.argv[1],undefined)
   const parent = process.ppid
@@ -116,12 +151,12 @@ export function interruptedPrefix() {
     for (const port of [3000,4000]) assert.equal(portRows(port).length,0)
   }
   check()
-  for(let i=0;i<offset;i++) {
+  await imageRange(changes,0,offset,async i=>{
     const {path:file,before,after}=changes[i]
     assert(!keep.has(file))
-    if(before) relocate(active(file),slot(file,before),before,rows[i][0])
-    if(after) relocate(slot(file,after),active(file),after,rows[i][1])
-  }
+    if(before) await relocate(active(file),slot(file,before),before,rows[i][0])
+    if(after) await relocate(slot(file,after),active(file),after,rows[i][1])
+  })
   check()
   fs.writeFileSync(journal+'.pause',JSON.stringify({ ...batch, offset }),{flag:'wx',mode:0o600,flush:true})
   process.exitCode=75
@@ -165,7 +200,7 @@ function temporaryMeter(pin, ledgerBytes, layout) {
   return sample
 }
 
-export function prepareImages() {
+export async function prepareImages() {
   const pin = assertRehearsal()
   expectedDevice=pin.code[0]
   const { rows, outside, keep, expected, stages, actions } = imagePlan()
@@ -211,13 +246,13 @@ export function prepareImages() {
       used.add(image.sha256)
       const file = expected.get(row.path)?.sha256 === image.sha256 ? active(row.path) : slot(row.path,image)
       write(file, bytes)
-      if (file.startsWith(pool + '/')) identities.set(file, identity(file))
+      if (file.startsWith(pool + '/')) identities.set(file, await identity(file))
     }
     fs.mkdirSync(path.dirname(active(row.path)), { recursive:true, mode:0o700 })
   }
   for (const file of outside) write(active(file), Buffer.from('synthetic-only:' + file))
 
-  const inspect = () => {
+  const inspect = async () => {
     assert.deepEqual(assertRehearsal(), pin)
     const names = ['scripts/fams-task-recovery-lifecycle.mjs']
     for (const base of ['backend/dist','frontend/dist']) {
@@ -227,32 +262,33 @@ export function prepareImages() {
       }
     }
     assert.deepEqual(names.sort(), [...expected.keys()].sort())
-    for (const f of names) {
-      const file = active(f), id = identity(file)
-      assert.deepEqual(metadata(fs.readFileSync(file)), expected.get(f), 'IMAGE:' + f)
+    await boundedReads(0,names.length,async i=>{
+      const f=names[i]
+      const file = active(f), id = await identity(file)
+      assert.deepEqual(metadata(await fio.readFile(file,{flag:fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW})), expected.get(f), 'IMAGE:' + f)
       if (keep.has(f)) {
         if (!protectedIds.has(f)) protectedIds.set(f, id)
         assert.equal(protectedIds.get(f), id, 'PROTECTED:' + f)
       }
       identities.set(file,id)
-    }
+    })
     assert.equal(protectedIds.size, 591)
     return state()
   }
-  const move = (from,to,image,done) => {
+  const move = async (from,to,image,done) => {
     const id=identities.get(from)
     if (done) {
       if (from.startsWith(pool+'/')) assert(missing(from))
-      assert.equal(identity(to),id,'INTERRUPTED_IDENTITY')
-      assert.deepEqual(metadata(fs.readFileSync(to)),image)
-    } else relocate(from,to,image,id)
+      assert.equal(await identity(to),id,'INTERRUPTED_IDENTITY')
+      assert.deepEqual(metadata(await fio.readFile(to,{flag:fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW})),image)
+    } else await relocate(from,to,image,id)
     identities.delete(from)
     identities.set(to,id)
   }
-  const initial = inspect()
+  const initial = await inspect()
   const pins = []
   let role = 'N'
-  function switchTo(next, fence, interrupt = false) {
+  async function switchTo(next, fence, interrupt = false) {
     capacity(next === 'C' ? 'launch' : 'rollback')
     assert.deepEqual(assertRehearsal(), pin)
     const from = role
@@ -265,18 +301,18 @@ export function prepareImages() {
     const batch = { from, next, delta:digest(changes), before:state() }
     const boundary = interrupt ? Math.floor(changes.length/2) : changes.length
     assert(!interrupt || leg === 1)
-    function apply(start, end, done=false) {
+    async function apply(start, end, done=false) {
       fence()
-      for (let i=start;i<end;i++) {
+      await imageRange(changes,start,end,async i=>{
         const { path:file,before,after } = changes[i]
         assert(!keep.has(file))
         assert.deepEqual(expected.get(file) ?? null,before)
-        if (before) move(active(file),slot(file,before),before,done)
+        if (before) await move(active(file),slot(file,before),before,done)
         if (after) {
-          move(slot(file,after),active(file),after,done)
+          await move(slot(file,after),active(file),after,done)
           expected.set(file,after)
         } else expected.delete(file)
-      }
+      })
       fence()
     }
     write(journal,Buffer.from(JSON.stringify(batch)))
@@ -286,19 +322,19 @@ export function prepareImages() {
         before && identities.get(active(file)),after && identities.get(slot(file,after)),
       ])
       const child=spawnSync(process.execPath,['--input-type=module','-e',
-        "import {interruptedPrefix} from '/work/controller/maintenance-images.mjs';interruptedPrefix()"],
+        "import {interruptedPrefix} from '/work/controller/maintenance-images.mjs';await interruptedPrefix()"],
         {input:JSON.stringify(rows),timeout:90000,encoding:'utf8'})
       assert.equal(child.status,75,child.stderr.slice(-400))
       fence()
       const recovered=JSON.parse(fs.readFileSync(journal+'.pause'))
       assert.deepEqual(JSON.parse(fs.readFileSync(journal)),batch)
       assert.deepEqual(recovered,{...batch,offset:boundary})
-      apply(0,boundary,true)
-      inspect()
-      apply(recovered.offset,changes.length)
-    } else apply(0,boundary)
+      await apply(0,boundary,true)
+      await inspect()
+      await apply(recovered.offset,changes.length)
+    } else await apply(0,boundary)
     role = next
-    const after = inspect()
+    const after = await inspect()
     if (next === 'N') assert.equal(after,initial)
     if (leg === 2) assert.equal(after,pins[0].after)
     const result = { ...batch, after, operations:changes.length, resumedAt:interrupt ? boundary : null }

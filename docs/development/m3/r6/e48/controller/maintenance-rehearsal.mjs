@@ -42,7 +42,7 @@ for (const suffix of ['-wal','-journal','.writer.lock']) assert(!fs.existsSync('
 const env = { ...process.env, DATABASE_URL:'file:' + database, FAMS_SQLITE_DATABASE_PATH:database,
   FAMS_CONTROLLER_PORT:'4011', PORT:'4000', FAMS_SQLITE_BACKUP_ENABLED:'true' }
 delete env.FAMS_TEST_ISOLATED_DB
-const images = prepareImages()
+const images = await prepareImages()
 const meter = pin.temporary ? setInterval(images.capacity,700).unref() : null
 const restored=pin.restoreWide===true
 const backupDir=root+'/backend/prisma/backups/automatic'
@@ -760,10 +760,10 @@ const backN=['calibration-n','startup-failure'].includes(scene)
 const backR=['calibration-r','committed-lost-ack','interrupted-revert'].includes(scene)
 assert(backN || backR || ['idle','inflight','warm-research-down'].includes(scene))
 
-function switchStopped(role,h,interrupt=false) {
+async function switchStopped(role,h,interrupt=false) {
   limit(1)
   assert.equal(dbSnapshot(database),h.digest)
-  const leg=images.switchTo(role,vacant,interrupt)
+  const leg=await images.switchTo(role,vacant,interrupt)
   if(interrupt) {
     assert(leg.operations > 1)
     assert.equal(leg.resumedAt, Math.floor(leg.operations / 2))
@@ -844,7 +844,7 @@ const workload={mode:pin.mode,fixture,seedBytes,addedRows,ledgerBytes,backupCoun
   ...(first.indexBuild ? {indexBuild:first.indexBuild} : {}), readsMs:first.readsMs}
 for(const key of ['drainedAt','releasedAt','handoffAt']) times[key]=first[key]
 await rejectConcurrent()
-switchStopped('C',first)
+await switchStopped('C',first)
 const web=await launch('frontend')
 let last,post,continuedOnce=false
 if(backN) {
@@ -852,7 +852,7 @@ if(backN) {
   times.decisionAt=clock?.recover({outcome:'no-write',externalEffects:0,
     proof:hash([first.digest,workload.candidateClosedMs])}).decisionAt ?? now()
   await stop('frontend',web)
-  switchStopped('N',first)
+  await switchStopped('N',first)
   last=await open('N',await launch('frontend'),first.digest,first.watermark)
   await accept(last,baseline)
 } else {
@@ -867,7 +867,7 @@ if(backN) {
     const back=await release(last,true,()=>record('return',{}))
     workload.returnPairMs=back.closedPairMs
     workload.returnReadsMs=back.readsMs
-    switchStopped('R',back,scene==='interrupted-revert')
+    await switchStopped('R',back,scene==='interrupted-revert')
     last=await open('R',await launch('frontend'),back.digest,back.watermark)
     const returned=await accept(last,post.current)
     await continued(last,post.row,returned)
@@ -894,7 +894,7 @@ if(backR) {
   // Prove return-to-C continuity separately, outside the time-to-restored-R.
   const verified=await accounting()
   const forward=await release(last,false,()=>record('forward',{}))
-  switchStopped('C',forward)
+  await switchStopped('C',forward)
   last=await open('C',await launch('frontend'),forward.digest,forward.watermark)
   const forwardReady=await accept(last,verified)
   await continued(last,post.row,forwardReady)
@@ -915,7 +915,7 @@ if (addedRows) {
   console.log('TASK_VERIFY',JSON.stringify(totals))
 }
 images.capacity('retirement')
-assert.equal(images.inspect(),images.pins.at(-1).after)
+assert.equal(await images.inspect(),images.pins.at(-1).after)
 assert.equal(identity(),syntheticLedger)
 await checkBackups(restored ? await nativeHashes('retire') : null)
 const result={scene,mode:pin.mode,syntheticLedger,recoveryLedger,times,recovered,continuedOnce,workload,
