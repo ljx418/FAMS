@@ -1,0 +1,146 @@
+diff --git a/C/frontend/src/config/api.ts b/C/frontend/src/config/api.ts
+--- a/C/frontend/src/config/api.ts
++++ b/C/frontend/src/config/api.ts
+@@ -1 +1,6 @@
+-export const API_BASE = import.meta.env.VITE_API_BASE || 'http://localhost:4000'
++// The isolated desktop preview has its own origin and must never fall back to the installed service.
++const origin = typeof window === 'undefined' ? '' : window.location.origin
++const installed = origin === 'http://127.0.0.1:3000' || origin === 'http://127.0.0.1:3100'
++  ? 'http://127.0.0.1:4000' : 'http://localhost:4000'
++
++export const API_BASE = origin === 'http://127.0.0.1:37813' ? origin : import.meta.env.VITE_API_BASE || installed
+diff --git a/C/frontend/src/components/review/DailyReviewDecisionPanel.tsx b/C/frontend/src/components/review/DailyReviewDecisionPanel.tsx
+--- a/C/frontend/src/components/review/DailyReviewDecisionPanel.tsx
++++ b/C/frontend/src/components/review/DailyReviewDecisionPanel.tsx
+@@ -171,6 +171,7 @@
+   attentionCandidates,
+   reanchorGate,
+   portfolioComparison,
++  allowSuggestionDecision = false,
+   reanchorDecisionLoadingId,
+   onReanchorDecision,
+   onOpenAttentionAudit,
+@@ -180,6 +181,7 @@
+   attentionCandidates: any[]
+   reanchorGate?: any
+   portfolioComparison?: any
++  allowSuggestionDecision?: boolean
+   reanchorDecisionLoadingId?: string
+   onReanchorDecision: (candidate: any, decision: 'confirm' | 'reject') => void
+   onOpenAttentionAudit: (symbol: string, evidenceRefs: string[]) => void
+@@ -266,6 +268,12 @@
+             {(reanchorGate.candidates || []).map((candidate: any) => {
+               const evaluation = candidate.evaluation || {}
+               const decision = candidate.decision?.value
++              // A separate, hash-bound decision never unlocks the previous order sheet.
++              const mayDecide = !decision && (reanchorGate.state === 'awaiting_confirmation'
++                || (reanchorGate.state === 'suggestions_only' && allowSuggestionDecision
++                  && reanchorGate.schemaVersion === 'fams.reanchor-gate.v1' && reanchorGate.ordersActionable === false
++                  && typeof candidate.candidateStrategyVersionId === 'string' && !!candidate.candidateStrategyVersionId.trim()
++                  && typeof candidate.candidateHash === 'string' && /^[a-f0-9]{64}$/.test(candidate.candidateHash)))
+               return (
+                 <div key={candidate.candidateStrategyVersionId} className="rounded-xl border border-slate-200 bg-white p-4" data-testid={`reanchor-candidate-${candidate.symbol}`}>
+                   <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+@@ -275,8 +283,8 @@
+                       <div className="mt-1 text-sm text-slate-600">锚龄 {formatNumber(evaluation.anchor?.ageCompletedSessions, 0)} 个完整交易日 · 偏移 {formatNumber(evaluation.drift?.percent, 2)}% · {evaluation.drift?.atrMultiple == null ? 'ATR 不可用，采用百分比回退门槛' : `${formatNumber(evaluation.drift.atrMultiple, 2)} ATR`}</div>
+                     </div>
+                     <div className="flex flex-wrap gap-2">
+-                      <Button type="primary" className={FOCUS_RING} disabled={Boolean(decision) || reanchorGate.state !== 'awaiting_confirmation'} loading={reanchorDecisionLoadingId === candidate.candidateStrategyVersionId} onClick={() => onReanchorDecision(candidate, 'confirm')}>确认新锚</Button>
+-                      <Button danger className={FOCUS_RING} disabled={Boolean(decision) || reanchorGate.state !== 'awaiting_confirmation'} loading={reanchorDecisionLoadingId === candidate.candidateStrategyVersionId} onClick={() => onReanchorDecision(candidate, 'reject')}>拒绝并仅观察</Button>
++                      <Button type="primary" className={FOCUS_RING} disabled={!mayDecide || Boolean(reanchorDecisionLoadingId)} loading={reanchorDecisionLoadingId === candidate.candidateStrategyVersionId} onClick={() => onReanchorDecision(candidate, 'confirm')}>确认新锚</Button>
++                      <Button danger className={FOCUS_RING} disabled={!mayDecide || Boolean(reanchorDecisionLoadingId)} loading={reanchorDecisionLoadingId === candidate.candidateStrategyVersionId} onClick={() => onReanchorDecision(candidate, 'reject')}>拒绝并仅观察</Button>
+                     </div>
+                   </div>
+                   <div className="mt-3 flex flex-wrap gap-1">{(evaluation.triggers || []).map((trigger: any) => <Tag key={trigger.code} color={trigger.state === 'true' ? 'red' : trigger.state === 'unknown' ? 'warning' : 'default'}>{trigger.label || trigger.code}：{trigger.state === 'true' ? '触发' : trigger.state === 'unknown' ? '证据不足' : '未触发'}</Tag>)}</div>
+diff --git a/C/frontend/src/pages/DailyReviews.tsx b/C/frontend/src/pages/DailyReviews.tsx
+--- a/C/frontend/src/pages/DailyReviews.tsx
++++ b/C/frontend/src/pages/DailyReviews.tsx
+@@ -594,15 +594,15 @@
+     return next
+   }, [historySession, historyStatus])
+
+-  const loadReview = useCallback(async (id: string) => {
++  const loadReview = useCallback(async (id: string, signal?: AbortSignal) => {
+     const sequence = loadSequence.current + 1
+     loadSequence.current = sequence
+     const [nextDetail, nextWorkflow] = await Promise.all([
+-      apiJson<ReviewDetail>(`/api/v1/daily-reviews/${encodeURIComponent(id)}?userId=${USER_ID}`),
+-      apiJson<Workflow>(`/api/v1/daily-reviews/${encodeURIComponent(id)}/workflow?userId=${USER_ID}`),
++      apiJson<ReviewDetail>(`/api/v1/daily-reviews/${encodeURIComponent(id)}?userId=${USER_ID}`, { signal }),
++      apiJson<Workflow>(`/api/v1/daily-reviews/${encodeURIComponent(id)}/workflow?userId=${USER_ID}`, { signal }),
+     ])
+     // 顺序保护：更新的读取已经开始时，迟到的旧结果一律不写状态，也不抛错。
+-    if (loadSequence.current !== sequence) return false
++    if (signal?.aborted || loadSequence.current !== sequence) return false
+     if (nextDetail.id !== id || nextWorkflow.reviewId !== id ||
+         !Array.isArray(nextWorkflow.nodes) || nextWorkflow.nodes.some(node => !node || typeof node.id !== 'string') ||
+         (nextDetail.report?.reviewId !== undefined && nextDetail.report.reviewId !== id))
+@@ -612,7 +612,7 @@
+     setSelectedNodeId((current) => nextWorkflow.nodes.some((node) => node.id === current) ? current : 'trigger')
+     const firstAssetId = nextDetail.report?.assets?.[0]?.assetId
+     setSelectedAssetId((current) => nextDetail.report?.assets?.some((asset) => asset.assetId === current) ? current : firstAssetId)
+-    return true
++    return nextDetail
+   }, [])
+
+   const refresh = useCallback(async () => {
+@@ -636,6 +636,35 @@
+   }, [loadHistory, loadReview, navigate, reviewId])
+
+   useEffect(() => { void refresh() }, [refresh])
++  // Only follow the selected in-flight report. Never resubmit a business request.
++  const pendingId = reviewId && detail?.id === reviewId && ['queued', 'running'].includes(detail.status)
++    ? reviewId : undefined
++  useEffect(() => {
++    if (!pendingId || loading) return
++    const abort = new AbortController()
++    let remaining = 30
++    let timer: number
++    const follow = async () => {
++      if (abort.signal.aborted || currentReviewIdRef.current !== pendingId) return
++      try {
++        const applied = await loadReview(pendingId, abort.signal)
++        if (!applied || abort.signal.aborted) return
++        if (!['queued', 'running'].includes(applied.status)) {
++          setHistory(previous => ({ ...previous, items: previous.items.map(row =>
++            row.id === applied.id ? { ...row, status: applied.status } : row) }))
++          return
++        }
++        if (--remaining > 0) timer = window.setTimeout(follow, 1500)
++      } catch {
++        if (!abort.signal.aborted) message.warning('复盘进度暂时无法读取，可刷新核对原记录。')
++      }
++    }
++    timer = window.setTimeout(follow, 1500)
++    return () => {
++      abort.abort()
++      window.clearTimeout(timer)
++    }
++  }, [pendingId, loading, loadReview])
+   // 切 ID、换版本或同 ID 刷新：旧解释与在途请求立即失效，迟到响应不得覆盖新状态。
+   useEffect(() => {
+     explanationGeneration.current += 1
+@@ -1205,8 +1234,10 @@
+         return
+       }
+       await Promise.all([loadReview(detail.id), loadHistory()])
++      if (currentReviewIdRef.current !== detail.id) return
+       if (result.continuation?.reviewId) {
+-        message.success('全部重锚决定已记录；确认版本已激活，旧拟单继续阻断，续跑复盘已进入队列。')
++        message.success('全部重锚决定已记录，旧拟单继续阻断，正在打开续跑复盘。')
++        navigate(`/daily-reviews/${encodeURIComponent(result.continuation.reviewId)}`)
+       } else {
+         message.success(decision === 'confirm' ? '已确认该标的新锚；仍需处理其余候选。' : '已拒绝该候选；该标的在续跑中仅观察。')
+       }
+@@ -1800,6 +1831,11 @@
+             llmSynthesis={detail.report.llmSynthesis}
+             attentionCandidates={attentionCandidates}
+             reanchorGate={detail.report.reanchorGate}
++            allowSuggestionDecision={channel === 'broker' && detail.status === 'completed'
++              && detail.report.reviewId === detail.id && detail.report.schemaVersion === 'fams.daily-portfolio-review.v3'
++              && detail.report.oneClickWorkflow?.volatilityWorkflowSchemaVersion === 'fams.volatility-workflow.v1'
++              && detail.report.executionBoundary?.canCreateOrder === false
++              && detail.report.executionBoundary?.planDraftOnly === true}
+             portfolioComparison={detail.report.oneClickWorkflow?.portfolioComparison}
+             reanchorDecisionLoadingId={reanchorDecisionLoadingId}
+             onReanchorDecision={requestReanchorDecision}
