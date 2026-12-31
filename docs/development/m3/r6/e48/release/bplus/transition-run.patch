@@ -1,0 +1,389 @@
+diff --git a/C/backend/src/services/review/alipayTransitionAnalysis.ts b/C/backend/src/services/review/alipayTransitionAnalysis.ts
+--- a/C/backend/src/services/review/alipayTransitionAnalysis.ts
++++ b/C/backend/src/services/review/alipayTransitionAnalysis.ts
+@@ -81,5 +81,5 @@
+ }
+
+-async function inspect(tx: Prisma.TransactionClient, request: z.infer<typeof input>,
++async function inspect(tx: Prisma.TransactionClient, request: Omit<z.infer<typeof input>, 'unchanged' | 'analysisOnly'>,
+   captures?: Awaited<ReturnType<typeof readLatestConfirmedCaptures>>) {
+   const now = new Date()
+@@ -166,6 +166,79 @@
+ }
+
+-// A normal, non-executing report, never an alternative grant for the trade-plan reader.
+-export async function analyzeTransition(body: unknown) {
++async function lockedConclusion({ evidence, targetHash }: Awaited<ReturnType<typeof inspect>>) {
++  const plan = await portfolioStrategyAdviceService.build(userId, { exposureId: evidence.exposureSnapshotId, targetHash })
++  const gate = plan.priceAwareExecutionPolicy.portfolioDrawdownGate
++  if (plan.implementationTarget.stageId !== evidence.stageId || gate.state !== 'frozen' || gate.multiplier !== 0)
++    throw Error('ALIPAY_ANALYSIS_RISK_CHANGED')
++  const idempotencyKey = hash([type, evidence.evidenceDigest, plan.decisionKernel.decisionKernelHash,
++    plan.priceAwareExecutionPolicy.evidence.sourceHash])
++  return { plan, gate, idempotencyKey }
++}
++
++const source = z.union([
++  input.pick({ ledgerId: true, ledgerSha256: true, receipts: true }).strict(),
++  reuseInput.pick({ reuseFromOperationId: true, receipts: true }).strict(),
++])
++const stableHash = z.string().regex(/^[a-f0-9]{64}$/)
++const locator = z.object({ key: stableHash, scope: stableHash }).strict()
++
++// A source contains no declaration. The browser must ask for both declarations
++// after showing the latest capture, settlement dates and frozen conclusion.
++export async function prepareTransitionReview(body: unknown) {
++  assertTaskExecutionAllowed()
++  const parsed = source.safeParse(body)
++  if (!parsed.success) throw reuseRequestInvalid()
++  const facts = parsed.data
++  const first = await reuseSafe(() => prisma.$transaction(async tx => {
++    const captures = await readLatestConfirmedCaptures(tx)
++    const { portfolio } = captures
++    const now = new Date()
++    if (!portfolio?.capturedAt || portfolio.capturedAt > now || localDay(portfolio.capturedAt) !== localDay(now))
++      throw Error('ALIPAY_EXISTING_CAPTURE_EXPIRED')
++    const holding = { portfolioId: portfolio.id, portfolioSha256: portfolio.sha256 }
++    const target = 'reuseFromOperationId' in facts
++      ? (await prepareReuse(tx, facts.reuseFromOperationId, facts.receipts)).prepared
++      : { ...facts, ...holding }
++    const result = await inspect(tx, target, captures)
++    return { ...result, request: { ...facts, ...holding }, asOf: portfolio.capturedAt.toISOString(), target }
++  }))
++  const { idempotencyKey: key } = await lockedConclusion(first)
++  const { target, evidence, request, asOf } = first
++  const scope = hash([type, key, target.portfolioId, target.ledgerId, evidence])
++  return { request, asOf, accountTotal: evidence.accountTotal, stage: evidence.stageId,
++    frozen: true, executionEligible: false, locator: { key, scope } }
++}
++
++// Lookup never replays a write, refreshes the plan, or guesses the latest ID.
++// It works across the capture day boundary but cannot authorize another run.
++export async function locateTransitionReview(body: unknown) {
++  const parsed = locator.safeParse(body)
++  if (!parsed.success) throw reuseRequestInvalid()
++  const { key, scope } = parsed.data
++  const prior = await prisma.operation.findUnique({
++    where: { type_idempotencyKey: { type, idempotencyKey: key } }, include: { dailyReviewRun: true },
++  })
++  if (!prior) return { state: 'unresolved' as const }
++  const ref = { operationId: prior.id, userId, type }
++  const history = await reuseSafe(async () => verifyHistoricalAnalysis(prior, ref))
++  if (!prior.dailyReviewRun)
++    throw Error('ALIPAY_ANALYSIS_CONFLICT')
++  const report = JSON.parse(prior.dailyReviewRun.reportJson ?? '{}')
++  const plan = report?.allocation?.plan
++  const kernel = plan?.decisionKernel?.decisionKernelHash
++  const price = plan?.priceAwareExecutionPolicy?.evidence?.sourceHash
++  const evidence = report?.evidence
++  if (!evidence?.evidenceDigest || !kernel || !price ||
++    scope !== hash([type, key, history.portfolioId, history.ledgerId, evidence]) ||
++    key !== hash([type, evidence.evidenceDigest, kernel, price])) throw Error('ALIPAY_ANALYSIS_CONFLICT')
++  const hit = verifySameKeyPrior(prior, ref, {
++    ...history, evidence, plan: { decisionKernelHash: kernel, priceAwareExecutionSourceHash: price },
++  })
++  if (!hit) throw Error('ALIPAY_ANALYSIS_CONFLICT')
++  return { state: 'completed' as const, ...hit }
++}
++
++// A normal, non-executing report, never an alternative grant for the trade-plan reader.
++export async function analyzeTransition(body: unknown, expected?: string) {
+   assertTaskExecutionAllowed()
+   const reuseParsed = typeof body === 'object' && body !== null && !Array.isArray(body)
+@@ -187,11 +260,8 @@
+     return { request, prepared, ...await reuseSafe(() => inspect(tx, request, captures)) }
+   })
+-  const { request, prepared, evidence, targetHash } = first
+-  const plan = await portfolioStrategyAdviceService.build(userId, { exposureId: evidence.exposureSnapshotId, targetHash })
+-  const gate = plan.priceAwareExecutionPolicy.portfolioDrawdownGate
+-  if (plan.implementationTarget.stageId !== evidence.stageId || gate.state !== 'frozen' || gate.multiplier !== 0)
+-    throw Error('ALIPAY_ANALYSIS_RISK_CHANGED')
+-  const idempotencyKey = hash([type, evidence.evidenceDigest, plan.decisionKernel.decisionKernelHash,
+-    plan.priceAwareExecutionPolicy.evidence.sourceHash])
++  const { request, prepared, evidence } = first
++  const { plan, gate, idempotencyKey } = await lockedConclusion(first)
++  if (expected !== undefined && expected !== JSON.stringify(idempotencyKey))
++    throw Error('ALIPAY_ANALYSIS_INPUT_CHANGED')
+   const reviewId = randomUUID()
+   const report = { schemaVersion: 'fams.alipay-transition-analysis.v1', reviewId, status: 'completed',
+diff --git a/C/backend/src/routes/position.ts b/C/backend/src/routes/position.ts
+--- a/C/backend/src/routes/position.ts
++++ b/C/backend/src/routes/position.ts
+@@ -107,18 +107,30 @@
+   })
+
+-  app.post('/allocation-plan/default/review', async (request) => {
+-    const { analyzeTransition } = await import('../services/review/alipayTransitionAnalysis.js')
+-    try {
+-      return await analyzeTransition(request.body)
+-    } catch (error) {
+-      // Only the four refusals the analysis service states explicitly are conflicts for this route;
+-      // every other error keeps its own status and reaches the error middleware unchanged.
+-      if (error instanceof Error && ['ALIPAY_ANALYSIS_CAPTURE_CHANGED', 'ALIPAY_ANALYSIS_RISK_CHANGED',
+-        'ALIPAY_ANALYSIS_INPUT_CHANGED', 'ALIPAY_ANALYSIS_CONFLICT'].includes(error.message)) {
+-        Object.assign(error, { statusCode: 409 })
+-      }
+-      throw error
+-    }
+-  })
++  const reviewPath = '/allocation-plan/default/review'
++  app.post(reviewPath + '/prepare', async request => {
++    const { prepareTransitionReview } = await import('../services/review/alipayTransitionAnalysis.js')
++    return handleReview(() => prepareTransitionReview(request.body))
++  })
++  app.post(reviewPath + '/lookup', async request => {
++    const { locateTransitionReview } = await import('../services/review/alipayTransitionAnalysis.js')
++    return handleReview(() => locateTransitionReview(request.body))
++  })
++  app.post('/allocation-plan/default/review', async (request) => {
++    const { analyzeTransition } = await import('../services/review/alipayTransitionAnalysis.js')
++    return handleReview(() => analyzeTransition(request.body, request.headers['if-match']))
++  })
++  async function handleReview<T>(run: () => Promise<T>) {
++    try {
++      return await run()
++    } catch (error) {
++      // Only the four refusals the analysis service states explicitly are conflicts for this route;
++      // every other error keeps its own status and reaches the error middleware unchanged.
++      if (error instanceof Error && ['ALIPAY_ANALYSIS_CAPTURE_CHANGED', 'ALIPAY_ANALYSIS_RISK_CHANGED',
++        'ALIPAY_ANALYSIS_INPUT_CHANGED', 'ALIPAY_ANALYSIS_CONFLICT'].includes(error.message)) {
++        Object.assign(error, { statusCode: 409 })
++      }
++      throw error
++    }
++  }
+   app.get('/allocation-plan/:userId', async () => positionService.getApprovedAllocationPlan(localUser))
+
+diff --git a/C/frontend/src/pages/DailyReviews.tsx b/C/frontend/src/pages/DailyReviews.tsx
+--- a/C/frontend/src/pages/DailyReviews.tsx
++++ b/C/frontend/src/pages/DailyReviews.tsx
+@@ -38,5 +38,6 @@
+ import { SealedReviews } from '../components/review/SealedReviews'
+ import { currentReview } from '../components/review/currentReview'
+-import { TRANSITION_SESSION, TransitionReview, readTransition, brokerArchiveCount } from '../components/review/TransitionReview'
++import { TRANSITION_SESSION, TransitionReview, readTransition, brokerArchiveCount } from '../components/review/TransitionReview'
++import { TransitionAction } from '../components/review/TransitionAction'
+ import { acceptExplanationBinding, acceptExplanationResponse, acceptLateResponse, businessTone, clampDrawerWidth, DRAFT_AVAILABILITY_TEXT, EXPLANATION_STATE_TEXT, EXPLANATION_STATUS_TEXT, explanationFailureView, explanationRepeatDiscouraged, explanationRequestGate, isReadableExplanation, legacyFailureStaysFailed, resolveExplanationRoute, nextExplanationRetry, preflightMissingView, readExplanationResponse, readReviewContract, REVIEW_KERNEL_SCHEMA_VERSION, validateManualAmount, type ExplanationResponseView } from '../components/review/reviewContractView'
+
+@@ -1426,5 +1427,7 @@
+           <div className="flex flex-wrap gap-2">
+             <ExperienceModeToggle value={experienceMode} onChange={changeExperienceMode} />
+-            <Button ref={historyButtonRef} className={FOCUS_RING} icon={<HistoryOutlined />} onClick={() => setHistoryOpen(true)}>历史复盘</Button>
++            <TransitionAction disabled={Boolean(alipayLock) || runLoading} api={apiJson}
++              onReview={id => navigate('/daily-reviews/' + encodeURIComponent(id))} />
++            <Button ref={historyButtonRef} className={FOCUS_RING} icon={<HistoryOutlined />} onClick={() => setHistoryOpen(true)}>历史复盘</Button>
+             <Button icon={<ReloadOutlined />} loading={loading} onClick={() => void refresh()}>刷新</Button>
+           </div>
+diff --git a/C/frontend/src/components/review/TransitionAction.tsx b/C/frontend/src/components/review/TransitionAction.tsx
+new file mode 100644
+--- /dev/null
++++ b/C/frontend/src/components/review/TransitionAction.tsx
+@@ -0,0 +1,208 @@
++import { useRef, useState } from 'react'
++import { Alert, Button, Checkbox, Modal, Tag } from 'antd'
++import { AuditOutlined, FileSearchOutlined } from '@ant-design/icons'
++
++type Locator = { key: string; scope: string }
++type Receipt = { index: number; day: string }
++type Prepared = {
++  request: { portfolioId: string; portfolioSha256: string; receipts: Receipt[] }
++  asOf: string
++  accountTotal: number
++  stage: string
++  frozen: true
++  executionEligible: false
++  locator: Locator
++}
++type Result = { operationId: string; reviewId: string; reused?: boolean; state?: string }
++type Props = {
++  disabled: boolean
++  api: <T>(path: string, init?: RequestInit) => Promise<T>
++  onReview: (id: string) => void
++}
++
++const path = '/api/v1/positions/allocation-plan/default/review'
++const marker = 'fams.transition.pending.v1'
++const digest = /^[0-9a-f]{64}$/
++const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i
++const keyOk = (value: unknown) => typeof value === 'string' && digest.test(value)
++const valid = (ref: Locator) => keyOk(ref?.key) && keyOk(ref?.scope)
++const sourceError = '仅支持已保存的过渡复盘到账回执。'
++const unresolved = '未能确认提交结果。请按原业务键核对，勿重复发起。'
++
++function restore(): Locator | 'invalid' | null {
++  try {
++    const item = sessionStorage.getItem(marker)
++    if (!item) return null
++    const ref = JSON.parse(item)
++    return valid(ref) ? { key: ref.key, scope: ref.scope } : 'invalid'
++  } catch { return 'invalid' }
++}
++
++// Never send the file itself, old confirmations, or a user-selected account.
++function receiptSource(value: unknown) {
++  if (!value || typeof value !== 'object' || !('receipts' in value)
++    || !Array.isArray(value.receipts) || value.receipts.length > 32) throw Error(sourceError)
++  const receipts = value.receipts.map(row => {
++    if (!Number.isSafeInteger(row?.index) || row.index < 0 ||
++      typeof row.day !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(row.day)) throw Error(sourceError)
++    return { index: row.index as number, day: row.day as string }
++  })
++  if ('reuseFromOperationId' in value && !('ledgerId' in value) && !('ledgerSha256' in value)
++    && typeof value.reuseFromOperationId === 'string' && uuid.test(value.reuseFromOperationId))
++    return { reuseFromOperationId: value.reuseFromOperationId, receipts }
++  if (!('reuseFromOperationId' in value) && 'ledgerId' in value && 'ledgerSha256' in value
++    && typeof value.ledgerId === 'string' && uuid.test(value.ledgerId) && keyOk(value.ledgerSha256))
++    return { ledgerId: value.ledgerId, ledgerSha256: value.ledgerSha256, receipts }
++  throw Error(sourceError)
++}
++
++const stages: Record<string, string> = {
++  S0_STABILIZE_CASH: '稳定现金层', S1_CONSERVATIVE_REBUILD: '保守重构层',
++  S2_DEFENSIVE_BALANCE: '防守均衡层', S3_NEUTRAL_TRANSITION: '中性过渡层',
++  S4_APPROACH_TARGET: '接近目标层', S5_TERMINAL_TARGET: '长期目标层',
++}
++
++export function TransitionAction({ disabled, api, onReview }: Props) {
++  const [open, setOpen] = useState(false)
++  const [pending, setPending] = useState(restore)
++  const [preview, setPreview] = useState<Prepared>()
++  const [confirmed, setConfirmed] = useState(false)
++  const [busy, setBusy] = useState(false)
++  const [notice, setNotice] = useState('')
++  const input = useRef<HTMLInputElement>(null)
++  const inflight = useRef(false)
++
++  function clear() {
++    setPreview(undefined)
++    setConfirmed(false)
++    setNotice('')
++  }
++
++  function post<T>(suffix: string, body: unknown, key?: string) {
++    return api<T>(path + suffix, { method: 'POST', body: JSON.stringify(body), cache: 'no-store',
++      headers: key ? { 'If-Match': JSON.stringify(key) } : {}, signal: AbortSignal.timeout(30000) })
++  }
++
++  async function act(run: () => Promise<void>) {
++    if (inflight.current) return
++    inflight.current = true
++    setBusy(true)
++    setNotice('')
++    try {
++      await run()
++    } catch (error) {
++      const code = error instanceof Error ? error.message : ''
++      const kind = code.match(/^(ALIPAY_[A-Z_]{1,80}|portfolio_[a-z_]{1,80})$/)?.[0]
++      setNotice(restore() ? unresolved :
++        code === sourceError ? code : '无法核对当日持仓、到账或原方案，未生成新复盘。' + (kind ?? ''))
++    } finally {
++      inflight.current = false
++      setBusy(false)
++    }
++  }
++
++  async function prepare(file: File) {
++    clear()
++    if (disabled || restore() || file.size > 32768) throw Error(sourceError)
++    let raw: unknown
++    try { raw = JSON.parse(await file.text()) } catch { throw Error(sourceError) }
++    const source = receiptSource(raw)
++    const data = await post<Prepared>('/prepare', source)
++    if (data?.frozen !== true || data.executionEligible !== false || !valid(data.locator)
++      || !Number.isFinite(data.accountTotal) || data.accountTotal <= 0 || !Number.isFinite(Date.parse(data.asOf))
++      || !uuid.test(data.request?.portfolioId) || !keyOk(data.request.portfolioSha256)
++      || !Object.prototype.hasOwnProperty.call(stages, data.stage)
++      || JSON.stringify(receiptSource(data.request)) !== JSON.stringify(source)) throw Error('scope')
++    setPreview(data)
++  }
++
++  async function submit() {
++    if (!preview || disabled || !confirmed || restore()) return
++    const { locator, request } = preview
++    sessionStorage.setItem(marker, JSON.stringify(locator))
++    setPending(locator)
++    clear()
++    const ref = restore()
++    if (!ref || ref === 'invalid' || ref.key !== locator.key || ref.scope !== locator.scope) throw Error('storage')
++    let result: Result
++    try {
++      result = await post<Result>('', { ...request, unchanged: true, analysisOnly: true }, locator.key)
++    } catch (error) {
++      const failure = error as { status?: number; payloadParseFailed?: boolean; message?: string }
++      if (failure.status === 409 && !failure.payloadParseFailed &&
++        /^ALIPAY_ANALYSIS_(INPUT|CAPTURE|RISK)_CHANGED$/.test(failure.message ?? '')) {
++        sessionStorage.removeItem(marker)
++        setPending(null)
++        setNotice('持仓、专账或风险结论已变更。请求被拒绝，请重新核对。')
++        return
++      }
++      throw error
++    }
++    // A failed read after an accepted POST cannot clear the pending request.
++    if (typeof result?.reused !== 'boolean') throw Error('unproven')
++    await lookup(locator, result)
++  }
++
++  async function lookup(ref: Locator, expected?: Result) {
++    const result = await post<Result>('/lookup', ref)
++    const saved = restore()
++    if (result?.state !== 'completed' || !uuid.test(result.reviewId) || !uuid.test(result.operationId)
++      || (expected && (result.operationId !== expected.operationId || result.reviewId !== expected.reviewId))
++      || !saved || saved === 'invalid' || saved.key !== ref.key || saved.scope !== ref.scope) throw Error('unresolved')
++    sessionStorage.removeItem(marker)
++    setPending(null)
++    setOpen(false)
++    onReview(result.reviewId)
++  }
++
++  return <>
++    <Button icon={<AuditOutlined />} disabled={!pending && disabled} onClick={() => {
++      clear()
++      setPending(restore())
++      setOpen(true)
++    }}>{pending ? '核对过渡复盘' : '支付宝过渡复盘'}</Button>
++    <Modal open={open} title="支付宝过渡复盘" footer={null} maskClosable={false}
++      closable={!busy} keyboard={!busy} onCancel={() => { if (!inflight.current) { clear(); setOpen(false) } }}>
++      <div className="flex flex-col gap-4 pt-2">
++        {pending === 'invalid' ? <Alert type="error" showIcon message="无法核对本机提交状态，请先检查任务记录。" />
++          : pending ? <>
++            <Alert type="warning" showIcon message={notice || (busy ? '正在确认原请求' : unresolved)}
++              description={<span className="break-all">业务键 {pending.key}</span>} />
++            <Button loading={busy} onClick={() => void act(() => lookup(pending))}>查询原复盘</Button>
++          </> : <>
++            <input ref={input} type="file" accept="application/json,.json" hidden aria-label="净到账回执"
++              onChange={event => {
++                const file = event.target.files?.[0]
++                event.target.value = ''
++                if (file) void act(() => prepare(file))
++              }} />
++            <Button icon={<FileSearchOutlined />} disabled={disabled} loading={busy} onClick={() => input.current?.click()}>
++              {preview ? '更换到账回执' : '选择到账回执'}
++            </Button>
++            {notice && <Alert type="error" showIcon message={notice} />}
++            {preview && <>
++              <div>
++                <Tag color="gold">新增风险冻结</Tag>{stages[preview.stage]}
++                <div className="mt-3 text-xs text-slate-600">
++                  北京时间 {new Date(preview.asOf).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}
++                </div>
++                <div className="text-xl font-semibold tabular-nums">
++                  {preview.accountTotal.toLocaleString('zh-CN', { style: 'currency', currency: 'CNY' })}
++                </div>
++              </div>
++              <div>净到账 {preview.request.receipts.length} 笔
++                {preview.request.receipts.map(r => <div key={r.index} className="flex justify-between border-b py-1">
++                  <span>流水第 {r.index + 1} 行</span><span>{r.day}</span>
++                </div>)}
++              </div>
++              <Checkbox checked={confirmed} disabled={busy} onChange={event => setConfirmed(event.target.checked)}>
++                自采集后持仓和资金无变化，仅生成复盘，不下单
++              </Checkbox>
++              <Button type="primary" disabled={!confirmed || disabled} loading={busy}
++                onClick={() => void act(submit)}>确认复盘</Button>
++            </>}
++          </>}
++      </div>
++    </Modal>
++  </>
++}
