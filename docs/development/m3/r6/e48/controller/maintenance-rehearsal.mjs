@@ -96,7 +96,47 @@ function growFixture(bytes) {
 // A restored set must be three complete, previously published SQLite backups
 // and one unindexed ledger copied to fresh files. It is never an accounting
 // witness: each run still inspects every row and starts the real scheduler.
-async function restoredFixture() {
+// The same-volume operator reads all three full files locally on NTFS. The
+// isolated verifier chooses no host paths and requires fresh, bound evidence.
+async function nativeHashes(phase) {
+  assert(restored && pin.mode==='windows' && pin.temporary && /^[a-f0-9]{64}$/.test(pin.indexNonce))
+  assert(phase==='seed' || phase==='retire')
+  const file=runtime+'/hash-'+phase
+  assert(!fs.existsSync(file+'.request') && !fs.existsSync(file+'.reply'))
+  const list=fs.readdirSync(backupDir).sort()
+  assert.equal(list.length,6)
+  const state=root+'/backend/prisma'
+  const keys=list.map(n=>'backups/automatic/'+n)
+  if (phase==='seed') keys.push('dev.db')
+  const capture=()=>keys.map(name=>{
+    const p=state+'/'+name,s=fs.lstatSync(p,{bigint:true})
+    assert(s.isFile() && s.nlink===1n && String(s.dev)===pin.state[0] && fs.realpathSync(p)===p)
+    return [name,String(s.ino),Number(s.size),String(s.mtimeNs),String(s.ctimeNs)]
+  })
+  const before=capture()
+  const challenge={phase,nonce:pin.indexNonce,boot,pid:process.pid,ticks:ticks(process.pid),members:hash(before)}
+  fs.writeFileSync(file+'.partial',JSON.stringify(challenge),{flag:'wx',mode:0o600})
+  fs.renameSync(file+'.partial',file+'.request')
+  const start=now()
+  while (!fs.existsSync(file+'.reply')) {
+    assert(now()-start<150000,'ISOLATED_HASH_TIMEOUT')
+    await new Promise(resolve=>setTimeout(resolve,150))
+  }
+  const st=fs.lstatSync(file+'.reply')
+  assert(st.isFile() && st.nlink===1 && st.size<=4096 && fs.realpathSync(file+'.reply')===file+'.reply')
+  const result=JSON.parse(fs.readFileSync(file+'.reply','utf8'))
+  assert.deepEqual(result.challenge,challenge)
+  assert.deepEqual(Object.keys(result.digests).sort(),[...keys].sort())
+  assert.deepEqual(fs.readdirSync(backupDir).sort(),list)
+  assert.deepEqual(capture(),before)
+  for (const name of keys) {
+    assert(/^[a-f0-9]{64}$/.test(result.digests[name]))
+    if (name.endsWith('.json')) assert.equal(sha(fs.readFileSync(state+'/'+name)),result.digests[name])
+  }
+  return result.digests
+}
+
+async function restoredFixture(digests) {
   assert(pin.mode==='windows' && pin.temporary && timedIndexes)
   assert.equal(images.ledgerBytes,5006020608)
   const state=root+'/backend/prisma'
@@ -121,11 +161,7 @@ async function restoredFixture() {
     } else assert.equal(Number(st.size),images.ledgerBytes)
   }
   assert.equal(set.length,3)
-  const id=fileIdentity(database)
-  const h=createHash('sha256')
-  for await (const chunk of fs.createReadStream(database,{highWaterMark:4*1024**2})) h.update(chunk)
-  assert.deepEqual(fileIdentity(database),id)
-  assert.equal(hash({ledger:h.digest('hex'),backups:set}), 'ac6a56f519a561379527b9e840ec5f81273de7e49b542fc8e8d19f9517f7ff0b', 'RESTORE_IDENTITY')
+  assert.equal(hash({ledger:digests['dev.db'],backups:set}), 'ac6a56f519a561379527b9e840ec5f81273de7e49b542fc8e8d19f9517f7ff0b', 'RESTORE_IDENTITY')
   const db=new DatabaseSync(database,{readOnly:true})
   try {
     assert.equal(db.prepare('PRAGMA main.schema_version').get().schema_version,345)
@@ -140,7 +176,9 @@ async function restoredFixture() {
   return set.map(item=>item.manifest)
 }
 
-const published=restored ? await restoredFixture() : null
+fs.mkdirSync(runtime,{mode:0o700})
+const original=restored ? await nativeHashes('seed') : null
+const published=restored ? await restoredFixture(original) : null
 const seedBytes=fs.statSync('/work/C/test.db').size
 let addedRows = 0
 let fixture = { kind:'seed' }
@@ -166,7 +204,8 @@ const { runVerifiedSqliteBackup } = await import('/work/C/backend/dist/services/
 const backups=[]
 const ledgerBytes=fs.statSync(database).size
 assert.equal(ledgerBytes,images.ledgerBytes,'FIXTURE_SIZE_DRIFT')
-async function checkBackups() {
+async function checkBackups(digests) {
+  assert.equal(Boolean(digests),restored)
   const names=[], seen=new Set()
   for(const item of backups) {
     const file=item.backupPath
@@ -178,9 +217,13 @@ async function checkBackups() {
     assert(!seen.has(stat.ino))
     seen.add(stat.ino)
     assert.equal(Number(stat.size),item.backupSizeBytes)
-    const digest=createHash('sha256')
-    for await(const chunk of fs.createReadStream(file,{highWaterMark:1024*1024})) digest.update(chunk)
-    assert.equal(digest.digest('hex'),item.sha256)
+    if (digests) {
+      assert.equal(digests['backups/automatic/'+file.slice(backupDir.length+1)],item.sha256)
+    } else {
+      const digest=createHash('sha256')
+      for await(const chunk of fs.createReadStream(file,{highWaterMark:1024*1024})) digest.update(chunk)
+      assert.equal(digest.digest('hex'),item.sha256)
+    }
   }
   assert.deepEqual(fs.readdirSync(backupDir).map(f=>backupDir+'/'+f).sort(),names.sort())
 }
@@ -202,7 +245,7 @@ for(let i=0;i<3;i++) {
   if(i) assert(item.createdAt>backups.at(-1).createdAt)
   backups.push(item)
 }
-await checkBackups()
+await checkBackups(original)
 images.capacity('launch')
 const manifest=backups.at(-1)
 const identity = () => {
@@ -211,7 +254,7 @@ const identity = () => {
   return hash([String(f.dev),String(f.ino),String(f.birthtimeNs)])
 }
 const syntheticLedger = identity()
-for (const dir of [runtime,root+'/logs',lease]) fs.mkdirSync(dir,{mode:0o700})
+for (const dir of [root+'/logs',lease]) fs.mkdirSync(dir,{mode:0o700})
 const life = normalRuntime(root,{env,lease,admissionDatabase:database})
 const lock = lockLifecycle(runtime)
 const owner = JSON.stringify({ schemaVersion:'fams.readback-custody.v1',pid:process.pid,
@@ -851,7 +894,7 @@ if (addedRows) {
 images.capacity('retirement')
 assert.equal(images.inspect(),images.pins.at(-1).after)
 assert.equal(identity(),syntheticLedger)
-await checkBackups()
+await checkBackups(restored ? await nativeHashes('retire') : null)
 const result={scene,mode:pin.mode,syntheticLedger,recoveryLedger,times,recovered,continuedOnce,workload,
   slots:images.pins,controller:controller.info.pid,backup:manifest.sha256,done,notes}
 assert.equal(notes.filter(n=>n.label==='concurrent-refused').length,2)
