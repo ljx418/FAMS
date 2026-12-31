@@ -1,0 +1,245 @@
+diff --git a/C/backend/src/db/detailReads.ts b/C/backend/src/db/detailReads.ts
+--- a/C/backend/src/db/detailReads.ts
++++ b/C/backend/src/db/detailReads.ts
+@@ -1,1 +1,4 @@
++import { createRequire } from 'node:module'
++import { lstatSync } from 'node:fs'
++import type { FastifyInstance } from 'fastify'
+ import { Prisma, type Operation, type OperationTask, type DailyReviewRun, type Advice,
+@@ -110,6 +113,81 @@
+ }
+
+-export function readTaskDetail(id: string, userId: string | undefined, original: Original<TaskDetail>) {
+-  return read(id, userId, original, async (shape, owner) => {
+-    const rows = await prisma.$queryRaw<Row[]>`WITH picked AS (
++// Read only the current row. Keep statements, never a result or a permission.
++type Statement = { all(...args: string[]): Record<string, unknown>[] }
++type Reader = { prepare(sql: string): Statement; close(): void }
++export function openOperationReader(app: FastifyInstance) {
++  const file = databaseConfig.sqlitePath
++  if (databaseConfig.kind !== 'sqlite' || !file) return
++  const [major, minor] = process.versions.node.split('.').map(Number)
++  if (major < 22 || (major === 22 && minor < 13)) return
++  const identity = () => {
++    const stat = lstatSync(file, { bigint: true })
++    if (!stat.isFile() || stat.ino === 0n) throw Error('DATABASE_CHANGED')
++    return stat.dev + ':' + stat.ino
++  }
++  let original: string
++  let reader: Reader
++  try {
++    original = identity()
++    const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as {
++      DatabaseSync: new (name: string, options: { readOnly: true }) => Reader
++    }
++    reader = new DatabaseSync(file, { readOnly: true })
++  } catch { return }
++  let closed = false
++  let history: Statement | undefined, tasks: Statement | undefined
++  app.addHook('onClose', async () => {
++    closed = true
++    history = tasks = undefined
++    reader.close()
++  })
++  const check = () => {
++    if (closed || identity() !== original) throw Error('DATABASE_CHANGED')
++  }
++  const query = (statement: () => Statement, ...args: string[]) => {
++    try {
++      return statement().all(...args)
++    } catch (error) {
++      // SQLite's synchronous reader must not wait on the event loop.
++      // Let the original Prisma path apply its own busy timeout.
++      const { code, errcode } = error as { code?: string; errcode?: number }
++      if (code !== 'ERR_SQLITE_ERROR' || (errcode !== 5 && errcode !== 6)) throw error
++      return undefined
++    } finally {
++      check()
++    }
++  }
++  const valid = (s: string) => typeof s === 'string' && !!s && !/[\0\uD800-\uDFFF]/u.test(s)
++  return {
++    saved(id: string, userId: string, type: 'portfolio_backtest_run' | 'alipay_portfolio_comparison_run') {
++      if (![id, userId, type].every(valid) || getStartupReadiness().stopping) return
++      check()
++      const rows = query(() => history ??= reader.prepare(`
++        SELECT id, userId, type, status, resultJson, artifactRefsJson, requestedAt, completedAt
++        FROM Operation WHERE id=? AND userId=? AND type=?
++          AND instr(resultJson, char(0))=0 AND instr(artifactRefsJson, char(0))=0 AND instr(status, char(0))=0`), id, userId, type)
++      if (!rows?.length) return
++      const r = rows[0]
++      if (rows.length !== 1 || r.id !== id || r.userId !== userId || r.type !== type) throw Error('OPERATION_BINDING_MISMATCH')
++      const { status, resultJson, artifactRefsJson, requestedAt, completedAt } = r
++      const ms = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && Math.abs(v) <= 8640000000000000
++      if (typeof status !== 'string' || typeof resultJson !== 'string' || typeof artifactRefsJson !== 'string' ||
++          !ms(requestedAt) || (completedAt !== null && !ms(completedAt))) return
++      return { id, userId, status, resultJson, artifactRefsJson, requestedAt: new Date(requestedAt),
++        completedAt: completedAt === null ? null : new Date(completedAt) }
++    },
++    task(id: string, owner: string) {
++      if (!valid(id) || !valid(owner)) return
++      check()
++      const { taskSql } = schema ??= describe()
++      return query(() => tasks ??= reader.prepare('WITH picked AS (SELECT * FROM Operation WHERE id=? AND userId=?) ' + taskSql.sql), id, owner) as Row[] | undefined
++    },
++  }
++}
++
++export type OperationReader = ReturnType<typeof openOperationReader>
++
++export function readTaskDetail(id: string, userId: string | undefined, original: Original<TaskDetail>, reader?: OperationReader) {
++  return read(id, userId, original, async (shape, owner) => {
++    const rows = reader?.task(id, owner) ?? await prisma.$queryRaw<Row[]>`WITH picked AS (
+       SELECT * FROM Operation WHERE id=${id} AND userId=${owner}
+diff --git a/C/backend/src/services/review/alipayResearchWorkflowService.ts b/C/backend/src/services/review/alipayResearchWorkflowService.ts
+--- a/C/backend/src/services/review/alipayResearchWorkflowService.ts
++++ b/C/backend/src/services/review/alipayResearchWorkflowService.ts
+@@ -2,2 +2,4 @@
+ import { gzipSync, gunzipSync } from 'node:zlib'
++import type { Operation } from '@prisma/client'
++import type { OperationReader } from '../../db/detailReads.js'
+ import { prisma } from '../../db/prisma.js'
+@@ -307,3 +309,33 @@
+ }
+
++function decodeSavedStudy<T extends Pick<Operation, 'id' | 'userId' | 'status' | 'resultJson'>>(operation: T, userId: string) {
++  const { result, currentAdviceReadiness } = readComparisonResult(operation.resultJson)
++  const study = decodeStudy(result?.payload as StoredPayload)
++  if (operation.userId !== userId || study?.userId !== userId || study.accountId !== 'alipay') {
++    throw new Error('comparison_payload_identity_mismatch')
++  }
++  const source = study.sourceSnapshot
++  if (result.summary?.sourceHash != null && result.summary.sourceHash !== source?.sourceHash) {
++    throw new Error('comparison_payload_source_mismatch')
++  }
++  // Match serializeSourceSnapshot's exact field order. Older summaries lack the v1 input tree.
++  if (source?.schemaVersion === 'portfolio.alipay_comparison.source_snapshot.v1') {
++    const positions = study.snapshot?.positions
++    const { commonDates: dates, series } = source
++    if (!Array.isArray(positions) || !Array.isArray(dates) || !series || typeof series !== 'object'
++      || Array.isArray(series)
++      || createHash('sha256').update(JSON.stringify({ positions, dates, series })).digest('hex') !== source.sourceHash) {
++      throw new Error('comparison_payload_source_mismatch')
++    }
++  }
++  return {
++    operation,
++    study,
++    summary: result?.summary || null,
++    currentAdviceReadiness,
++    tradeAdvice: result?.schemaVersion === HISTORY_ONLY_RUN_SCHEMA
++      ? null : result?.tradeAdvice || result?.artifacts?.['04_trade_advice.json'] || null,
++  }
++}
++
+ class AlipayResearchWorkflowService {
+@@ -867,29 +899,12 @@
+     if (!operation) throw new Error('alipay_portfolio_comparison_run_not_found')
+-    const { result, currentAdviceReadiness } = readComparisonResult(operation.resultJson)
+-    const study = decodeStudy(result?.payload as StoredPayload)
+-    if (operation.userId !== userId || study?.userId !== userId || study.accountId !== 'alipay') {
+-      throw new Error('comparison_payload_identity_mismatch')
+-    }
+-    const source = study.sourceSnapshot
+-    if (result.summary?.sourceHash != null && result.summary.sourceHash !== source?.sourceHash) {
+-      throw new Error('comparison_payload_source_mismatch')
+-    }
+-    // Match serializeSourceSnapshot's exact field order. Older summaries lack the v1 input tree.
+-    if (source?.schemaVersion === 'portfolio.alipay_comparison.source_snapshot.v1') {
+-      const positions = study.snapshot?.positions
+-      const { commonDates: dates, series } = source
+-      if (!Array.isArray(positions) || !Array.isArray(dates) || !series || typeof series !== 'object'
+-        || Array.isArray(series)
+-        || createHash('sha256').update(JSON.stringify({ positions, dates, series })).digest('hex') !== source.sourceHash) {
+-        throw new Error('comparison_payload_source_mismatch')
+-      }
+-    }
+-    return {
+-      operation,
+-      study,
+-      summary: result?.summary || null,
+-      currentAdviceReadiness,
+-      tradeAdvice: result?.schemaVersion === HISTORY_ONLY_RUN_SCHEMA
+-        ? null : result?.tradeAdvice || result?.artifacts?.['04_trade_advice.json'] || null,
+-    }
++    return decodeSavedStudy(operation, userId)
++  }
++
++  async loadStudyDetail(operationId: string, userId: string, reader: OperationReader) {
++    // Prisma omits undefined filters; a missing ID must never select another run.
++    if (typeof operationId !== 'string' || !operationId.trim() || typeof userId !== 'string' || !userId.trim()) {
++      throw new Error('alipay_portfolio_comparison_run_not_found')
++    }
++    const operation = reader?.saved(operationId, userId, ALIPAY_COMPARISON_OPERATION_TYPE)
++    return operation ? decodeSavedStudy(operation, userId) : this.loadStudy(operationId, userId)
+   }
+diff --git a/C/backend/src/routes/portfolioBacktest.ts b/C/backend/src/routes/portfolioBacktest.ts
+--- a/C/backend/src/routes/portfolioBacktest.ts
++++ b/C/backend/src/routes/portfolioBacktest.ts
+@@ -1,2 +1,3 @@
+ import type { FastifyInstance, FastifyReply } from 'fastify'
++import { openOperationReader } from '../db/detailReads.js'
+ import { prisma } from '../db/prisma.js'
+@@ -139,2 +140,3 @@
+   installLocalIdentity(app)
++  const reader = openOperationReader(app)
+   // Historical links share the same local principal as the sealed-result reader.
+@@ -200,3 +202,3 @@
+     try {
+-      const saved = await alipayResearchWorkflowService.loadStudy(operationId, query.userId || 'default')
++      const saved = await alipayResearchWorkflowService.loadStudyDetail(operationId, query.userId || 'default', reader)
+       return {
+@@ -365,8 +367,5 @@
+     const { operationId } = request.params as { operationId: string }
+-    const operation = await prisma.operation.findFirst({
+-      where: {
+-        id: operationId,
+-        type: 'portfolio_backtest_run',
+-        userId: localPrincipal(request)?.userId ?? 'default',
+-      },
++    const userId = localPrincipal(request)?.userId ?? 'default'
++    const operation = reader?.saved(operationId, userId, 'portfolio_backtest_run') ?? await prisma.operation.findFirst({
++      where: { id: operationId, type: 'portfolio_backtest_run', userId },
+       select: { id: true, status: true, requestedAt: true, completedAt: true, resultJson: true, artifactRefsJson: true },
+diff --git a/C/backend/src/services/operation/operationService.ts b/C/backend/src/services/operation/operationService.ts
+--- a/C/backend/src/services/operation/operationService.ts
++++ b/C/backend/src/services/operation/operationService.ts
+@@ -4,3 +4,3 @@
+ import { prisma } from '../../db/prisma.js'
+-import { readTaskDetail } from '../../db/detailReads.js'
++import { readTaskDetail, type OperationReader } from '../../db/detailReads.js'
+ import { marketDataService } from '../market-data/marketDataService.js'
+@@ -1286,4 +1286,4 @@
+   }
+
+-  async getOperation(id: string, expectedUserId?: string, scopes?: ReadScopes) {
++  async getOperation(id: string, expectedUserId?: string, scopes?: ReadScopes, reader?: OperationReader) {
+     if (expectedUserId !== undefined && !expectedUserId) throw new Error('Operation not found')
+@@ -1293,4 +1293,4 @@
+     })
+-    const operation: Awaited<ReturnType<typeof original>> = await readTaskDetail(id, expectedUserId, original)
++    const operation: Awaited<ReturnType<typeof original>> = await readTaskDetail(id, expectedUserId, original, reader)
+
+     if (!operation) {
+diff --git a/C/backend/src/routes/operation.ts b/C/backend/src/routes/operation.ts
+--- a/C/backend/src/routes/operation.ts
++++ b/C/backend/src/routes/operation.ts
+@@ -4,2 +4,3 @@
+ import type { Operation } from '@prisma/client'
++import { openOperationReader, type OperationReader } from '../db/detailReads.js'
+ import { operationService } from '../services/operation/operationService.js'
+@@ -29,5 +30,5 @@
+ }
+
+-export async function readTask(id: string, userId?: string, type?: string, scopes?: ReadonlySet<string>) {
+-  const row = await operationService.getOperation(id, userId, scopes).catch(error => {
++export async function readTask(id: string, userId?: string, type?: string, scopes?: ReadonlySet<string>, reader?: OperationReader) {
++  const row = await operationService.getOperation(id, userId, scopes, reader).catch(error => {
+     if (/^Operation not found( for requested user)?$/.test(error?.message)) {
+@@ -405,4 +406,5 @@
+   type Lookup = { Params: { id: string }; Querystring: { userId?: string } }
+-  app.get<Lookup>('/:id', request => readTask(request.params.id, request.query.userId, undefined, localPrincipal(request)?.scopes))
++  const reader = openOperationReader(app)
++  app.get<Lookup>('/:id', request => readTask(request.params.id, request.query.userId, undefined, localPrincipal(request)?.scopes, reader))
+
+   app.post<Lookup>('/:id/retry', async (request, reply) => {
