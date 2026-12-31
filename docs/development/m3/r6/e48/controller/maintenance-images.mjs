@@ -59,8 +59,13 @@ function imagePlan() {
   const phaseBound = pinned === 'b4b9d32fc9820525c0368cf76dfc67c51a4afa96f300fc56576965e4f79e4ea1'
   const boundLaunch = pinned === '6fa48c77681a94d8fb2ba6c6bc01e2f1f5f8b78deb5dea4d2c71e76661c682a1'
   const entry = pinned === 'fd817e4f2b40b578e0739e344e2e4c3dba29490545d4728038c639b2ef534ed9'
-  assert(entry || boundLaunch || phaseBound || taskStatus || action || optimized || pinned === oldInventory, 'UNBOUND_INVENTORY')
-  const actions = entry ? [
+  const list = pinned === '53ca136d01d48bc641a2a530e33d3dd1c8a61c84b9d5ea6d3a797ab5656f59d1'
+  assert(list || entry || boundLaunch || phaseBound || taskStatus || action || optimized || pinned === oldInventory, 'UNBOUND_INVENTORY')
+  const actions = list ? [
+    '00b3dd5a88683e03edd6606ebd335d84bf52a4247f524fa6f74434946aa43c92',
+    'e24bd0aba2c3f915ad3eabc89be1a888ba6b0167e94f0e0b12c327d51eb385d8',
+    '1db6f9273564d738c828c2a6a01bc2518d132c64dcec0f3c49aa0336953e2cab',
+  ] : entry ? [
     'fc0e4f4879b92022387c4ddb5ea19f243e08ad62bf92637b57f4eda2f30fae49',
     'f77ba0b2552412bfa2517d74c04b0706fca69287078522efa0fdb2ca17dfe69c',
     '35cb8ac774166641cf0a70f3279002bcf005e7ffdfda85e9e097d4ca26d045c8',

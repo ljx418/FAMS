@@ -5,14 +5,14 @@ import { rebuild } from '../candidate48.mjs'
 import { changeInventory } from './change-inventory.mjs'
 import { optimizedDigest } from './optimized-plan.mjs'
 
-const source = '4237efc881c6a86ce803ad05d88613ff454a92df40a12eba500b6804119abce3'
+const source = '400c95d72b46cb57596bd938525fd38af42a1041f62d7ee431870b293afad536'
 const publication = '39d9fc4b1fa6acf4db16c3d711d1f423a707db3d166b1e11d01e19bb5bd3e8a1'
-const filesDigest = '8e66356e511da8bdec4851c081c2646a0806a7fc61d6ad4b0f234645d75f0672'
-const backend = ['routes/position', 'services/review/alipayTransitionAnalysis', 'db/detailReads', 'services/review/alipayResearchWorkflowService', 'routes/portfolioBacktest', 'services/operation/operationService', 'routes/operation']
+const filesDigest = '765c7a9909680a65448be594f78a062061dcf30eb43f3eb2f0cdd3f04ae5b3f0'
+const backend = ['routes/position', 'services/review/alipayTransitionAnalysis', 'db/detailReads', 'services/review/alipayResearchWorkflowService', 'routes/portfolioBacktest', 'services/operation/operationService', 'routes/operation', 'routes/dailyReview', 'services/review/dailyReviewService', 'startupRecovery']
   .flatMap(f => ['.js','.js.map','.d.ts','.d.ts.map'].map(ext => 'backend/dist/' + f + ext))
 const web = 'frontend/dist/'
 const priorSums = 'b8f6d6bf01998471c9d67aca98c5d63722ba391ffc73b24e74ebe94eb02b2ee9'
-export const actionDigest = 'fd817e4f2b40b578e0739e344e2e4c3dba29490545d4728038c639b2ef534ed9'
+export const actionDigest = '53ca136d01d48bc641a2a530e33d3dd1c8a61c84b9d5ea6d3a797ab5656f59d1'
 
 // Bind the whole web build. A changed entry can add, retire or rename lazy chunks.
 function capture(emitted) {
@@ -88,7 +88,7 @@ async function plan(deps, base, inputs, patch, artifacts) {
   const manifest = {
     ...prior, prior:prior.contract.rows, source, ...checked.layers,
     contract:checked.summary, slots:checked.slots, budget:checked.budget,
-    transitionAction:{ base:optimizedDigest, source:prior.source, patch:publication, reviewProgress:'3899734d8824898cfa14cd32f1054e43a77b796f101310d090e91b3339a058b4', taskStatus:'0aedd9e2c48b185e3ec31cd17221ca8a65dee0d39e09c94f1d65f0edf8ce2b21', lifecycle:'e207815ef77a33c9342600f6ac1b7d0b00a0eacc0a43a09a1620bfae134f3f3d', detailSql:'c11ccdf35413b298fc5ec23c94395e150a04872d75d2990060141b55cf39ec36', positionsEntry:'a42ccfebcba15fa6655c46b33e4874367d0181a6d326c1471bd8c3afaf911739', emitted:filesDigest },
+    transitionAction:{ base:optimizedDigest, source:prior.source, patch:publication, reviewProgress:'3899734d8824898cfa14cd32f1054e43a77b796f101310d090e91b3339a058b4', taskStatus:'0aedd9e2c48b185e3ec31cd17221ca8a65dee0d39e09c94f1d65f0edf8ce2b21', lifecycle:'e207815ef77a33c9342600f6ac1b7d0b00a0eacc0a43a09a1620bfae134f3f3d', detailSql:'c11ccdf35413b298fc5ec23c94395e150a04872d75d2990060141b55cf39ec36', positionsEntry:'a42ccfebcba15fa6655c46b33e4874367d0181a6d326c1471bd8c3afaf911739', reviewPage:'a51c60984ae4e14bda8e1fdefafff86a160a495f3d74a5004d5fdebd24b1298f', emitted:filesDigest },
   }
   const inventory = changeInventory({deps, rows:result.rows, legs:checked.legs, manifest},{pin,sha})
   assert.equal(sha(JSON.stringify(inventory)),actionDigest,'ACTION_INVENTORY')
@@ -126,8 +126,8 @@ export async function assembleAction({ deps, sourceManifest, patch, emitted, lau
     publish(name,data)
   }
   const { manifest, rows } = inventory
-  const assembly = Buffer.from(JSON.stringify({scope:'OFFLINE_ASSEMBLY_ONLY',base:317,batch:336,plan:manifest}) + '\n')
-  push('assembly-336.json',assembly)
+  const assembly = Buffer.from(JSON.stringify({scope:'OFFLINE_ASSEMBLY_ONLY',base:317,batch:337,plan:manifest}) + '\n')
+  push('assembly-337.json',assembly)
   push('changes.json',Buffer.from(JSON.stringify(inventory)))
   for (const name of original.keys()) {
     if (name.startsWith('maintenance/')) push(name,name === 'maintenance/' + script ? artifacts.get(script) : base(name))
@@ -161,8 +161,8 @@ export async function assembleAction({ deps, sourceManifest, patch, emitted, lau
   assert.equal(slots.R[css].sha256, slots.C[css].sha256)
   assert.equal(result.length,7737)
   const index = Buffer.from(result.sort().join('\n') + '\n')
-  assert.equal(sha(assembly),'9fcf4495ea22fda45acd5431c8b4235f1e0cc975e97ed556938649f76cd01453','ACTION_ASSEMBLY')
-  assert.equal(sha(index),'25a23de37acc0aea4478b18250659b5dcc557b074d86ac9d3eb56538b66ae37c','ACTION_SUMS')
+  assert.equal(sha(assembly),'30ea8a86201cc8acb1fd4bf6e1f72d7d85d8bddd2ef370bdf338e297adbe9b8b','ACTION_ASSEMBLY')
+  assert.equal(sha(index),'f9b00d6f74758f532094a7559d46f211c8494a223045f994bd292f46f49b857b','ACTION_SUMS')
   publish('SHA256SUMS',index)
   return { sums:sha(index), assembly:sha(assembly), changes:actionDigest }
 }

@@ -3,6 +3,7 @@ import { prisma } from '../src/db/prisma.js'
 import Fastify from 'fastify'
 import fs from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
+import { bindStartupWriter } from '../src/startupRecovery.js'
 import { openOperationReader } from '../src/db/detailReads.js'
 async function drill334(){
  // Only the isolated synthetic account fixture in the throwaway test root.
@@ -11,6 +12,12 @@ async function drill334(){
  assert.equal(fs.realpathSync(path),path)
  assert.equal(fs.statfsSync('/work/C').type,0x01021994)
  assert.equal(fs.lstatSync(path).nlink,1)
+ const basis=fs.lstatSync(path,{bigint:true})
+ // The isolated drill has one disposable writer. Fail closed on a swap.
+ bindStartupWriter(()=>{
+   const now=fs.lstatSync(path,{bigint:true})
+   if (!now.isFile() || now.dev!==basis.dev || now.ino!==basis.ino) throw Error('DATABASE_CHANGED')
+ })
  const app=Fastify()
  const reader=openOperationReader(app)
  try {

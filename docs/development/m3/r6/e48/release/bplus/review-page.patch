@@ -1,0 +1,199 @@
+diff --git a/C/backend/src/db/detailReads.ts b/C/backend/src/db/detailReads.ts
+--- a/C/backend/src/db/detailReads.ts
++++ b/C/backend/src/db/detailReads.ts
+@@ -5,3 +5,3 @@
+   type AdviceAction, type AdviceExecution, type GridPlan, type GridOrderDraft, type Asset } from '@prisma/client'
+-import { getStartupReadiness } from '../startupRecovery.js'
++import { allowDetailRead, getStartupReadiness } from '../startupRecovery.js'
+ import { databaseConfig, prisma } from './prisma.js'
+@@ -113,5 +113,39 @@
+ }
+
+-// Read only the current row. Keep statements, never a result or a permission.
+-type Statement = { all(...args: string[]): Record<string, unknown>[] }
++type ListRow = Pick<DailyReviewRun, 'id' | 'operationId' | 'previousRunId' | 'sessionType' |
++  'triggerSource' | 'status' | 'generatedAt' | 'completedAt' | 'dataQualityJson'> & {
++  summaryJson: string | null; gridPlans: bigint; marketSnapshots: bigint; positionSnapshots: bigint
++}
++// Prisma 的关联 _count 会对三张明细表分别全表分组。先限定本户页，再按索引计数。
++type ReviewPage = { userId: string; session: string | null; status: string | null; cursor: string | null; limit: number }
++function pageQuery(input: ReviewPage) {
++  const { session, status, cursor, limit } = input
++  return Prisma.sql`
++  SELECT r.id, r.operationId, r.previousRunId, r.sessionType, r.triggerSource, r.status,
++         r.generatedAt, r.completedAt, r.dataQualityJson,
++         CASE WHEN json_valid(r.reportJson)
++           THEN json_extract(r.reportJson, '$.portfolio', '$.strategy.assessment') END AS summaryJson,
++         (SELECT count(*) FROM GridPlan WHERE dailyReviewRunId = r.id) AS gridPlans,
++         (SELECT count(*) FROM MarketSnapshot WHERE dailyReviewRunId = r.id) AS marketSnapshots,
++         (SELECT count(*) FROM PositionSnapshot WHERE dailyReviewRunId = r.id) AS positionSnapshots
++  FROM (
++    SELECT id, operationId, previousRunId, sessionType, triggerSource, status,
++           generatedAt, completedAt, dataQualityJson, reportJson
++    FROM DailyReviewRun
++    WHERE userId = ${input.userId}
++      AND (${session} IS NULL OR sessionType = ${session})
++      AND (${status} IS NULL OR status = ${status})
++      AND (${cursor} IS NULL OR (generatedAt, id) <= (
++        SELECT generatedAt, id FROM DailyReviewRun WHERE id = ${cursor} AND userId = ${input.userId}
++      ))
++    ORDER BY generatedAt DESC, id DESC
++    LIMIT ${limit + 1} OFFSET ${cursor ? 1 : 0}
++  ) AS r
++  ORDER BY r.generatedAt DESC, r.id DESC
++`
++}
++
++type Bind = string | number | null
++// Read only the current row or page. Keep statements, never a result or a permission.
++type Statement = { all(...args: Bind[]): Record<string, unknown>[] }
+ type Reader = { prepare(sql: string): Statement; close(): void }
+@@ -137,2 +171,3 @@
+   let closed = false
++  let page: Statement | undefined
+   let history: Statement | undefined, tasks: Statement | undefined
+@@ -140,3 +175,3 @@
+     closed = true
+-    history = tasks = undefined
++    history = tasks = page = undefined
+     reader.close()
+@@ -146,3 +181,3 @@
+   }
+-  const query = (statement: () => Statement, ...args: string[]) => {
++  const query = (statement: () => Statement, ...args: Bind[]) => {
+     try {
+@@ -159,2 +194,3 @@
+   }
++  const ms = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && Math.abs(v) <= 8640000000000000
+   const valid = (s: string) => typeof s === 'string' && !!s && !/[\0\uD800-\uDFFF]/u.test(s)
+@@ -162,3 +198,3 @@
+     saved(id: string, userId: string, type: 'portfolio_backtest_run' | 'alipay_portfolio_comparison_run') {
+-      if (![id, userId, type].every(valid) || getStartupReadiness().stopping) return
++      if (![id, userId, type].every(valid) || !allowDetailRead('record')) return
+       check()
+@@ -172,3 +208,2 @@
+       const { status, resultJson, artifactRefsJson, requestedAt, completedAt } = r
+-      const ms = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && Math.abs(v) <= 8640000000000000
+       if (typeof status !== 'string' || typeof resultJson !== 'string' || typeof artifactRefsJson !== 'string' ||
+@@ -178,4 +213,31 @@
+     },
+-    task(id: string, owner: string) {
+-      if (!valid(id) || !valid(owner)) return
++    list(input: ReviewPage) {
++      const { userId, session, status, cursor, limit } = input
++      if (!valid(userId) || ![session, status, cursor].every(s => s === null || valid(s)) ||
++          !Number.isInteger(limit) || limit < 1 || limit > 50 || !allowDetailRead('projection')) return
++      check()
++      const sql = pageQuery(input)
++      if (!sql.values.every((x): x is Bind => typeof x === 'string' || typeof x === 'number' || x === null)) return
++      const rows = query(() => page ??= reader.prepare(sql.sql), ...sql.values)
++      if (!rows) return
++      // The SQLite adapter in Prisma restores dates and counts; preserve its exact contract.
++      const result: ListRow[] = []
++      for (const r of rows) {
++        const { id, operationId, previousRunId, sessionType, triggerSource, status, generatedAt, completedAt,
++          summaryJson, dataQualityJson, gridPlans, marketSnapshots, positionSnapshots } = r
++        const string = (s: unknown): s is string => typeof s === 'string' && !s.includes('\0')
++        const count = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0
++        if (!string(id) || !(operationId === null || string(operationId)) ||
++            !(previousRunId === null || string(previousRunId)) || !string(sessionType) || !string(triggerSource) ||
++            !string(status) || !ms(generatedAt) || !(completedAt === null || ms(completedAt)) ||
++            !(summaryJson === null || string(summaryJson)) || !string(dataQualityJson) ||
++            !count(gridPlans) || !count(marketSnapshots) || !count(positionSnapshots)) return
++        result.push({ id, operationId, previousRunId, sessionType, triggerSource, status, generatedAt:new Date(generatedAt),
++          completedAt:completedAt === null ? null : new Date(completedAt), summaryJson, dataQualityJson,
++          gridPlans:BigInt(gridPlans), marketSnapshots:BigInt(marketSnapshots), positionSnapshots:BigInt(positionSnapshots) })
++      }
++      return result
++    },
++    task(id: string, owner: string) {
++      if (!valid(id) || !valid(owner) || !allowDetailRead('projection')) return
+       check()
+@@ -188,3 +250,7 @@
+ export type OperationReader = ReturnType<typeof openOperationReader>
+
++export async function readReviewPage(input: ReviewPage, reader?: OperationReader) {
++  return reader?.list(input) ?? prisma.$queryRaw<ListRow[]>(pageQuery(input))
++}
++
+ export function readTaskDetail(id: string, userId: string | undefined, original: Original<TaskDetail>, reader?: OperationReader) {
+diff --git a/C/backend/src/services/review/dailyReviewService.ts b/C/backend/src/services/review/dailyReviewService.ts
+--- a/C/backend/src/services/review/dailyReviewService.ts
++++ b/C/backend/src/services/review/dailyReviewService.ts
+@@ -6,3 +6,3 @@
+ import { prisma } from '../../db/prisma.js'
+-import { readReviewDetail } from '../../db/detailReads.js'
++import { readReviewDetail, readReviewPage, type OperationReader } from '../../db/detailReads.js'
+ import { assertTaskExecutionAllowed, assertTaskRecoveryDispatch, taskRecoveryPaused, taskRecoveryRetiredReviewId } from '../../db/taskRecoveryMode.js'
+@@ -2186,3 +2186,3 @@
+     limit?: number
+-  }) {
++  }, reader?: OperationReader) {
+     if (!input.userId) throw new Error('ACCOUNT_MISMATCH')
+@@ -2192,30 +2192,3 @@
+     const cursor = input.cursor || null
+-    type ListRow = Pick<DailyReviewRun, 'id' | 'operationId' | 'previousRunId' | 'sessionType' |
+-      'triggerSource' | 'status' | 'generatedAt' | 'completedAt' | 'dataQualityJson'> & {
+-      summaryJson: string | null; gridPlans: bigint; marketSnapshots: bigint; positionSnapshots: bigint
+-    }
+-    // Prisma 的关联 _count 会对三张明细表分别全表分组。先限定本户页，再按索引计数。
+-    const rows = await prisma.$queryRaw<ListRow[]>`
+-      SELECT r.id, r.operationId, r.previousRunId, r.sessionType, r.triggerSource, r.status,
+-             r.generatedAt, r.completedAt, r.dataQualityJson,
+-             CASE WHEN json_valid(r.reportJson)
+-               THEN json_extract(r.reportJson, '$.portfolio', '$.strategy.assessment') END AS summaryJson,
+-             (SELECT count(*) FROM GridPlan WHERE dailyReviewRunId = r.id) AS gridPlans,
+-             (SELECT count(*) FROM MarketSnapshot WHERE dailyReviewRunId = r.id) AS marketSnapshots,
+-             (SELECT count(*) FROM PositionSnapshot WHERE dailyReviewRunId = r.id) AS positionSnapshots
+-      FROM (
+-        SELECT id, operationId, previousRunId, sessionType, triggerSource, status,
+-               generatedAt, completedAt, dataQualityJson, reportJson
+-        FROM DailyReviewRun
+-        WHERE userId = ${input.userId}
+-          AND (${session} IS NULL OR sessionType = ${session})
+-          AND (${status} IS NULL OR status = ${status})
+-          AND (${cursor} IS NULL OR (generatedAt, id) <= (
+-            SELECT generatedAt, id FROM DailyReviewRun WHERE id = ${cursor} AND userId = ${input.userId}
+-          ))
+-        ORDER BY generatedAt DESC, id DESC
+-        LIMIT ${limit + 1} OFFSET ${cursor ? 1 : 0}
+-      ) AS r
+-      ORDER BY r.generatedAt DESC, r.id DESC
+-    `
++    const rows = await readReviewPage({ userId: input.userId, session, status, cursor, limit }, reader)
+     const hasMore = rows.length > limit
+diff --git a/C/backend/src/routes/dailyReview.ts b/C/backend/src/routes/dailyReview.ts
+--- a/C/backend/src/routes/dailyReview.ts
++++ b/C/backend/src/routes/dailyReview.ts
+@@ -1,1 +1,2 @@
++import { openOperationReader } from '../db/detailReads.js'
+ import { FastifyInstance } from 'fastify'
+@@ -34,2 +35,3 @@
+   installLocalIdentity(app)
++  const reader = openOperationReader(app)
+   app.addHook('preHandler', async request => {
+@@ -228,3 +230,3 @@
+       limit: query.limit === undefined ? undefined : Number(query.limit),
+-    })
++    }, reader)
+   })
+diff --git a/C/backend/src/startupRecovery.ts b/C/backend/src/startupRecovery.ts
+--- a/C/backend/src/startupRecovery.ts
++++ b/C/backend/src/startupRecovery.ts
+@@ -56,3 +56,16 @@
+   'findFirstOrThrow', 'count', 'aggregate', 'groupBy'])
+
++// A native statement completes before control returns to the event loop.
++// Apply the same fences as the matching Prisma operation; never outlive drain.
++export function allowDetailRead(kind: 'record' | 'projection') {
++  if (sealed) throw Error('WRITER_DRAINED')
++  if (stopping || scanScope.getStore()?.expired) return false
++  if (kind === 'record') databaseFence?.()
++  else {
++    if (!writerFence) return false
++    writerFence()
++  }
++  return true
++}
++
+ export function installWriterDrain(client: PrismaClient, requireWriter = false) {
