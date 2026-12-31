@@ -2,10 +2,25 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createHash } from 'node:crypto'
 import { changeInventory, parseArgs, reviewPreimage } from './change-inventory.mjs'
+import { checkPhase } from './action-plan.mjs'
 
 // Pure export-side vectors. No planner, no ledger, no I/O, no network.
 const sha = value => createHash('sha256').update(value).digest('hex')
 const pin = bytes => ({ sha256: sha(bytes), bytes: bytes.length })
+
+test('phase reads reject a stale route even with a complete file inventory', () => {
+  const row = (path, value) => ({ path, ...pin(Buffer.from(value)) })
+  const artifact = row('backend/dist/phase.js','read')
+  const route = 'backend/dist/routes/taskRecovery.js'
+  const actual = new Map([[artifact.path,pin(Buffer.from('read'))],[route,pin(Buffer.from('new'))]])
+  const check = (dependencies, artifacts = [artifact]) =>
+    checkPhase(JSON.stringify({ mode:'formal', artifacts, dependencies }), actual)
+  check([row(route,'new')])
+  assert.throws(() => check([row(route,'old')]), /PHASE_MISMATCH/)
+  assert.throws(() => check([row(route,'new')],[row(artifact.path,'drift')]), /PHASE_MISMATCH/)
+  assert.throws(() => check([row(route,'new'),row(route,'new')]), /PHASE_DUPLICATE/)
+  assert.throws(() => check([]), /PHASE_EMPTY/)
+})
 
 const rows = [
   { path: 'backend/dist/a.js', N: pin(Buffer.from('n-a')), C: pin(Buffer.from('c-a')), R: null, forward: 1, rollback: 0 },

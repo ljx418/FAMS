@@ -12,7 +12,7 @@ const backend = ['routes/position', 'services/review/alipayTransitionAnalysis']
   .flatMap(f => ['.js','.js.map','.d.ts','.d.ts.map'].map(ext => 'backend/dist/' + f + ext))
 const web = 'frontend/dist/'
 const priorSums = 'b8f6d6bf01998471c9d67aca98c5d63722ba391ffc73b24e74ebe94eb02b2ee9'
-export const actionDigest = '4f60551efd2d8293cd75da878a6f3d59dfa38ad8496b104cc8b7e7237ff1e731'
+export const actionDigest = 'b4b9d32fc9820525c0368cf76dfc67c51a4afa96f300fc56576965e4f79e4ea1'
 
 // Bind the whole web build. A changed entry can add, retire or rename lazy chunks.
 function capture(emitted) {
@@ -27,6 +27,34 @@ function capture(emitted) {
   const digest = sha(JSON.stringify([...snapshot.keys()].sort().map(f => [f,pin(snapshot.get(f))])))
   assert.equal(digest,filesDigest,'ACTION_EMITTED')
   return snapshot
+}
+
+const phase = 'backend/dist/phase-read-manifest.json'
+const route = 'backend/dist/routes/taskRecovery.js'
+
+// Only the compiled C route changed in 317. The old phase file still describes 242.
+function updatePhase(base) {
+  const prior = base('C/' + phase)
+  assert.equal(sha(prior),'6aed268bbbcf82acd718ccb0849493c4b6363a69814617cb4ab7d9f2fc5a3403','PHASE_PREIMAGE')
+  const body = JSON.parse(prior)
+  const next = pin(base('C/' + route))
+  assert.equal(next.sha256,'2c95975e47ac5eab7d24bb28bb8925175e782e64e920517427165f2897f3c9db','PHASE_ROUTE')
+  const dep = body.dependencies.find(row => row.path === route)
+  Object.assign(dep,next)
+  return Buffer.from(JSON.stringify(body,null,2) + '\n')
+}
+
+export function checkPhase(bytes, tree) {
+  const { mode, artifacts, dependencies } = JSON.parse(bytes)
+  assert.equal(mode,'formal')
+  assert(artifacts.length && dependencies.length,'PHASE_EMPTY')
+  const seen = new Set()
+  for (const { path, sha256, bytes } of [...artifacts,...dependencies]) {
+    assert(!seen.has(path),'PHASE_DUPLICATE')
+    seen.add(path)
+    assert.deepEqual(tree.get(path),{ sha256, bytes },'PHASE_MISMATCH:' + path)
+  }
+  assert(dependencies.some(d => d.path === route),'PHASE_ROUTE_MISSING')
 }
 
 async function plan(deps, base, inputs, patch, artifacts) {
@@ -79,15 +107,20 @@ export async function assembleAction({ deps, sourceManifest, patch, emitted, rea
     return data
   }
   const artifacts = capture(emitted)
+  artifacts.set(phase,updatePhase(base))
   const inventory = await plan(deps,base('changes.json'),sourceManifest,patch,artifacts)
+  for (const side of ['N','C','R']) {
+    const manifest = side === 'C' ? artifacts.get(phase) : base(side + '/' + phase)
+    checkPhase(manifest,new Map(inventory.rows.map(r => [r.path,r[side]])))
+  }
   const result = []
   function push(name,data) {
     result.push(sha(data) + '  ' + name)
     publish(name,data)
   }
   const { manifest, rows } = inventory
-  const assembly = Buffer.from(JSON.stringify({scope:'OFFLINE_ASSEMBLY_ONLY',base:317,batch:328,plan:manifest}) + '\n')
-  push('assembly-328.json',assembly)
+  const assembly = Buffer.from(JSON.stringify({scope:'OFFLINE_ASSEMBLY_ONLY',base:317,batch:330,plan:manifest}) + '\n')
+  push('assembly-330.json',assembly)
   push('changes.json',Buffer.from(JSON.stringify(inventory)))
   for (const name of original.keys()) {
     if (name.startsWith('maintenance/')) push(name,base(name))
@@ -111,8 +144,8 @@ export async function assembleAction({ deps, sourceManifest, patch, emitted, rea
   }
   assert.equal(result.length,7735)
   const index = Buffer.from(result.sort().join('\n') + '\n')
-  assert.equal(sha(assembly),'1b71169d9c286b1d775fc0b9b6419a74173c6930ca280896e38433a2845bff9b','ACTION_ASSEMBLY')
-  assert.equal(sha(index),'c353b8303eada90e5de8afbbd134358d44c2b554370d19a10d59a262e39588a9','ACTION_SUMS')
+  assert.equal(sha(assembly),'821b08f3ee7c80b7a79d4561a268bdf038c2dfb44bfd34d46c689f9a4bc418e5','ACTION_ASSEMBLY')
+  assert.equal(sha(index),'453c5fd87c6dedab3cafa217a35d157c2bf2f30562c16d55661f07de538a293d','ACTION_SUMS')
   publish('SHA256SUMS',index)
   return { sums:sha(index), assembly:sha(assembly), changes:actionDigest }
 }
