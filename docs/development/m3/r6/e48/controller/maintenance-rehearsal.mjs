@@ -90,7 +90,23 @@ function growFixture(bytes) {
   } finally { db.close() }
 }
 const seedBytes = fs.statSync(database).size
-const addedRows = images.ledgerBytes === seedBytes ? 0 : growFixture(images.ledgerBytes)
+let addedRows = 0
+let fixture = { kind:'seed' }
+if (pin.wideIndexes !== undefined) {
+  const { growWideFixture, operationIndex, reviewIndex } = await import('./wide-fixture.mjs')
+  assert(['none','operation','both'].includes(pin.wideIndexes), 'FIXTURE_INDEX_SCOPE')
+  const indexes = { none:[], operation:[operationIndex], both:[operationIndex,reviewIndex] }[pin.wideIndexes]
+  const db = new DatabaseSync(database)
+  try {
+    const rows = growWideFixture(db, images.ledgerBytes, () => images.capacity(), indexes)
+    addedRows = rows.tasks
+    fixture = { kind:'wide-4k', indexes:pin.wideIndexes, ...rows }
+  } finally { db.close() }
+} else if (images.ledgerBytes !== seedBytes) {
+  assert(images.ledgerBytes <= 4774 * 1024**2, 'FIELD_FIXTURE_REQUIRED')
+  addedRows = growFixture(images.ledgerBytes)
+  fixture = { kind:'task-stress', tasks:addedRows }
+}
 const { runVerifiedSqliteBackup } = await import('/work/C/backend/dist/services/runtime/sqliteBackupService.js')
 const backupDir=root+'/backend/prisma/backups/automatic'
 const backups=[]
@@ -577,7 +593,7 @@ if (pin.dispatchControl === true) {
 }
 const first=await release(n,scene==='inflight',start=>{times.t0=start},dispatch)
 if(dispatch) assert.throws(()=>stopForHandoff(dispatch),/FIELD_ALREADY_DISPATCHED/)
-const workload={mode:pin.mode,seedBytes,addedRows,ledgerBytes,backupCount:backups.length,
+const workload={mode:pin.mode,fixture,seedBytes,addedRows,ledgerBytes,backupCount:backups.length,
   backupBytes:backups.reduce((sum,b)=>sum+b.backupSizeBytes,0),closedPairMs:first.closedPairMs,
   readsMs:first.readsMs}
 for(const key of ['drainedAt','releasedAt','handoffAt']) times[key]=first[key]

@@ -116,14 +116,19 @@ export async function watermarks(db, readUnresolvedRecoveryWork, now = new Date(
       check(bad._count.status === 0, 'UNSETTLED_operationTask')
       mark('taskStatus')
     }
-    // COUNT(completedAt) excludes NULLs. Check completion in the same pass
-    // as the watermark; the extra counters never enter the original digest.
-    const { _count, _max } = await db[model].aggregate({
-      _count:{ _all:true, completedAt:true, ...(model === 'operation' ? leaseFields : {}) },
-      _max:{ updatedAt:true },
-    })
+    // On the two wide tables a combined COUNT/MAX makes SQLite walk the
+    // payload overflow pages even with an index. Use the scan's data_version
+    // fence: Prisma's SQLite batch transaction requests a write lock.
+    const counts = { _count:{ _all:true, completedAt:true, ...(model === 'operation' ? leaseFields : {}) } }
+    const latest = { _max:{ updatedAt:true } }
+    const combined = model === 'operationTask'
+    const totals = await db[model].aggregate(combined ? { ...counts, ...latest } : counts)
+    const { _count } = totals
     check(Number.isSafeInteger(_count._all) && _count._all >= 0 &&
       _count.completedAt === _count._all, 'UNSETTLED_' + model)
+    const { _max } = combined ? totals : await db[model].aggregate(latest)
+    check(_count._all === 0 ? _max?.updatedAt === null :
+      _max?.updatedAt instanceof Date && Number.isFinite(_max.updatedAt.getTime()), 'WATERMARK_' + model)
     if (model === 'operation') {
       // Aggregate totals cannot prove which lease belongs to which row.
       // Skip the row-level check only when all three columns are empty.

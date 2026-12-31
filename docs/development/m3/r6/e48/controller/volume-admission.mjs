@@ -54,13 +54,17 @@ export function imageAllocationKiB(rows, outside) {
 
 // Grow only the working copy of the small RAM seed. This does not authorize
 // a Windows run: its normal cluster, image and peak checks still apply.
-export function fixtureSize(seedBytes, requested, mode) {
+export function fixtureSize(seedBytes, requested, mode, temporary) {
   assert(Number.isSafeInteger(seedBytes) && seedBytes > 0 && seedBytes <= 24 * 1024**2 &&
     seedBytes % 4096 === 0, 'FIXTURE_SEED')
   assert(mode === 'windows' || mode === 'memory', 'FIXTURE_MODE')
   if (requested === undefined || requested === seedBytes) return seedBytes
+  // The measured 4 KiB image alone exceeds the old rounded size by 29
+  // pages. Only separately metered runs may also reserve index pages.
+  const field = mode === 'windows' && Number(temporary?.id) >= 312
+  if (field) parseVolume(temporary.id, temporary.ticket)
   assert(Number.isSafeInteger(requested) && requested % 4096 === 0 &&
-    requested >= seedBytes + 256 * 1024 && requested <= 4774 * 1024**2, 'FIXTURE_SIZE')
+    requested >= seedBytes + 256 * 1024 && requested <= (field ? 4782 : 4774) * 1024**2, 'FIXTURE_SIZE')
   if (mode === 'memory') assert(requested <= 24 * 1024**2, 'FIXTURE_MEMORY_LIMIT')
   return requested
 }

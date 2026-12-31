@@ -125,6 +125,21 @@ const tmp = (pin=tmpPin, files=layout, mounts=tmpMounts) => temporaryPlan(pin,by
 const onC = kib => ({bsize:4096,bavail:kib/4,type:0x01021997})
 const floor = 20*1024**2 + 256*1024
 
+test('4 KiB field size and indexes require a new separately metered Windows ticket',()=>{
+  const measured = 5006020608, seed = 9003008
+  const ticket = {...tmpPin.temporary, id:'312', ticket:tmpPin.temporary.ticket.replace('299','312')}
+  assert.equal(measured - bytes, 29 * 4096)
+  assert.equal(fixtureSize(seed,measured,'windows',ticket), measured)
+  assert.equal(fixtureSize(seed,measured+12*4096,'windows',ticket),measured+12*4096)
+  for (const other of [undefined, tmpPin.temporary, {...ticket,id:'313'}])
+    assert.throws(()=>fixtureSize(seed,measured,'windows',other))
+  assert.throws(()=>fixtureSize(seed,measured,'memory',ticket))
+  assert.throws(()=>fixtureSize(seed,4782*1024**2+4096,'windows',ticket),/FIXTURE_SIZE/)
+  const actual = temporaryPlan({...tmpPin,temporary:ticket},measured,layout,tmpMounts.replaceAll('299','312'))
+  assert.equal(actual.projectedKiB - tmp().projectedKiB, 4 * 29 * 4)
+  assert.throws(()=>temporaryHeadroom(actual,'seed',onC(floor+actual.projectedKiB-4),[]),/TEMPORARY_HEADROOM/)
+})
+
 test('separate temporary allocation requires both new C: mounts and matching identities',()=>{
   assert.equal(threeBackupFootprint(bytes,layout).capacity,'INSUFFICIENT')
   assert.equal(tmp().projectedKiB,19616700+8192)

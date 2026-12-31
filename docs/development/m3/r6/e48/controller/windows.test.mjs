@@ -46,7 +46,7 @@ test('quiet scans keep the original digest without recounting finished work', as
   } } }
   const now = new Date(300)
   const calls = []
-  let missing, lease, active = 0
+  let missing, lease, changed, invalid, rows = 2, active = 0
   function model(name) {
     return {
       async aggregate(query) {
@@ -55,15 +55,25 @@ test('quiet scans keep the original digest without recounting finished work', as
           calls.push('status')
           return { _count:{ status:0 } }
         }
+        const _max = { updatedAt:invalid === name || !rows ? null : changed === name ? new Date(301) : now }
+        if (query._max) {
+          assert.deepEqual(query._max,{updatedAt:true})
+          if (name !== 'operationTask') {
+            assert.equal(query._count,undefined)
+            calls.push(name + ':max')
+            return { _max }
+          }
+        }
+        assert.equal(Boolean(query._max),name === 'operationTask')
         calls.push(name)
-        const _count = { _all:2, completedAt:missing === name ? 1 : 2 }
+        const _count = { _all:rows, completedAt:missing === name ? rows - 1 : rows }
         if (name === 'operation') {
           for (const key of ['leaseOwner','leaseToken','leaseExpiresAt']) {
             assert.equal(query._count[key],true)
             _count[key] = lease === key ? 1 : 0
           }
         }
-        return { _count, _max:{ updatedAt:now } }
+        return query._max ? { _count, _max } : { _count }
       },
       async count({where}) {
         assert.equal(name,'operation')
@@ -82,9 +92,19 @@ test('quiet scans keep the original digest without recounting finished work', as
     pending, operation:stats, operationTask:stats, dailyReviewRun:stats, leases:[],
   })).digest('hex')
   assert.equal(await scan(),original)
-  assert.deepEqual(calls,['operation','status','operationTask','dailyReviewRun'])
+  assert.deepEqual(calls,['operation','operation:max','status','operationTask','dailyReviewRun','dailyReviewRun:max'])
   assert.deepEqual(Object.keys(parts),['pending','operation','taskStatus','taskCompletion','dailyReviewRun','leases'])
   for (const us of Object.values(parts)) assert(Number.isSafeInteger(us) && us >= 0)
+  for (changed of ['operation','operationTask','dailyReviewRun']) {
+    assert.notEqual(await scan(),original)
+    invalid = changed
+    await assert.rejects(scan(),new RegExp('WATERMARK_'+changed))
+    invalid = undefined
+  }
+  changed = undefined
+  rows = 0
+  assert.notEqual(await scan(),original)
+  rows = 2
   for (missing of ['operation','operationTask','dailyReviewRun']) {
     await assert.rejects(scan(),new RegExp('UNSETTLED_'+missing))
   }
@@ -111,6 +131,28 @@ test('field check keeps the original laboratory evaluation separate and rejects 
   assert.equal(out.slowestMs,80000)
   assert.equal(out.cutoffMs,120000)
   assert.equal(out.prefixes.length,8)
+})
+
+test('field series must keep the measured 4 KiB profile, exact indexes and backup allocation', () => {
+  const ledgerBytes = 5006020608 + 6 * 4096
+  const fixture = { kind:'wide-4k', indexes:'operation', operations:1537, reviews:192, tasks:1536 }
+  const load = { ledgerBytes, backupBytes:ledgerBytes*3, backupCount:3, fixture }
+  const actual = { ...target,...load }
+  const data = measured()
+  const all = [...data.calibration,...data.runs]
+  for (const row of all) Object.assign(row.workload,load)
+  assert.equal(evaluateField(data,binding,actual).prefixes.length,8)
+  assert.throws(()=>evaluateField(data,binding,{ ...actual,fixture:undefined }),/FIELD_INDEX_SCOPE/)
+  assert.throws(()=>evaluateField(data,binding,target),/FIELD_FIXTURE_REQUIRED/)
+  for (const patch of [{ fixture:{ ...fixture,indexes:'both' } }, { fixture:{ ...fixture,tasks:1537 } },
+    { fixture:{kind:'task-stress'} }, { fixture:undefined }, { backupBytes:load.backupBytes+1 },
+    { ledgerBytes:ledgerBytes+4096,backupBytes:(ledgerBytes+4096)*3 }]) {
+    for (const row of all) {
+      Object.assign(row.workload,patch)
+      assert.throws(()=>evaluateField(data,binding,actual),/FIELD_/)
+      Object.assign(row.workload,load)
+    }
+  }
 })
 
 test('field envelope applies to both calibrations and all six samples', () => {

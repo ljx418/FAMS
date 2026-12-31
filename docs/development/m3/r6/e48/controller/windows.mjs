@@ -200,6 +200,15 @@ export function evaluateField(input, expectedBinding, target) {
   const dimensions = ['ledgerBytes','backupCount','backupBytes']
   for (const key of dimensions)
     assert(Number.isSafeInteger(target[key]) && target[key] > 0, 'FIELD_SIZE:' + key)
+  // An equally large task-only image does not exercise the two wide
+  // timestamp columns. Keep old small timing controls readable.
+  const field = target.ledgerBytes >= 5006020608 || target.fixture !== undefined
+  if (field) {
+    assert(['none','operation','both'].includes(target.fixture?.indexes), 'FIELD_INDEX_SCOPE')
+    assert.deepEqual(target.fixture, { kind:'wide-4k', indexes:target.fixture.indexes,
+      operations:1537, reviews:192, tasks:1536 }, 'FIELD_FIXTURE')
+    assert(target.backupCount === 3, 'FIELD_BACKUPS')
+  }
   // openMs includes the target's closed read, cold start and normal probe
   // through a scheduled, matching backup. Both serial intervals count.
   assert(positive(target.closedPairMs) && positive(target.openMs), 'FIELD_CLOCK')
@@ -226,6 +235,12 @@ export function evaluateField(input, expectedBinding, target) {
     assert(load?.mode === 'windows' && load.backupScheduled === true, 'FIELD_WORKLOAD')
     for (const key of dimensions)
       assert(Number.isSafeInteger(load[key]) && load[key] >= target[key], 'FIELD_UNDERSIZED:' + key)
+    if (field || load.ledgerBytes >= 5006020608) {
+      assert(field, 'FIELD_FIXTURE_REQUIRED')
+      assert.deepEqual(load.fixture, target.fixture, 'FIELD_FIXTURE')
+      assert(load.backupCount === 3 && load.backupBytes === 3 * load.ledgerBytes, 'FIELD_BACKUPS')
+      assert(load.ledgerBytes === input.calibration[0].workload.ledgerBytes, 'FIELD_LOAD_DRIFT')
+    }
     const committed = run.recovered === 'R'
     const recoveryPair = committed ? load.returnPairMs : 0
     if (committed) assert(positive(recoveryPair) && positive(load.candidateOpenMs) &&

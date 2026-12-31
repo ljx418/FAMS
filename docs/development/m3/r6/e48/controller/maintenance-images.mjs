@@ -166,7 +166,7 @@ export function prepareImages() {
   const seed = fs.lstatSync(source)
   assert(seed.isFile() && seed.nlink === 1 && fs.realpathSync(source) === source &&
     fs.statfsSync(source).type === 0x01021994, 'FIXTURE_NOT_IN_MEMORY')
-  const ledgerBytes = fixtureSize(seed.size, pin.ledgerBytes, pin.mode)
+  const ledgerBytes = fixtureSize(seed.size, pin.ledgerBytes, pin.mode, pin.temporary)
   let capacity = () => {}
   if (pin.mode === 'windows') {
     assert.equal(fs.statfsSync(root).bsize,4096,'WINDOWS_CLUSTER')
