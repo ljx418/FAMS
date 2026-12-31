@@ -2,7 +2,7 @@ diff --git a/tests/r6-scheduled-read.test.mjs b/tests/r6-scheduled-read.test.mjs
 new file mode 100644
 --- /dev/null
 +++ b/tests/r6-scheduled-read.test.mjs
-@@ -0,0 +1,248 @@
+@@ -0,0 +1,330 @@
 +import assert from 'node:assert/strict'
 +import fs from 'node:fs'
 +import { syncBuiltinESMExports } from 'node:module'
@@ -250,4 +250,86 @@ new file mode 100644
 +    await waitForSchedule(svc)
 +    assert.equal(svc.getStatus().lastBackupPath, completed[0])
 +  } finally { writer?.resume() }
++})
++
++test('large scheduled backups: ordered digest, bounded reads, identity and drain on failure or abort', { timeout: 12000 }, async t => {
++  const root = fs.mkdtempSync(join(tmpdir(), 'r6-wide-schedule-'))
++  const databasePath = join(root, 'test.db'), backupDir = join(root, 'backups')
++  const previous = process.env.FAMS_SQLITE_BACKUP_DIR
++  const original = fs.promises.open
++  process.env.FAMS_SQLITE_BACKUP_DIR = backupDir
++  t.after(() => {
++    fs.promises.open = original
++    syncBuiltinESMExports()
++    if (previous === undefined) delete process.env.FAMS_SQLITE_BACKUP_DIR
++    else process.env.FAMS_SQLITE_BACKUP_DIR = previous
++    fs.rmSync(root, { recursive:true, force:true })
++  })
++  const db = new DatabaseSync(databasePath)
++  try {
++    db.exec('CREATE TABLE probe (data BLOB); INSERT INTO probe VALUES (zeroblob(16777253))')
++  } finally { db.close() }
++  await runVerifiedSqliteBackup({databasePath, backupDir, retention:3, reason:'wide-read-test'})
++  const [file] = fs.readdirSync(backupDir).filter(n => n.endsWith('.manifest.json'))
++  const row = JSON.parse(fs.readFileSync(join(backupDir, file), 'utf8'))
++  const path = row.backupPath, chunk = 4 * 1024 * 1024
++  const selected = signal => sqliteBackupService.latestVerifiedManifest(databasePath, signal)
++  for (const mode of ['ordered', 'short', 'error', 'abort', 'replacement']) {
++    const ctl = new AbortController()
++    let active = 0, peak = 0, closedAt = -1, entered, release
++    const slow = new Promise(resolve => { release = resolve })
++    const ready = new Promise(resolve => { entered = resolve })
++    const complete = []
++    fs.promises.open = async function (name, ...args) {
++      if (name !== path) return original.call(this, name, ...args)
++      if (mode === 'replacement') {
++        fs.copyFileSync(path, path + '.next')
++        fs.renameSync(path + '.next', path)
++      }
++      const handle = await original.call(this, name, ...args)
++      const read = handle.read.bind(handle), close = handle.close.bind(handle)
++      handle.read = async (buf, off, len, at) => {
++        peak = Math.max(peak, ++active)
++        try {
++          if (at === 0) await slow
++          const result = await read(buf, off, len, at)
++          complete.push(at)
++          if (at === chunk) {
++            entered()
++            if (mode === 'short') return {...result, bytesRead:len-1}
++            if (mode === 'error') throw new Error('out_of_order_read_error')
++          }
++          return result
++        } finally { active-- }
++      }
++      handle.close = () => { closedAt = active; return close() }
++      return handle
++    }
++    syncBuiltinESMExports()
++    if (mode === 'replacement') release()
++    const run = selected(ctl.signal)
++    if (mode !== 'replacement') {
++      try {
++        await Promise.race([ready, run.then(() => assert.fail('ended before second read'))])
++        if (mode === 'abort') ctl.abort()
++        await new Promise(resolve => setImmediate(resolve))
++        assert.equal(closedAt, -1)
++      } finally { release() }
++    }
++    assert.deepEqual(await run, mode === 'ordered' ? row : null, mode)
++    assert.equal(closedAt, 0)
++    assert.equal(peak, mode === 'replacement' ? 0 : 4)
++    if (mode === 'ordered') {
++      assert.notEqual(complete[0], 0)
++      assert.deepEqual(complete.sort((a,b) => a-b), [0,chunk,2*chunk,3*chunk,4*chunk])
++    }
++    if (mode === 'abort') assert.equal(complete.length, 4)
++  }
++  fs.promises.open = original
++  syncBuiltinESMExports()
++  assert.deepEqual(await selected(), row)
++  const fd = fs.openSync(path, 'r+')
++  try { fs.writeSync(fd, Buffer.from([19]), 0, 1, 3*chunk + 9) } finally { fs.closeSync(fd) }
++  fs.writeFileSync(join(backupDir, file), JSON.stringify(row))
++  assert.equal(await selected(), null)
 +})
