@@ -1,9 +1,35 @@
 # M3-R1 第三稿｜扩展开发与历史兼容指南
 
-[242 代码规模与架构复核](#scale242) · 2026-12-30。下文 X1–X5 是最初设计，实际路径、交付与缺口见复核表。
+[本轮 340 变化](#delta340) · [原 242 规模与架构复核](#scale242)。下文 X1–X5 是最初设计，实际路径、交付与缺口见复核表。
 
 - **候选实际路径**见 [R4](R4.md)：`src/workflow/registry.ts` 登记，`src/services/review/historicalReviewDiff.ts` 比较，`scripts/workflow-client.ts` 为业务 CLI。下列路径保留为原设计对照。
 2026-12-17 · 目标第七项，**设计待审，未进入 R2**。下文“现状”只表示工作树源码可见，不证明安装或授权。新增文件、接口、拒绝码和推演结果均为候选。状态以[检查点](../../FAMS_PLATFORM_COORDINATION_CHECKPOINT.md)为准（本次读取 12/17 11:06:51 CST 条目），不把任务或负责人登记当作接单。本文不改变[产品口径](../../FAMS_INVESTMENT_PLATFORM_PRD.md)、[研究结论](RESEARCH.md)或[阶段门](ROLLOUT.md)。
+
+<a id="delta340"></a>
+## 350 · 从 242 到候选 340 的架构变更
+
+**比较的是两个封存的源码包，不是生产前像。** 242 未上线。对照[242 源码](r6/e48/release/README.md#source242)与[本轮三件](r6/e48/release/README.md#delivery345)，在内存里按 tar 成员路径和内容 SHA-256 逐件核回两个清单（627、628 件），再对同名源码逐行比较。605 件不变、22 件修改、1 件新增、0 件删除。程序安装用三段路径账，不把编译产物数量算成新增功能。
+
+| 同一口径 | 242 | 340 | 净增 |
+|---|---:|---:|---:|
+| 后端源码件数 / 物理行 | 435 / 170,848 | 435 / 171,215 | 0 / 367 |
+| 前端源码件数 / 物理行 | 166 / 73,552 | 167 / 73,842 | 1 / 290 |
+| 合计 / 非空行 | 244,400 / 231,670 | 245,057 / 232,297 | 657 / 627 |
+
+行数沿用[下表](#scale242)的 TS、TSX、CSS 口径。另有一个维护脚本只更新了两项绑定；逐文件完整安装差异见 NCR 包的 `changes.json`。以下 B、F 分别指候选的 `backend/src/`、`frontend/src/`，不是主目录。以职责列齐全部 23 个变更路径：
+
+| 落点 | 改动的文件（相同前缀合并） | 改了什么，保持什么 |
+|---|---|---|
+| B · 账本查询与历史（9） | `db/detailReads.ts`、`routes/{dailyReview,operation,portfolioBacktest,taskRecovery}.ts`、`services/operation/operationService.ts`、`services/review/{dailyReviewService,alipayResearchWorkflowService}.ts`、`startupRecovery.ts` | 先限定用户、记录或当前页再计数，复用语句而非结果或权限；读取受原维护状态约束。未建表的原路径与真正损坏分开。重锚恢复只取所需凭据，不裁剪历史记录。 |
+| B · 支付宝与行情（3） | `routes/position.ts`、`services/review/alipayTransitionAnalysis.ts`、`services/market-data/marketDataFreshnessService.ts` | 区分准备、声明、处理和丢响应查询；按范围与原号定位，不能用“最新一条”补办。空持仓不扩成全市场。保留风险冻结及不得签发新资格。 |
+| B · 启动与备份（1） | `services/runtime/sqliteBackupService.ts` | 分组校验备份；同一文件有限并发、按顺序计摘要，完整读取并重新核身份。退出等待启动中的任务结束。 |
+| F · 渠道与页面加载（5） | `App.tsx`、`components/investment-workflow/SbAccountWorkspace.{tsx,css}`、`components/layout/AppLayout.tsx`、`config/api.ts` | 并行装载必要代码，按渠道刷新状态和导航。体验地址用本源 API，绝不因未配置而回落到原服务。 |
+| F · 复盘与任务（4） | `components/review/{TransitionAction,DailyReviewDecisionPanel}.tsx`、`pages/{DailyReviews,Operations}.tsx` | 新增过渡复盘组件，待定请求只查原件；区分有依据零操作、待重锚、已处理、失败与历史详情。 |
+| 维护脚本（1） | `scripts/fams-task-recovery-lifecycle.mjs` | 更新编译文件身份，不增加新的策略执行器。 |
+
+**另外区分三层。** 发布维护件 [343](r6/e48/controller/README.md#probe343) 识别各版前端清单；[双索引](r6/e48/controller/README.md#ddl314)是受控安装时单列的数据库变更，不是产品启动时自动迁移；体验横幅、合成行情和隔离账本只供验页，绝不装到生产。前述件数不计这些外部交接材料。
+
+**收益和遗留。** [页面及旧端续办](r6/e48/navigation/README.md#bundle341)、[导航](r6/e48/navigation/README.md#paired340)、[同版八场](r6/e48/controller/README.md#cases349)已验证读取、恢复与隔离边界。新增策略仍须独立核资格、历史合同与当前用途；本轮没有重跑研究、扩展交易权限或消除[源码交接缺口](#source-gap242)。下一次改动从 340 私有源码和已核依赖接续，不能把本分支直接视为已安装产品。
 
 <a id="scale185"></a>
 <a id="scale242"></a>
