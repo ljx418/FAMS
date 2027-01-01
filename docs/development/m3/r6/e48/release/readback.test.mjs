@@ -1013,6 +1013,22 @@ test('serving guard checks the build and both historical bindings before any GET
   assert.equal((await verifyServed({ pins, loaded })).requests, 0)
 })
 
+test('340 field receipts are pinned to this release, not a retained history or a second first receipt', async () => {
+  const { checkCurrent } = await import('./field-entry.mjs')
+  const { pins, record } = pairedReceipts(true, 340)
+  const old = pairedReceipts(true, 242)
+  assert(checkCurrent(pins, record).matched)
+  assert(!checkCurrent(old.pins, old.record).matched)
+  assert(!checkCurrent(pins, old.record).matched)
+  for (const channel of ['alipay', 'tonghuashun']) {
+    const wrong = structuredClone(record)
+    wrong[channel].repeat = wrong[channel].first
+    assert(!checkCurrent(pins, wrong).matched)
+    delete wrong[channel].repeat
+    assert(!checkCurrent(pins, wrong).matched)
+  }
+})
+
 for (const release of [323,328,330,331,336,337,338,339,340]) test(`${release} selects its own ledger and retains R only with the corresponding build`, async () => {
   const { originalTarget } = await import('./readback.mjs')
   const { inspectRetainedHistory } = await import('./legacy-history.mjs')
