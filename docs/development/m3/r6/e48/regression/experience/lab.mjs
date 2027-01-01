@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import { request as forward, createServer } from 'node:http'
 import { once } from 'node:events'
 import { sandbox } from './market.mjs'
-import { origin, front, prefix, base, admission, deltaMs, hash } from './sample.mjs'
+import { origin, front, prefix, base, admission, deltaMs, hash, reviewEvidenceId } from './sample.mjs'
 
 sandbox()
 const ui='/work/C/frontend/dist'
@@ -21,12 +21,19 @@ assert(index!==original&&index.replace(banner,'')===original)
 const factory=fs.readFileSync(new URL('./market.mjs',import.meta.url),'utf8').match(/^export (function replayAt\(start\) \{[\s\S]+?^\})/m)
 assert(factory)
 const clock='('+factory[1]+')('+JSON.stringify(deltaMs)+');\n'+
-  'document.addEventListener("DOMContentLoaded",()=>{document.title="隔离样例 | "+document.title;const lab=document.createElement("aside");lab.id="lab";lab.innerHTML=`<strong>隔离体验 · 不可交易</strong><span>样例账户 / 2026-12-30 · 合成行情</span><a download href="/__lab/receipt.json">支付宝复盘样例</a>`;document.body.prepend(lab)})'
+  'document.addEventListener("DOMContentLoaded",()=>{document.title="隔离样例 | "+document.title;const lab=document.createElement("aside");lab.id="lab";lab.innerHTML=`<strong>隔离体验 · 不可交易</strong><span>样例账户 / 2026-12-30 · 合成行情</span><a download href="/__lab/receipt.json">支付宝复盘样例</a>`;document.body.prepend(lab);'+
+  'const mark=()=>{const viewing=location.pathname==="/backtest";const note=lab.querySelector("span");'+
+  'note.textContent=viewing?"样例账户 · 只读封存，不重算起点":"样例账户 / 2026-12-30 · 合成行情";'+
+  'note.style.display=viewing?"inline":"";lab.querySelector("a").hidden=viewing};mark();window.navigation?.addEventListener("currententrychange",mark)})'
 export const webDigest=hash(original)
 const sampleHost=new URL(origin).host
 
 export function serve(req,res) {
   const deny=(code=403)=>{res.writeHead(code);res.end()}
+  const unavailable=(code,error,message)=>{
+    res.writeHead(code,{'Content-Type':'application/json; charset=utf-8'})
+    res.end(JSON.stringify({error,message}))
+  }
   res.setHeader('X-Content-Type-Options','nosniff')
   res.setHeader('Cache-Control','no-store')
   res.setHeader('Cross-Origin-Resource-Policy','same-origin')
@@ -40,6 +47,19 @@ export function serve(req,res) {
   if(u.origin!==origin||p!==req.url.split('?')[0]||/%(?:2f|2e|5c|00|25)/i.test(p))return deny()
   const read=['GET','HEAD'].includes(req.method)
   if(p.startsWith('/api/')||p==='/health'){
+    // GET cohort runs an economic simulation. Only expose already sealed data here.
+    let route
+    try{route=decodeURIComponent(p).toLowerCase().replace(/\/+/g,'/').replace(/\/$/,'')}catch{return deny(400)}
+    if((!read&&route.startsWith('/api/v1/backtest/'))||
+       route==='/api/v1/research/dividend-low-vol-v3/backtest/cohort'||
+       /^\/api\/v1\/portfolio-backtest\/lookthrough-long-horizon\/runs\/[^/]+\/entry-cohort$/.test(route)||
+       route==='/api/v1/portfolio-backtest/lookthrough-long-horizon/run')
+      return unavailable(403,'DEMO_RESEARCH_READ_ONLY','隔离体验仅展示已封存结果，不新建回测或重算起点。')
+    if(route.startsWith('/api/v1/research/dividend-low-vol-v3/backtest/')&&
+      !fs.existsSync('/work/C/backend/data/gpt-audit/dividend-low-vol-stock-v3/.sealed'))
+      return unavailable(503,'DEMO_HISTORY_UNAVAILABLE','红利低波封存文件未通过完整性检查。其他样例可继续使用。')
+    if(read&&reviewEvidenceId&&route==='/api/v1/portfolio-backtest/lookthrough-long-horizon/runs/'+reviewEvidenceId)
+      return unavailable(422,'DEMO_REVIEW_EVIDENCE_ONLY','该样例只用于支付宝复盘，没有长期研究曲线。请从「策略回测 → 历史运行 → 恢复结果」查看已有回测。')
     if(!(p.startsWith('/api/v1/')||p==='/health')||!read&&(
       req.method!=='POST'||!allowed(p)||u.search||req.headers.origin!==origin||
        (p===historySession?Number(req.headers['content-length'])!==0:!/^application\/json(;|$)/i.test(req.headers['content-type']||'')||

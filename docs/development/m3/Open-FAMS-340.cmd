@@ -9,6 +9,6 @@ if errorlevel 1 goto failed
 exit /b 0
 
 :failed
-echo FAMS sample not opened. See ROLLOUT.md, section 352, for restart instructions.
+echo FAMS sample not opened. See ROLLOUT.md, section 356, for restart instructions.
 if not /i "%~1"=="--no-browser" pause
 exit /b 1

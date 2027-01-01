@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 
-const root = '.local/state/fams/r2-replay.OlBdrvFw/handover-340-experience-6f7df7de'
+const root = '.local/state/fams/r2-replay.OlBdrvFw/handover-340-experience-356-lDaXW9Bw'
 const launcher = root + '/experience.mjs'
 const origin = 'http://127.0.0.1:37813'
 const wsl = (...args) => execFileSync(join(process.env.SystemRoot, 'System32', 'wsl.exe'),
@@ -12,7 +12,7 @@ const wsl = (...args) => execFileSync(join(process.env.SystemRoot, 'System32', '
 
 async function openSample() {
   if (process.platform !== 'win32') throw Error('Use Open-FAMS-340.cmd from Windows.')
-  const expected = '29022e3e1277977131d8b73ad19a469536efe9db9de20cdb37dfe786fae632af'
+  const expected = 'a3637f5219bffb2e98fd9c19fae972c9e228ffa802933ad86629aba65af0483e'
   if (wsl('/usr/bin/sha256sum', launcher) !== expected + '  ' + launcher) {
     throw Error('Unexpected private launcher. No service started.')
   }

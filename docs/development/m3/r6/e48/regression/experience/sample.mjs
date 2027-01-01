@@ -176,6 +176,7 @@ await hxFill('t-a-buy', 'd-a-parent', 'buy', 200, 18, 5, new Date(+atA + 10000))
 await hxFill('t-b-buy', 'd-b-parent', 'buy', 200, 17, 5, new Date(+atB + 10000));
 await hxFill('t-b-sell', 'd-b-child', 'sell', 100, 21, 5, new Date(+atB + 70000));
 let sampleFund, samplePortfolio, sampleRow;
+export let reviewEvidenceId;
 const admission = await (async () => {
     const now = new Date();
     const today = shanghaiDay(now);
@@ -298,11 +299,13 @@ const admission = await (async () => {
     const plain = Buffer.from(JSON.stringify(bundle), 'utf8');
     const compressed = gzipSync(plain, { level: 9 });
     const backtestOperationId = randomUUID();
+    // This small input supports the review reader, not the research report viewer.
+    reviewEvidenceId = backtestOperationId;
     await prisma.operation.create({ data: {
             id: backtestOperationId, userId, type: 'portfolio_lookthrough_long_horizon_run', status: 'completed',
             startedAt: now, completedAt: now, progressPct: 100, createdBy: 'synthetic-test-only',
             inputJson: '{}',
-            resultJson: JSON.stringify({ summary: { synthetic: true }, payload: {
+            resultJson: JSON.stringify({ summary: { synthetic: true, headline: '复盘专用样例，无研究曲线' }, payload: {
                     encoding: 'gzip+base64', checksumAlgorithm: 'sha256_bytes_v1', sha256: sha(plain),
                     uncompressedBytes: plain.byteLength, compressedBytes: compressed.byteLength,
                     data: compressed.toString('base64'),
