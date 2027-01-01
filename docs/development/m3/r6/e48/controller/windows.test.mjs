@@ -6,7 +6,8 @@ import fs from 'node:fs'
 import { fieldFiles, stopForHandoff, checkClosed, closedTimeout, openAfterReadback } from './maintenance-session.mjs'
 import { fileIdentity, watermarks } from './maintenance-reader.mjs'
 import { backupReady, probeFiles } from './maintenance-probe.mjs'
-import { abortWindow, beginFieldHandoff, checkOpening, evaluate, evaluateField, evaluateProgress, sequence } from './windows.mjs'
+import { abortWindow, beginFieldHandoff, checkOpening, distributedBytes, distributedFixture,
+  evaluate, evaluateField, evaluateProgress, sequence } from './windows.mjs'
 
 import { h, binding, sample, series, target, measured } from './window-controls.mjs'
 
@@ -179,14 +180,46 @@ test('field series must keep the measured 4 KiB profile, exact indexes and backu
   }
 })
 
-test('dual indexes require timed installation after vacancy, including both calibrations', () => {
-  const ledgerBytes = 5006020608
-  const fixture = { kind:'wide-4k', indexes:'both', operations:1537, reviews:192, tasks:1536 }
-  const build = {
+function timedBuild() {
+  return {
     action:'create', before:{ version:345, hash:h('before') }, after:{ version:347, hash:h('after') },
     statements:[{name:'Operation_updatedAt_idx',ms:200},{name:'DailyReviewRun_updatedAt_idx',ms:100}],
     ms:800, lockMs:400, commitMs:50, waitMs:10, integrityMs:350, integrity:'ok', foreignKeyViolationCount:0,
   }
+}
+
+test('a distributed target requires eight matching images, widths, row increments and backup sets', () => {
+  const legacy = {kind:'wide-4k', indexes:'both', operations:1537, reviews:192, tasks:1536}
+  const data = measured()
+  const all = [...data.calibration, ...data.runs]
+  const load = { ledgerBytes:distributedBytes, backupBytes:3 * distributedBytes, backupCount:3,
+    fixture:distributedFixture, indexBuild:timedBuild() }
+  const actual = { ...target, ...load }
+  for (const row of all) Object.assign(row.workload, structuredClone(load))
+  const result = evaluateField(data, binding, actual)
+  const live = { ...actual, ledgerBytes:5006020608, backupBytes:3 * 5006020608 }
+  assert.deepEqual(evaluateField(data, binding, live), result)
+  for (const bad of [legacy, ...[{ widths:h('wrong') }, { ledger:h('wrong') },
+    {operations:1750}, {reviews:191}, {tasks:1663}, {indexes:'operation'}]
+    .map(patch => ({...distributedFixture,...patch}))]) {
+    assert.throws(() => evaluateField(data, binding, {...actual, fixture:bad}), /FIELD_FIXTURE/)
+    for (const row of all) {
+      row.workload.fixture = bad
+      assert.throws(() => evaluateField(data, binding, actual), /FIELD_FIXTURE/)
+      row.workload.fixture = distributedFixture
+    }
+  }
+  all.at(-1).workload.backupCount = 2
+  assert.throws(() => evaluateField(data, binding, actual), /FIELD_UNDERSIZED/)
+  for (const row of all) Object.assign(row.workload, {ledgerBytes:live.ledgerBytes,
+    backupBytes:live.backupBytes, backupCount:3})
+  assert.throws(() => evaluateField(data, binding, live), /FIELD_DISTRIBUTED_SIZE/)
+})
+
+test('dual indexes require timed installation after vacancy, including both calibrations', () => {
+  const ledgerBytes = 5006020608
+  const fixture = { kind:'wide-4k', indexes:'both', operations:1537, reviews:192, tasks:1536 }
+  const build = timedBuild()
   const load = { ledgerBytes, backupBytes:ledgerBytes*3, backupCount:3, fixture, indexBuild:build }
   const actual = { ...target, ...load }
   const data = measured()

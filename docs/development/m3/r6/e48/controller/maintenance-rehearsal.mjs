@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { deflateRawSync } from 'node:zlib'
 import { assertRehearsal, prepareImages } from './maintenance-images.mjs'
 import { rehearsalAccounting } from './rehearsal-accounting.mjs'
-import { beginFieldHandoff, rehearsalLaunchMs, backupStartupMs, readbackMs } from './windows.mjs'
+import { beginFieldHandoff, distributedBytes, distributedFixture, rehearsalLaunchMs, backupStartupMs, readbackMs } from './windows.mjs'
 import { bootIdentity, lockLifecycle, normalRuntime, normalizeHealth, portRows } from '../scripts/fams-maintenance-lifecycle.mjs'
 import { probeGate } from '../scripts/fams-maintenance-gate.mjs'
 import { checkClosed, fieldFiles, openAfterReadback, stopForHandoff } from './maintenance-session.mjs'
@@ -158,7 +158,7 @@ async function nativeHashes(phase) {
 
 async function restoredFixture(digests) {
   assert(pin.mode==='windows' && pin.temporary && timedIndexes)
-  assert.equal(images.ledgerBytes,5006020608)
+  assert.equal(images.ledgerBytes,distributedBytes)
   const state=root+'/backend/prisma'
   assert.deepEqual(fs.readdirSync(state).sort(),['backups','dev.db'])
   assert.deepEqual(fs.readdirSync(state+'/backups'),['automatic'])
@@ -181,7 +181,8 @@ async function restoredFixture(digests) {
     } else assert.equal(Number(st.size),images.ledgerBytes)
   }
   assert.equal(set.length,3)
-  assert.equal(hash({ledger:digests['dev.db'],backups:set}), 'ac6a56f519a561379527b9e840ec5f81273de7e49b542fc8e8d19f9517f7ff0b', 'RESTORE_IDENTITY')
+  assert.equal(digests['dev.db'],distributedFixture.ledger,'RESTORE_LEDGER')
+  assert.equal(hash({ledger:digests['dev.db'],backups:set}), '5049c37c77db404e45cbfb9e2076a719616d53fcfc6a72914a4f6dced8b1cebc', 'RESTORE_IDENTITY')
   const db=new DatabaseSync(database,{readOnly:true})
   try {
     assert.equal(db.prepare('PRAGMA main.schema_version').get().schema_version,345)
@@ -192,6 +193,13 @@ async function restoredFixture(digests) {
     assert.equal(count('Operation','wide-tail'),1)
     assert.equal(count('DailyReviewRun','wide-review-*'),192)
     assert.equal(count('OperationTask','task-wide-operation-*'),1536)
+    assert.equal(count('Operation','dist358-op-*'),176)
+    assert.equal(count('Operation','dist358-body-*'),37)
+    assert.equal(count('Operation','dist358-headroom'),1)
+    assert.equal(count('OperationTask','dist358-task-*'),128)
+    assert.equal(count('Operation','*'),1761)
+    assert.equal(count('DailyReviewRun','*'),201)
+    assert.equal(count('OperationTask','*'),1664)
   } finally {db.close()}
   return set.map(item=>item.manifest)
 }
@@ -203,8 +211,8 @@ const seedBytes=fs.statSync('/work/C/test.db').size
 let addedRows = 0
 let fixture = { kind:'seed' }
 if (restored) {
-  addedRows=1536
-  fixture={kind:'wide-4k', indexes:'both', operations:1537, reviews:192, tasks:addedRows}
+  addedRows=distributedFixture.tasks
+  fixture=distributedFixture
 } else if (pin.wideIndexes !== undefined) {
   const { growWideFixture, operationIndex, reviewIndex } = await import('./wide-fixture.mjs')
   assert(['none','operation','both'].includes(pin.wideIndexes), 'FIXTURE_INDEX_SCOPE')

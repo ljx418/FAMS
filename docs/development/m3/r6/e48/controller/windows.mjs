@@ -19,6 +19,15 @@ export const sequence = Object.freeze([
   'idle', 'startup-failure', 'inflight', 'committed-lost-ack', 'warm-research-down', 'interrupted-revert',
 ])
 
+// Extra rows, not total rows. The shape digest covers the 16 width
+// distributions measured on the same synthetic image before either DDL.
+export const distributedBytes = 4780 * 1024 ** 2
+export const distributedFixture = Object.freeze({
+  kind:'wide-4k', indexes:'both', operations:1751, reviews:192, tasks:1664,
+  ledger:'5aa56bd0a721d358f0eb6dccc22dfa4301c2164aea6b039bc4e689693537d4a4',
+  widths:'e40fd36f8d39d11f3f92ad881911f0dd2c74e1845b456cf0705537e817c1294d',
+})
+
 const digest = value => assert(typeof value === 'string' && /^[a-f0-9]{64}$/.test(value), 'MISSING_DIGEST')
 const positive = n => Number.isFinite(n) && n > 0
 const isRun = value => value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -229,10 +238,13 @@ export function evaluateField(input, expectedBinding, target) {
   // An equally large task-only image does not exercise the two wide
   // timestamp columns. Keep old small timing controls readable.
   const field = target.ledgerBytes >= 5006020608 || target.fixture !== undefined
+  const distributed = target.fixture?.widths !== undefined || target.fixture?.ledger !== undefined
   if (field) {
     assert(['none','operation','both'].includes(target.fixture?.indexes), 'FIELD_INDEX_SCOPE')
-    assert.deepEqual(target.fixture, { kind:'wide-4k', indexes:target.fixture.indexes,
-      operations:1537, reviews:192, tasks:1536 }, 'FIELD_FIXTURE')
+    const expected = distributed ? distributedFixture : {
+      kind:'wide-4k', indexes:target.fixture.indexes, operations:1537, reviews:192, tasks:1536,
+    }
+    assert.deepEqual(target.fixture, expected, 'FIELD_FIXTURE')
     assert(target.backupCount === 3, 'FIELD_BACKUPS')
   }
   // openMs includes the target's closed read, cold start and normal probe
@@ -265,6 +277,7 @@ export function evaluateField(input, expectedBinding, target) {
     if (field || load.ledgerBytes >= 5006020608) {
       assert(field, 'FIELD_FIXTURE_REQUIRED')
       assert.deepEqual(load.fixture, target.fixture, 'FIELD_FIXTURE')
+      if (distributed) assert.equal(load.ledgerBytes, distributedBytes, 'FIELD_DISTRIBUTED_SIZE')
       assert(load.backupCount === 3 && load.backupBytes === 3 * load.ledgerBytes, 'FIELD_BACKUPS')
       assert(load.ledgerBytes === input.calibration[0].workload.ledgerBytes, 'FIELD_LOAD_DRIFT')
     }

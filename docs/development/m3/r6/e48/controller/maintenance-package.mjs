@@ -94,7 +94,7 @@ const pins = {
   'controller/maintenance-probe.mjs':'2199cf19396bb5676efbd194f975e90fd0d59c4ae44e5a09931a7c7c0da97ef9',
   'controller/maintenance-start.mjs':'5f05946ed2276623a1a47a797bd768dd58671b8002484f116b439014025006d6',
   'controller/maintenance-session.mjs':'0468ccafca15ceb315117e2fe71241866c4b4ec1a5c46a641980afcdeb683af0',
-  'controller/windows.mjs':'c64b53e8b27925d712b9c56a973d701567640b99c64211482c71a24faf6176e8',
+  'controller/windows.mjs':'b544adbaab058238bc5d95f17059fce541389742184d659fbd18d82ceccf5fa0',
   'release/legacy-history.mjs':'1297bde59a5cd1b2c908dcfca9885cb5232c57ae25f9ff25a740135e3384b1f2',
   'release/readback.mjs':'a23650f429e27df8214daad39de6ed7bc8483b8e8bbfa7993c975233a3d96bcd',
   'release/served-readback.mjs':'5df1dc04192e9ee697dfc2f6cda2514da57bdf76bd1e4bcc42bc844005ab1b68',
