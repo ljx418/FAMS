@@ -2,17 +2,31 @@
 
 > **第三稿 · 已批准。** 本文是 R1 候选架构的设计依据，已吸收[独立复审](PRD_REVIEW.md)的结论。复审附件保留源码证据与测试细则，不是另一套设计。
 
-2026-12-17 · 生产事实仍以 M1-R 为准。模块化单体，按包替换。[R2](R2.md) 与 [R3](R3.md) 为独立候选；[R4 隔离验收](R4.md) 已通过，[R5 隔离验收](R5.md) 通过，[R6a](R6.md) 集成中，生产切换另审。
+**2027-01-01 · 340 产品与 343 维护件已完成 R6a 隔离验收和 R6b 发布准备。现役仍为原版 N。** [15 分钟体验及重开](ROLLOUT.md#experience310) · [第 353 批切换裁决单](r6/e48/release/README.md#decision353) · [未完成的现场验收](R6.md#r6-forecast)。无新批准不切换。
 
-> **12 月 30 日 · [242 切换获批，停接前检查未过](r6/e48/release/README.md#field-hold242)，现役 N 未停。** [本轮接续](R6.md#r6-next-goal) · [源码与交付件](r6/e48/release/README.md#freeze242) · [28 项需求对照](r6/e48/release/coverage.md) · [委托复核](ROLLOUT.md#r6-human)。[B+ 解释边界](#bplus-boundary)不变。下列 R0、R1 是设计依据；[127 交接](R6.md#handoff127)只作历史对照。
+<a id="review340"></a>
+## 当前架构与交付范围
+
+沿用第三稿的模块化单体、八域[组件合同](CONTRACTS.md)与[B+ 解释边界](#bplus-boundary)。[R2 任务恢复](R2.md)、[R3 数据访问](R3.md)、[R4 双路复盘](R4.md)、[R5 研究封存](R5.md)已进入[同版集成](R6.md#summary353)。下表的编号对应[交互图](../architecture/fams-development-overview-v2.html#target)既有节点，不是新增接口。职责按目标设计定位，是否可用以对应版本的证据为准。
+
+| 用户关心的事 | 域、组件与内部落点 | 当前证据与边界 |
+|---|---|---|
+| 两路复盘能否续办 | 工作流：`runner-position` → `position.6` 净值风险门；`runner-volatility` → `volatility.4` 重锚、`volatility.6` 父子互斥 | [同版受理及断线续查](r6/e48/navigation/README.md#bundle341)。冻结零操作与待重锚分开，未知只查原号，不重派。实账另验。 |
+| 看旧记录会不会重算 | 工作流、基础设施与研究：`review-dal` 按指定 ID 读，`archive.4` 选版本读器，`review.4` 原号展示 | [宿主浏览器实走](r6/e48/navigation/README.md#host352)核对交易、复盘、封存曲线和失败状态，不重跑经济试验。 |
+| 为什么加两个索引 | 基础设施：`dal.2` 只读快照与 `tasks.2` 租约检查；运维：`verify.3` 回退计时 | [同卷对照](r6/e48/controller/README.md#wide312)显示只加主任务索引余量不足；复盘也加时间索引，子任务不加。索引不是启动时自动迁移，未改现役。 |
+| 切换失败如何保住新记录 | 运维与基础设施：`verify-publish` → `publish.3` 静默交接、`publish-tasks` 写者交接、`publish.4` 原号核回、`publish.5` 失败退版 | [同版八场](r6/e48/controller/README.md#cases349)通过。无业务写退 N，已提交退兼容 R，状态不明停写，不还库或重放。 |
+
+[源码差异](EXTENSIONS.md#delta340)比较的是未上线的 242 与候选 340：605 件不变，22 件修改，新增 1 件。安装必须另核[三件及逐文件清单](r6/e48/release/README.md#delivery345)，不能直接覆盖主目录。[28 项需求对照](r6/e48/release/coverage.md#coverage353)不代表所有研究或平台能力已签收。
+
+> **历史对照 · 242 未上线。** [首次停接前检查未过](r6/e48/release/README.md#field-hold242)；[补件尝试核回超时，已恢复 N](r6/e48/release/README.md#field277)。以下表格保留当时设计和数据，旧安装批准及三处计时偏差不适用于 340。
 
 <a id="review185"></a>
 <a id="review242"></a>
-## 这次重构解决了什么
+## 242 历史复核 · 这次重构解决了什么
 
 **结论：可以更安全地接续旧业务，尚未证明每次扩展都更便宜。** 242 [同卷八场](r6/e48/controller/README.md#series242)已复算，正常最慢 45.552 秒，失败含回退最慢 76.032 秒。[本版四项偏差](ROLLOUT.md#limits242)不自动延续，不再扩大本轮重构。实际运行版本和验收候选分列。
 
-| 关心的问题 | 当前证据 | 差距与下一步 |
+| 关心的问题 | 当时证据 | 差距与下一步 |
 |---|---|---|
 | 是不是代码变少了 | [17 组、目录明细与统计口径](EXTENSIONS.md#scale242)：候选前后端源码 601 件、231,670 非空行。剔除随包研究范围变化后，同范围净增 12,216 行（5.66%） | 直引 Prisma 的文件从 132 增到 139，跨组依赖 875 → 998。优先解除[核账读器对完整服务的依赖](EXTENSIONS.md#entry185) |
 | 能从主目录继续开发吗 | [逐模块核对](EXTENSIONS.md#source-gap242)：627 件中仅 177 件在分支同路径同内容。可比的 515 件源中，候选修改 97 件，另增 59 件 | 先在空目录核[封存源码](r6/e48/release/README.md#source242)；单次检出或提交暂存区都不能替代候选 |
@@ -31,7 +45,7 @@
 <a id="r0-public"></a>
 ## R0 验收判定
 
-**从 Git 审阅。** R0 用当时的安装基线 M2 和 M1-R 六项增量核对两路原报告，不能据此还原现役。先读[续办与回退约束](CONTINUITY.md)，再查[支付宝三类入口](R6.md#alipay-intent)、[同花顺存量边界](r6/e48/regression/MATRIX.md#vol-archive)和[当前重建输入](r6/e48/release/README.md#receiver127)。旧设计附件保留本机源码、测试行号和原工作流链接，[取件表](R6.md#handoff127)区分哪些能随版核验。
+**从 Git 审阅。** R0 用当时的安装基线 M2 和 M1-R 六项增量核对两路原报告，不能据此还原现役。先读[续办与回退约束](CONTINUITY.md)，再查[支付宝三类入口](R6.md#alipay-intent)、[同花顺存量边界](r6/e48/regression/MATRIX.md#vol-archive)和[127 历史重建输入](r6/e48/release/README.md#receiver127)。旧设计附件保留本机源码、测试行号和原工作流链接，[取件表](R6.md#handoff127)区分哪些能随版核验。
 
 **仅完整工作树。** `BASELINE.md`、`check-reviews.mjs`、原报告及下列 R0 测试不随公开检出交付。以下命令是历史复现记录，不是 127 安装步骤。
 
